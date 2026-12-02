@@ -7,13 +7,13 @@
 /** The order of "Needs you", most consequential first; items of one rank go by time left or, with
  *  none, by how long they have waited. */
 export const RANK = {
-/** one of ours silent or presumed lost */
+/** one of ours presumed lost (a review item to confirm) */
   ours: 1,
   /** review items: presumed or flagged losses to confirm */
   review: 2,
   /** approvals, soonest expiry first */
   approval: 3,
-  /** high and medium alerts, a group's that stops and asks included */
+  /** the alerts that ask for a decision now (`DECISION_ALERTS`) */
   alert: 4,
   /** for information, in this order */
   running: 5,
@@ -43,14 +43,33 @@ export function inboxOrder<T extends Ranked>(items: readonly T[]): { needs: T[];
   return { needs: sorted.filter(isNeeds), info: sorted.filter((x) => !isNeeds(x)) }
 }
 
-/** An alert (a group's alert too, one card for its members): ours in trouble first (a lost link or one that cannot move), else by severity;
- *  an info alert asks nothing. */
-const OURS_TROUBLE = new Set(['lost_link', 'not_moving'])
+/** The alerts that ask the person to decide now (2026-12-02: "Needs you" holds only what the
+ *  person must decide then and there): automation has stopped and left a vehicle with nothing safe
+ *  going (a return that failed its tries: where it goes is theirs), or a vehicle may be flying an
+ *  order nothing confirmed (let it run or stop it). Every other alert is a notice of what
+ *  automation or the vehicle is already doing (a lost link its failsafe answers, a vehicle not
+ *  moving, traffic automation keeps clear of): "For information", and the AI watch officer's to
+ *  settle while it is on watch. A notice becomes a decision when one appears: one of ours silent
+ *  past the limit is presumed lost, a review item to confirm. */
+export const DECISION_ALERTS: Record<string, 'high' | 'medium'> = { return_failed: 'medium', may_be_running: 'high' }
 
+/** Whether an alert asks the person to decide now ([`DECISION_ALERTS`], at its severity or above). */
+export function isDecisionAlert(kind: string, severity: string): boolean {
+  const at = DECISION_ALERTS[kind]
+  return at != null && (severity === 'high' || (severity === 'medium' && at === 'medium'))
+}
+
+/** An alert's place: a decision with the approvals' neighbours, a notice for information. */
 export function alertRank(kind: string, severity: string): number {
-  if (severity === 'info') return RANK.note
-  if (severity === 'high' && OURS_TROUBLE.has(kind)) return RANK.ours
-  return RANK.alert
+  return isDecisionAlert(kind, severity) ? RANK.alert : RANK.note
+}
+
+/** An incident's place (docs/design/incidents.md): as its most pressing item of the person's; with
+ *  none of theirs, a play the officer recommends is a decision for them, and otherwise it is a
+ *  pattern for information. */
+export function incidentRank(memberRanks: readonly number[], recommended: boolean): number {
+  if (memberRanks.length) return Math.min(...memberRanks)
+  return recommended ? RANK.approval : RANK.note
 }
 
 /** Secondary sort for alerts: high before medium, then the oldest first. */

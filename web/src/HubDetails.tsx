@@ -118,7 +118,7 @@ export function HubDetails({ d, weather, closed, needing, nameOf, open, canOpen,
 
         {needing.length > 0 && (
           <section>
-            <h4>Needs you</h4>
+            <h4>Needs attention</h4>
             <ul className="hd-need">
               {needing.slice(0, NEED_SHOWN).map((v) => {
                 const act = actFor(v.uid)

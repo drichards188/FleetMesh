@@ -169,6 +169,8 @@
 /* the Inbox's two lists */
 .ix-route-note { margin: 0 2px; font-size: var(--text-label); color: var(--muted); }
 .ix-h-quiet { opacity: 0.8; }
+.ix-h-toggle { width: 100%; background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
+.ix-h-toggle:hover small { color: var(--text); }
 
 /* review cards: what each answer does, in one line */
 .rv-means { margin: 2px 0; font-size: var(--text-body); color: #c8d0d9; }

@@ -34,13 +34,13 @@ assert.deepEqual(hubView({ ...base, counts: { ready: 32, outbound: 4, delivering
   wind: { band: 'ok', by: 'gust', value: 7, soft: 11, hard: 14, who: 'drones' },
 })
 const marginal = hubView({ ...base, counts: { attention: 2, holding: 18, outbound: 6, ready: 12 }, weather: drone(12.5) })
-assert.equal(marginal.line, '2 need you · Marginal: gusts 12.5 m/s · 18 holding', 'what needs the person, then the wind, then the rest; three parts')
+assert.equal(marginal.line, '2 need attention · Marginal: gusts 12.5 m/s · 18 holding', 'what needs attention, then the wind, then the rest; three parts')
 assert.equal(marginal.tone, 'bad', 'someone needed: red')
 assert.equal(hubView({ ...base, counts: { holding: 18, ready: 12 }, weather: drone(12.5) }).tone, 'warn')
 assert.equal(hubView({ ...base, counts: { ready: 40 }, weather: drone(15.2) }).line, 'Grounded: gusts 15.2 m/s · 40 ready')
 assert.equal(hubView({ ...base, counts: { ready: 40 }, weather: drone(15.2) }).tone, 'bad')
 assert.equal(hubView({ ...base, counts: { ready: 2 }, open: false }).tone, 'closed')
-assert.equal(hubView({ ...base, counts: { offline: 1 } }).line, '1 needs you', 'a silent one is looked at too')
+assert.equal(hubView({ ...base, counts: { offline: 1 } }).line, '1 needs attention', 'a silent one is looked at too')
 assert.equal(hubView({ ...base, counts: {} }).line, 'no vehicles')
 
 // a site: its hubs together, the worst deciding
@@ -58,16 +58,16 @@ assert.deepEqual(hubParcels('hub-crissy', parcels, 100), { waiting: 3, late: 1, 
 const d = hubDetails({ ...base, counts: { attention: 2, holding: 18, outbound: 6, ready: 12 }, weather: drone(12.5), vehicles: 38, here: 30, visitors: 0, pads: 40, packs: 37 }, parcels, 100)
 assert.deepEqual(d.summary, [
   "Gusts of 12.5 m/s are over the drones' 11.0 m/s soft limit: new deliveries are held for a decision.",
-  '2 of its vehicles need you.',
+  '2 of its vehicles need attention.',
   'Of its vehicles, 6 out on deliveries, 18 holding and 12 ready.',
   '3 parcels wait here, 1 late; the next is due in 5 min.',
 ])
 assert.deepEqual(d.fleet.map((s) => s.state), ['attention', 'holding', 'ready', 'outbound'], "the Fleet list's order: problems first")
 assert.equal(hubDetails({ ...base, counts: { ready: 40 }, weather: drone(15.2) }, [], 0).summary[0], "Gusts of 15.2 m/s are over the drones' 14.0 m/s limit: no new delivery leaves.")
-assert.equal(hubDetails({ ...base, counts: { ready: 4 } }, [], 0).summary.join(' '), 'Operating normally. Nothing here needs you. Of its vehicles, 4 ready.')
+assert.equal(hubDetails({ ...base, counts: { ready: 4 } }, [], 0).summary.join(' '), 'Operating normally. Nothing here needs attention. Of its vehicles, 4 ready.')
 // the header's words: whether it can fly first
 assert.deepEqual(stateWords(marginal), { words: 'Marginal wind', tone: 'warn' })
-assert.deepEqual(stateWords(hubView({ ...base, counts: { attention: 1 } })), { words: 'Needs you', tone: 'bad' })
+assert.deepEqual(stateWords(hubView({ ...base, counts: { attention: 1 } })), { words: 'Needs attention', tone: 'bad' })
 assert.equal(stateWords(hubView({ ...base, counts: { ready: 3 }, weather: drone(15) })).words, 'Grounded')
 assert.equal(stateWords(hubView({ ...base, counts: { holding: 3 } })).words, 'Holding')
 assert.deepEqual(stateWords(hubView({ ...base, counts: { ready: 3 } })), { words: 'Operating normally', tone: 'ok' })

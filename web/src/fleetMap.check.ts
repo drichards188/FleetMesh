@@ -46,7 +46,7 @@ const none = { keep: new Set<number>(), expanded: new Set<string>() }
 const bases = collapseAtBases(doc, placed, { ...none, zoom: SITE_ZOOM + 1 })
 assert.deepEqual([...bases.collapsed].sort((a, b) => a - b), [1, 2, 3, 7, 8, 9, 11], 'parked at their own base: ready or charging')
 assert.deepEqual(bases.markers.map((m) => m.id), ['base:hub-marina', 'base:hub-marina-kerb', 'base:hub-pier'])
-assert.equal(bases.markers[0].text, 'Marina Green hub: 1 needs you · 2 out · 3 ready', "its name and its state's line")
+assert.equal(bases.markers[0].text, 'Marina Green hub: 1 needs attention · 2 out · 3 ready', "its name and its state's line")
 assert.deepEqual(bases.markers[0].counts, { ready: 2, charging: 1 }, 'what is collapsed into it')
 assert.equal(bases.markers[0].n, 3)
 assert.ok(!bases.collapsed.has(10), 'a visitor stays on its own')
@@ -55,7 +55,7 @@ assert.ok(![4, 5, 6].some((u) => bases.collapsed.has(u)), 'in trouble, loading, 
 // zoomed out: a site's bases share one marker, at their middle
 const sites = collapseAtBases(doc, placed, { ...none, zoom: SITE_ZOOM - 2 })
 assert.deepEqual(sites.markers.map((m) => m.id), ['site:marina', 'base:hub-pier'])
-assert.equal(sites.markers[0].text, 'Marina: 1 needs you · 2 out · 5 ready')
+assert.equal(sites.markers[0].text, 'Marina: 1 needs attention · 2 out · 5 ready')
 assert.deepEqual(sites.markers[0].bases, ['hub-marina', 'hub-marina-kerb'])
 assert.ok(Math.abs(sites.markers[0].at[0] - (MARINA[0] + KERB[0]) / 2) < 1e-9)
 assert.deepEqual(collapseAtBases(doc, placed, { ...none, zoom: null }).markers.map((m) => m.id), sites.markers.map((m) => m.id), 'no zoom yet: as zoomed out')

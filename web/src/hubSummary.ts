@@ -102,7 +102,9 @@ export function hubView(b: Base, withOfficer = 0): HubView {
   const holding = Math.max(0, n(c, 'holding') - withOfficer)
   const play = playWord(b)
   const parts: string[] = []
-  if (needYou) parts.push(`${needYou} need${needYou === 1 ? 's' : ''} you`)
+  // its vehicles in trouble: attention, not the Inbox's "Needs you" (a notice of what automation
+  // already does is no decision for the person; 2026-12-02)
+  if (needYou) parts.push(`${needYou} need${needYou === 1 ? 's' : ''} attention`)
   if (withOfficer) parts.push(`officer on ${withOfficer}`)
   if (play) parts.push(play)
   if (closed) parts.push('Closed')
@@ -125,7 +127,7 @@ export function stateWords(v: Pick<HubView, 'tone' | 'wind' | 'needYou'> & Parti
   if (v.wind?.band === 'over') return { words: stopWord(v.wind), tone: 'bad' }
   if (v.play === 'Ground stop') return { words: 'Ground stop', tone: 'warn' }
   if (v.wind?.band === 'marginal') return { words: 'Marginal wind', tone: 'warn' }
-  if (v.needYou) return { words: 'Needs you', tone: 'bad' }
+  if (v.needYou) return { words: 'Needs attention', tone: 'bad' }
   if (v.tone === 'warn') return { words: 'Holding', tone: 'warn' }
   return { words: 'Operating normally', tone: 'ok' }
 }
@@ -217,7 +219,7 @@ export function hubDetails(b: Base, parcels: readonly Parcel[], elapsedS: number
   else if (w) summary.push(`Operating normally: ${w.by === 'gust' ? 'gusts' : 'wind'} ${m1(w.value)} m/s, under the ${w.who}' ${m1(w.soft ?? w.value)} m/s limit.`)
   else summary.push('Operating normally.')
   // what needs the person
-  summary.push(v.needYou ? `${v.needYou} of its vehicles need${v.needYou === 1 ? 's' : ''} you.` : 'Nothing here needs you.')
+  summary.push(v.needYou ? `${v.needYou} of its vehicles need${v.needYou === 1 ? 's' : ''} attention.` : 'Nothing here needs attention.')
   if (v.withOfficer) summary.push(`The watch officer is deciding ${v.withOfficer} of its vehicles' orders or alerts; what it cannot settle comes to you.`)
   if (v.play) summary.push(`${v.play} in force (play ${b.plays?.[0]?.id} by ${b.plays?.[0]?.by}).`)
   // its vehicles

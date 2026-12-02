@@ -1,6 +1,6 @@
 // The map organised by base (docs/design/fleet-organisation.md): every hub has one mark of its own,
 // a house (the home its vehicles come back to: a shape nothing else on the map has), its roof the
-// colour of its state and its name with one line under it ("2 need you · Marginal: gusts 12.5 m/s
+// colour of its state and its name with one line under it ("2 need attention · Marginal: gusts 12.5 m/s
 // · 18 holding", hubSummary.ts). The vehicles parked at their own base (ready, or charging) collapse
 // into the mark, their number on it, instead of a pile of overlapping icons; zoomed out further, the
 // hubs of one site share one mark. From EXPAND_ZOOM in every vehicle is drawn on its own and the

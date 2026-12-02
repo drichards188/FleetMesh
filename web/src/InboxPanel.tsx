@@ -6,7 +6,7 @@ import { RefusalFold } from './RefusalFold'
 import { alertParts } from './bluf'
 import { leftText, soonestLeftS, urgentInbox } from './inboxBadge'
 import { needsYou } from './needsYou'
-import { alertRank, alertSort, inboxOrder, RANK } from './inboxOrder'
+import { alertRank, alertSort, incidentRank, inboxOrder, RANK } from './inboxOrder'
 import { agoWhen, plainText } from './plainText'
 import { RationaleText } from './Rationale'
 import { reviewEntries } from './reviewEntries'
@@ -332,6 +332,9 @@ export function InboxPanel({ banners, decisions, vehicles, now, tab, setTab, sel
   const alerts = (decisions?.inbox.alerts ?? []).filter((a) => !a.folded_into)
   // what needs the person, counted as the Inbox button counts it (needsYou.ts)
   const need = needsYou(decisions?.inbox, hidden)
+  // "For information" open or folded, as the person last chose (by default folded while an AI
+  // watch officer is on the run: its summary reports the notices)
+  const [infoChosen, setInfoOpen] = useState<boolean | null>(null)
   const name = (uid: string) => nameOf(vehicles, uid)
   const done = (text: string, tone: 'ok' | 'bad') => setNotices((ns) => [...ns, { n: Date.now() + Math.random(), text, tone }])
 
@@ -431,7 +434,7 @@ export function InboxPanel({ banners, decisions, vehicles, now, tab, setTab, sel
     const base = bases?.find((b) => b.id === inc.hub)
     incidentCards.push({
       key: `inc:${inc.id}`,
-      rank: members.length ? Math.min(...members.map((m) => m.rank)) : RANK.alert,
+      rank: incidentRank(members.map((m) => m.rank), recs.some((r) => r.incident === inc.id)),
       sort: members.reduce<number | null>((s, m) => (m.sort == null ? s : s == null ? m.sort : Math.min(s, m.sort)), null),
       node: (
         <IncidentCard
@@ -458,6 +461,7 @@ export function InboxPanel({ banners, decisions, vehicles, now, tab, setTab, sel
   // rules 7: an AI watch officer is on this run (on watch now, or it settled something): its log
   const officerCounts = decisions?.inbox.counts.triage
   const officerRun = !!officerCounts && (officerCounts.on_watch || officerCounts.handled > 0 || officerCounts.with_officer > 0)
+  const infoOpen = infoChosen ?? !officerRun
   // the policy's route, said once for every approval below (not on each card)
   const routes = [...new Set(pending.map((i) => i.policy?.reason).filter((r): r is string => !!r))]
 
@@ -514,10 +518,14 @@ export function InboxPanel({ banners, decisions, vehicles, now, tab, setTab, sel
             {needs.map((x) => x.node)}
             {info.length > 0 && (
               <>
-                <h3 className="ix-h ix-h-quiet">
+                {/* notices: what automation or a vehicle is already doing, never a decision. With
+                    the AI watch officer on the run they are its to settle and its summary's, so
+                    they start folded */}
+                <button className="ix-h ix-h-quiet ix-h-toggle" aria-expanded={infoOpen} onClick={() => setInfoOpen(!infoOpen)}>
                   For information <span>{info.length}</span>
-                </h3>
-                {info.map((x) => x.node)}
+                  <small>{infoOpen ? 'hide' : officerRun ? 'show (the watch officer reports them)' : 'show'}</small>
+                </button>
+                {infoOpen && info.map((x) => x.node)}
               </>
             )}
           </>
