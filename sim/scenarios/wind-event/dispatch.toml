@@ -64,10 +64,10 @@ due_s = 900
 [[parcel]]
 id = "p-air-05"
 from = "hub-crissy"
-to = "dz-wind-03"
+to = "dz-wind-10"
 mass_kg = 2.0
 aboard = "DRONE 25"
-progress = 0.35
+progress = 0.25
 due_s = 900
 
 [[parcel]]
@@ -82,7 +82,7 @@ due_s = 900
 [[parcel]]
 id = "p-air-07"
 from = "hub-crissy"
-to = "dz-wind-11"
+to = "dz-wind-18"
 mass_kg = 1.1
 aboard = "DRONE 27"
 progress = 0.75
