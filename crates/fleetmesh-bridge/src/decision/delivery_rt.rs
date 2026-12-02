@@ -2010,17 +2010,26 @@ impl Decision {
         link.last_rx_t.is_none_or(|t| wall - t <= link.stale_after_s()) && fresh
     }
 
-    /// Whether a vehicle has reported what a delivery's checks read: its position, its battery and
-    /// its receiver's accuracy, from its own telemetry. One the fleet file names that has sent none
-    /// of it yet (the first seconds of a run) is known to the bridge but not yet [`Self::heard`] in
-    /// any useful sense.
+    /// Whether a vehicle has reported what a delivery's checks read: its position, its battery, its
+    /// receiver's accuracy and that its navigation has a position, from its own telemetry. One the
+    /// fleet file names that has sent none of it yet (the first seconds of a run) is known to the
+    /// bridge but not yet [`Self::heard`] in any useful sense.
     fn reported(&self, uid: &DUid) -> bool {
         let Some(b) = bridge_uid(uid) else { return false };
         self.world
             .vehicles()
             .into_iter()
             .find(|c| c.uid == b)
-            .is_some_and(|c| c.read(|v| v.pos.is_some() && v.battery_pct.is_some() && (v.gps_hdop.is_some() || v.gps_h_acc_m.is_some())))
+            .is_some_and(|c| {
+                c.read(|v| {
+                    v.pos.is_some()
+                        && v.battery_pct.is_some()
+                        && (v.gps_hdop.is_some() || v.gps_h_acc_m.is_some())
+                        // its navigation says it has a position (the readiness check's fact): a
+                        // drone in the air at the start reports GPS figures a moment before it does
+                        && v.nav_ready_fact(crate::clock::mono()).is_some_and(|(ready, _)| ready)
+                })
+            })
     }
 
     /// The hub a vehicle is at, if it is at one.

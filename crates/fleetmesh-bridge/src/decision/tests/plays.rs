@@ -122,6 +122,17 @@ async fn a_drone_with_a_parcel_aboard_is_proposed_its_delivery_only_once_it_has_
     assert_eq!(delivers, 0, "nothing proposed before it has reported");
     assert_eq!(r.d.test_job_state("21"), Some(("Deliver".to_string(), false)), "its delivery waits");
     assert!(!r.log.text().contains("\"failed\""), "its parcel has not failed");
+    // its position, battery and GPS figures come a moment before its navigation says it has a
+    // position (a live run refused DRONE 29's for NAV_NO_FIX): it still waits
+    let cell = r.world.vehicles().into_iter().find(|c| c.uid == 21).expect("drone 21");
+    cell.write(|v| {
+        v.pos = Some((37.8000, -122.4420));
+        v.battery_pct = Some(90);
+        v.gps_hdop = Some(0.8);
+    });
+    r.d.test_propose_deliver("21", "p-air-01").await;
+    let delivers = r.d.lock().engine.intents().filter(|i| i.spec().kind() == fleetmesh_decide::TaskKind::Deliver).count();
+    assert_eq!(delivers, 0, "nothing proposed before its navigation has a position");
     // once it reports, its delivery is proposed
     r.vehicle(7, Firmware::Copter, "delivery_drone", (37.8000, -122.4420));
     sleep(Duration::from_millis(500)).await;
