@@ -53,14 +53,12 @@ export function kindsLine(members: Pick<Intent, 'kind'>[]): string {
   return [...by.entries()].map(([k, n]) => `${n} ${(KIND_WORDS[k] ?? [k.replace(/_/g, ' '), `${k.replace(/_/g, ' ')}s`])[n === 1 ? 0 : 1]}`).join(' · ')
 }
 
-/** The officer's recommended play, in its card's line: the play, then its first sentence, short. */
+/** The officer's recommended play, in its card's line: the play, then the whole of its first line
+ *  (never cut: the officer is asked to keep it short, agents/watch/prompt.md). */
 export function recLine(rec: PlayRec): string {
   const play = rec.kind === 'ground_stop' ? 'Ground stop' : 'Fly within limits'
-  const first = (rec.why.split('\n').map((l) => l.trim()).find(Boolean) ?? '').replace(/^(ground stop|limits|within limits)\s*[:,.-]\s*/i, '')
-  const sentence = first.split(/(?<=[.;])\s/)[0].replace(/[.;]$/, '')
-  const words = sentence.split(/\s+/)
-  const short = words.length > 12 ? `${words.slice(0, 12).join(' ')}…` : sentence
-  return short ? `${play}: ${short}${short.endsWith('…') ? '' : '.'}` : `${play}.`
+  const first = (rec.why.split('\n').map((l) => l.trim()).find(Boolean) ?? '').replace(/^(ground stop|limits|within limits|fly within limits)\s*[:,.-]\s*/i, '')
+  return first ? `${play}: ${first}` : `${play}.`
 }
 
 /** Each reason's worst figure among the orders (the highest gust at a zone, the closest approach). */

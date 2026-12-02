@@ -88,8 +88,9 @@ recommend it once with `recommend_play`:
   person decided, the rest waits. Right when short, light, well-charged trips are still a good
   bet and the long or heavy ones are not.
 
-Say why, bottom line first, with the facts and their ages: the person reads it at the head of the
-incident's card. Only the person adopts a play; you adopt none. Then triage the items as before:
+Say why, bottom line first: line 1 of `why` is shown whole above the incident's facts, so keep it
+to about 15 words, the reason the play is right now ("gusts over the soft limit and still rising");
+then lines starting "- " with the facts and their ages, which the person opens on request. Only the person adopts a play; you adopt none. Then triage the items as before:
 once a play is in force, the dispatcher withdraws what it holds back and those items stop coming.
 An urgent parcel (priority 3) stays outside any play: it is the person's to decide. Never let an
 incident's verdict cover an item of another cause: check `others` and triage each on its own (a

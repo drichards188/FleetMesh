@@ -38,7 +38,7 @@ assert.equal(m.tag, 'PATTERN · ONE DECISION FOR 9 ORDERS')
 assert.deepEqual(m.scope, { orders: 9, kinds: '7 pickups · 2 deliveries', out: 4 }, 'what the answer reaches')
 assert.equal(m.who, 'Engine · Crissy Field hub')
 assert.equal(m.ask, 'Gusts at Crissy Field hub: keep flying, or stop?')
-assert.deepEqual(m.ai, { state: 'rec', text: 'Ground stop: gusts are already over the 8 m/s descent limit and still rising.' })
+assert.deepEqual(m.ai, { state: 'rec', text: 'Ground stop: gusts are already over the 8 m/s descent limit and still rising. Gust at the hub is 8.9 m/s.' })
 assert.deepEqual(
   m.rows.map((r) => [r.who, r.val, r.against, r.tone]),
   [
@@ -51,8 +51,11 @@ assert.ok(m.rows[0].bar && Math.abs(m.rows[0].bar.soft - 11 / 14) < 1e-9)
 assert.equal(m.more, 'DRONE 32’s delivery is separate')
 assert.ok(m.details[0].startsWith('The AI officer, word for word: “Ground stop: gusts'))
 
-// the officer's line is short whatever it wrote
-assert.equal(recLine({ incident: '', hub: '', kind: 'limits', why: 'Limits: short trips are fine and the gust is easing at the hub over the last twenty minutes of the run', by: '', t: 0 }), 'Fly within limits: short trips are fine and the gust is easing at the hub…')
+// the officer's line is never cut: its whole first line
+assert.equal(
+  recLine({ incident: '', hub: '', kind: 'limits', why: 'Limits: short trips are fine and the gust is easing at the hub over the last twenty minutes (2 to 3 m/s).\n- more', by: '', t: 0 }),
+  'Fly within limits: short trips are fine and the gust is easing at the hub over the last twenty minutes (2 to 3 m/s).',
+)
 assert.equal(kindsLine([{ kind: 'deliver' }]), '1 delivery')
 
 console.log('patternModel: ok')
