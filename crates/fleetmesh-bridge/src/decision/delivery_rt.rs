@@ -40,6 +40,10 @@
 //!   `hold_retry_max_s` it sends it (the hold is then an issue). A hub with no charged pack is
 //!   waited out the same way. Limits (weather, energy, navigation accuracy, link gaps, geofences,
 //!   payload) are never waited out: they go to a person as before.
+//! - **The weather's refusals** ([`WEATHER_REFUSALS`]: a zone's gust over its hard limit, the
+//!   platform's wind or gust limit, a payload over the gust's derate): a loaded vehicle at its hub
+//!   waits there with its parcel and tries again, and one under way comes home with it; nothing is
+//!   proposed for the weather to refuse, and no parcel fails on a refusal the wind will lift.
 //!
 //! Nothing here approves anything. Every fact it supplies is part of a decision's logged inputs
 //! or of a `delivery.event` or `dispatch.plan` of the audit log.
@@ -256,6 +260,28 @@ pub const SEQUENCE_CODES: &[&str] = &["SEP_HUB_ZONE", "SEP_MARGINAL"];
 /// Rules 5: the refusal that only says another of the fleet's vehicles' routes is in the way
 /// (its own fix is a short delay): a dispatcher's order it would refuse waits, as a hold does.
 const ROUTE_CONFLICT: &str = "SEP_ROUTE_CONFLICT";
+
+/// Rules 5: whether a rejected order's refusal is the fleet's sequencing, whose fix is a short
+/// delay: every code of its refusing checks is another of the fleet's vehicles' route in the way
+/// or something automation waits out. What another check holds for (a person's limit, such as the
+/// gust at the zone) is not part of the refusal: the order waits for the way to clear and then
+/// asks the person, rather than its parcel failing on a refusal it did not earn.
+fn sequencing_refusal(refused: &[String]) -> bool {
+    !refused.is_empty() && refused.iter().all(|c| c == ROUTE_CONFLICT || WAIT_OUT.contains(&c.as_str()))
+}
+
+/// The weather's refusals: limits the weather lifts as it changes (the wind, the gust at a drop
+/// zone, visibility, rain, a payload over the limit the gust derates it to), not facts of the order.
+const WEATHER_REFUSALS: &[&str] = &["DZ_GUST_AT_ZONE", "WX_GUST_LIMIT", "WX_WIND_LIMIT", "WX_VISIBILITY", "WX_PRECIP", "PAYLOAD_OVER_DERATED"];
+
+/// Whether a refusal is the weather's for now: at least one of its codes is, and the rest are the
+/// fleet's sequencing or what automation waits out. A loaded vehicle at its hub waits there for it,
+/// and one under way comes home with its parcel (its parcel is not failed for a refusal the wind
+/// will lift).
+fn weather_refusal(refused: &[String]) -> bool {
+    refused.iter().any(|c| WEATHER_REFUSALS.contains(&c.as_str()))
+        && refused.iter().all(|c| WEATHER_REFUSALS.contains(&c.as_str()) || c == ROUTE_CONFLICT || WAIT_OUT.contains(&c.as_str()))
+}
 
 /// Whether `codes` hold for other traffic.
 fn for_traffic(codes: &[String]) -> bool {
@@ -1276,6 +1302,15 @@ impl Decision {
         })
     }
 
+    /// The reason codes of an intent's refusing checks (those that failed).
+    fn refusal_codes(&self, id: IntentId) -> Vec<String> {
+        let core = self.lock();
+        core.engine
+            .intent(id)
+            .map(|i| i.checks().iter().filter(|c| c.outcome == fleetmesh_decide::Outcome::Fail).flat_map(|c| c.codes.clone()).collect())
+            .unwrap_or_default()
+    }
+
     fn vehicle_payload(&self, uid: &DUid) -> Option<&'static str> {
         let b = bridge_uid(uid)?;
         self.world.vehicles().into_iter().find(|c| c.uid == b).and_then(|c| c.read(|v| v.payload()))
@@ -1563,10 +1598,7 @@ impl Decision {
                 // one for a predicted conflict with moving traffic, whose fix is a short delay
                 // (delivery-rules.md section 8: the dispatcher re-proposes with the fix)
                 let end = self.order_end("deliver", uid, id, state, now);
-                let codes = self.intent_state(id).map(|(_, c)| c).unwrap_or_default();
-                let sequencing = state == State::Rejected
-                    && !codes.is_empty()
-                    && codes.iter().all(|c| c == "SEP_ROUTE_CONFLICT" || WAIT_OUT.contains(&c.as_str()));
+                let sequencing = state == State::Rejected && sequencing_refusal(&self.refusal_codes(id));
                 // rules 5: a refusal only for another of the fleet's vehicles' route is sequencing,
                 // not a try: the next proposal waits it out (its dry run)
                 let counts = !(sequencing && self.rules.at_least(fleetmesh_decide::HUB_SEQUENCING_SINCE)) && !job.by_play;
@@ -2063,6 +2095,27 @@ impl Decision {
         (!held.is_empty() && held.iter().all(|c| WAIT_OUT.contains(&c.as_str()))).then_some((held, why))
     }
 
+    /// What a dispatcher's order would get now, dry run, when the weather refuses it for now
+    /// ([`weather_refusal`]): its refusing codes and what the refusing checks said.
+    async fn weather_refused_why(&self, req: &IntentRequest) -> Option<(Vec<String>, String)> {
+        let p = self.agent_dry_run(&AgentId::new(DISPATCHER), req).await.ok()?;
+        if p.would_reach != State::Rejected {
+            return None;
+        }
+        let refusing: Vec<&fleetmesh_decide::CheckResult> = p.checks.iter().filter(|c| c.outcome == fleetmesh_decide::Outcome::Fail).collect();
+        let refused: Vec<String> = refusing.iter().flat_map(|c| c.codes.clone()).collect();
+        if !weather_refusal(&refused) {
+            return None;
+        }
+        let why = refusing
+            .iter()
+            .filter(|c| c.codes.iter().any(|x| WEATHER_REFUSALS.contains(&x.as_str())))
+            .map(|c| c.detail.clone())
+            .collect::<Vec<_>>()
+            .join("; ");
+        Some((refused, why))
+    }
+
     /// Rules 5: what a dispatcher's order would get now, dry run, when what stops it is the hub's
     /// or another of the fleet's vehicles' (`SEQUENCE_CODES`, other traffic, a refusal only for
     /// another vehicle's route), or, for a return, anything automation waits out: the codes and
@@ -2086,7 +2139,9 @@ impl Decision {
         let ok = match p.would_reach {
             // refused only because another of our vehicles' route is in the way (a check that
             // refuses names its holds too: other traffic, the hub, a stale reading)
-            State::Rejected => refused.iter().any(|c| c == ROUTE_CONFLICT) && refused.iter().all(|c| c == ROUTE_CONFLICT || wait_out(c)) && held.iter().all(wait_out),
+            // (a person's hold of another check, such as the gust at the zone, is asked once the
+            // way is clear)
+            State::Rejected => refused.iter().any(|c| c == ROUTE_CONFLICT) && sequencing_refusal(&refused),
             State::PendingApproval => !held.is_empty() && held.iter().all(wait_out) && (stage == Stage::Return || held.iter().any(|c| SEQUENCE_CODES.contains(&c.as_str())) && held.iter().all(fleet)),
             _ => false,
         };
@@ -2717,6 +2772,32 @@ impl Decision {
         // a hold automation waits out: the vehicle waits at the hub with the parcel and tries
         // again; after hold_retry_max_s the order goes as it is and a person decides
         self.publish_parcels();
+        // the weather refuses it now (the gust at its zone over the descent limit, or over the
+        // platform's): a loaded vehicle at the hub waits there with its parcel and tries again,
+        // rather than its parcel failing on a refusal the wind will lift. Nothing is proposed, so
+        // nothing reaches the person for it; the hub's line says the wind
+        let weather = self.weather_refused_why(&req).await;
+        // under way: it comes home with its parcel, offered again later (a try, as a parcel
+        // brought back is)
+        if !at_hub && let Some((codes, why)) = &weather {
+            self.rt().jobs.remove(uid);
+            self.log_delivery("wait", Some(uid), Some(parcel), &format!("the weather refuses its delivery now ({why}): {uid} comes home with {parcel}"), json!({ "codes": codes, "order": "deliver", "weather": true, "home": true }));
+            self.propose_return(uid, now, Some(parcel)).await;
+            return;
+        }
+        if let Some((codes, why)) = weather {
+            {
+                let mut rt = self.rt();
+                if let Some(j) = rt.jobs.get_mut(uid) {
+                    j.waiting_since_ms = Some(since.unwrap_or(now.0));
+                    j.waiting_on = codes.clone();
+                    j.intent = None;
+                    j.not_before_ms = now.0 + (a.hold_retry_s * 1000.0) as i64;
+                }
+            }
+            self.say_wait(uid, Some(parcel), format!("the weather refuses it now ({why}): {uid} waits at the hub with {parcel} and tries again"), json!({ "codes": codes, "order": "deliver", "weather": true }));
+            return;
+        }
         let held = self.wait_out_why(&req).await;
         // rules 3: other traffic is automation's to wait out, or to go round; the person hears of a
         // conflict that outlasts that, and is never sent the order for it (even one an earlier
@@ -4011,5 +4092,38 @@ mod nav_alert_tests {
         // an issue: what happened, what automation did, what the person might do
         let i = al.issue.as_ref().expect("issue text");
         assert!(i.problem.contains("untrusted") && i.did.contains("land now") && i.recommend.contains("approve the safe order"), "{i:?}");
+    }
+}
+
+#[cfg(test)]
+mod sequencing_tests {
+    use super::*;
+
+    fn codes(c: &[&str]) -> Vec<String> {
+        c.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn a_refusal_for_the_fleets_routes_is_sequencing_whatever_another_check_holds_for() {
+        // the separation check refused for another drone's route and the hub's sequencing; the
+        // drop zone's gust hold is a person's, asked once the way is clear (2026-12-02: wind-event
+        // failed parcels on their first such refusal as the gust rose)
+        assert!(sequencing_refusal(&codes(&["SEP_HUB_ZONE", "SEP_MARGINAL", "SEP_ROUTE_CONFLICT"])));
+        assert!(sequencing_refusal(&codes(&["SEP_ROUTE_CONFLICT"])));
+        assert!(!sequencing_refusal(&codes(&["SEP_ROUTE_CONFLICT", "WX_GUST_LIMIT"])), "a weather refusal is final");
+        assert!(sequencing_refusal(&codes(&["SEP_ROUTE_CONFLICT", "SEP_TRAFFIC_CONFLICT"])), "other traffic is waited out too");
+        assert!(!sequencing_refusal(&codes(&["GEO_RESTRICTED"])), "a refusal of another kind is final");
+        assert!(!sequencing_refusal(&[]), "no refusing code: not sequencing");
+    }
+
+    #[test]
+    fn a_refusal_the_wind_will_lift_keeps_a_loaded_drone_waiting_and_others_do_not() {
+        assert!(weather_refusal(&codes(&["DZ_GUST_AT_ZONE"])));
+        assert!(weather_refusal(&codes(&["SEP_ROUTE_CONFLICT", "SEP_HUB_ZONE", "DZ_GUST_AT_ZONE"])), "with the hub's sequencing");
+        assert!(weather_refusal(&codes(&["WX_GUST_LIMIT", "WX_WIND_LIMIT"])));
+        assert!(weather_refusal(&codes(&["PAYLOAD_OVER_DERATED", "DZ_GUST_AT_ZONE"])), "the gust's derate of the payload");
+        assert!(!weather_refusal(&codes(&["DZ_GUST_AT_ZONE", "PAYLOAD_OVER_MAX"])), "a refusal of the order itself is final");
+        assert!(!weather_refusal(&codes(&["SEP_ROUTE_CONFLICT"])), "sequencing alone is not the weather's");
+        assert!(!weather_refusal(&[]));
     }
 }
