@@ -74,3 +74,26 @@
 .of-panel .of-more-btn { align-self: flex-start; font-size: 12px; }
 .of-panel .of-stall { margin: 0; font-size: 13px; color: var(--warn); }
 .of-panel .of-counts { margin: 2px 0 0; font: 500 11.5px/1.3 var(--font-data); color: #93a1af; }
+
+/* The person's instructions to the officer, on its panel (OfficerPanel's Instruct). */
+.of-panel { width: 380px; }
+.of-instruct { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--line); }
+.of-ask { display: flex; gap: 6px; align-items: stretch; }
+.of-ask textarea { flex: 1; min-width: 0; resize: vertical; box-sizing: border-box; background: var(--bg); border: 1px solid #2b3a4d; color: var(--text); border-radius: 4px; padding: 6px 8px; font: 13.5px/1.35 var(--font-ui); }
+.of-ask textarea:focus { outline: none; border-color: var(--violet); }
+.of-send { flex: none; background: color-mix(in oklch, var(--violet) 22%, var(--panel)); border: 1px solid color-mix(in oklch, var(--violet) 55%, transparent); color: #eef2f6; border-radius: 4px; padding: 0 12px; font: 600 13px var(--font-ui); cursor: pointer; }
+.of-send:disabled { opacity: 0.45; cursor: default; }
+.of-why-not { margin: 0; font-size: 12px; color: var(--warn); }
+.of-asked { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.of-asked li { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 8px; row-gap: 2px; align-items: baseline; }
+.of-asked-text { font-size: 13px; line-height: 1.35; color: var(--text); }
+.of-asked-detail { grid-column: 2; font-size: 12.5px; line-height: 1.35; color: #b9c4cf; }
+.of-asked-detail.rejected { color: #ff8a8a; }
+.of-asked-detail.modified { color: var(--warn); }
+.of-st { font: 600 10.5px/1.6 var(--font-ui); letter-spacing: 0.06em; text-transform: uppercase; padding: 0 6px; border-radius: 3px; border: 1px solid #3a4b60; color: #93a1af; white-space: nowrap; }
+.of-st.received { color: var(--air); border-color: color-mix(in oklch, var(--air) 50%, transparent); }
+.of-st.processing { color: var(--violet); border-color: color-mix(in oklch, var(--violet) 55%, transparent); animation: of-breathe 1.6s ease-in-out infinite alternate; }
+.of-st.completed { color: var(--ok); border-color: color-mix(in oklch, var(--ok) 50%, transparent); }
+.of-st.modified, .of-st.unanswered { color: var(--warn); border-color: color-mix(in oklch, var(--warn) 50%, transparent); }
+.of-st.rejected { color: #ff6b6b; border-color: color-mix(in oklch, #ff6b6b 50%, transparent); }
+@media (prefers-reduced-motion: reduce) { .of-st.processing { animation: none; } }

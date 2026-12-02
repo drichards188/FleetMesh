@@ -48,8 +48,9 @@ pub struct MakeGroupParams {
 pub struct ReplyParams {
     /// The operator's tasking item you answer (tk-3).
     pub tasking_id: String,
-    /// done (every order it needs proposed, or the groups it asked for made), partial (some of
-    /// it), blocked (none of it could go) or declined (not yours to do).
+    /// done (every order it needs proposed, or the groups it asked for made), modified (done, but
+    /// not as asked: say what changed and why), partial (some of it), blocked (none of it could
+    /// go) or declined (not yours to do).
     pub status: String,
     /// Bottom line first: line 1 what you did and where it stands now, then up to 4 lines
     /// starting "- " (what was refused and why, what would let it go). At most 600 characters.
@@ -106,7 +107,8 @@ pub fn tools() -> Vec<Tool> {
             "reply_tasking",
             format!(
                 "Answer one of the operator's tasking items (tasking_id) once you have done what \
-                 you can for it: status done, partial, blocked or declined; the ids of the intents \
+                 you can for it: status done, modified (done, not as asked: say what changed), \
+                 partial, blocked or declined; the ids of the intents \
                  you proposed for it (yours only; the groups you made for it are added from the \
                  store); and a short text, bottom line first: line 1 what you did and where it \
                  stands now (an order that waits for the operator says so), then up to {} lines \
@@ -196,7 +198,7 @@ fn make_group(mcp: &Mcp, ops: &OperatorStores, agent: &AgentId, p: MakeGroupPara
 
 fn reply(mcp: &Mcp, ops: &OperatorStores, agent: &AgentId, p: ReplyParams) -> CallToolResult {
     let Some(status) = Outcome::parse(&p.status) else {
-        return refused(format!("status is done, partial, blocked or declined, not {:?}", p.status));
+        return refused(format!("status is done, modified, partial, blocked or declined, not {:?}", p.status));
     };
     if p.intents.len() > REPLY_INTENTS_MAX {
         return refused(format!("a reply names at most {REPLY_INTENTS_MAX} intents"));

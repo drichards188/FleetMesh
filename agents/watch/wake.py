@@ -42,11 +42,13 @@ with the next update.
 - The run's escalations: `max_escalations` of them, and one subject escalates at most
   `max_escalations_per_subject` times a run, so repeated triggers cannot spend the whole budget.
 - Operator tasking (the live driver only, `Officer.tasking_loop` in agents/watch_officer.py; the
-  headless officer reads none): a request the operator posts wakes the routine model, never the
-  stronger one, so it is read within a poll and the coalescing (`tasking.posted`; its subject is
-  the item, each post its own, so a second post is never held behind the first). A request the
-  model had and left unanswered when its turn finished wakes it once more (`tasking.unanswered`,
-  once a request: `Officer.unanswered`), in the same share of the wakes. Guidance
+  headless officer reads none): an instruction the operator posts wakes the routine model, never
+  the stronger one, at once (`tasking.posted`; its subject is the item, each post its own, so a
+  second post is never held behind the first): no coalescing, no gap since the last wake, and
+  neither tasking's share nor the hour's cap holds it back (the person asked; only the run's cap
+  does). A turn already running finishes first. A request the model had and left unanswered
+  when its turn finished wakes it once more (`tasking.unanswered`, once a request:
+  `Officer.unanswered`), within tasking's share of the wakes. Guidance
   withdrawn is a note (`tasking.retired`): the model acts only when woken, so withdrawn guidance
   cannot steer it meanwhile, the next update no longer lists it and carries the note, and a
   withdrawal that woke would let posting and withdrawing spend two wakes an item. Posted and
@@ -390,7 +392,7 @@ class Waker:
     def judge(self, c: Change, now: float) -> Judged:
         wakes, esc, why = classify(c)
         if (not wakes or c.get("superseded") or self._covered(c, now)
-                or (c.get("kind") in TASKING_WAKES and not self.tasking_room(now))):
+                or (c.get("kind") == UNANSWERED and not self.tasking_room(now))):
             return Judged(False, False, None, NEVER, False)
         subj = subject(c)
         last = self.woke.get(subj)
@@ -599,18 +601,20 @@ class Waker:
                 held_next.append(j.since)
         waking = [(t, j) for t, j in zip(times, judged) if j.wakes]
         eligible = [max(t, j.since) for t, j in waking]
+        # an instruction the person posted wakes at once (no coalescing, gap or hourly cap)
+        asked = any(self.pending[i].get("kind") == TASKING and self.judge(self.pending[i], now).wakes for i in live_i)
         self.first_wake_t = min(eligible) if eligible else None
         if held_next:
             # when the next held-back repeat becomes a trigger (for next_check)
             self.first_wake_t = min([self.first_wake_t or float("inf"), min(held_next)])
-        if self.last_wake_t is not None and now - self.last_wake_t < b.min_gap_s:
+        if self.last_wake_t is not None and now - self.last_wake_t < b.min_gap_s and not asked:
             return None
         reason = None
         if eligible:
             first = min(eligible)
             settled = self.last_change_t is None or now - self.last_change_t >= b.coalesce_s \
                 or self.last_change_t <= first
-            if (now - first >= b.coalesce_s and settled) or now - first >= b.coalesce_max_s:
+            if asked or (now - first >= b.coalesce_s and settled) or now - first >= b.coalesce_max_s:
                 reason = "changes"
         if reason is None and self.last_wake_t is not None and now - self.last_wake_t >= self.heartbeat_every():
             # a heartbeat that finds a waking change coalescing wakes for the change
@@ -620,7 +624,7 @@ class Waker:
         escalates = self.escalation and self.escalations < b.max_escalations and any(j.escalates for _, j in waking)
         if escalating_only and not (escalates and reason == "changes"):
             return None
-        if self.hourly_left(now) <= 0 and not escalates:
+        if self.hourly_left(now) <= 0 and not escalates and not asked:
             self.deferred = True
             return None
         if reason == "heartbeat" and self.hourly_left(now) <= b.max_wakes_per_hour // 4:

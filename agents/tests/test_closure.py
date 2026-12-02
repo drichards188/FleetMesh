@@ -44,6 +44,24 @@ def test_a_lost_link_wakes_the_model():
     assert wake is not None and wake.why and not wake.escalate
 
 
+def test_an_instruction_from_the_person_wakes_the_model_at_once():
+    from watch.wake import Budgets, Waker
+
+    now = time.time()
+    w = Waker(Budgets(max_wakes_per_hour=4), escalation=False)
+    w.started = True
+    # a wake just now, and the hour's wakes spent: a vehicle's news waits for the gap and the cap
+    w.last_wake_t = now - 1
+    w.recent.extend([now - 30] * 4)
+    w.add([{"kind": "vehicle.link_lost", "t": now, "uid": 2, "callsign": "DRONE 1"}], now)
+    assert w.due(now + 0.1) is None
+    # the person's instruction does not wait: no coalescing, no gap, no hourly cap
+    w.add([{"kind": "tasking.posted", "t": now, "tasking": "tk-1", "at_t": 1, "text": "hold DRONE 4", "by": "op-1"}], now)
+    wake = w.due(now + 0.1)
+    assert wake is not None and wake.reason == "changes"
+    assert any(c.get("kind") == "tasking.posted" for c in wake.changes)
+
+
 def test_gps_glitch_escalates_once_per_subject():
     from watch.wake import Budgets, Waker
 

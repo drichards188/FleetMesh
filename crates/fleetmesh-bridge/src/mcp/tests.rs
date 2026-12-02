@@ -1983,7 +1983,7 @@ async fn the_officer_groups_and_answers_a_request_and_none_of_it_decides_or_is_l
     for (args, says) in [
         (json!({ "tasking_id": tk, "status": "done", "text": "Two orbits", "intents": [theirs] }), "not one you proposed"),
         (json!({ "tasking_id": tk, "status": "done", "text": "Two orbits", "intents": [999] }), "no intent 999"),
-        (json!({ "tasking_id": tk, "status": "finished", "text": "Two orbits" }), "status is done, partial, blocked or declined"),
+        (json!({ "tasking_id": tk, "status": "finished", "text": "Two orbits" }), "status is done, modified, partial, blocked or declined"),
         (json!({ "tasking_id": tk, "status": "done", "text": "x".repeat(601) }), "at most 600 characters"),
         (json!({ "tasking_id": "tk-9", "status": "done", "text": "x" }), "no tasking tk-9"),
     ] {

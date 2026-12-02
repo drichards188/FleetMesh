@@ -270,7 +270,7 @@ def tasking_client(mcp_url: str, agent: str, key: str | None):
 
 # How far an acknowledgement takes an item (the bridge's `delivery`): waiting and failed are
 # notes on a posted and a seen item, never a step
-STAGE = {"posted": 0, "waiting": 0, "seen": 1, "failed": 1, "processed": 2}
+STAGE = {"posted": 0, "waiting": 0, "received": 1, "seen": 2, "failed": 2, "processed": 3}
 # a turn that ended so finished its update (`processed`); any other end failed it
 FINISHED = ("success", "max_turns", "budget")
 
@@ -287,6 +287,7 @@ class Officer:
         self.tasking_known: dict | None = None
         self.tasking_lock = asyncio.Lock()  # one read at a time, each applied in the order it was made
         self.tasking_in_feed = False  # the bridge's own change feed carries tasking: the loop stops
+        self.turning = False  # a wake's turn is running (an instruction read now waits for it)
         # how far the officer has each item, said back to the bridge for the console (`ack`):
         # `async (id, body) -> HTTP status`, or None (no live channel: nothing is said)
         self.tasking_ack = tasking_ack
@@ -419,6 +420,12 @@ class Officer:
                     now = time.time()
                     self.waker.add(changes, now)
                     self.log_dropped()
+                    # the person's new instructions: had, and the model woken for them at once
+                    # (agents/watch/wake.py); behind a turn already running, said so
+                    new = [(self.tasking_known or {}).get((c.get("tasking"), c.get("at_t"))) for c in changes if c.get("kind") == "tasking.posted"]
+                    self.ack(new, "received")
+                    if self.turning:
+                        self.ack(new, "waiting", why="the officer is finishing a turn: this is next")
                     # past tasking's share of the wakes: a note, given with the next update
                     held = [c for c in changes if c.get("kind") == "tasking.posted" and not self.waker.wakes_now(c, now)]
                     self.ack([(self.tasking_known or {}).get((c.get("tasking"), c.get("at_t"))) for c in held], "waiting",
@@ -436,8 +443,8 @@ class Officer:
 
     def ack(self, items, state: str, wake: int | None = None, why: str | None = None) -> None:
         """Say how far the officer has each of `items` (as read from the bridge; one without
-        `delivery`, an older bridge's, is never said): `seen` when an update listing it goes to the
-        model, `processed` when the turn on that update finished, `failed` when it did not (the next
+        `delivery`, an older bridge's, is never said): `received` when the driver reads it new,
+        `seen` when an update listing it goes to the model, `processed` when the turn on that update finished, `failed` when it did not (the next
         update lists it again), `waiting` (read, not yet given to the model, and why). Each only
         forward from what the bridge's read or this run last said, `failed` once a wake and
         `waiting` once a reason; queued in order for `ack_loop`, so a slow bridge never holds a wake."""
@@ -450,8 +457,8 @@ class Officer:
             said = self.acked.get(key)
             stage = max(STAGE.get(str(i.get("delivery")), 0), STAGE.get((said or "posted").split(":")[0], 0))
             mark = {"failed": f"failed:{wake}", "waiting": f"waiting:{why}"}.get(state, state)
-            if (said == mark or (state == "waiting" and stage > 0) or (state == "failed" and stage != 1)
-                    or (state in ("seen", "processed") and stage >= STAGE[state])):
+            if (said == mark or (state == "waiting" and stage > STAGE["received"]) or (state == "failed" and stage != STAGE["seen"])
+                    or (state in ("received", "seen", "processed") and stage >= STAGE[state])):
                 continue
             self.acked[key] = mark
             body = {"state": state, **({"wake": wake} if wake is not None else {}), **({"why": why} if why else {})}
@@ -541,10 +548,13 @@ class Officer:
                     await self.sleep(max(0.05, nxt - now))
                     continue
                 self._deferred_logged = False
+                self.turning = True
                 try:
                     outcome = await self.do_wake(wake)
                 except Stopped:
                     return self.stop_reason or "signal"
+                finally:
+                    self.turning = False
                 if outcome:
                     return outcome
         finally:

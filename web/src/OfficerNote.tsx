@@ -3,6 +3,9 @@ import type { TriageNote } from './decisions'
 import { fmtWorldZ } from './scenarioClock'
 import { countsLine, type Desk, officerDesk, panelLines, STALL_RUN, summaryView, type TriageRecord } from './officerDesk'
 import { useTriage } from './useTriage'
+import type { TaskingApi } from './useTasking'
+import { instructionStatus, type InstructionState } from './tasking'
+import { composeKey, sendState } from './officer'
 import { spanText } from './delivery'
 import './officer.css'
 
@@ -112,7 +115,7 @@ export function OfficerLog() {
  *  while the run has an officer, never inside the Inbox's list. Its situation line, what the person
  *  must decide now, the rest of its lines on request, and its counts in one line; plainly, when its
  *  decisions are not landing. Read-only: the Officer log has every item. */
-export function OfficerPanel({ now, nameOf, onLog }: { now: () => number; nameOf: (uid: number | string) => string; onLog: () => void }) {
+export function OfficerPanel({ now, nameOf, onLog, tasking }: { now: () => number; nameOf: (uid: number | string) => string; onLog: () => void; tasking?: TaskingApi }) {
   const { state } = useTriage()
   const [more, setMore] = useState(false)
   const [folded, setFolded] = useState(false)
@@ -159,8 +162,87 @@ export function OfficerPanel({ now, nameOf, onLog }: { now: () => number; nameOf
             </p>
           )}
           {d.onWatch && <p className="of-counts">{countsLine(d)}</p>}
+          {tasking && tasking.status !== 'missing' && <Instruct api={tasking} />}
         </>
       )}
     </section>
+  )
+}
+
+const STATE_LABEL: Record<InstructionState, string> = {
+  sent: 'Sent',
+  received: 'Received',
+  processing: 'Processing',
+  completed: 'Completed',
+  modified: 'Modified',
+  rejected: 'Rejected',
+  unanswered: 'No answer',
+  withdrawn: 'Withdrawn',
+}
+
+/** How many of the person's instructions the panel lists (the newest; the Officer drawer has all). */
+const SHOWN = 3
+
+/** The person's instructions to the officer, on its panel: a box (Enter sends; the officer is
+ *  woken for it at once) and the newest few, each with where it stands and the officer's answer
+ *  in its own words. A request gives the officer no authority (agents/watch/tasking.md). */
+function Instruct({ api }: { api: TaskingApi }) {
+  const [draft, setDraft] = useState('')
+  const [busy, setBusy] = useState(false)
+  const ok = sendState(draft, api.status, api.reader, busy)
+  // the bridge's clock at its last answer (the items' times are in it)
+  const nowMs = api.reader.t
+  const send = async () => {
+    if (!ok.ok) return
+    const sent = draft
+    setBusy(true)
+    const item = await api.post(sent)
+    setBusy(false)
+    if (item) setDraft((d) => (d === sent ? '' : d))
+  }
+  const mine = api.items.slice(0, SHOWN)
+  return (
+    <div className="of-instruct">
+      <form
+        className="of-ask"
+        onSubmit={(e) => {
+          e.preventDefault()
+          void send()
+        }}
+      >
+        <textarea
+          rows={2}
+          value={draft}
+          placeholder="Instruct the officer (Enter sends)"
+          aria-label="An instruction to the watch officer"
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (composeKey(e.nativeEvent) === 'send') {
+              e.preventDefault()
+              void send()
+            }
+          }}
+        />
+        <button type="submit" className="of-send" disabled={!ok.ok}>
+          Send
+        </button>
+      </form>
+      {ok.why && <p className="of-why-not">{ok.why}</p>}
+      {api.error && <p className="of-why-not">{api.error}</p>}
+      {mine.length > 0 && (
+        <ul className="of-asked" aria-label="Your instructions">
+          {mine.map((it) => {
+            const st = instructionStatus(it, nowMs)
+            return (
+              <li key={it.id}>
+                <span className={`of-st ${st.state}`}>{STATE_LABEL[st.state]}</span>
+                <span className="of-asked-text">{it.text}</span>
+                {st.detail && <span className={`of-asked-detail ${st.state}`}>{st.detail}</span>}
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </div>
   )
 }

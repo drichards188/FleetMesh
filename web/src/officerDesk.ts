@@ -74,10 +74,10 @@ export function panelLines(v: SummaryView): PanelLines {
   return { lead: v.lead, decide, more: v.lines.slice(0, -1) }
 }
 
-/** The officer's counts over the last ten minutes, in one line: "deciding 2 (next 0:40) · settled 1 · passed 11 · 10 min". */
+/** The officer's counts over the last ten minutes, in one line: "deciding 2 (0:40) · settled 1 · passed 11 · 10 min". */
 export function countsLine(d: Pick<Desk, 'working' | 'settled' | 'passed' | 'untriaged'>): string {
   const next = d.working[0]
-  const left = next ? ` (next ${Math.floor(next.leftS / 60)}:${String(next.leftS % 60).padStart(2, '0')})` : ''
+  const left = next ? ` (${Math.floor(next.leftS / 60)}:${String(next.leftS % 60).padStart(2, '0')})` : ''
   const parts = [`deciding ${d.working.length}${left}`, `settled ${d.settled}`, `passed ${d.passed}`]
   if (d.untriaged) parts.push(`timed out ${d.untriaged}`)
   return `${parts.join(' · ')} · 10 min`

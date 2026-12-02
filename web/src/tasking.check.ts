@@ -1,6 +1,6 @@
 // Checks for tasking.ts: node web/src/tasking.check.ts (prints "tasking: ok").
 import assert from 'node:assert/strict'
-import { ago, awaitsReply, BOUNDARY, deactivated, deliveryOf, inFlight, lastReply, officerOf, outcomeView, REPLY_WAIT_MS, split, textProblem, TEXT_MAX, type Reply, type TaskingItem } from './tasking.ts'
+import { ago, awaitsReply, instructionStatus, BOUNDARY, deactivated, deliveryOf, inFlight, lastReply, officerOf, outcomeView, REPLY_WAIT_MS, split, textProblem, TEXT_MAX, type Reply, type TaskingItem } from './tasking.ts'
 
 const it = (id: string, at_t: number, active = true): TaskingItem => ({ id, text: id, by: 'op-1', at_t, active })
 
@@ -76,4 +76,20 @@ assert.equal(awaitsReply(processed, undefined), false, "an older bridge's office
 // the drawer polls quickly for a minute after a turn finished without an answer
 assert.ok(inFlight([processed], 130_000 + REPLY_WAIT_MS - 1) && !inFlight([processed], 130_000 + REPLY_WAIT_MS))
 assert.ok(!inFlight([{ ...processed, replies: [reply('done', 140_000)] }], 131_000), 'answered: the usual poll')
+// an instruction's status on the officer's panel: sent, received (and why it waits), processing,
+// then the officer's answer in the person's words
+const ask: TaskingItem = { id: 'tk-1', text: 'hold DRONE 4 at the hub', by: 'op-1', at_t: 1_000, active: true, delivery: 'posted' }
+assert.deepEqual(instructionStatus(ask, 2_000), { state: 'sent', detail: null })
+assert.deepEqual(instructionStatus({ ...ask, delivery: 'received', received_t: 1_500 }, 2_000), { state: 'received', detail: null })
+assert.deepEqual(instructionStatus({ ...ask, delivery: 'received', waiting: { t: 1_600, why: 'the officer is finishing a turn: this is next' } }, 2_000), { state: 'received', detail: 'the officer is finishing a turn: this is next' })
+assert.equal(instructionStatus({ ...ask, delivery: 'seen', seen_t: 1_700 }, 2_000).state, 'processing')
+assert.equal(instructionStatus({ ...ask, delivery: 'processed', processed_t: 1_800 }, 2_000).state, 'processing', 'its answer may still come')
+assert.equal(instructionStatus({ ...ask, delivery: 'processed', processed_t: 1_800 }, 1_800 + REPLY_WAIT_MS).state, 'unanswered')
+const answered = (status: Reply['status']) => instructionStatus({ ...ask, delivery: 'processed', replies: [{ ...reply(status, 1_900), text: 'Held DRONE 4\n- its pickup waits' }] }, 2_000)
+assert.deepEqual(answered('done'), { state: 'completed', detail: 'Held DRONE 4' })
+assert.equal(answered('modified').state, 'modified')
+assert.equal(answered('partial').state, 'modified')
+assert.equal(answered('declined').state, 'rejected')
+assert.equal(answered('blocked').state, 'rejected')
+assert.equal(instructionStatus({ ...ask, active: false }, 2_000).state, 'withdrawn')
 console.log('tasking: ok')

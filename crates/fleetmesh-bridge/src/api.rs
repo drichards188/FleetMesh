@@ -946,7 +946,7 @@ struct TaskingAck {
     why: Option<String>,
 }
 
-/// `POST /api/tasking/{id}/ack` `{state: waiting|seen|processed|failed, wake, why}`: the watch
+/// `POST /api/tasking/{id}/ack` `{state: waiting|received|seen|processed|failed, wake, why}`: the watch
 /// officer says how far it has an item (`crate::tasking`): 200 the item; 403 for a request that
 /// names no agent (an operator's); 400 for an unknown state, a field other than these (an
 /// acknowledgement never carries text or `active`), or a state without its `wake` or `why`; 404

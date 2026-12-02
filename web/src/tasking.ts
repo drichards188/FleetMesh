@@ -9,9 +9,10 @@
 // checked by tasking.check.ts; useTasking.ts has the feed and the calls, TaskingPanel.tsx the form.
 
 /** How far the live watch officer has an item, as it acknowledges it to the bridge (display
- *  only): `posted` stored, `seen` an update listing it went to the model, `processed` the turn on
- *  that update finished. Only ever forward; a retired item keeps its last. */
-export type Delivery = 'posted' | 'seen' | 'processed'
+ *  only): `posted` stored, `received` the officer's driver read it and is waking its model,
+ *  `seen` an update listing it went to the model, `processed` the turn on that update finished.
+ *  Only ever forward; a retired item keeps its last. */
+export type Delivery = 'posted' | 'received' | 'seen' | 'processed'
 
 /** Why an item waits to be given to the model (`waiting`), or how the turn that carried it failed
  *  (`failed`), as the officer said it. */
@@ -24,8 +25,9 @@ export interface DeliveryNote {
 }
 
 /** What the officer says came of an item: done (every order it needs proposed, or its groups
- *  made), partial, blocked (none of it could go) or declined (not the officer's to do). */
-export type Outcome = 'done' | 'partial' | 'blocked' | 'declined'
+ *  made), modified (done, not as asked), partial, blocked (none of it could go) or declined (not
+ *  the officer's to do). */
+export type Outcome = 'done' | 'modified' | 'partial' | 'blocked' | 'declined'
 
 /** One answer of the officer's to an item. Display only: it decides nothing. */
 export interface Reply {
@@ -53,6 +55,7 @@ export interface TaskingItem {
   active: boolean
   /** absent from a bridge older than the officer's acknowledgements */
   delivery?: Delivery
+  received_t?: number
   seen_t?: number
   seen_wake?: number
   processed_t?: number
@@ -117,6 +120,9 @@ export function deliveryOf(i: TaskingItem, nowMs: number): DeliveryView | null {
     return { label: 'Seen', ticks: 2, tone: 'muted', title: `${given}; it has not finished that turn yet.` }
   }
   const stored = `Stored by the bridge ${ago(i.at_t, nowMs)} ago`
+  if (i.delivery === 'received' && !i.waiting) {
+    return { label: 'Received', ticks: 1, tone: 'muted', title: `${stored}. The watch officer has it and is waking its model for it.` }
+  }
   if (i.waiting) {
     return {
       label: 'Sent, waiting',
@@ -133,6 +139,7 @@ export function deliveryOf(i: TaskingItem, nowMs: number): DeliveryView | null {
 export function outcomeView(r: Pick<Reply, 'status' | 'agent' | 't'>, nowMs: number): { label: string; tone: 'ok' | 'warn' | 'bad' | 'muted'; title: string } {
   const known: Record<Outcome, { label: string; tone: 'ok' | 'warn' | 'bad' | 'muted'; means: string }> = {
     done: { label: 'Done', tone: 'ok', means: 'every order it needs is proposed, or its groups made' },
+    modified: { label: 'Modified', tone: 'warn', means: 'done, but not as asked: its reply says what changed' },
     partial: { label: 'Partial', tone: 'warn', means: 'some of it is done' },
     blocked: { label: 'Blocked', tone: 'bad', means: 'none of it could go' },
     declined: { label: 'Declined', tone: 'muted', means: 'not the officer\'s to do' },
@@ -230,3 +237,40 @@ export function ago(atMs: number, nowMs: number): string {
 /** What the form says it is, shown wherever a request is written or listed: the boundary in words. */
 export const BOUNDARY =
   'A request to the AI watch officer: it carries it out with the orders it may propose, where the checks allow, and replies to each. Posting it is not an approval and not a decision: every order the officer proposes is checked by the rules and routed by the policy as always, and those that need you wait in your Inbox. The officer never signs, approves or releases anything, and nor does this.'
+
+// ---- an instruction's status, as the officer's panel shows it ------------------------------------
+
+export type InstructionState = 'sent' | 'received' | 'processing' | 'completed' | 'modified' | 'rejected' | 'unanswered' | 'withdrawn'
+
+export interface InstructionStatus {
+  state: InstructionState
+  /** why it waits, or what the officer answered (its first line) */
+  detail: string | null
+}
+
+/** Where an instruction stands, in the person's words: sent (the bridge has it), received (the
+ *  officer has it, and why it waits if it does), processing (its model is on it), then the
+ *  officer's answer: completed (done), modified (done not as asked, or only part of it), rejected
+ *  (declined, or none of it could go); unanswered once its turn ended a while ago with no answer;
+ *  withdrawn by the person. Display only. */
+export function instructionStatus(i: TaskingItem, nowMs: number): InstructionStatus {
+  const r = lastReply(i)
+  if (r) {
+    const first = r.text.split('\n')[0]
+    const state: InstructionState = r.status === 'done' ? 'completed' : r.status === 'modified' || r.status === 'partial' ? 'modified' : 'rejected'
+    return { state, detail: first }
+  }
+  if (!i.active) return { state: 'withdrawn', detail: null }
+  switch (i.delivery) {
+    case 'processed':
+      return i.processed_t != null && nowMs - i.processed_t >= REPLY_WAIT_MS
+        ? { state: 'unanswered', detail: 'its turn ended with no answer' }
+        : { state: 'processing', detail: null }
+    case 'seen':
+      return { state: 'processing', detail: i.failed ? `its turn failed (${i.failed.why}): it goes again` : null }
+    case 'received':
+      return { state: 'received', detail: i.waiting?.why ?? null }
+    default:
+      return i.waiting ? { state: 'received', detail: i.waiting.why } : { state: 'sent', detail: null }
+  }
+}

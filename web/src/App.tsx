@@ -1067,7 +1067,7 @@ export default function App({ onMenu }: { onMenu?: () => void }) {
           />
         </div>
         {/* the AI watch officer's panel: its own, always shown while the run has an officer */}
-        <OfficerPanel now={now} nameOf={(uid) => nameOf(String(uid))} onLog={() => { setDock('inbox'); setInboxTab('officer') }} />
+        <OfficerPanel now={now} nameOf={(uid) => nameOf(String(uid))} onLog={() => { setDock('inbox'); setInboxTab('officer') }} tasking={taskingApi} />
         {/* the drawer docked over the map's right edge (Cockpit: the dock's), a direct child: the
             floating panels' area stops at it (floating.ts measureMap) */}
         {slot.drawer}

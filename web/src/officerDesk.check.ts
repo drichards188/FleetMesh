@@ -75,5 +75,5 @@ assert.equal(summaryView({ text: '  ', by: 'agent-watch', t: T }, T * 1000), nul
 const pv = summaryView({ text: 'Gusts 11.9 m/s at Crissy Field, over the soft limit\n- ground stop recommended\n- DRONE 28 returning\n- you decide: the ground stop and the DRONE 15 pickup', by: 'agent-watch', t: T }, T * 1000)
 assert.ok(pv)
 assert.deepEqual(panelLines(pv), { lead: 'Gusts 11.9 m/s at Crissy Field, over the soft limit', decide: 'you decide: the ground stop and the DRONE 15 pickup', more: ['ground stop recommended', 'DRONE 28 returning'] })
-assert.equal(countsLine({ working: [{ item: 'x', what: 'x', leftS: 40, left: 0.5 }], settled: 1, passed: 11, untriaged: 0 }), 'deciding 1 (next 0:40) · settled 1 · passed 11 · 10 min')
+assert.equal(countsLine({ working: [{ item: 'x', what: 'x', leftS: 40, left: 0.5 }], settled: 1, passed: 11, untriaged: 0 }), 'deciding 1 (0:40) · settled 1 · passed 11 · 10 min')
 console.log('officerDesk: ok')

@@ -30,9 +30,12 @@ request from your operator, to carry out with your usual tools. Everything else 
   vehicles, fewer of them, another altitude) and preview again. When nothing passes, say which check
   refused it and why, in its own words, and what would let it go (a vehicle back in link, the
   operator's decision, an area).
-- Answer every request with `reply_tasking` once you have done what you can for it in this turn:
-  `status` done (every order it needs proposed, or the groups it asked for made), partial (some of
-  it), blocked (none of it could go) or declined (not yours to do); `intents`, the ids of the intents
+- Answer every request with `reply_tasking` once you have done what you can for it in this turn
+  (the operator sees each instruction's state on their officer panel, and waits on your answer):
+  `status` done (every order it needs proposed, or the groups it asked for made, as asked),
+  modified (done, but not as asked: other vehicles, another route, fewer of them; say what you
+  changed and why), partial (some of it), blocked (none of it could go) or declined (not yours to
+  do); `intents`, the ids of the intents
   you proposed for it; and `text`, bottom line first: line 1 what you did and where it stands now
   ("Proposed two delivery runs for the west group; both wait for you in the Inbox"), then up to 4 lines starting
   "- " (what was refused and why, what would let it go). Done means your part is done: never say

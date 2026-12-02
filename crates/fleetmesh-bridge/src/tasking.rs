@@ -8,9 +8,10 @@
 //! imports nothing from `fleetmesh_decide`. In memory only.
 //!
 //! How far the officer has each item (`delivery`, display only, for the console's Tasking
-//! drawer) moves only forward and only on the officer's own acknowledgements ([`TaskingStore::ack`]):
-//! `posted` (stored), `seen` (an update listing it went to the model), `processed` (the turn on
-//! that update finished). An acknowledgement changes nothing else: never the text, the author or
+//! drawer and the officer's panel) moves only forward and only on the officer's own
+//! acknowledgements ([`TaskingStore::ack`]): `posted` (stored), `received` (the officer's driver
+//! read it and is waking its model for it), `seen` (an update listing it went to the model),
+//! `processed` (the turn on that update finished). An acknowledgement changes nothing else: never the text, the author or
 //! whether the item is active, and it cannot make or retire one. Beside the state, the officer may
 //! say why a posted item waits (`waiting`: the hour's wakes spent, its model backing off) and that
 //! the turn that carried a seen one failed (`failed`: the next update gives it again).
@@ -47,6 +48,9 @@ pub enum Outcome {
     Partial,
     /// none of it could go: the reply says why and what would let it
     Blocked,
+    /// done, but not as asked (other vehicles, another route, fewer of them): the reply says what
+    /// changed and why
+    Modified,
     /// not the officer's to do (a person's decision, or outside what it may propose)
     Declined,
 }
@@ -58,6 +62,7 @@ impl Outcome {
             "partial" => Some(Outcome::Partial),
             "blocked" => Some(Outcome::Blocked),
             "declined" => Some(Outcome::Declined),
+            "modified" => Some(Outcome::Modified),
             _ => None,
         }
     }
@@ -116,6 +121,8 @@ pub fn reply_text(text: &str) -> Result<String, String> {
 pub enum Delivery {
     #[default]
     Posted,
+    /// the officer's driver read it and is waking its model for it
+    Received,
     Seen,
     Processed,
 }
@@ -137,6 +144,9 @@ pub struct TaskingItem {
     pub at_t: u64,
     pub active: bool,
     pub delivery: Delivery,
+    /// when the officer's driver said it had it
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub received_t: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub seen_t: Option<u64>,
     /// the officer's update (wake) number that first listed it
@@ -164,6 +174,8 @@ pub struct TaskingItem {
 pub enum AckState {
     /// posted, read by the officer's driver, not yet given to the model: why (`why`)
     Waiting,
+    /// read by the officer's driver, which is waking its model for it (no `wake` yet)
+    Received,
     /// an update listing it went to the model (`wake`)
     Seen,
     /// the turn on an update listing it finished (`wake`)
@@ -224,6 +236,7 @@ impl TaskingStore {
             at_t: now_ms,
             active: true,
             delivery: Delivery::Posted,
+            received_t: None,
             seen_t: None,
             seen_wake: None,
             processed_t: None,
@@ -300,7 +313,7 @@ impl TaskingStore {
     /// on an active or a retired item alike.
     pub fn ack(&mut self, id: &str, ack: Ack, now_ms: u64) -> Result<TaskingItem, AckError> {
         let wake = match (ack.state, ack.wake) {
-            (AckState::Waiting, _) => ack.wake,
+            (AckState::Waiting | AckState::Received, _) => ack.wake,
             (_, Some(n)) if n >= 1 => Some(n),
             (s, _) => return Err(AckError::Invalid(format!("{s:?} needs the update's number (wake, from 1)").to_lowercase())),
         };
@@ -315,10 +328,17 @@ impl TaskingStore {
         let at = |want: &str, was: Delivery| AckError::Behind(format!("{id} is {}: {want}", name(was)));
         match ack.state {
             AckState::Waiting => {
-                if item.delivery != Delivery::Posted {
-                    return Err(at("only a posted item waits", item.delivery));
+                if item.delivery > Delivery::Received {
+                    return Err(at("only an item not yet given to the model waits", item.delivery));
                 }
                 item.waiting = Some(DeliveryNote { t: now_ms, wake, why: why.unwrap_or_default().to_string() });
+            }
+            AckState::Received => {
+                if item.delivery >= Delivery::Received {
+                    return Err(at("received once, never again or back", item.delivery));
+                }
+                item.delivery = Delivery::Received;
+                item.received_t = Some(now_ms);
             }
             AckState::Seen => {
                 if item.delivery >= Delivery::Seen {
@@ -357,6 +377,7 @@ impl TaskingStore {
 fn name(d: Delivery) -> &'static str {
     match d {
         Delivery::Posted => "posted",
+        Delivery::Received => "received",
         Delivery::Seen => "seen",
         Delivery::Processed => "processed",
     }
@@ -403,6 +424,9 @@ mod tests {
         let w = s.ack("tk-1", ack(AckState::Waiting, None, Some("the hour's wakes are spent")), 6).unwrap();
         assert_eq!(w.waiting.as_ref().map(|n| n.why.as_str()), Some("the hour's wakes are spent"));
         assert!(matches!(s.ack("tk-1", ack(AckState::Failed, Some(3), None), 7), Err(AckError::Behind(_))), "nothing to fail yet");
+        let got = s.ack("tk-1", ack(AckState::Received, None, None), 7).unwrap();
+        assert_eq!((got.delivery, got.received_t), (Delivery::Received, Some(7)));
+        assert!(matches!(s.ack("tk-1", ack(AckState::Received, None, None), 7), Err(AckError::Behind(_))), "received once");
         let seen = s.ack("tk-1", ack(AckState::Seen, Some(3), None), 8).unwrap();
         assert_eq!((seen.delivery, seen.seen_t, seen.seen_wake, seen.waiting.is_none()), (Delivery::Seen, Some(8), Some(3), true));
         assert_eq!(seen.officer.as_deref(), Some("agent-watch"));
