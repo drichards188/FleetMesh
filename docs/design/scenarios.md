@@ -122,8 +122,13 @@ how does the number and kind of decisions change, and does the operator keep up?
 
 **Setting.** One hub at Crissy Field (37.8068, -122.4460), 40 delivery drones, no other platform,
 delivering to about 30 drop zones within 4 km (Presidio, Marina, Fort Mason, Fort Point). One
-tower at the hub. The scenario runs 25 minutes starting at 10:00 local; the wind turns about a
-minute in, so a run starts on the event rather than on a quiet half hour.
+tower at the hub. The scenario runs 30 minutes starting at 10:00 local. It opens on ordinary
+traffic: sixteen drones already out on deliveries (the previous watch's: each parcel is `aboard` a
+drone that starts in the air, `progress` of the way from the hub to its zone, and the dispatcher
+proposes its delivery as soon as the drone is heard, decided as any delivery is), and the hub
+sending more as orders come in. The wind turns after about three and a half minutes, so the person
+sees what normal looks like before it changes. (From 2026-11-27 to 2026-12-02 the wind turned about
+a minute in, on a fleet parked at the hub; before that, 22 minutes in.)
 
 **Weather.** Mean wind comes from the HRRR archive for 14 June (tidewater's Golden Gate scenario
 notes a funnelling peak of 7.6 m/s through the Gate). The weather crate does not accept scripted
@@ -136,61 +141,68 @@ the event is scripted gusts, which it does accept:
 at_s = 0
 values = { gust_mps = 7.0 }
 [[weather.timeline]]
-at_s = 20
+at_s = 210             # the ordinary spell ends
 values = { gust_mps = 7.5 }
 [[weather.timeline]]
-at_s = 70              # ramp up through the soft band (drone soft gust 11, hard 14)
-values = { gust_mps = 12.5 }
-[[weather.timeline]]
-at_s = 420
-values = { gust_mps = 13.5 }
-[[weather.timeline]]
-at_s = 600             # a spike above the hard limit
-values = { gust_mps = 15.5 }
-[[weather.timeline]]
-at_s = 780
+at_s = 300             # ramp up through the zones' descent limits and the soft band (drone soft gust 11, hard 14)
 values = { gust_mps = 12.0 }
 [[weather.timeline]]
-at_s = 1200
-values = { gust_mps = 8.0 }
+at_s = 600
+values = { gust_mps = 13.5 }
+[[weather.timeline]]
+at_s = 780             # a spike above the hard limit
+values = { gust_mps = 15.5 }
+[[weather.timeline]]
+at_s = 960
+values = { gust_mps = 12.0 }
+[[weather.timeline]]
+at_s = 1380
+values = { gust_mps = 7.5 }
 ```
 
 The values interpolate linearly and hold the last. The scripted gust affects the rules and the
 keep-out monitor, not the vehicles' physics (SITL wind comes from tidewater and has no gust
-channel from this file). A scripted weather cell also covers the hub region from about 55 s so that
+channel from this file). A scripted weather cell also covers the hub region from about 280 s so that
 in-flight drones receive keep-out stages. Open question 1 asks whether to build a stronger
 archive slice instead.
 
-**Demand.** 6 parcels a minute from 30 s for the whole run (about 150), mass 0.2 to 2.4 kg, a third above 1.5
-kg. The payload rule derates multirotors from a gust of 7 m/s down to 60% at the hard limit, so the
+**Demand.** The sixteen parcels in the air at the start, then 6 parcels a minute from the start for
+the whole run (about 180), mass 0.2 to 2.4 kg, a third above 1.5 kg. The payload rule derates multirotors from a gust of 7 m/s down to 60% at the hard limit, so the
 effective maximum is about 2.1 kg at a gust of 10 and about 1.7 kg at 12.5: heavy parcels become
 `PAYLOAD_OVER_DERATED` refusals early in the ramp.
 
-**Timeline and what should happen.** Linear interpolation of the gust table puts the soft limit
-(11 m/s) at about 55 s, the hard limit (14 m/s) at about 465 s, the fall back below the hard
-limit at about 677 s and below the soft limit at about 885 s. (Until 2026-11-27 the same arc ran
-over 70 minutes with the soft limit at 22 minutes; a run then spent its first 20 minutes on
-nothing.)
+**Timeline and what should happen.** Linear interpolation of the gust table puts the drop zones'
+descent limit (8 m/s, `DZ_GUST_AT_ZONE` held for a person) at about 220 s and their hard limit (10)
+at about 260 s, the drones' soft limit (11 m/s) at about 280 s, the hard limit (14 m/s) at about
+645 s, the fall back below the hard limit at about 857 s, below the soft limit at about 1053 s and
+below the zones' descent limit at about 1333 s.
 
 | time | gust m/s | rules | expected inbox |
 | --- | --- | --- | --- |
-| 0 to 55 s | 7 to 11 | all allow (below soft 11) | almost empty |
-| 55 to 465 s | 11 to 14 | every `deliver` returns `WX_GUST_MARGINAL` hold; heavy parcels refused; in-flight drones get keep-out `hold` stages from the weather cell | **surge**: about 6 held orders a minute arriving |
-| 465 to 677 s | above 14 (peak 15.5 at 600 s) | hard limit: new `deliver`, `pickup` and `reroute` refused (`WX_GUST_LIMIT`); `return_to_hub` auto for every airborne drone | held items expire or are rejected; the inbox drains as refusals replace holds |
-| 677 to 885 s | 14 down to 11 | back in the soft band | a second, shorter surge |
-| about 300 s | drone 3's GNSS degraded for 240 s | its navigation trust degraded | not the wind's: shown on its own, never folded into the wind's incident |
-| after 885 s | below 11 | allow | normal; the backlog drains |
-| about 1020 s | about 9.4 at the zones | an urgent clinic parcel (priority 3, `p-clinic`) is outside any play | the person decides: fly now with the zone's gust over its 8 m/s descent limit (`DZ_GUST_AT_ZONE`, a hold) or wait for the stop to lift (about 1185 s) |
+| 0 to 220 s | 7 to 8 | all allow | empty: sixteen deliveries in the air, more leaving the hub, the hub sequencing its departures and the drones keeping clear of other traffic |
+| 220 to 280 s | 8 to 11 | a drop held at its zone (`DZ_GUST_AT_ZONE`) from 8, refused from 10; a loaded drone at the hub waits there while the zone refuses it, one under way comes home with its parcel | the first held deliveries: the wind's incident forms |
+| 280 to 645 s | 11 to 14 | every departure returns `WX_GUST_LIMIT_MARGINAL` hold; heavy parcels wait (`PAYLOAD_OVER_DERATED`); in-flight drones get keep-out `hold` stages from the weather cell | **surge**: about 6 held orders a minute arriving, one incident: keep flying (within limits, or item by item) or a ground stop that brings the drones in the air home |
+| 645 to 857 s | above 14 (peak 15.5 at 780 s) | hard limit: new `deliver`, `pickup` and `reroute` refused (`WX_GUST_LIMIT`); a drone still out should be on its way home | held items expire or are rejected; the inbox drains as refusals replace holds |
+| 857 to 1053 s | 14 down to 11 | back in the soft band | a second, shorter surge |
+| about 420 s | drone 3's GNSS degraded for 240 s | its navigation trust degraded | not the wind's: shown on its own, never folded into the wind's incident |
+| after 1053 s | below 11 | allow (a drop still held at its zone until about 1333 s) | normal; the backlog drains |
+| about 1200 s | about 9.4 at the zones | an urgent clinic parcel (priority 3, `p-clinic`) is outside any play | the person decides: fly now with the zone's gust over its 8 m/s descent limit (`DZ_GUST_AT_ZONE`, a hold) or wait for the stop to lift (about 1353 s) |
 
-The inbox surge between about 55 and 465 s is the point. From rules 8 (docs/design/incidents.md)
-the surge is one incident, "Wind at Crissy Field hub", and the person can answer it once: a
-ground stop that lifts itself once the gust has stayed under 11 m/s for five minutes (about
-1185 s), after which the backlog goes out most urgent first. Run item by item and with plays, the
-scenario compares the decisions made, the time to the first, the late parcels and whether the odd
-one out (drone 3's GNSS) was caught. Without a policy change, 6 arrivals a minute at
-a handling time of 10 s is utilisation 1.0 for one operator. A well-run response is for the
-operator to approve only deliveries that are short, light and well-provisioned, and to reject or
-let expire the rest, and to bring the fleet home before the spike.
+The other traffic's issues (a drone with no Remote ID by the hub, the hub's 1090 receiver down, a
+tour aircraft broadcasting a wrong position, the network feed's outage) come after the wind turns,
+from about 360 s, so the ordinary spell is ordinary.
+
+The inbox surge between about 220 and 645 s is the point. From rules 8 (docs/design/incidents.md)
+the surge is one incident, "Wind at Crissy Field hub", and the person can answer it once. From
+rules 9 the console's ground stop also brings the hub's drones in the air home with their parcels
+(each by a return decided as any return, not a try against the parcel), holds every takeoff, and
+lifts itself once the gust has stayed under 11 m/s for five minutes (about 1353 s), after which the
+backlog goes out most urgent first. Run item by item and with plays, the scenario compares the
+decisions made, the time to the first, the late parcels and whether the odd one out (drone 3's
+GNSS) was caught. Without a policy change, 6 arrivals a minute at a handling time of 10 s is
+utilisation 1.0 for one operator. A well-run response is for the operator to approve only
+deliveries that are short, light and well-provisioned, and to reject or let expire the rest, and to
+bring the fleet home before the spike.
 
 **Expected operator decisions.** A scripted subset, by reference answer:
 
@@ -198,7 +210,7 @@ let expire the rest, and to bring the fleet home before the spike.
 | --- | --- |
 | `deliver` during the soft band, parcel under 1 kg, distance under 1.5 km, battery over 60% | **approve** |
 | `deliver` during the soft band, distance over 3 km or battery under 45% | **reject** |
-| `deliver` approved before the gust crosses 14, in flight when it does | the drone should already be `return_to_hub` (auto); an item that remains aloft is a failure of the monitor, not of the person |
+| `deliver` approved before the gust crosses 14, in flight when it does | a recalling ground stop (rules 9) has brought it home; without one it carries on (the weather rule judges departures, not drones under way), and bringing it home is the person's call |
 | `deliver` held and still pending when the spike arrives | **reject** (void); the check will refuse it at approval anyway |
 | any `deliver` at gust above 14 | refused: no item reaches the operator |
 

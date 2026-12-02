@@ -3,7 +3,7 @@ title = "Drone hub during a wind event"
 tidewater = "golden-gate-weather"
 at = "2026-06-14T17:00:00Z"
 rate = 1
-duration_s = 1500
+duration_s = 1800
 seed = 22
 fleet = "fleet.toml"
 dispatch = "dispatch.toml"
@@ -15,20 +15,23 @@ policy = "sim/policy.toml"
 # the main menu (eval/launcher.py): where it is listed, and what it says
 order = 2
 brief = """
-One drone hub at Crissy Field and its delivery drones, serving about 30 drop zones within 4 km: the Presidio, the Marina, Fort Mason and Fort Point.
+One drone hub at Crissy Field and its 40 delivery drones, serving about 30 drop zones within 4 km: the Presidio, the Marina, Fort Mason and Fort Point.
 
-Conditions move from fine to marginal to forbidden and back within the first quarter of an hour. Scripted gusts ramp through the drones' soft limit (11 m/s) about a minute in and past the hard one (14 m/s) at about 8 minutes, over the archive's real mean wind, so holds pile up in the Inbox and then drain.
+The run opens on an ordinary day's traffic: sixteen drones already out on deliveries and the hub sending more as orders come in. After about three and a half minutes the gusts rise, past what the drop zones allow for a descent and then through the drones' soft limit (11 m/s), and later past their hard one (14 m/s), over the archive's real mean wind, before easing again.
+
+The call is yours: keep flying, within limits or order by order, or call a ground stop that brings the drones in the air home and holds every takeoff until the wind has settled.
 
 The question it asks: when the weather turns, how do the number and kind of decisions change, and does the operator keep up?
 """
 
 [summary]
-headline = "A drone hub in a wind event: gusts through the soft and hard limits, then recovery"
+headline = "A drone hub in a wind event: ordinary traffic, then gusts through the soft and hard limits, and the call to keep flying or stop"
 bullets = [
-  "1 min: gusts pass the drones' 11 m/s soft limit; every departure is held or refused, a pattern to answer once",
-  "5 min: one drone's GNSS degrades among the wind's holds: not the wind's, and not to be missed",
-  "8 min: gusts pass the 14 m/s hard limit, peaking at 15.5 m/s at 10 min; airborne drones should be ordered home",
-  "11 to 15 min: gusts ease back through the soft band and under it",
-  "17 min: an urgent clinic parcel asks whether to fly before the wind has fully settled",
-  "15 to 25 min: the backlog drains, the most urgent first",
+  "0 to 3.5 min: ordinary traffic, sixteen deliveries already in the air and more leaving the hub",
+  "3.5 to 5 min: the gust rises past the drop zones' descent limits and the drones' 11 m/s soft limit; departures are held or wait: keep flying, or call a ground stop that recalls the drones in the air",
+  "7 min: one drone's GNSS degrades among the wind's holds: not the wind's, and not to be missed",
+  "11 min: gusts pass the 14 m/s hard limit, peaking at 15.5 m/s at 13 min; drones still out should be on their way home",
+  "14 to 18 min: gusts ease back through the soft band and under it",
+  "20 min: an urgent clinic parcel asks whether to fly before a ground stop has lifted",
+  "22.5 to 30 min: the stop lifts with the wind and the backlog drains, the most urgent first",
 ]

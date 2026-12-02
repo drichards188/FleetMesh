@@ -191,6 +191,11 @@ pub fn derive(f: &Facts) -> (FleetState, String) {
             Stage::Swap => (FleetState::Charging, format!("swapping its battery at {}", to(w, "the hub"))),
             Stage::Pickup if w.running => (FleetState::Loading, format!("loading {} at {}", parcel(w), to(w, "the hub"))),
             Stage::Pickup => (FleetState::Loading, format!("about to load {} at {}", parcel(w), to(w, "the hub"))),
+            // under way with its parcel before its delivery is sent (in the air at the start, or held
+            // there): outbound, not loading
+            Stage::Deliver if !w.running && f.at_hub.is_none() && f.position.is_some() => {
+                (FleetState::Outbound, format!("{} aboard, on its way to {}", parcel(w), to(w, "its drop zone")))
+            }
             Stage::Deliver if !w.running => (FleetState::Loading, format!("{} aboard, about to leave for {}", parcel(w), to(w, "its drop zone"))),
             Stage::Deliver => {
                 let near = matches!((f.position, w.zone_at), (Some(p), Some(z)) if fleetmesh_decide::geo::haversine_m(p, z) <= AT_ZONE_M);
@@ -561,7 +566,11 @@ mod tests {
         let with = |w: Work, pos: Option<LonLat>| Facts { work: Some(w), position: pos, at_hub: None, ..ready() };
         assert_eq!(derive(&with(work(Stage::Pickup, false), at(-122.437, 37.8057))).0, FleetState::Loading);
         assert_eq!(derive(&with(work(Stage::Pickup, true), at(-122.437, 37.8057))).0, FleetState::Loading);
-        assert_eq!(derive(&with(work(Stage::Deliver, false), at(-122.437, 37.8057))).0, FleetState::Loading, "aboard, about to leave");
+        let at_hub = Facts { at_hub: Some("hub-marina".into()), ..with(work(Stage::Deliver, false), at(-122.437, 37.8057)) };
+        assert_eq!(derive(&at_hub).0, FleetState::Loading, "aboard at the hub, about to leave");
+        // under way with its parcel before its delivery is sent (in the air at the start)
+        let under_way = derive(&with(work(Stage::Deliver, false), at(-122.437, 37.8057)));
+        assert_eq!(under_way, (FleetState::Outbound, "p-7 aboard, on its way to dz-city-04".into()));
         let out = derive(&with(work(Stage::Deliver, true), at(-122.437, 37.8057)));
         assert_eq!(out, (FleetState::Outbound, "taking p-7 to dz-city-04".into()));
         let drop = derive(&with(work(Stage::Deliver, true), at(-122.4398, 37.8011)));

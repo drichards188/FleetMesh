@@ -159,13 +159,27 @@ def crossing_s(frames, mps):
     return None
 
 
-def test_the_wind_turns_about_a_minute_in_and_the_arc_ends_inside_the_run():
-    # a run starts on the event, not on a quiet half hour (2026-11-27)
+def test_wind_event_opens_on_ordinary_traffic_and_the_wind_turns_after_a_normal_spell():
+    # the person sees ordinary traffic first (deliveries already in the air, more leaving the hub),
+    # then the gust rising through the limits (2026-12-02; it turned at 55 s from 2026-11-27)
+    d = load("wind-event", "dispatch.toml")
+    aboard = [p for p in d["parcel"] if "aboard" in p]
+    assert len(aboard) >= 12, "numerous deliveries in progress at the start"
+    assert len({p["aboard"] for p in aboard}) == len(aboard), "one parcel aboard each drone"
+    assert all(p.get("ready_s", 0) == 0 and p["from"] == "hub-crissy" for p in aboard)
+    assert d["demand"]["from_s"] == 0, "the hub sends more from the start"
     frames = load("wind-event", "events.toml")["weather"]["timeline"]
     soft, hard = crossing_s(frames, 11.0), crossing_s(frames, 14.0)
-    assert soft is not None and soft <= 90, soft
+    assert soft is not None and 120 <= soft <= 300, soft
     assert hard is not None and soft < hard
     assert frames[-1]["at_s"] < load("wind-event", "scenario.toml")["duration_s"]
+    # the other traffic's issues come once the wind has turned, not in the ordinary spell
+    tr = load("wind-event", "traffic.toml")
+    assert all(i["at_s"] >= soft for i in tr["issue"]), [i["at_s"] for i in tr["issue"]]
+    assert tr["duration_s"] == load("wind-event", "scenario.toml")["duration_s"]
+    # the odd one out is at the hub on the ground, not one of the drones in the air
+    gnss = [e for e in load("wind-event", "events.toml")["event"] if "gnss" in e]
+    assert all(f"DRONE {u}" not in {p["aboard"] for p in aboard} for e in gnss for u in e["uids"])
 
 
 def first_scripted_s(name):
@@ -189,8 +203,9 @@ def first_scripted_s(name):
 
 
 # coastal-boat's events follow its boats (the jammer waits until boat 1 is clear of the harbour,
-# the spoof until boat 2 is near Sausalito), so they cannot simply move earlier (fleetmesh-2m9)
-@pytest.mark.parametrize("name", ["harbour-city", "wind-event"])
+# the spoof until boat 2 is near Sausalito), so they cannot simply move earlier (fleetmesh-2m9);
+# wind-event starts on its deliveries in the air instead, the wind after a normal spell (above)
+@pytest.mark.parametrize("name", ["harbour-city"])
 def test_a_run_meets_something_in_its_first_two_minutes(name):
     assert first_scripted_s(name) <= 120
 

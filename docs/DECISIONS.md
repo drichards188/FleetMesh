@@ -563,3 +563,35 @@ not the item.
 Not built yet: measuring item-by-item against plays (phase 8's two arms, fleetmesh-ic4.6).
 Detail: docs/design/incidents.md.
 
+## 2026-12-02: A ground stop can bring the fleet home, and wind-event opens on ordinary traffic (rules 9)
+
+Asked for: wind-event should open with numerous deliveries in progress, make plain what normal
+traffic looks like, then show the wind arriving, the call to keep flying or stop, and on stopping
+the drones in the affected area coming home and takeoffs paused until the stop lifts. Under rules 8
+a ground stop held departures only and the drones already out carried on, so stopping left the
+riskiest vehicles where they were.
+
+- **A ground stop may recall** (rules 9, `GROUND_STOP_RECALL_SINCE`). The person chooses it when
+  adopting the stop (`recall`, carried by `play.adopted` and every decision's plays; refused under
+  rules 8, and replay flags it in a rules 8 log). The dispatcher then brings each vehicle on a
+  delivery from that hub home with its parcel, by a return decided as any return is; the parcel is
+  offered again when the play lets it go, never counted as a try; an excepted (urgent) parcel
+  carries on. The console's ground stop recalls and says how many drones are out; the play in force
+  says how many came home. No check, threshold or policy key changed.
+- **A run can start mid-delivery.** A scenario parcel can be `aboard` a drone (by callsign), which
+  sim/swarm.py starts in the air `progress` of the way to its zone. No order is handed over: the
+  dispatcher proposes its delivery once the drone is heard, decided in this run as any delivery is,
+  so the log holds no decision this run did not make. Rules 29's handover of approved orders (an
+  orbit, a patrol or a hold) was the other way, and was not taken for that reason.
+- **wind-event** opens on sixteen deliveries in the air and about three and a half minutes of
+  ordinary traffic; the gust passes the zones' descent limits at about 3:40 and the drones' soft
+  limit at about 4:40, and the rest of its arc, its odd one out, its clinic parcel and its other
+  traffic's issues moved with it (the run is 30 minutes). This reverses "Scenarios start on their
+  event" (2026-11-27) for wind-event only: it starts on traffic instead.
+- **Two dispatcher faults the busier start showed**, fixed with it (no decision changes, so no
+  rules version): a delivery refused only for spacing behind the fleet's own drones now waits for
+  the way to clear even when another check also holds it for a person (it failed its parcel on the
+  first such refusal); and a loaded drone at its hub waits there while the weather refuses its
+  drop (a zone's gust over its hard limit, a payload over the gust's derate), and one under way
+  comes home with it, instead of the parcel failing on a refusal the wind will lift.
+

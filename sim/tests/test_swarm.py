@@ -120,6 +120,40 @@ def test_a_starting_task_is_routine_only():
         swarm.check_start({"task": "deliver"}, "u")
 
 
+def test_a_parcel_aboard_starts_its_drone_in_the_air_on_the_way_to_its_zone(platforms, tmp_path, monkeypatch):
+    (tmp_path / "scenario.toml").write_text('name = "t"\n')
+    (tmp_path / "dispatch.toml").write_text(
+        '[[hub]]\nid = "h"\nlon = -122.45\nlat = 37.80\n'
+        '[[dropzone]]\nid = "z"\nlon = -122.44\nlat = 37.81\n'
+        '[[parcel]]\nid = "p-1"\nfrom = "h"\nto = "z"\nmass_kg = 1.0\naboard = "DRONE 2"\nprogress = 0.25\n'
+        '[[parcel]]\nid = "p-2"\nfrom = "h"\nto = "z"\nmass_kg = 1.0\naboard = "DRONE 9"\n'
+        '[[parcel]]\nid = "p-3"\nfrom = "h"\nto = "z"\nmass_kg = 1.0\n')
+    aboard = swarm.scenario_aboard(str(tmp_path))
+    assert [p["id"] for p, _, _ in aboard] == ["p-1", "p-2"]
+    fleet = {"unit": [unit("delivery_drone", count=2, sim="standin", home_hub="h")]}
+    vehicles = swarm.place_aboard(swarm.plan(fleet, platforms), platforms, aboard)
+    assert "start_at" not in vehicles[0]
+    lat, lon, alt, hdg = vehicles[1]["start_at"]
+    assert (lat, lon) == (pytest.approx(37.8025), pytest.approx(-122.4475))
+    assert alt == platforms["delivery_drone"]["typical_alt_m"] and 0 < hdg < 90
+    assert vehicles[1]["home"] != vehicles[1]["start_at"], "its home stays its stand"
+    assert "start" not in vehicles[1], "no order is handed over: its delivery is decided in the run"
+    monkeypatch.delenv("FLEETMESH_SCENARIO_DIR", raising=False)
+    assert swarm.scenario_aboard() == [], "outside a scenario"
+    with pytest.raises(SystemExit, match="only a stand-in aircraft"):
+        swarm.place_aboard(swarm.plan({"unit": [unit("delivery_car", count=2, home_hub="h")]}, platforms), platforms,
+                           [({**aboard[0][0], "aboard": "CAR 2"}, aboard[0][1], aboard[0][2])])
+
+
+def test_wind_events_drones_start_on_their_deliveries(platforms):
+    aboard = swarm.scenario_aboard("sim/scenarios/wind-event")
+    vehicles = swarm.place_aboard(swarm.plan(swarm.load_fleet(str(swarm.REPO / "sim/scenarios/wind-event/fleet.toml")), platforms),
+                                  platforms, aboard)
+    flying = [v for v in vehicles if "start_at" in v]
+    assert len(flying) == len(aboard) >= 12, "numerous deliveries in progress at the start"
+    assert all(v["start_at"][2] > 50 for v in flying)
+
+
 def test_cli_manifest_only_writes_fleet_json_with_backup_links(tmp_path):
     fleet = tmp_path / "f.toml"
     fleet.write_text('[[unit]]\nplatform = "delivery_boat"\ncount = 2\nspawn = [37.82, -122.41, 0, 90]\n')

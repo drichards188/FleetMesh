@@ -46,6 +46,8 @@
 //!   proposed for the weather to refuse, and no parcel fails on a refusal the wind will lift.
 //! - **A recalling ground stop** (rules 9): the vehicles on deliveries from its hub come home with
 //!   their parcels (`recall_for_plays`).
+//! - **At the start**, a parcel the scenario puts `aboard` a vehicle in the air is loaded on it, and
+//!   its delivery is proposed once the vehicle is heard.
 //!
 //! Nothing here approves anything. Every fact it supplies is part of a decision's logged inputs
 //! or of a `delivery.event` or `dispatch.plan` of the audit log.
@@ -63,7 +65,7 @@ use serde::Deserialize;
 use fleetmesh_decide::Clock as _;
 use serde_json::{Value, json};
 
-use super::snapshot::bridge_uid;
+use super::snapshot::{bridge_uid, duid};
 use super::{Decision, IntentRequest};
 use crate::tasks::{SiteParam, TaskParams};
 
@@ -99,6 +101,14 @@ struct ParcelToml {
     priority: u8,
     #[serde(default = "default_class")]
     class: String,
+    /// Aboard this vehicle (its callsign) when the run starts: the previous watch's delivery, the
+    /// vehicle in the air on its way to `to` (sim/swarm.py starts it `progress` of the way there).
+    #[serde(default)]
+    aboard: Option<String>,
+    /// How far from `from` to `to` the vehicle it is aboard starts, 0 to 1 (sim/swarm.py's).
+    #[serde(default)]
+    #[allow(dead_code)]
+    progress: Option<f64>,
 }
 
 fn default_due() -> f64 {
@@ -337,6 +347,9 @@ pub struct ParcelSpec {
     pub due_s: f64,
     pub priority: u8,
     pub class: String,
+    /// The callsign of the vehicle it is aboard at the start, in the air on its way (the scenario's
+    /// `aboard`): loaded on it from the start, its delivery proposed once the vehicle is heard.
+    pub aboard: Option<String>,
 }
 
 /// The scenario as the bridge runs it.
@@ -408,6 +421,7 @@ impl Scenario {
                 due_s: p.ready_s + p.due_s,
                 priority: p.priority.min(3),
                 class: p.class.clone(),
+                aboard: p.aboard.clone(),
             })
             .collect();
         if let Some(g) = &d.demand {
@@ -448,6 +462,7 @@ impl Scenario {
                     due_s: t.round() + due,
                     priority,
                     class: "normal".into(),
+                    aboard: None,
                 });
             }
         }
@@ -894,9 +909,11 @@ impl Decision {
     /// and proposes.
     pub async fn delivery_step(&self) {
         let now = self.clock.now();
-        {
+        let started = {
             let mut rt = self.rt();
-            if rt.t0.is_none() {
+            if rt.t0.is_some() {
+                false
+            } else {
                 rt.t0 = Some(now);
                 if rt.scenario.is_none() && self.places.is_empty() {
                     return;
@@ -905,7 +922,11 @@ impl Decision {
                 for p in specs {
                     rt.parcels.insert(p.id.clone(), ParcelRec::new(p));
                 }
+                true
             }
+        };
+        if started {
+            self.aboard_at_start(now);
         }
         self.release_parcels(now);
         self.refresh_routes();
@@ -919,6 +940,50 @@ impl Decision {
         self.recharge(now);
         self.dispatch_parcels(now).await;
         self.publish_parcels();
+    }
+
+    /// The parcels aboard a vehicle when the run starts (the scenario's `aboard`): the previous
+    /// watch's deliveries, each vehicle in the air on its way (sim/swarm.py starts it there). Each
+    /// is loaded on its vehicle from the start, and the dispatcher proposes its delivery once the
+    /// vehicle is heard, through the engine as any delivery. A callsign this run's fleet does not
+    /// have (a scaled fleet) leaves its parcel at its hub, ready at its time.
+    fn aboard_at_start(&self, now: Time) {
+        let by_callsign: BTreeMap<String, DUid> = {
+            let manifest = self.world.manifest();
+            manifest.identities.iter().filter_map(|(u, i)| Some((i.str("callsign")?.to_string(), duid(*u)))).collect()
+        };
+        let mut loaded = Vec::new();
+        {
+            let mut rt = self.rt();
+            let aboard: Vec<(String, String)> = rt.parcels.values().filter_map(|p| Some((p.spec.id.clone(), p.spec.aboard.clone()?))).collect();
+            for (id, callsign) in aboard {
+                let Some(uid) = by_callsign.get(&callsign).cloned() else {
+                    eprintln!("delivery: {id} is aboard {callsign}, which this run's fleet does not have: it waits at its hub");
+                    continue;
+                };
+                if rt.jobs.contains_key(&uid) {
+                    eprintln!("delivery: {id} is aboard {callsign}, which has another parcel aboard: it waits at its hub");
+                    continue;
+                }
+                let Some(r) = rt.parcels.get_mut(&id) else { continue };
+                r.state = PState::Loaded;
+                r.vehicle = Some(uid.clone());
+                r.assigned_ms = Some(now.0);
+                r.loaded_ms = Some(now.0);
+                let (from, to) = (r.spec.from.clone(), r.spec.to.clone());
+                rt.jobs.insert(uid.clone(), Job::new(Some(id.clone()), Stage::Deliver, None, now.0));
+                loaded.push((uid, id, callsign, from, to));
+            }
+        }
+        for (uid, id, callsign, from, to) in loaded {
+            self.log_delivery(
+                "parcel",
+                Some(&uid),
+                Some(&id),
+                &format!("parcel {id} aboard {callsign} ({uid}) at the start, on its way from {from} to {to}: the previous watch's delivery, proposed once {uid} is heard"),
+                json!({ "state": "loaded", "aboard": callsign, "at_start": true }),
+            );
+        }
     }
 
     fn publish_parcels(&self) {
@@ -1570,7 +1635,7 @@ impl Decision {
     /// A parcel for the tests, ready at `from` for `to`.
     #[cfg(test)]
     pub(super) fn test_parcel(&self, id: &str, from: &str, to: &str, mass_kg: f64, priority: u8) {
-        let spec = ParcelSpec { id: id.into(), from: from.into(), to: to.into(), mass_kg, ready_s: 0.0, due_s: 1800.0, priority, class: "normal".into() };
+        let spec = ParcelSpec { id: id.into(), from: from.into(), to: to.into(), mass_kg, ready_s: 0.0, due_s: 1800.0, priority, class: "normal".into(), aboard: None };
         let mut r = ParcelRec::new(spec);
         r.state = PState::Ready;
         self.rt().parcels.insert(id.into(), r);

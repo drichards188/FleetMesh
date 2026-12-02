@@ -1,4 +1,5 @@
-# wind-event: one hub, forty drones, a gust ramp through the drone limits. Illustrative only.
+# wind-event: one hub, forty drones (sixteen out on deliveries at the start), a gust ramp through
+# the drone limits after a spell of ordinary traffic. Illustrative only.
 
 [dispatch]
 tick_s = 10
@@ -12,23 +13,172 @@ kerb = 0.1
 
 [demand]
 rate_per_min = 6.0
-from_s = 30
+from_s = 0
 hubs = ["hub-crissy"]
 zones = ["dz-wind-01", "dz-wind-02", "dz-wind-03", "dz-wind-04", "dz-wind-05", "dz-wind-06", "dz-wind-07", "dz-wind-08", "dz-wind-09", "dz-wind-10", "dz-wind-11", "dz-wind-12", "dz-wind-13", "dz-wind-14", "dz-wind-15", "dz-wind-16", "dz-wind-17", "dz-wind-18", "dz-wind-19", "dz-wind-20", "dz-wind-21", "dz-wind-22", "dz-wind-23", "dz-wind-24", "dz-wind-25", "dz-wind-26", "dz-wind-27", "dz-wind-28", "dz-wind-29", "dz-wind-30", "dz-crissy-pad"]
 mass_kg = [0.2, 2.4]
 priority_mix = [0.05, 0.60, 0.28, 0.07]
 due_s = 1500
 
+# In the air when the run starts (docs/design/scenarios.md section 4): the previous watch's
+# deliveries, sixteen drones on their way from the hub with a parcel each, `progress` of the way
+# to their zones (sim/swarm.py starts them there, at least 200 m apart and 250 m from the hub).
+# The dispatcher proposes each one's delivery as soon as it is heard, decided as any delivery is:
+# the person sees ordinary traffic going out, dropping and coming home before the wind turns.
+[[parcel]]
+id = "p-air-01"
+from = "hub-crissy"
+to = "dz-wind-02"
+mass_kg = 1.2
+aboard = "DRONE 21"
+progress = 0.3
+due_s = 900
+
+[[parcel]]
+id = "p-air-02"
+from = "hub-crissy"
+to = "dz-wind-22"
+mass_kg = 0.8
+aboard = "DRONE 22"
+progress = 0.7
+due_s = 900
+
+[[parcel]]
+id = "p-air-03"
+from = "hub-crissy"
+to = "dz-wind-30"
+mass_kg = 1.6
+aboard = "DRONE 23"
+progress = 0.5
+due_s = 900
+
+[[parcel]]
+id = "p-air-04"
+from = "hub-crissy"
+to = "dz-wind-21"
+mass_kg = 0.5
+aboard = "DRONE 24"
+progress = 0.65
+due_s = 900
+
+[[parcel]]
+id = "p-air-05"
+from = "hub-crissy"
+to = "dz-wind-03"
+mass_kg = 2.0
+aboard = "DRONE 25"
+progress = 0.35
+due_s = 900
+
+[[parcel]]
+id = "p-air-06"
+from = "hub-crissy"
+to = "dz-wind-19"
+mass_kg = 0.9
+aboard = "DRONE 26"
+progress = 0.75
+due_s = 900
+
+[[parcel]]
+id = "p-air-07"
+from = "hub-crissy"
+to = "dz-wind-11"
+mass_kg = 1.1
+aboard = "DRONE 27"
+progress = 0.75
+due_s = 900
+
+[[parcel]]
+id = "p-air-08"
+from = "hub-crissy"
+to = "dz-wind-16"
+mass_kg = 0.4
+aboard = "DRONE 28"
+progress = 0.35
+due_s = 900
+
+[[parcel]]
+id = "p-air-09"
+from = "hub-crissy"
+to = "dz-wind-27"
+mass_kg = 1.4
+aboard = "DRONE 29"
+progress = 0.6
+due_s = 900
+
+[[parcel]]
+id = "p-air-10"
+from = "hub-crissy"
+to = "dz-wind-13"
+mass_kg = 0.7
+aboard = "DRONE 30"
+progress = 0.6
+due_s = 900
+
+[[parcel]]
+id = "p-air-11"
+from = "hub-crissy"
+to = "dz-wind-06"
+mass_kg = 1.0
+aboard = "DRONE 31"
+progress = 0.65
+due_s = 900
+
+[[parcel]]
+id = "p-air-12"
+from = "hub-crissy"
+to = "dz-wind-14"
+mass_kg = 0.6
+aboard = "DRONE 32"
+progress = 0.35
+due_s = 900
+
+[[parcel]]
+id = "p-air-13"
+from = "hub-crissy"
+to = "dz-wind-01"
+mass_kg = 1.3
+aboard = "DRONE 33"
+progress = 0.75
+due_s = 900
+
+[[parcel]]
+id = "p-air-14"
+from = "hub-crissy"
+to = "dz-wind-05"
+mass_kg = 0.3
+aboard = "DRONE 34"
+progress = 0.6
+due_s = 900
+
+[[parcel]]
+id = "p-air-15"
+from = "hub-crissy"
+to = "dz-wind-09"
+mass_kg = 1.8
+aboard = "DRONE 35"
+progress = 0.55
+due_s = 900
+
+[[parcel]]
+id = "p-air-16"
+from = "hub-crissy"
+to = "dz-wind-24"
+mass_kg = 0.9
+aboard = "DRONE 36"
+progress = 0.4
+due_s = 900
+
 # The exception (docs/design/incidents.md section 6): medical supplies for a doorstep in the
-# Presidio, urgent, ordered at about 17 minutes as the wind eases. A ground stop may still be in
-# force (it lifts at about 20); no play decides an urgent parcel, so it asks the person: fly now,
-# with the gust at the zone just over the descent limit, or wait for the stop to lift.
+# Presidio, urgent, ordered at 20 minutes as the wind eases. A ground stop may still be in force
+# (it lifts at about 22.5); no play decides an urgent parcel, so it asks the person: fly now, with
+# the gust at the zone over the descent limit (held, not refused), or wait for the stop to lift.
 [[parcel]]
 id = "p-clinic"
 from = "hub-crissy"
 to = "dz-wind-01"
 mass_kg = 0.6
-ready_s = 1020
+ready_s = 1200
 due_s = 600
 priority = 3
 

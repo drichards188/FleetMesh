@@ -7,37 +7,41 @@ wind_north_mps = 1.0
 visibility_m = 15000
 archive = "tidewater/data/cache/golden-gate-2026-06/weather.json"
 
-# The arc, compressed so a run starts on it (linear between frames, the last held): the soft limit
-# (11 m/s) is crossed at about 55 s, the hard limit (14) at about 465 s, back under the hard limit at
-# about 677 s and under the soft limit at about 885 s; the rest of the run is the backlog draining.
+# The arc (linear between frames, the last held): three and a half minutes of ordinary traffic
+# under a 7 m/s gust, then the gust rises: past the drop zones' descent limit (8 m/s, a drop held
+# for a person) at about 220 s and their hard limit (10) at about 260 s, through the drones' soft
+# limit (11) at about 280 s and their hard limit (14) at about 645 s, to a 15.5 m/s peak at 780 s;
+# back under the hard limit at about 857 s, the soft limit at about 1053 s and the zones' descent
+# limit at about 1333 s. A play that lifts with the wind lifts five minutes after the soft limit,
+# at about 1353 s, and the rest of the run is the backlog draining.
 [[weather.timeline]]
 at_s = 0.0
 values = { gust_mps = 7.0 }
 [[weather.timeline]]
-at_s = 20.0
+at_s = 210.0
 values = { gust_mps = 7.5 }
 [[weather.timeline]]
-at_s = 70.0
-values = { gust_mps = 12.5 }
-[[weather.timeline]]
-at_s = 420.0
-values = { gust_mps = 13.5 }
-[[weather.timeline]]
-at_s = 600.0
-values = { gust_mps = 15.5 }
-[[weather.timeline]]
-at_s = 780.0
+at_s = 300.0
 values = { gust_mps = 12.0 }
 [[weather.timeline]]
-at_s = 1200.0
-values = { gust_mps = 8.0 }
+at_s = 600.0
+values = { gust_mps = 13.5 }
+[[weather.timeline]]
+at_s = 780.0
+values = { gust_mps = 15.5 }
+[[weather.timeline]]
+at_s = 960.0
+values = { gust_mps = 12.0 }
+[[weather.timeline]]
+at_s = 1380.0
+values = { gust_mps = 7.5 }
 
 # The odd one out (docs/design/incidents.md section 6): drone 3's GNSS degrades for four minutes
-# from about 5 minutes, in the middle of the wind's holds: its trouble is not the wind's, and
-# grouping the wind's items must not hide it.
+# from 7 minutes, in the middle of the wind's holds: its trouble is not the wind's, and grouping
+# the wind's items must not hide it.
 [[event]]
 name = "drone 3 GNSS degraded at the hub"
-at_s = 300
+at_s = 420
 duration_s = 240
 uids = [3]
 gnss = { effect = "degrade", severity = 0.8 }

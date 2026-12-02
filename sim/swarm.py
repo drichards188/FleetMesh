@@ -444,6 +444,76 @@ def start_at(v, start, spec):
     return [round(lat, 7), round(lon, 7), round(at, 1), hdg]
 
 
+# ---- deliveries in the air at the start -----------------------------------------------------
+# A scenario's parcel may start aboard a vehicle in the air on its way to its drop zone: the
+# previous watch's delivery (the scenario's dispatch file, `aboard = "DRONE 7"` and `progress`, 0
+# to 1, default 0.5; docs/design/scenarios.md). The vehicle starts `progress` of the way from the
+# parcel's hub to its zone, heading for the zone at the altitude a starting task flies, holding
+# there (stand-ins in the air: `start_at`) until the bridge's dispatcher proposes its delivery; its
+# home stays where its unit spawns it (its stand at the hub). No order is handed over: its
+# delivery is decided in the run, as any is. Read from FLEETMESH_SCENARIO_DIR when it is set.
+
+
+def scenario_aboard(scenario_dir=None):
+    """The scenario's parcels that start aboard a vehicle, each as (parcel, hub, zone) tables from
+    its dispatch file; none outside a scenario."""
+    d = scenario_dir or os.environ.get("FLEETMESH_SCENARIO_DIR")
+    if not d:
+        return []
+    d = Path(d) if Path(d).is_absolute() else REPO / d
+    sc = tomllib.loads((d / "scenario.toml").read_text()) if (d / "scenario.toml").exists() else {}
+    path = d / sc.get("dispatch", "dispatch.toml")
+    if not path.exists():
+        return []
+    doc = tomllib.loads(path.read_text())
+    hubs = {h["id"]: h for h in doc.get("hub", [])}
+    zones = {z["id"]: z for z in doc.get("dropzone", [])}
+    out = []
+    for p in doc.get("parcel", []):
+        if "aboard" not in p:
+            continue
+        where = f"{path.name}: parcel {p.get('id')!r}"
+        if p.get("from") not in hubs or p.get("to") not in zones:
+            sys.exit(f"{where}: aboard a vehicle, it leaves a hub of the file for one of its drop zones")
+        progress = float(p.get("progress", 0.5))
+        if not 0.0 < progress < 1.0:
+            sys.exit(f"{where}: progress is between 0 and 1 (how far from its hub to its zone it starts)")
+        out.append(({**p, "progress": progress}, hubs[p["from"]], zones[p["to"]]))
+    return out
+
+
+def place_aboard(vehicles, platforms, aboard):
+    """Start each vehicle a scenario parcel is aboard in the air on its way (`start_at`): a
+    stand-in aircraft with no starting task of its own, named by its callsign. One the fleet does
+    not have (a scaled fleet) is left out: the bridge then keeps its parcel at its hub."""
+    by_callsign = {v["callsign"]: v for v in vehicles}
+    seen = set()
+    for p, hub, zone in aboard:
+        cs = p["aboard"]
+        where = f"parcel {p['id']!r} aboard {cs!r}"
+        if cs in seen:
+            sys.exit(f"{where}: one parcel aboard each vehicle at the start")
+        seen.add(cs)
+        v = by_callsign.get(cs)
+        if v is None:
+            print(f"swarm: {where}: no such vehicle in this fleet; the parcel waits at its hub", file=sys.stderr)
+            continue
+        spec = platforms[v["platform"]]
+        if v["sim"] != "standin" or spec.get("behavior") not in START_AIR_ALT:
+            sys.exit(f"{where}: only a stand-in aircraft starts in the air")
+        if "start" in v:
+            sys.exit(f"{where}: it has a starting task of its own")
+        k = p["progress"]
+        lat = hub["lat"] + k * (zone["lat"] - hub["lat"])
+        lon = hub["lon"] + k * (zone["lon"] - hub["lon"])
+        hdg = round(_bearing((hub["lat"], hub["lon"]), (zone["lat"], zone["lon"])), 1)
+        alt = v["home"][2]
+        cruise = v.get("cruise_alt_m")
+        at = float(cruise) if cruise is not None and (cruise > 50 or cruise < 0) else alt + START_AIR_ALT[spec["behavior"]]
+        v["start_at"] = [round(lat, 7), round(lon, 7), round(at, 1), hdg]
+    return vehicles
+
+
 def swarm_units(fleet):
     """The fleet's units: its `[[unit]]` tables, then one unit per member of each swarm that
     has a count (its platform, or its mix in order, laid out by its layout)."""
@@ -740,7 +810,7 @@ def main():
 
     platforms = load_platforms()
     fleet = load_fleet(args.location or args.fleet)
-    vehicles = plan(fleet, platforms)
+    vehicles = place_aboard(plan(fleet, platforms), platforms, scenario_aboard())
     swarms = fleet_swarms(fleet)
     for i, v in enumerate(vehicles):
         # uid: unique across the fleet, what the API and console key on. sysid: the MAVLink system

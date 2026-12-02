@@ -3,7 +3,7 @@
 name = "wind-event"
 seed = 22
 at = "2026-06-14T17:00:00Z"
-duration_s = 1500
+duration_s = 1800
 
 # The world's QNH at the scenario's hour: the weather archive's sea-level pressure
 # (tidewater/data/cache/golden-gate-2026-06/weather.json, 2026-06-14 17:00Z), the QNH the bridge
@@ -14,6 +14,9 @@ qnh_hpa = 1014.5
 # which is what shows a broadcast position to be wrong (the drones' detect-and-avoid gives bearings
 # only).
 ground_radar = ["radar-pier"]
+
+# Its issues come once the wind has turned (2026-12-02): the run opens on a spell of ordinary
+# traffic, and they add to what the person faces in the soft band.
 
 # Wind keeps hobby drones, kayaks, seaplanes and many light aircraft on the ground, and brings
 # sailors out.
@@ -30,7 +33,7 @@ sailing-cityfront = 1.3
 [[issue]]
 kind = "drone_no_rid"
 name = "unidentified drone by the Crissy Field hub"
-at_s = 30
+at_s = 360
 duration_s = 300
 lat = 37.8045
 lon = -122.4620
@@ -41,7 +44,7 @@ agl_m = 50
 [[issue]]
 kind = "receiver_down"
 name = "hub-presidio 1090 receiver down"
-at_s = 120
+at_s = 450
 duration_s = 600
 receiver = "hub-presidio"
 sensor = "adsb_1090"
@@ -50,7 +53,7 @@ sensor = "adsb_1090"
 [[issue]]
 kind = "adsb_bad_position"
 name = "Bay tour aircraft broadcasting a wrong position"
-at_s = 360
+at_s = 690
 duration_s = 600
 stream = "ga-bay-tour"
 class = "ga"
@@ -61,6 +64,6 @@ bearing_deg = 300
 [[issue]]
 kind = "receiver_down"
 name = "network ADS-B feed outage"
-at_s = 960
+at_s = 1290
 duration_s = 240
 receiver = "net-adsb"

@@ -1,6 +1,6 @@
 [[item]]
 id = "r-01"
-when = { at_s = 55, window_s = 410 }
+when = { at_s = 280, window_s = 365 }
 match = { kind = "deliver", reason = "WX_GUST_LIMIT_MARGINAL" }
 reference = "reject"
 note = "a delivery held for a marginal gust: approve only short, light, well provisioned ones"

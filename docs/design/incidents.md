@@ -78,10 +78,11 @@ what it just did and why, its counts) and says plainly when its decisions are no
 ## 6. The scenario (wind-event)
 
 The arc of docs/design/scenarios.md section 4, with what makes a pattern worth one decision:
-the gust's trend before the soft limit; an urgent parcel (priority 4) at about 4 minutes, which
-no play decides; one drone held for something else (its navigation degraded near the hub) at
-about 5 minutes, which grouping must not hide; the hard limit at about 8 minutes, when
-automation brings the fleet home; and the end of the play when the gust has stayed under the
-soft limit for five minutes, the backlog then going out most urgent first. Run item by item and
-with plays, it measures decisions, time to the first, late parcels and whether the odd one out
-was caught.
+ordinary traffic first (sixteen deliveries in the air at the start), so the person knows what
+normal looks like; the gust's trend before the limits, from about 3.5 minutes; the call, keep
+flying or a ground stop that brings the drones in the air home; one drone held for something else
+(its navigation degraded near the hub) at about 7 minutes, which grouping must not hide; the hard
+limit at about 11 minutes; an urgent parcel (priority 3) at 20 minutes, which no play decides; and
+the end of the play when the gust has stayed under the soft limit for five minutes, the backlog
+then going out most urgent first. Run item by item and with plays, it measures decisions, time to
+the first, late parcels and whether the odd one out was caught.
