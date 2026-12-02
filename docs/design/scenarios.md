@@ -341,9 +341,11 @@ The attention tool matches an item in the log by the `match` fields within the w
 operator's decision, and scores it against `reference`. An item the log never produced is reported
 as a missed scenario step, not an error. [evaluation.md](evaluation.md) section 6 adds what a
 planted item needs: its kind (`plant`), the `evidence` on the card that reveals it, its `block`
-(main or calibration) and whether it is the person's `first_failure`; and
+(main or calibration) and whether it is the person's `first_failure`;
 [disruptions.md](disruptions.md) adds the background hazards, causes, gaps and requests that
-`events.toml` gains.
+`events.toml` gains; and [risk-matrix.md](risk-matrix.md) adds the `class` the engine should derive
+for an item and the `pair` it belongs to, with wind-event's first pair (a drone over the water
+against one over the Marina Green at the same gust).
 
 ## 7. Tests to write
 

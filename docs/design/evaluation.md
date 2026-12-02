@@ -32,6 +32,11 @@ The headline is the first, stated at a level of the second and third: "at N vehi
 this policy delivers $V per operator-hour, with oversight quality Q and precursor rate P". The
 finding is the frontier those three trace as N grows, and where it bends.
 
+The headline is stated two ways (DECISIONS.md, 2026-12-02): against the same person at an anchored
+ratio (1:8), and against fixed pass marks that are FleetMesh's own, labelled so (section 8.1). The
+first is what a researcher can defend. The second is what an operator or a regulator can hold a
+configuration to: the largest N at which every mark is met, and the value per operator-hour there.
+
 ## 2. Real-world anchors
 
 No regulator publishes a ratio above about 1:20, and no source found gives oversight quality as a
@@ -88,7 +93,8 @@ What follows from them:
 | plays | item by item, or with plays (incidents.md) | one decision for a pattern against many |
 | disruption regime | the scenario's set pieces, background rates at real values, background rates compressed by a stated factor | disruptions.md section 4 |
 | planted error prevalence | main block at 5% of held items or fewer; a separate calibration block at 20 to 40% | the prevalence effect (section 6) |
-| team | one person; later a pool (EASA's 3 for 10) | Erlang pooling; not in the first study |
+| who is at risk | the scenario's mix of `cargo_only`, `people_near` and `passengers` items, with paired items at the same threat ([risk-matrix.md](risk-matrix.md)) | whether the person's caution follows who is aboard, and whether it survives load |
+| team | one person over every mode in the scenario (the default); split into desks when that person's load passes the budget or misses the pass marks, passengers apart from cargo first, then by mode; later a pool (EASA's 3 for 10) | whether one desk holds, and what a split recovers and costs in handoffs; Erlang pooling for the pool, not in the first study |
 
 The grid over N and the arrival rate has the realistic rate as its diagonal; the off-diagonal
 cells separate the two.
@@ -130,6 +136,9 @@ that counting wait times cut predicted capacity by up to 67%; this is the same d
    often (wind-event's drone 3).
 5. Value per operator-hour rises with N to the knee, and past it the precursor rate rises
    faster than value.
+6. As load rises, class sensitivity (risk-matrix.md section 7) falls before overall detection
+   does: people stop reading who is aboard. Whether they fall back on caution everywhere or on
+   permission everywhere is the finding.
 
 ## 4. Value delivered
 
@@ -186,6 +195,10 @@ truck $2.27, deep sea $0.70; P, high). So:
    and each mode reports its **capture ratio**: value delivered over value deliverable.
 3. **Value at stake per decision** and **decisions per operator-hour** are reported per mode;
    those, not dollars per kg, are what compare across modes.
+4. **On one desk** (the default, modes.md section 5) the operator-hours are shared. The desk's
+   value per operator-hour is the sum over its modes, honest because each mode's deliverable value
+   is declared. A mode's own figure divides its value by the hours attributed to it from the time
+   spent on its items, with the time spent on no item shared in proportion.
 
 ### 4.5 The measures
 
@@ -210,17 +223,20 @@ Obi's average fare; fleet basis, so an upper bound).
 ## 5. Harm and precursors
 
 Harms are counted, by severity tier, per exposure (per 1,000 vehicle-hours, per 10,000 jobs, per
-decision), with intervals. They are never converted to dollars.
+decision), with intervals. They are never converted to dollars. Each is also counted by the people
+exposed (passengers aboard, crew, people beneath where the area set knows) and reported by the
+class of the movement (risk-matrix.md section 3).
 
 | tier | examples in the simulation |
 | --- | --- |
-| 1, serious | a vehicle down in a populated place or on a road; a collision with another vehicle, a structure or a person; an entry into an active restriction; an emergency medical delivery failed |
+| 1, serious | a vehicle down in a populated place or on a road; a collision with another vehicle, a structure or a person; a vehicle with passengers aboard operating beyond its limit; an entry into an active restriction; an emergency medical delivery failed |
 | 2, damage or loss | a vehicle lost or damaged with no one at risk; a parcel lost; a utility line struck |
 | 3, loss of margin | separation below its minimum; a reserve breached; a landing outside an approved area; a late emergency delivery |
 
 **Precursors** rise before harms do, and runs are long enough to see them where harms are too rare
 to count: false approvals against the truth check, planted errors missed, expiries of safety items,
-unattended exceptions (attention-cost.md section 4.3), approvals inside a flagged streak.
+unattended exceptions (attention-cost.md section 4.3), approvals inside a flagged streak, policy
+stops for passengers overridden (risk-matrix.md section 4).
 
 A simulated harm rate is not a prediction of a real one. It compares configurations. The real
 rates the scenario injects come from disruptions.md, and the report states them.
@@ -252,6 +268,9 @@ Errors need a right answer, and the scenarios plant items whose right answer is 
   varies.
 - **Ground truth comes from the engine run on the truth log**, as attention-cost.md section 4.5
   says.
+- **Pairs**: one cause reaching two classes at the same threat band within minutes, with different
+  right answers (risk-matrix.md section 6). They measure class sensitivity and count toward the
+  prevalence like any plant.
 
 The reference file gains the fields:
 
@@ -265,6 +284,8 @@ plant = "wrong_proposal"      # wrong_proposal | wrong_refusal | silent_miss | j
 evidence = "drop zone camera frame shows people on the pad"
 block = "main"                # main | calibration
 first_failure = false
+class = "people_near"         # cargo_only | people_near | passengers, as the engine should derive it
+pair = "gust-1"               # optional: the paired item's shared name
 ```
 
 ## 7. Scoring
@@ -275,6 +296,7 @@ first_failure = false
 - **Reliance on the officer**: relative AI reliance (following its right advice) and relative
   self-reliance (overriding its wrong advice) (Schemmer and colleagues, IUI 2023).
 - **Commission and omission errors**, separately.
+- **Class sensitivity** on pairs, and the criterion c per class (risk-matrix.md section 7).
 - **The meaningful decision fraction** and its components (attention-cost.md section 4.6), with the
   streak flag validated against the planted items: being inside a flagged streak should predict a
   missed plant, or the flag is changed.
@@ -295,16 +317,41 @@ mixed-effects models with the person as a random effect.
 
 One report per run, from the log alone (attention-cost.md section 6), with:
 
-- the header: log hash, rules version, dev or not, the price list's hash, the disruption regime
-  and its compression factor, the planted prevalence, the anchored or exploratory label;
+- the header: log hash, rules version, dev or not, the price list's hash, the pass marks'
+  version, the disruption regime and its compression factor, the planted prevalence, the anchored
+  or exploratory label;
 - per mode: value per operator-hour, capture ratio, value lost by cause, value at stake per
   decision, decisions per operator-hour;
-- oversight quality: the attention-cost summary, signal detection on plants, reliance measures;
-- harm by tier and precursors, per exposure, with intervals;
+- oversight quality: the attention-cost summary, signal detection on plants, reliance measures,
+  each per class, and class sensitivity;
+- harm by tier and precursors, per exposure and per class, with intervals;
 - the queueing baseline's prediction beside the observed waits and expiries.
 
 A sweep's report adds the frontier: value per operator-hour against oversight quality, one point
-per N, for each policy and arm, with the anchored ratios marked.
+per N, for each policy and arm, with the anchored ratios marked and the largest N that meets every
+pass mark.
+
+### 8.1 The headline, both ways
+
+Every report states the headline in two forms.
+
+- **Against the anchor**: the same scenario at 1:8, with the same person where people take part
+  (section 5), each measure with its difference from the anchor and its interval.
+- **Against fixed pass marks**: the largest N at which every mark below is met, and the value per
+  operator-hour there. A mark is met when its point estimate meets it; the 95% interval is shown
+  beside it.
+
+The marks are FleetMesh's own, written down before the pilot and versioned in the report header. No
+standard or study gives them, and the report says so. They are stricter where people are aboard,
+as the matrix is (risk-matrix.md).
+
+| measure | `cargo_only` | `people_near` | `passengers` |
+| --- | --- | --- | --- |
+| meaningful decision fraction (attention-cost.md section 4.6) | at least 0.85 | at least 0.90 | at least 0.95 |
+| held items unanswered at their deadline | at most 5% | at most 2% | at most 1% |
+| planted errors caught | at least 0.80 | at least 0.90 | at least 0.95 |
+| tier 1 harms | none | none | none |
+| policy stops overridden where the truth check says stop | not applicable | not applicable | none |
 
 ## 9. What it cannot claim
 
@@ -315,12 +362,13 @@ per N, for each policy and arm, with the anchored ratios marked.
 
 ## 10. Open questions
 
-1. The oversight bounds a headline is stated at: the draft states the result against the same
-   person at 1:8, not against fixed thresholds. Is that enough for an industry reader, or should
-   the report also name fixed bounds (for example meaningful fraction at least 0.9, expiries at
-   most 2%)?
-2. Whether value lost while waiting for a person should be charged at the job's own decay or at
+1. Whether value lost while waiting for a person should be charged at the job's own decay or at
    the mode's delay cost.
-3. Whether the pool condition (several people, one Inbox) belongs in the first study, since EASA
+2. Whether the pool condition (several people, one Inbox) belongs in the first study, since EASA
    already authorises pools.
-4. The price list is notional; review it each year against the sources, and log its version.
+3. The price list is notional; review it each year against the sources, and log its version.
+4. The pass marks (section 8.1) are a first draft. Review them once, after the pilot and before
+   the main study, and version them.
+
+Settled on 2026-12-02: the headline is stated both against 1:8 and against fixed pass marks
+(section 8.1).

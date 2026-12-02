@@ -10,7 +10,10 @@ the answer measurable. The scope is widening from the last mile to most of logis
 transport (DECISIONS.md, 2026-12-02): semis and drayage, container ships and the port, freighters
 and airliners, ferries and robotaxis. The evaluation's headline is value delivered per
 operator-hour, per mode, stated at a level of oversight quality and of harm, never blended into
-one score ([evaluation.md](design/evaluation.md)).
+one score ([evaluation.md](design/evaluation.md)), and stated two ways: against the same person at
+1:8 and against fixed pass marks. One person oversees every mode by default, split only when the
+load is too much; passengers come in with each mode, and who is aboard decides what reaches the
+person and what happens if nobody answers ([risk-matrix.md](design/risk-matrix.md)).
 
 ## Phase summary
 
@@ -31,11 +34,12 @@ one score ([evaluation.md](design/evaluation.md)).
 | 13 | AI watch officer triages the Inbox | built (rules 7): triage, verdicts, the officer, the menu's AI choice, the console; phase 8's two arms open (fleetmesh-ic4.6) | [watch-officer.md](design/watch-officer.md) |
 | 14 | Incidents and plays: one decision for a pattern | built (rules 8): incidents in the Inbox, ground stop and limits plays, the officer's recommendation, wind-event's exception and odd one out; rules 9: a ground stop that brings the drones in the air home, and wind-event opening on deliveries in the air; measuring item-by-item against plays is phase 8's | [incidents.md](design/incidents.md) |
 | 15 | Disruptions at real rates | next, beside 8 | [disruptions.md](design/disruptions.md) |
-| 16 | The mode framework: crewed authority, per-mode deadlines, edge arrivals, value per mode | after 8 and 15 | [modes.md](design/modes.md) |
-| 17 | Middle mile: semis and port drayage | after 16 | [modes.md](design/modes.md) |
-| 18 | The port and container ships | after 17 | [modes.md](design/modes.md) |
-| 19 | Air: freighters, then airliners | after 18 | [modes.md](design/modes.md) |
-| 20 | Passengers: robotaxis, ferries, buses | last | [modes.md](design/modes.md) |
+| 16 | The mode framework: one desk, crewed authority, per-mode deadlines, edge arrivals, value per mode, a robotaxi and a water taxi | after 8, 15 and 21 | [modes.md](design/modes.md) |
+| 17 | Road: semis, drayage, autonomous trucks, robotaxis, buses | after 16 | [modes.md](design/modes.md) |
+| 18 | Water: the port, container ships, ferries | after 17 | [modes.md](design/modes.md) |
+| 19 | Air: freighters at OAK, airliners at SFO | after 18 | [modes.md](design/modes.md) |
+| 20 | The whole Bay on one desk | after 19 | [modes.md](design/modes.md), [risk-matrix.md](design/risk-matrix.md) |
+| 21 | Who is at risk: three classes and the decision matrix | next, beside 8 and 15 | [risk-matrix.md](design/risk-matrix.md) |
 
 ## 1. Vehicle-side port (done)
 
@@ -152,12 +156,14 @@ directory holds the harness; the headless simulator produces golden episodes.
 
 Design: [evaluation.md](design/evaluation.md), [attention-cost.md](design/attention-cost.md).
 
-Needs: phases 3, 4 and 7; phase 15 for realistic runs. Blocks any claim about people.
+Needs: phases 3, 4 and 7; phase 15 for realistic runs; phase 21 for paired items. Blocks any
+claim about people.
 
 Exit: a sweep report from the scripted operator at six fleet sizes, reproducible from the logs,
-with value, oversight quality and harm per point and the anchored ratios marked; the queueing
-baseline beside it; a pilot protocol for human sessions, with hypotheses and analysis plan, written
-down.
+with value, oversight quality and harm per point, per class, and the anchored ratios marked; the
+headline both ways, against 1:8 and against the fixed pass marks (evaluation.md section 8.1); the
+queueing baseline beside it; a pilot protocol for human sessions, with hypotheses and analysis
+plan, written down.
 
 ## 9. Fast forward (optional)
 
@@ -212,21 +218,48 @@ compression.
 
 ## 16 to 20. Other modes
 
-One framework, then the modes in order, each adding one new thing: crewed authority (a crew
-stand-in that accepts or refuses an order, the authority an order rests on, decisions tagged by the
-role they replace), per-mode deadlines in one Inbox ordered by time to harm, long legs entering at
-the region's edge with their lateness, value per mode (16); then semis and port drayage (17), the
-port and container ships (18), freighters at OAK then airliners at SFO (19), and passengers last
-(20), because harm to people raises the stakes on every reference answer. All in the Bay region,
-which holds every mode at real volumes. Vehicles beyond the small autonomous ones are stand-ins with
-performance tables; the person decides at the network level.
+One framework, then the modes by medium, each stage bringing a cargo and a passenger variant onto
+the same desk. The framework (16): one person over every mode, split only when the load passes the
+budget or misses the pass marks; crewed authority (a crew stand-in that accepts or refuses an
+order, the authority an order rests on, decisions tagged by the role they replace); per-mode
+deadlines in one Inbox ordered by time to harm; long legs entering at the region's edge with their
+lateness; value per mode; and the first passenger variants on platforms that exist, a robotaxi on
+the car and a water taxi on the boat. Then road: semis, drayage, an autonomous truck, robotaxis
+and buses (17); water: the port, container ships and ferries (18); air: freighters at OAK and
+airliners at SFO under the same weather (19); and the whole Bay on one desk, one cause crossing
+every mode at real volumes, with the desk splits as conditions (20). Passengers are not last:
+nothing is connected to anything real, and the juxtaposition of cargo and passengers is what each
+stage tests. All in the Bay region, which holds every mode at real volumes. Vehicles beyond the
+small autonomous ones are stand-ins with performance tables; the person decides at the network
+level.
 
-Design: [modes.md](design/modes.md).
+Design: [modes.md](design/modes.md), [risk-matrix.md](design/risk-matrix.md).
 
-Needs: 8 and 15, so the method is proven on the last mile first.
+Needs: 8, 15 and 21, so the method is proven on the last mile first.
 
-Exit for each mode: its order kinds, checks, value and disruption rates; a scenario with its
-reference items; the evaluation report per mode, with its human-run baseline beside it.
+Exit for each mode: its order kinds, checks, classes, safe actions, value and disruption rates; a
+scenario with its reference items and its cargo and passenger pairs; the evaluation report per
+mode and for the desk, with its human-run baseline beside it.
+
+## 21. Who is at risk (next, beside 8 and 15)
+
+Each order gets a class from who could be hurt: `cargo_only` (no one aboard or beneath),
+`people_near` (a crew aboard, or people beneath or around, or dangerous goods), `passengers`. A
+matrix of class against threat (the share of the vehicle's own limit the conditions use) decides
+what reaches the person and what happens if nobody answers: with no one at risk, the person is
+asked only near the limit and silence means go; with passengers aboard, the person is asked a band
+earlier, silence means the safe action, and near the limit the system acts at once. Compiled onto
+the rules' soft and hard thresholds per class, gated by `RISK_CLASS_SINCE`. The card says who is
+at risk; the Inbox orders by time to harm, then class. Paired items (one cause, two classes, the
+same threat) measure whether the person's caution follows who is aboard.
+
+Design: [risk-matrix.md](design/risk-matrix.md).
+
+Needs: phases 3 and 7. Feeds 8 (paired items, class sensitivity) and 16.
+
+Exit: the class derived, logged and replayed for every order; the matrix in policy with the
+default on expiry per class; wind-event's first pair (a drone over the water against one over the
+Marina Green at the same gust) scored by the report.
 
 ## Open items
 
@@ -251,8 +284,8 @@ reference items; the evaluation report per mode, with its human-run baseline bes
 
 ## Ordering and risks
 
-- The critical path is 2, 3, 4, 7, 8, with 15 beside 8. Phases 5 and 6 can run beside 4. The
-  other modes (16 to 20) wait for 8 and 15: the method is proven on the last mile first.
+- The critical path is 2, 3, 4, 7, 8, with 15 and 21 beside 8. Phases 5 and 6 can run beside 4.
+  The other modes (16 to 20) wait for 8, 15 and 21: the method is proven on the last mile first.
 - Rules start at version 1 and stay at 1 until the first commit. After it, any behaviour change is
   gated ([rules-versioning.md](design/rules-versioning.md)). That favours getting the rules
   settled before the first commit.
@@ -266,6 +299,8 @@ reference items; the evaluation report per mode, with its human-run baseline bes
   down.
 - A fourth is a headline that hides harm. Value, oversight quality and harm are reported side by
   side; a sum across modes appears only where the scenario declared each mode's deliverable value.
+- A fifth is numbers that look like a standard. The matrix's bands and the pass marks are
+  FleetMesh's own; the report labels them so, versions them, and the study sweeps the bands.
 - Nothing here is connected to anything real. No phase changes that.
 
 ## Not in this plan

@@ -28,7 +28,7 @@ it, where the modes run, and in what order they come.
 | ferries | about 300 transits a day, two-thirds of all VTS-tracked transits (Harbor Safety Plan 2025, P) | the master | cancel a sailing, substitute a vessel or buses, hold in fog | minutes to hours | not found |
 | freighters and airliners | SFO 54.5 million passengers (2025) and 358,142 t of cargo (FY24/25); OAK with FedEx's regional hub | the pilot in command, with the dispatcher sharing responsibility for the release (14 CFR 121.533, P, high) | delay, cancel, divert, swap an aircraft, call out a reserve crew, accept a deferred defect, protect connections | minutes to hours | 15 to 20 flights airborne per dispatcher, 30 to 45 a shift, strain at 40 to 48 (HFES 2019, P, medium-high); no FAA limit on flights per dispatcher (121.465 limits hours only) |
 
-Three things stand out.
+Four things stand out.
 
 1. **The airline dispatcher is the only quantified human baseline.** It is already "one person,
    many vehicles", with legal joint authority, and it strains at about 45 flights a shift. A
@@ -41,6 +41,11 @@ Three things stand out.
 3. **Authority moves.** In every crewed mode the person aboard keeps the final say. Autonomy moves
    that authority to the remote person. That shift is the condition FleetMesh tests, so it has to
    be modelled, not assumed away.
+4. **Who is aboard changes the answer.** A drone over the water can fly in a gust an airliner full
+   of passengers should divert from, and regulators scale what they accept the same way (Part 23
+   certifies by seats; all-cargo carriers are outside the pilots' rest rule). Each movement has a
+   class, `cargo_only`, `people_near` or `passengers`, and the class decides what reaches the
+   person and what happens if nobody answers ([risk-matrix.md](risk-matrix.md)).
 
 ## 3. Crewed and uncrewed
 
@@ -79,7 +84,18 @@ truck to a warehouse, then by van, robot or drone; a FedEx freighter's cargo at 
 way; a ferry's or an airliner's passengers connect to robotaxis. A disruption early in the chain
 is a cascade later (disruptions.md, principle 2).
 
-## 5. Session time against mode time
+## 5. One desk, and session time against mode time
+
+**One person over every mode is the default** (DECISIONS.md, 2026-12-02). Real centres split the
+work by role; FleetMesh starts from the opposite end, one desk over the whole network, because
+that is what automation at scale promises and it is the strongest test of the question. The desk
+is split only when the load is too much: when the person's load passes the attention budget
+(attention-cost.md: utilisation over 0.7, or more than 12 items an hour) or the run misses the
+pass marks (evaluation.md section 8.1). A split is then a condition of its own, compared with the
+one desk at the same load: passengers apart from cargo first, because it protects the decisions
+with people aboard and draws one boundary, then by mode, as real centres do. What a split costs is
+measured too: a late ship is the port's, the drayage's and the last mile's problem in turn, and
+across desks it becomes a handoff.
 
 A study session is two hours at 1x, and fast forward is refused in any run with people
 (FASTFORWARD.md). Ships move over days. So a mixed scenario opens on its event (as the scenarios
@@ -107,32 +123,42 @@ New for each mode:
 - **Schedules and networks**: timetables, appointments, connections and transshipment.
 - **Value**: the mode's price and delay cost (evaluation.md section 4.3).
 - **Disruptions**: the mode's rates (disruptions.md section 4.9).
+- **Who is at risk**: the class of each movement, the vehicle's limits the matrix measures threat
+  against, and its safe action (risk-matrix.md sections 3 and 4).
 
 ## 7. Order of the modes
 
-Each stage adds one new thing, so a result can be attributed:
+Passengers come in with each mode, not last (DECISIONS.md, 2026-12-02): nothing here is connected
+to anything real, and the juxtaposition of cargo and passengers under the same cause is what the
+stages are for. Each stage brings a cargo and a passenger variant of the same medium onto the one
+desk:
 
-1. **Prove the method on the last mile** (phase 8 and the disruption catalog), on the fleet that
-   exists.
-2. **The mode framework**: crewed authority and the crew stand-in, per-mode deadlines, edge
-   arrivals with lateness, role tags, value per mode.
-3. **Middle mile: semis and port drayage.** Ground physics exists (the cars); the driver is the
-   simplest crew; it links the port to the last mile; an autonomous-truck variant compares crewed
-   and uncrewed on the same road.
-4. **The port and container ships.** Tide and current exist; VTS-like coordination; the longest
-   deadlines.
-5. **Air: freighters at OAK, then airliners at SFO.** The dispatcher baseline is the best
-   anchored; a desk of 15 to 45 flights can be compared directly with a real one.
-6. **Passengers: robotaxis, ferries, buses.** Last, because harm to people raises the stakes on
-   every reference answer, and the method should be proven first.
+1. **Prove the method on the last mile** (phase 8, the disruption catalog of phase 15, and the
+   risk classes of phase 21), on the fleet that exists. `cargo_only` and `people_near` already
+   exist there: a drone over the water against one over a crowd.
+2. **The mode framework** (16): one desk over every mode, crewed authority and the crew stand-in,
+   per-mode deadlines, edge arrivals with lateness, role tags, value per mode; and the first
+   passenger variants on the platforms that exist, a robotaxi on the car and a water taxi on the
+   boat.
+3. **Road** (17): semis and port drayage, an autonomous truck on the same road, robotaxis and
+   buses. Ground physics exists (the cars); the driver is the simplest crew; drayage links the port
+   to the last mile.
+4. **Water** (18): the port and container ships, and the ferries. Tide and current exist; VTS-like
+   coordination; the longest deadlines beside the ferries' short ones.
+5. **Air** (19): freighters at OAK and airliners at SFO under the same weather. The dispatcher
+   baseline is the best anchored; a desk of 15 to 45 flights can be compared directly with a real
+   one.
+6. **The whole Bay on one desk** (20): one cause crossing every mode, at real volumes, with the
+   desk splits as conditions.
 
 ## 8. Open questions
 
-1. One person across all modes, or a desk per mode with the study comparing them? Real centres
-   split by role; the draft starts with one person per mode and adds a mixed desk as a condition.
-2. Uncrewed airliners and container ships are not on any regulator's horizon (the IMO's MASS code
+1. Uncrewed airliners and container ships are not on any regulator's horizon (the IMO's MASS code
    is voluntary until about 2032). Results for them are exploratory and labelled so.
-3. How much fidelity the crew stand-in needs: a scripted reply, or a model that weighs the order
+2. How much fidelity the crew stand-in needs: a scripted reply, or a model that weighs the order
    (which would make runs less repeatable).
-4. Whether the region's edge should also take outbound disruptions (a ship sailing late from
+3. Whether the region's edge should also take outbound disruptions (a ship sailing late from
    Oakland delays the next port, outside the run) and count them as value lost.
+
+Settled on 2026-12-02: one person over every mode by default, split when the load is too much
+(section 5); passengers with each mode, not last (section 7).

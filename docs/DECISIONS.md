@@ -676,3 +676,41 @@ ratios, real incident reports and prices.
 Consequences: PLAN.md's "not in this plan" no longer excludes other vehicles; the cut rule reads
 "no transport meaning" instead of "no delivery meaning"; the README and AGENTS.md describe the
 wider aim. Nothing built changes, so no rules version.
+
+## 2026-12-02: One desk over every mode, passengers with each mode, and who is aboard sets the threshold
+
+The maintainer, on the three questions the scope change left open: "one person over everything by
+default. we can subdivide after that if load is too much"; report the headline both ways; "put
+them all in. this isn't hooked up to anything"; and the juxtaposition of passengers against cargo
+should be in the scenarios and the decision matrix: wind over the water on a drone delivery, send
+it anyway, the threat is low; a passenger airliner coming in with high wind, divert at a much lower
+threat level.
+
+- **One desk.** One person oversees every mode in a scenario by default. The desk is split only
+  when the load is too much (utilisation over 0.7, more than 12 items an hour, or the pass marks
+  missed), and a split is a condition compared with the one desk: passengers apart from cargo
+  first, then by mode (docs/design/modes.md section 5).
+- **The headline both ways** (docs/design/evaluation.md section 8.1): against the same person at
+  1:8, and against fixed pass marks per class, stricter where people are aboard. The marks are
+  FleetMesh's own, labelled and versioned; no standard gives them.
+- **Passengers with each mode, not last.** Nothing is connected to anything real, so putting
+  passengers last protected no one, and the juxtaposition needs cargo and passengers under the
+  same cause. Phases 16 to 20 are now by medium (road, water, air), each with a cargo and a
+  passenger variant, and end with the whole Bay on one desk.
+- **Who is aboard sets the threshold** (docs/design/risk-matrix.md, phase 21). Each order gets a
+  class, `cargo_only`, `people_near` (crew, people beneath, dangerous goods) or `passengers`. A
+  matrix of class against threat (the share of the vehicle's own limit used) decides what reaches
+  the person and what happens if nobody answers. With no one at risk the person is asked only
+  near the limit and silence means go; with passengers the person is asked a band earlier,
+  silence means the safe action, and near the limit the system acts at once. Regulators scale
+  acceptance the same way: Part 23 certifies by seats, transport-category airplanes carry a 1 in
+  10^9 target for catastrophic failures, EASA holds paying passengers to its Enhanced category,
+  and the FAA kept all-cargo carriers outside the pilots' rest rule on cost. What the research did
+  not find is a different weather limit for a freighter and an airliner of the same type; that
+  difference is FleetMesh's policy, under study.
+- **What it measures**: class sensitivity on paired items (one cause, two classes, the same
+  threat), with the hypothesis that it fails under load before detection does.
+
+Consequences: PLAN.md gains phase 21 and reorders 16 to 20; evaluation.md gains the class factor,
+hypothesis 6, the pairs and the pass marks; modes.md settles its first open question. Nothing built
+changes, so no rules version; phase 21 will gate its behaviour on `RISK_CLASS_SINCE`.
