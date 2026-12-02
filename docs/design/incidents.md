@@ -73,7 +73,10 @@ what a play leaves (its exceptions, the odd ones out) the officer triages as bef
 Wherever an item shows, it says who has it: a vehicle whose order or alert is with the officer is
 marked so on the map and in its row (never "needs you"), a hub's line counts what the officer
 holds, and the Inbox's head shows the officer at work (what it is deciding and how long it has,
-what it just did and why, its counts) and says plainly when its decisions are not landing.
+what it just did and why, its counts) and says plainly when its decisions are not landing. An
+incident whose items are all with the officer is a decision for the person only when the officer
+recommends a play for it (then it sits in Needs you); otherwise it is For information
+(2026-12-02: Needs you holds only what the person must decide now).
 
 ## 6. The scenario (wind-event)
 

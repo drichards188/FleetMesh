@@ -595,3 +595,41 @@ riskiest vehicles where they were.
   drop (a zone's gust over its hard limit, a payload over the gust's derate), and one under way
   comes home with it, instead of the parcel failing on a refusal the wind will lift.
 
+
+## 2026-12-02: Needs you holds only what the person must decide now; the officer reports the rest
+
+Asked for: "in needs you its only stuff specifically I need to make a decision on right then and
+there." With the officer on watch, the Inbox's Needs you showed a lost link, a drone not moving and
+unidentified traffic near a drone, each with only Acknowledge and the officer's own advice to wait:
+notices of what automation or the vehicle was already doing, read one card at a time to learn that
+nothing was asked.
+
+- **Needs you is decisions.** Approvals, losses to confirm on the Review, a play the officer
+  recommends for an incident none of whose items is the person's, and the alerts where automation
+  stopped and left a choice: a return that failed its tries, a vehicle that may be flying an order
+  nothing confirmed, one of ours silent five minutes. Every other alert is a notice under For
+  information, folded while an officer is on the run. Display only; the count on the tab counts
+  the same things. The hub's mark counts vehicles that "need attention", not "need you".
+- **The officer settles notices.** The shipped policy's `[officer.handle]` adds lost_link,
+  not_moving, left_task, task_failed, ack_timeout and traffic_noncooperative_near, which no longer
+  bypasses the officer. Settling records the item and acts on nothing. A policy change: data,
+  logged at the start of every run and replayed with it, so no rules version.
+- **A long silence asks.** Silence alone still presumes no loss (rules 30, unchanged). One of ours
+  silent five minutes raises `silent_long` beside its lost link, sent straight to the person
+  (`[officer.bypass]`), whose card asks whether it may be lost: flag it for the Review (where an
+  authorised operator confirms a loss) or keep waiting. A bridge alert derived from state, never
+  logged, so no rules version.
+- **The officer writes a running summary** (`post_summary`, the officer's only, at most 1,200
+  characters, logged as its action, deciding nothing): what is happening, what it settled and is
+  watching, and what the person must decide now, at the head of the Inbox with its age. It rewrites
+  it on change and on a heartbeat once it is five minutes old; the console marks one older than ten
+  minutes. The person stays up to speed from one paragraph instead of a card per notice; every
+  item it settled is still in the Officer log.
+- **wind-event's opening avoids the cellular gaps.** The link model has dz-wind-03 down and
+  dz-wind-11 degraded (37% loss) at drop height, so DRONE 25 lost its link descending in the
+  ordinary spell. Their opening parcels go to dz-wind-10 and dz-wind-18, up at cruise and drop
+  height, with about the distance left that they had and the starts still 200 m apart.
+- **A drone in the air at the start waits for its navigation.** The dispatcher proposed DRONE 29's
+  delivery once it had sent GPS figures, a moment before its navigation reported a position, and
+  the refusal (NAV_NO_FIX) failed the parcel at once. It now waits until navigation says it has a
+  position. The dispatcher's timing only: no check or rule changed.

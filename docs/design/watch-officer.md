@@ -146,6 +146,13 @@ bypass = { kinds = ["land_now", "abort"], severity = ["high"] }
   `GET /api/triage` history and the full `GET /api/intents`, filtered by who handled what).
 - **The Officer drawer** (TaskingPanel) stays the person's channel to the officer: requests, and
   its answers.
+- **The officer's summary** (2026-12-02, `post_summary`) heads the Inbox: what is happening,
+  what it settled and is watching, and what the person must decide now, with its age. It is how
+  the person keeps up with what the officer settles; it decides nothing, and a decision still
+  reaches the person as its own item.
+- **A long silence asks the person** (2026-12-02): one of ours silent five minutes raises
+  `silent_long` beside its lost link, straight to the person, whose card offers to flag it for the
+  Review or keep waiting. The lost link itself is a notice the officer settles.
 
 ## 8. The log and replay
 
