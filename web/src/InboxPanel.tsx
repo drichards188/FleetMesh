@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useMemo, useState } from 'react'
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import type { Alert, Check, Decisions, Intent } from './decisions'
 import { ALERT_LABEL, ALERT_RESPONSE, alertTracks, TRAFFIC_ALERT_KINDS, useAlertMemory, useOperator, verdict } from './decisions'
 import { Bluf } from './Bluf'
@@ -12,6 +12,7 @@ import { agoWhen, plainText } from './plainText'
 import { RationaleText } from './Rationale'
 import { reviewEntries } from './reviewEntries'
 import { ApprovalCard } from './ApprovalCard'
+import { CARD_KINDS } from './cardModel'
 import { OfficerDesk, OfficerLog, OfficerNote } from './OfficerNote'
 import { IncidentCard, PlayInForce } from './IncidentCard'
 import { cardKey } from './playWords'
@@ -342,6 +343,37 @@ function DecisionsList({ intents, vehicles, now }: { intents: Intent[]; vehicles
 
 // ---- the panel --------------------------------------------------------------------------------------
 
+/** How long a withdrawn card stays in place, ms. */
+const TOMB_MS = 20_000
+
+/** The orders that left the Inbox (withdrawn or run out) while selected, for `TOMB_MS`. */
+function useTombs(pending: Intent[], intents: Intent[], selId: number | null): { id: number; intent: Intent }[] {
+  const prev = useRef<Map<number, Intent>>(new Map())
+  const sel = useRef(selId)
+  useEffect(() => {
+    sel.current = selId
+  }, [selId])
+  const [tombs, setTombs] = useState<{ id: number; intent: Intent; until: number }[]>([])
+  useEffect(() => {
+    const ids = new Set(pending.map((i) => i.id))
+    const left = [...prev.current.values()].filter((i) => !ids.has(i.id) && i.id === sel.current)
+    prev.current = new Map(pending.map((i) => [i.id, i]))
+    // as it is now (withdrawn, run out), or as it was when it left (no longer among the latest)
+    const gone = left
+      .map((was) => intents.find((x) => x.id === was.id) ?? was)
+      .filter((x) => x.state === 'voided' || x.state === 'expired' || x.state === 'pending_approval')
+      .map((x) => ({ id: x.id, intent: x, until: Date.now() + TOMB_MS }))
+    if (gone.length) setTombs((ts) => [...ts.filter((t) => t.until > Date.now()), ...gone])
+  }, [pending, intents])
+  useEffect(() => {
+    if (!tombs.length) return
+    const next = Math.min(...tombs.map((t) => t.until)) - Date.now()
+    const id = window.setTimeout(() => setTombs((ts) => ts.filter((t) => t.until > Date.now())), Math.max(0, next))
+    return () => window.clearTimeout(id)
+  }, [tombs])
+  return tombs
+}
+
 interface Notice {
   n: number
   text: string
@@ -397,30 +429,33 @@ export function InboxPanel({ banners, decisions, vehicles, now, tab, setTab, sel
     return v ? doingWords(v, orders.get(v.uid)) : 'no report'
   }
   const uidsOf = (i: Intent) => i.uids.map(Number).filter((n) => Number.isFinite(n))
+  // an order withdrawn or run out while the person had it selected stays where it was for a while,
+  // saying so, its buttons off: the list does not move under the pointer (bd fleetmesh-n15)
+  const tombs = useTombs(pending, intents, selId)
   const selectedIntent = (i: Intent) => selection?.kind === 'intent' && selection.id === i.id
   const left = (i: Intent) => (i.expires_t != null ? (i.expires_t - now()) / 1000 : null)
 
+  // an AI watch officer on watch: its line on each card is said even where it was not asked
+  const officer = decisions?.inbox.counts.triage?.on_watch === true
+
   const items: Item[] = []
-  for (const i of pending) {
-    items.push({
-      key: `i${i.id}`,
-      rank: RANK.approval,
-      sort: left(i),
-      node: (
-        <ApprovalCard
-          key={`i${i.id}`}
-          intent={i}
-          vehicles={vehicles}
-          now={now}
-          selected={selectedIntent(i)}
-          onFocus={() => onFocus({ kind: 'intent', id: i.id }, uidsOf(i), i)}
-          onDone={done}
-          cause={cause?.(i)}
-          doing={doing}
-        />
-      ),
-    })
-  }
+  const card = (i: Intent, gone: boolean) => (
+    <ApprovalCard
+      key={`i${i.id}`}
+      intent={i}
+      vehicles={vehicles}
+      now={now}
+      selected={selectedIntent(i)}
+      onFocus={() => onFocus({ kind: 'intent', id: i.id }, uidsOf(i), i)}
+      onDone={done}
+      cause={cause?.(i)}
+      doing={doing}
+      officer={officer}
+      gone={gone}
+    />
+  )
+  for (const i of pending) items.push({ key: `i${i.id}`, rank: RANK.approval, sort: left(i), node: card(i, false) })
+  for (const t of tombs) if (!pending.some((i) => i.id === t.id)) items.push({ key: `i${t.id}`, rank: RANK.approval, sort: left(t.intent), node: card(t.intent, true) })
   for (const e of reviewEntries({ review: decisions?.inbox.review, now, onDone: done, focus, nameOf: name, vehicles }, operator)) items.push(e)
   for (const a of alerts) {
     const muted = hidden.has(a.id)
@@ -509,8 +544,9 @@ export function InboxPanel({ banners, decisions, vehicles, now, tab, setTab, sel
   const officerCounts = decisions?.inbox.counts.triage
   const officerRun = !!officerCounts && (officerCounts.on_watch || officerCounts.handled > 0 || officerCounts.with_officer > 0)
   const infoOpen = infoChosen ?? !officerRun
-  // the policy's route, said once for every approval below (not on each card)
-  const routes = [...new Set(pending.map((i) => i.policy?.reason).filter((r): r is string => !!r))]
+  // the policy's route, said once for the approvals below whose card does not say it (a delivery
+  // order's decision card says why it is there itself, cardModel.ts)
+  const routes = [...new Set(pending.filter((i) => !CARD_KINDS.has(i.kind) || i.group != null).map((i) => i.policy?.reason).filter((r): r is string => !!r))]
 
   return (
     <aside className="ix" aria-label="Inbox">

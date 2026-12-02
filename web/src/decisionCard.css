@@ -1,0 +1,76 @@
+/* The Inbox decision card (DecisionCard.tsx; the design is the canvas in bd fleetmesh-n15). */
+.dc { background: var(--panel-2); border: 1px solid #2b3a4d; border-radius: 6px; padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 10px; outline: none; cursor: pointer; font-family: var(--font-ui); color: var(--text); }
+.dc:hover { border-color: #3a4b60; }
+.dc:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
+.dc.sel { background: #1a2532; border-color: #4b3a66; }
+.dc.gone { border-color: #3a4b60; }
+
+.dc-head { display: flex; align-items: flex-start; gap: 10px; }
+.dc-tagline { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.dc-tag { font-size: 11.5px; font-weight: 600; letter-spacing: var(--caps-tracking, 0.06em); color: #9fb0c2; }
+.dc-tag.warn { color: var(--warn); }
+.dc-tag.bad { color: #ff6b6b; }
+.dc-tag.violet { color: var(--violet); }
+.dc-who { font-size: 12.5px; color: #8d9aa8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dc-clock { display: flex; flex-direction: column; align-items: flex-end; gap: 1px; }
+.dc-time { font-family: var(--font-data); font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; color: #eef2f6; }
+.dc-time.urgent { color: var(--warn); }
+.dc-time.out, .dc-time.muted { color: #93a1af; }
+.dc-zero { font-size: 11.5px; color: #93a1af; }
+.dc-zero.risk { color: var(--warn); }
+
+.dc-ask { margin: 0; font-size: 17px; line-height: 1.25; font-weight: 600; color: #eef2f6; }
+
+.dc-ai { padding: 7px 9px; border-radius: 4px; display: flex; flex-direction: column; gap: 2px; background: rgba(196, 155, 255, 0.1); }
+.dc-ai-k { font-size: 11.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--violet); }
+.dc-ai-says { font-size: 14px; line-height: 1.35; font-weight: 600; color: #eef2f6; }
+.dc-ai.notasked { background: rgba(125, 139, 154, 0.12); }
+.dc-ai.notasked .dc-ai-k { color: #93a1af; }
+.dc-ai.late, .dc-ai.unread { background: rgba(242, 193, 78, 0.1); }
+.dc-ai.late .dc-ai-k, .dc-ai.unread .dc-ai-k { color: var(--warn); }
+.dc-ai.late .dc-ai-says { font-weight: 400; color: var(--text); }
+
+.dc-rows { display: flex; flex-direction: column; border-top: 1px solid var(--line); }
+.dc-row { border-bottom: 1px solid var(--line); }
+.dc-row-btn { box-sizing: border-box; width: 100%; min-height: 40px; margin: 0; padding: 7px 2px; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; display: grid; grid-template-columns: 100px minmax(0, 1fr) auto 12px; column-gap: 10px; align-items: center; }
+.dc-row-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.dc-row-who { font-size: 14px; font-weight: 600; color: var(--text); display: flex; align-items: center; gap: 5px; min-width: 0; }
+.dc-row-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dc-row-val { font-family: var(--font-data); font-size: 14px; min-width: 0; color: var(--text); }
+.dc-row-val.words { font-family: var(--font-ui); }
+.dc-row-val.over { color: #ff6b6b; }
+.dc-row-val.near { color: var(--warn); }
+.dc-row-val.stale { color: var(--air); }
+.dc-row-val.ok { color: var(--ok); }
+.dc-row-val.policy { color: #eef2f6; font-family: var(--font-ui); }
+.dc-row-lim { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.dc-row-against { font-family: var(--font-data); font-size: 12px; color: #93a1af; white-space: nowrap; }
+.dc-bar { position: relative; display: block; width: 60px; height: 4px; background: var(--line); border-radius: 2px; }
+.dc-bar-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 2px; background: var(--text); }
+.dc-bar-fill.over { background: #ff6b6b; }
+.dc-bar-fill.near { background: var(--warn); }
+.dc-bar-soft { position: absolute; top: -3px; width: 1px; height: 10px; background: var(--text); }
+.dc-chev { transition: transform 0.12s; }
+.dc-row-btn[aria-expanded='true'] .dc-chev { transform: rotate(90deg); }
+.dc-row-more { padding: 0 2px 10px; display: flex; flex-direction: column; gap: 6px; }
+.dc-row-more p { margin: 0; font-size: 13px; line-height: 1.45; color: #b9c4cf; }
+.dc-row-more code { align-self: flex-start; font-family: var(--font-data); font-size: 11.5px; color: #93a1af; background: var(--panel); border: 1px solid var(--line); border-radius: 3px; padding: 1px 5px; }
+
+.dc-more { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; color: #93a1af; }
+.dc-details-btn { background: transparent; border: 1px solid #2b3a4d; color: #c9d3dd; font: inherit; font-size: 13px; padding: 6px 12px; border-radius: 4px; cursor: pointer; min-height: 34px; }
+.dc-details-btn:hover { border-color: #3a4b60; }
+.dc-details { display: flex; flex-direction: column; gap: 8px; cursor: auto; }
+.dc-details ul { margin: 0; padding: 9px 12px 9px 26px; background: var(--panel); border-radius: 4px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; line-height: 1.45; color: #b9c4cf; }
+.dc-note { box-sizing: border-box; background: var(--bg); border: 1px solid #2b3a4d; color: var(--text); padding: 7px 10px; border-radius: 4px; font: inherit; font-size: 13px; }
+
+.dc-tomb { margin: 0; padding: 9px 10px; border: 1px dashed #93a1af; border-radius: 4px; font-size: 13.5px; line-height: 1.45; color: #eef2f6; }
+
+.dc-options { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; cursor: auto; }
+.dc-opt { box-sizing: border-box; text-align: left; background: var(--panel); border: 1px solid #2b3a4d; color: #eef2f6; font: inherit; padding: 9px 11px; border-radius: 5px; min-height: 58px; display: flex; flex-direction: column; justify-content: center; gap: 3px; cursor: pointer; }
+.dc-opt:hover:not(:disabled) { border-color: #4b5f78; background: #141c25; }
+.dc-opt:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.dc-opt:disabled { opacity: 0.45; cursor: default; }
+.dc-opt-label { font-size: 15px; font-weight: 600; }
+.dc-opt-sub { font-size: 12.5px; line-height: 1.35; color: #93a1af; }
+.dc-opt.risk .dc-opt-sub { color: var(--warn); }
+.dc-opt.lasting .dc-opt-sub { color: var(--accent); }

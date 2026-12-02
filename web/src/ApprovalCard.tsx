@@ -7,6 +7,8 @@ import { RationaleText } from './Rationale'
 import { StepUpField } from './StepUp'
 import { Proposer } from './Proposer'
 import { DeliveryHolds } from './DeliveryHolds'
+import { DecisionCard } from './DecisionCard'
+import { CARD_KINDS } from './cardModel'
 import { OfficerNote } from './OfficerNote'
 import { stepUpProof, stepUpReady, useStepUp } from './stepUpState'
 import { reportView } from './operatorView'
@@ -52,14 +54,25 @@ export interface CardProps {
   cause?: ReactNode
   /** what a vehicle is doing now, in the words of its order (orderWords.ts) */
   doing: (uid: string) => string
+  /** an AI watch officer is on this run */
+  officer?: boolean
+  /** the order left the Inbox while the person had it open (kept in place, its buttons off) */
+  gone?: boolean
 }
 
-/** A pending approval, in murmur-i9zw's order: who asks and the time to decide, the ask as one
+/** A pending approval: a delivery order's decision card, or for the other kinds, in murmur-i9zw's order: who asks and the time to decide, the ask as one
  *  sentence, Now / After / Holds, the catch, the proposer's reasons word for word, two equal
  *  buttons naming their outcomes and what leaving it does. The checks, the coordinates and the
  *  note are folded behind a click; nothing the person approves on is removed. The policy's route
  *  is said once, in the section header (InboxPanel.tsx). */
-export function ApprovalCard({ intent: i, vehicles, now, selected, onFocus, onDone, cause, doing }: CardProps) {
+export function ApprovalCard(props: CardProps) {
+  // a delivery order (bd fleetmesh-n15): the decision card, its facts above the fold
+  if (CARD_KINDS.has(props.intent.kind) && props.intent.group == null) return <DecisionCard {...props} />
+  return <OrderCard {...props} />
+}
+
+/** An order of the kinds inherited from the earlier project (orbit, patrol, transit, group orders). */
+function OrderCard({ intent: i, vehicles, now, selected, onFocus, onDone, cause, doing }: CardProps) {
   const [note, setNote] = useState('')
   const [noting, setNoting] = useState(false)
   const [busy, setBusy] = useState(false)

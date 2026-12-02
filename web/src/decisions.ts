@@ -33,9 +33,36 @@ export interface Check {
   detail: string
   /** a delivery rule's stable reason codes behind a hold or a refusal (`ENERGY_MARGIN_THIN`) */
   codes?: string[]
+  /** rules 10: the facts behind each code, as data (the card's rows; absent under older rules) */
+  facts?: CheckFact[]
   /** rules 34, a group order's failing check of one member: what it makes of that member
    *  (waiting: it joins if it passes in time; excluded: no member order) */
   member?: 'waiting' | 'excluded'
+}
+
+/** Rules 10 (crates/fleetmesh-decide/src/rules.rs `CheckFact`): one fact a reason code rests on. */
+export interface CheckFact {
+  code: string
+  /** what the value is: `gust`, `parcel`, `approach`, `report_age`, `look_age`, ... */
+  what: string
+  /** whom or where, when not the order's own vehicle: a vehicle's uid, a track, a zone, a hub */
+  about?: string
+  /** `about` in words, where its id is no name a person knows (a track) */
+  label?: string
+  value?: number
+  unit?: string
+  /** where the rule starts to hold */
+  soft?: number
+  /** where it refuses */
+  hard?: number
+  /** the limits are a floor (a separation, a battery, a visibility) */
+  floor?: boolean
+  /** when, seconds after the decision */
+  in_s?: number
+  /** how old the fact behind it is, seconds */
+  age_s?: number
+  /** a value that is no number */
+  state?: string
 }
 
 export interface PolicyDecision {

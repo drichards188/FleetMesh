@@ -677,6 +677,42 @@ Consequences: PLAN.md's "not in this plan" no longer excludes other vehicles; th
 "no transport meaning" instead of "no delivery meaning"; the README and AGENTS.md describe the
 wider aim. Nothing built changes, so no rules version.
 
+
+## 2026-12-02: A decision card shows the minimum, with the facts as data (rules 10)
+
+The maintainer, on a held order's card: "this is unintelligible. whats the minimum info expressed as
+concisely as possible ... we can have more details exposed by the user opting in." Measured on the
+27 Nov and 2 Dec runs, a typical held order's card read at about 183 words (some 48 s at the
+attention-cost proxy) and the worst at 508. The design was mocked for every kind of item that
+reaches the person and pressure-tested (bd fleetmesh-n15, with the canvas linked there); the
+maintainer chose to keep the AI officer's verdict above the facts ("sets the stage").
+
+- **One skeleton for every card.** What kind of item, who asks and its id, the clock and what zero
+  does where that is not plainly "not sent"; the ask in one line; the AI officer's line (it
+  recommends, was not asked, ran out of time, or answered without reading the details: never
+  silently absent while an officer is on the run); at most five fact rows, each who, value and
+  limit, with a band where a value sits under a ceiling, a pin where it is on the map, and a sentence
+  on opening; what passed and the details (the engine's own words, the proposer's and the
+  officer's word for word) on request; two options named by their outcomes, with a risk on the side
+  that carries it and a lasting effect on the button that makes it. Every card says why it is
+  there, a hold that is the policy's alone included ("Why you: away from a hub").
+- **The engine logs the facts behind each reason code (rules 10).** A check result carries `facts`:
+  for each code, the value, its unit, the soft and hard limits and whether they are a floor, whom or
+  where it is about (another vehicle, a track, a drop zone, a hub), when and how old. The console
+  builds the rows from them instead of reading the check's sentence, which is unchanged. No outcome,
+  code, threshold or policy key changed; a log under rules 9 or older carries no facts, and replay
+  flags facts in a log that claims an older version.
+- **A card that leaves the Inbox while the person has it stays in place**, says what happened and
+  that nothing was sent, its buttons off, for 20 s: 35 of the 40 orders withdrawn as held too long
+  on those runs had been opened on the console, and a card that vanishes moves the next click onto
+  another card's button.
+
+Not done yet, each in bd under fleetmesh-n15: the dispatcher still withdraws an order a person has
+open; the officer's first line is not yet asked for in the buttons' words; two vehicles for one hub
+reach the person with nothing to choose by; a landing's card cannot say what is below the vehicle;
+the alerts, the pattern card and the is-it-lost card keep their old form; the orders of the kinds
+inherited from the earlier project (orbit, patrol, groups) keep theirs.
+
 ## 2026-12-02: One desk over every mode, passengers with each mode, and who is aboard sets the threshold
 
 The maintainer, on the three questions the scope change left open: "one person over everything by

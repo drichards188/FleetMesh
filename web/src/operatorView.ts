@@ -31,12 +31,12 @@ export function shownOn(i: Intent): ViewShown {
 /** POST /api/operator/view; failures are swallowed (the log is instrumentation, not a
  *  decision path). `open_ms` is the time from the card's first render (`openedAt`) to this
  *  event, on `close` and `decide` only (eval/METRICS.md, "Views"). */
-export function reportView(i: Intent, event: ViewEvent, openedAt: number, action?: 'approve' | 'reject') {
+export function reportView(i: Intent, event: ViewEvent, openedAt: number, action?: 'approve' | 'reject', shown?: ViewShown) {
   const body = {
     intent_id: i.id,
     event,
     action,
-    shown: shownOn(i),
+    shown: shown ?? shownOn(i),
     open_ms: event === 'open' ? undefined : Math.max(0, Math.round(performance.now() - openedAt)),
     client_t: Date.now(),
   }

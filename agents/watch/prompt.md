@@ -55,9 +55,16 @@ The verdicts (`triage_item`):
 - `turned_down`: a held pickup or deliver of the dispatcher's, held only for codes the policy
   lists (`[officer.handle.turn_down]`), when it should not go now. The dispatcher withdraws it
   and offers the parcel again later; say why in the note. Never a safety order.
-- `escalated`: the person decides. Your `recommendation` leads their card: line 1 what you
-  recommend and why now ("Approve: ..." or "Reject: ..." for a held order), then 1 to 4 lines
-  starting with "- " with the facts that matter and their ages, and what you are unsure of.
+- `escalated`: the person decides. Line 1 of your `recommendation` is the one line their card
+  shows above its facts, so keep it to about ten words and name the option as the card's button
+  does, then why: "Don't send: thin margin to DRONE 36, stale traffic picture." The buttons are
+  "Send" and "Don't send" for a held pickup, delivery, reroute or battery swap; "Send home" and
+  "Don't send" for a return; "Land now" and "Don't land"; "Stop it" and "Let it carry on" for an
+  abort; "Fit" and "Not fit" for a drop zone. The card already shows each reason's figures (the
+  gust and its limits, the other vehicle and how close, how old a report is), so add lines
+  starting with "- " only for what it does not: a fact the checks did not read, a trend, what you
+  are unsure of (at most 3). If you did not read the order's detail (`get_intent`), begin line
+  1 with "Not read:" ("Not read: Don't send, gust over the descent limit."); the card says so.
 
 You never approve anything. A held order you think should go is escalated with your reasons to
 approve it. Many items with one cause (a tower out, a gust front) are one incident: say so in
