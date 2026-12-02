@@ -181,7 +181,7 @@ pub enum UnknownEndurance {
 /// with the rules it was produced under. `run.started` records it. FleetMesh starts at 1;
 /// new behaviour is gated on a named `*_SINCE` constant set to the version that adds it
 /// (never a literal), and replay is taught the same gate in the same change.
-pub const RULES_VERSION: u32 = PLAYS_SINCE;
+pub const RULES_VERSION: u32 = GROUND_STOP_RECALL_SINCE;
 
 /// Rules 2: delivery points are approved ahead of time and a person is asked only about an
 /// exception (docs/DECISIONS.md, 2026-11-25, "Routine deliveries need no person"). A drop zone
@@ -287,6 +287,16 @@ pub const OFFICER_TRIAGE_SINCE: u32 = 7;
 /// (schema 5), and a parcel's facts its priority and drop zone.
 pub const PLAYS_SINCE: u32 = 8;
 
+/// Rules 9: a ground stop may bring the hub's drones in the air home (docs/design/incidents.md
+/// section 3, docs/DECISIONS.md 2026-12-02, "A ground stop can bring the fleet home"). A person
+/// adopting a ground stop chooses `recall` (`play.adopted`'s play carries it): the dispatcher then
+/// brings every vehicle on a delivery that left the play's hub back to its base with the parcel
+/// aboard, by a return to the hub decided as any return is, and offers each parcel again once the
+/// play lets it go (not a try). A parcel the play excepts (`except_priority`) carries on. Under
+/// rules 8 a ground stop held departures only and its vehicles in the air carried on. No check,
+/// threshold or policy key changed; the policy schema stays 5.
+pub const GROUND_STOP_RECALL_SINCE: u32 = 9;
+
 /// The fields each rules version added to what a log carries: (the version that added it, where
 /// it is). Replay flags a log whose `run.started` claims an older version but that carries one of
 /// them (an event that could not have existed then: a newer log given an older header).
@@ -301,6 +311,7 @@ pub const RULES_MARKERS: &[(u32, &str)] = &[
     (OFFICER_TRIAGE_SINCE, "triage.routed"),
     (PLAYS_SINCE, "policy.plays"),
     (PLAYS_SINCE, "play.adopted"),
+    (GROUND_STOP_RECALL_SINCE, "play.adopted.play.recall"),
 ];
 
 /// The newest decision rules this build can decide under and replay: [`RULES_VERSION`] itself,

@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { type HubWind, judgeWind } from './hubSummary'
-import { DEFAULT_LIMITS, type Incident, incidentCount, incidentStand, incidentTitle, liftWords, PLAY_CODES, type Play, type PlayAsk, type PlayRec, playWords } from './playWords'
+import { DEFAULT_LIMITS, type Incident, incidentCount, incidentStand, incidentTitle, liftWords, PLAY_CODES, type Play, type PlayAsk, type PlayRec, playWords, recallWords } from './playWords'
 import { adoptPlay, liftPlay } from './plays'
 import './incident.css'
 
@@ -13,6 +13,8 @@ interface Props {
   plays: Play[]
   /** the watch officer's recommendation for it */
   rec: PlayRec | null
+  /** its hub's vehicles out on deliveries now (outbound or at their zones) */
+  out?: number
   /** its items' cards, as the Inbox would show each */
   members: ReactNode[]
   /** the other items at its hub, of another cause, in words */
@@ -25,7 +27,7 @@ interface Props {
  *  a play the person adopts (a ground stop until the wind drops, or limits within which orders
  *  go), or each item decided as before. What is of another cause at the hub is said, never folded
  *  in. A play in force says how its end stands and can be lifted. */
-export function IncidentCard({ incident, hubName, weather, plays, rec, members, others, onDone }: Props) {
+export function IncidentCard({ incident, hubName, weather, plays, rec, out = 0, members, others, onDone }: Props) {
   const [open, setOpen] = useState(false)
   const [limitsOpen, setLimitsOpen] = useState(false)
   const [limits, setLimits] = useState(DEFAULT_LIMITS)
@@ -44,6 +46,7 @@ export function IncidentCard({ incident, hubName, weather, plays, rec, members, 
     }
   }
   const adopt = (ask: PlayAsk, what: string) => act(what, () => adoptPlay(ask))
+  const outWords = out > 0 ? ` ${out} drone${out === 1 ? ' is' : 's are'} out on deliveries.` : ''
   const windWords =
     w && weather?.gust_mps != null
       ? w.band === 'over'
@@ -60,7 +63,12 @@ export function IncidentCard({ incident, hubName, weather, plays, rec, members, 
         <span className="inc-n">{incidentCount(incident)}</span>
       </header>
       {incidentStand(incident) && <p className="inc-stand">{incidentStand(incident)}</p>}
-      {windWords && <p className={`inc-wind ${w?.band ?? ''}`}>{windWords}</p>}
+      {windWords && (
+        <p className={`inc-wind ${w?.band ?? ''}`}>
+          {windWords}
+          {w?.band === 'marginal' || w?.band === 'over' ? outWords : ''}
+        </p>
+      )}
 
       {plays.map((p) => (
         <PlayInForce key={p.id} play={p} onDone={onDone} />
@@ -78,10 +86,16 @@ export function IncidentCard({ incident, hubName, weather, plays, rec, members, 
 
       {plays.length === 0 && (
         <div className="inc-acts">
-          <p className="inc-ask">Answer the pattern once:</p>
-          <button className="inc-play-btn" disabled={busy} onClick={() => adopt({ kind: 'ground_stop', hub: incident.hub, lift: weather ? 'wind' : undefined, except_priority: 3 }, 'Ground stop adopted')}>
+          <p className="inc-ask">Keep flying, or stop? Answer the pattern once:</p>
+          <button
+            className="inc-play-btn"
+            disabled={busy}
+            onClick={() => adopt({ kind: 'ground_stop', hub: incident.hub, lift: weather ? 'wind' : undefined, except_priority: 3, recall: true }, 'Ground stop adopted: the drones in the air are coming home')}
+          >
             Ground stop{weather ? ' until the wind drops' : ''}
-            <small>No departure without you; urgent parcels still ask.</small>
+            <small>
+              {out > 0 ? `The ${out} drone${out === 1 ? '' : 's'} out on deliveries come${out === 1 ? 's' : ''} home with ${out === 1 ? 'its parcel' : 'their parcels'}` : 'Drones in the air come home with their parcels'}; nothing takes off without you; urgent parcels still ask.
+            </small>
           </button>
           {codes.length > 0 && (
             <button className="inc-play-btn" disabled={busy} aria-expanded={limitsOpen} onClick={() => setLimitsOpen((o) => !o)}>
@@ -153,6 +167,7 @@ export function PlayInForce({ play: p, hubName, onDone }: { play: Play; hubName?
         <b>{playWords(p)}</b>
         {hubName ? ` at ${hubName}` : ''}, play {p.id} by {p.by}
       </p>
+      {recallWords(p) && <p>{recallWords(p)[0].toUpperCase() + recallWords(p).slice(1)}.</p>}
       <p className="muted">{liftWords(p)}. Urgent parcels still come to you.</p>
       <button className="ghost mini" disabled={busy} onClick={() => void lift()}>
         Lift it now

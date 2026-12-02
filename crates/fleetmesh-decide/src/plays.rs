@@ -2,7 +2,9 @@
 //! for a pattern, a play. Where one cause makes many held orders alike (gusts over the drones'
 //! soft limit at one hub), the person answers the pattern once instead of each order:
 //!
-//! - a **ground stop** at a hub: no agent's pickup or delivery leaves it without a person;
+//! - a **ground stop** at a hub: no agent's pickup or delivery leaves it without a person; from
+//!   rules 9 ([`crate::rules::GROUND_STOP_RECALL_SINCE`]) one adopted with `recall` also brings
+//!   the hub's vehicles in the air home (the bridge's dispatcher, by returns decided as any is);
 //! - **within limits**: an order held only for the codes the play names, whose trip, parcel and
 //!   battery are within its limits, goes as the person decided.
 //!
@@ -81,8 +83,16 @@ pub struct Play {
     /// Its end condition in words, as the bridge watches it ("gusts under 11 m/s for 5 min").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lifts: Option<String>,
+    /// Rules 9: a ground stop that brings the hub's vehicles in the air home as well (absent:
+    /// departures only, as under rules 8).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub recall: bool,
     /// The person who adopted it.
     pub by: OperatorId,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 /// What a person asks for: the engine gives the play its id, its operator and its `until_t`.
@@ -101,6 +111,9 @@ pub struct PlayRequest {
     pub for_s: u32,
     #[serde(default)]
     pub lifts: Option<String>,
+    /// Rules 9: a ground stop that brings the hub's vehicles in the air home as well.
+    #[serde(default)]
+    pub recall: bool,
 }
 
 /// `[plays]` in the policy file (rules 8, policy schema 5). Absent: no play may be adopted.
@@ -130,6 +143,9 @@ impl PlaysPolicy {
                 }
             }
             PlayKind::Limits => {
+                if r.recall {
+                    return Some("only a ground stop brings vehicles home (recall)".into());
+                }
                 if r.codes.is_empty() {
                     return Some("a limits play names the held codes it answers".into());
                 }
@@ -285,7 +301,7 @@ mod tests {
     }
 
     fn req(kind: PlayKind) -> PlayRequest {
-        PlayRequest { kind, hub: "hub-crissy".into(), codes: vec![], limits: PlayLimits::default(), except_priority: Some(3), for_s: 1800, lifts: None }
+        PlayRequest { kind, hub: "hub-crissy".into(), codes: vec![], limits: PlayLimits::default(), except_priority: Some(3), for_s: 1800, lifts: None, recall: false }
     }
 
     #[test]
@@ -297,6 +313,8 @@ mod tests {
         let limits = PlayLimits { max_trip_m: Some(1500.0), max_mass_kg: Some(1.0), min_battery_pct: Some(60.0) };
         let ok = PlayRequest { codes: vec!["WX_GUST_LIMIT_MARGINAL".into()], limits: limits.clone(), ..req(PlayKind::Limits) };
         assert_eq!(p.refuse(&ok), None);
+        assert!(p.refuse(&PlayRequest { recall: true, ..ok.clone() }).is_some(), "only a ground stop recalls");
+        assert_eq!(p.refuse(&PlayRequest { recall: true, ..req(PlayKind::GroundStop) }), None);
         assert!(p.refuse(&PlayRequest { codes: vec!["WX_GUST_LIMIT".into()], ..ok.clone() }).is_some(), "a refusal's code is never a play's");
         assert!(p.refuse(&PlayRequest { limits: PlayLimits::default(), ..ok.clone() }).is_some(), "limits named");
         assert!(p.refuse(&PlayRequest { limits: PlayLimits { min_battery_pct: Some(120.0), ..limits }, ..ok }).is_some());

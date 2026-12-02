@@ -441,6 +441,7 @@ export function InboxPanel({ banners, decisions, vehicles, now, tab, setTab, sel
           weather={base?.weather ?? null}
           plays={playsAll.filter((p) => p.hub === inc.hub)}
           rec={recs.find((r) => r.incident === inc.id) ?? null}
+          out={(base?.counts.outbound ?? 0) + (base?.counts.delivering ?? 0)}
           members={members.map((m) => m.node)}
           others={inc.others.map(itemWords)}
           onDone={done}

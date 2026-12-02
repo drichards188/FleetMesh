@@ -4645,9 +4645,18 @@ impl PlayCheck {
                     except_priority: play.except_priority,
                     for_s: u32::try_from(span.max(0) / 1000).unwrap_or(u32::MAX),
                     lifts: play.lifts.clone(),
+                    recall: play.recall,
                 };
                 if let Some(why) = pp.refuse(&req) {
                     out.push((format!("a play outside the policy's [plays]: {why}"), json(play), json(pp)));
+                }
+                // rules 9: a ground stop that brings vehicles home (rules markers)
+                if play.recall && !pol.rules.at_least(crate::rules::GROUND_STOP_RECALL_SINCE) {
+                    out.push((
+                        "a field newer than the log's rules version (rules markers)".into(),
+                        "play.adopted.play.recall".into(),
+                        format!("absent before rules {}", crate::rules::GROUND_STOP_RECALL_SINCE),
+                    ));
                 }
                 self.next = play.id + 1;
                 self.plays.insert(play.id, play.clone());

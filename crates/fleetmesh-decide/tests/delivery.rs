@@ -2518,11 +2518,12 @@ mod plays {
             except_priority: Some(3),
             for_s: 1800,
             lifts: Some("gusts under 11 m/s for 5 min".into()),
+            recall: false,
         }
     }
 
     fn ground_stop() -> PlayRequest {
-        PlayRequest { kind: PlayKind::GroundStop, hub: "hub-presidio".into(), codes: vec![], limits: PlayLimits::default(), except_priority: Some(3), for_s: 600, lifts: None }
+        PlayRequest { kind: PlayKind::GroundStop, hub: "hub-presidio".into(), codes: vec![], limits: PlayLimits::default(), except_priority: Some(3), for_s: 600, lifts: None, recall: false }
     }
 
     #[test]
@@ -2607,6 +2608,33 @@ mod plays {
         let after = r.agent(deliver());
         assert_eq!(r.tier(after).1, "(hold)", "its time ran out");
         r.replays();
+    }
+
+    #[test]
+    fn a_ground_stop_that_recalls_is_logged_as_adopted_and_only_from_rules_9() {
+        let mut r = Rig::new();
+        assert!(adopt(&mut r, PlayRequest { recall: true, ..limits(20_000.0) }).is_err(), "only a ground stop recalls");
+        adopt(&mut r, PlayRequest { recall: true, ..ground_stop() }).expect("adopted");
+        assert!(r.engine.plays().iter().all(|p| p.recall), "{:?}", r.engine.plays());
+        // routing is the ground stop's, recall or not: the dispatcher brings vehicles home
+        let agent = r.agent(deliver());
+        assert_eq!(r.tier(agent).1, "(ground stop)");
+        assert!(r.log.text().contains("\"recall\":true"), "the play carries its recall");
+        r.replays();
+        let mut old = Rig::with_policy(Policy {
+            rules: RulesConfig { rules_version: fleetmesh_decide::GROUND_STOP_RECALL_SINCE - 1, ..RulesConfig::default() },
+            ..Policy::load(&root().join("sim/policy.toml")).expect("policy")
+        });
+        assert!(adopt(&mut old, PlayRequest { recall: true, ..ground_stop() }).is_err(), "rules 8 bring no vehicle home");
+        adopt(&mut old, ground_stop()).expect("a rules 8 ground stop");
+        assert!(!old.log.text().contains("\"recall\""), "a rules 8 play logs no recall");
+        let rep = super::replay_any(&old.log.text());
+        assert!(rep.ok(), "{:?}", rep.mismatches);
+        // a rules 9 recall given a rules 8 header: replay says the field is newer than the log
+        let text = r.log.text().replacen(&format!("\"rules_version\":{}", fleetmesh_decide::RULES_VERSION), &format!("\"rules_version\":{}", fleetmesh_decide::GROUND_STOP_RECALL_SINCE - 1), 1);
+        assert_ne!(text, r.log.text(), "the header names its rules");
+        let rep = super::replay_any(&text);
+        assert!(rep.mismatches.iter().any(|m| m.logged == "play.adopted.play.recall"), "{:?}", rep.mismatches);
     }
 
     #[test]

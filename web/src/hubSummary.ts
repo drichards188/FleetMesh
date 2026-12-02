@@ -211,7 +211,7 @@ export function hubDetails(b: Base, parcels: readonly Parcel[], elapsedS: number
   // whether it can fly
   if (b.open === false) summary.push('Closed: nothing leaves it.')
   else if (w?.band === 'over')
-    summary.push(`${w.by === 'gust' ? 'Gusts' : 'Wind'} of ${m1(w.value)} m/s are over the ${w.who}' ${m1(w.hard ?? w.value)} m/s limit: no new delivery leaves, and those in the air are sent home.`)
+    summary.push(`${w.by === 'gust' ? 'Gusts' : 'Wind'} of ${m1(w.value)} m/s are over the ${w.who}' ${m1(w.hard ?? w.value)} m/s limit: no new delivery leaves.`)
   else if (w?.band === 'marginal')
     summary.push(`${w.by === 'gust' ? 'Gusts' : 'Wind'} of ${m1(w.value)} m/s are over the ${w.who}' ${m1(w.soft ?? w.value)} m/s soft limit: new deliveries are held for a decision.`)
   else if (w) summary.push(`Operating normally: ${w.by === 'gust' ? 'gusts' : 'wind'} ${m1(w.value)} m/s, under the ${w.who}' ${m1(w.soft ?? w.value)} m/s limit.`)

@@ -63,7 +63,7 @@ assert.deepEqual(d.summary, [
   '3 parcels wait here, 1 late; the next is due in 5 min.',
 ])
 assert.deepEqual(d.fleet.map((s) => s.state), ['attention', 'holding', 'ready', 'outbound'], "the Fleet list's order: problems first")
-assert.equal(hubDetails({ ...base, counts: { ready: 40 }, weather: drone(15.2) }, [], 0).summary[0], "Gusts of 15.2 m/s are over the drones' 14.0 m/s limit: no new delivery leaves, and those in the air are sent home.")
+assert.equal(hubDetails({ ...base, counts: { ready: 40 }, weather: drone(15.2) }, [], 0).summary[0], "Gusts of 15.2 m/s are over the drones' 14.0 m/s limit: no new delivery leaves.")
 assert.equal(hubDetails({ ...base, counts: { ready: 4 } }, [], 0).summary.join(' '), 'Operating normally. Nothing here needs you. Of its vehicles, 4 ready.')
 // the header's words: whether it can fly first
 assert.deepEqual(stateWords(marginal), { words: 'Marginal wind', tone: 'warn' })

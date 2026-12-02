@@ -38,6 +38,10 @@ export interface Play {
   /** ms, the bridge's clock */
   until_t: number
   lifts?: string | null
+  /** rules 9: a ground stop that brings the hub's drones in the air home as well */
+  recall?: boolean
+  /** rules 9: what its recall has done (the bridge's book): brought home, still on the way */
+  recalled?: { total: number; under_way: number }
   by: string
   /** how its end condition stands (the bridge watches it) */
   lift?: { below_mps: number; clear_s: number; needs_s: number }
@@ -93,8 +97,8 @@ export function incidentStand(i: Pick<Incident, 'mine' | 'with_officer' | 'settl
 
 /** What a play does, in a line: "Ground stop: no departure without you" or "Within limits: trips
  *  up to 1.5 km, parcels up to 1 kg, battery 60% or more". */
-export function playWords(p: Pick<Play, 'kind' | 'limits'>): string {
-  if (p.kind === 'ground_stop') return 'Ground stop: nothing leaves without you'
+export function playWords(p: Pick<Play, 'kind' | 'limits'> & { recall?: boolean }): string {
+  if (p.kind === 'ground_stop') return p.recall ? 'Ground stop: drones in the air come home, nothing leaves without you' : 'Ground stop: nothing leaves without you'
   const l = p.limits ?? {}
   const parts = [
     l.max_trip_m != null ? `trips up to ${l.max_trip_m >= 1000 ? `${(l.max_trip_m / 1000).toFixed(1)} km` : `${Math.round(l.max_trip_m)} m`}` : '',
@@ -116,6 +120,16 @@ export function liftWords(p: Pick<Play, 'lift' | 'lifts' | 'left_s'>): string {
   return p.lifts ?? ''
 }
 
+/** What a recalling ground stop has done: "3 of 7 recalled drones still on their way home", "all
+ *  7 recalled drones are home", or nothing when it recalled none. */
+export function recallWords(p: Pick<Play, 'recall' | 'recalled'>): string {
+  const r = p.recalled
+  if (!p.recall || !r || r.total === 0) return ''
+  const drones = (k: number) => `${k} recalled drone${k === 1 ? '' : 's'}`
+  if (r.under_way === 0) return r.total === 1 ? 'the recalled drone is home' : `all ${drones(r.total)} are home`
+  return `${r.under_way} of ${drones(r.total)} still on ${r.under_way === 1 ? 'its' : 'their'} way home`
+}
+
 /** An Inbox card's key for an incident's item (InboxPanel.tsx keys an order `i<id>`, an alert by
  *  its id). */
 export function cardKey(item: string): string {
@@ -132,4 +146,6 @@ export interface PlayAsk {
   limits?: PlayLimits
   except_priority?: number
   lift?: 'wind'
+  /** rules 9: a ground stop that brings the hub's drones in the air home as well */
+  recall?: boolean
 }

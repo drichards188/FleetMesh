@@ -1538,6 +1538,9 @@ impl Engine {
         if let Some(why) = pp.refuse(&req) {
             return Err(EngineError::Play(why));
         }
+        if req.recall && !self.policy.rules.at_least(crate::rules::GROUND_STOP_RECALL_SINCE) {
+            return Err(EngineError::Play(format!("these decision rules bring no vehicle home with a play (rules {})", crate::rules::GROUND_STOP_RECALL_SINCE)));
+        }
         let now = self.now();
         let play = crate::plays::Play {
             id: self.next_play,
@@ -1548,6 +1551,7 @@ impl Engine {
             except_priority: req.except_priority,
             until_t: now.plus_ms(i64::from(req.for_s) * 1000),
             lifts: req.lifts,
+            recall: req.recall,
             by: by.operator().clone(),
         };
         self.emit_at(now, EventBody::PlayAdopted { play: play.clone(), session: by.session() })?;

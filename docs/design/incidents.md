@@ -1,6 +1,7 @@
 # Incidents and plays: one decision for a pattern
 
-Status: rules 8 (`PLAYS_SINCE`), 2026-11-27. Drafted after a wind-event run where one cause (gusts
+Status: rules 8 (`PLAYS_SINCE`), 2026-11-27; a ground stop that recalls, rules 9
+(`GROUND_STOP_RECALL_SINCE`), 2026-12-02. Drafted after a wind-event run where one cause (gusts
 over the drones' soft limit) produced about six identical decisions a minute, each with the same
 obvious answer, and every order turned down came back a few minutes later: whoever decided, the
 person or the watch officer, was knocking the same item down again and again. The officer's own
@@ -43,7 +44,14 @@ re-derives each routing from them.
 
 - **Ground stop** (`ground_stop`): no agent's pickup or delivery leaves the hub without a person.
   The policy routes such an order to a person (`(ground stop)`); the dispatcher proposes none, and
-  withdraws its own that wait for a person. Its vehicles in the air carry on.
+  withdraws its own that wait for a person. Under rules 8 its vehicles in the air carry on.
+- **A ground stop that recalls** (rules 9, `recall`, logged with the play): its vehicles in the air
+  come home as well. The dispatcher sends each vehicle on a delivery that left the hub back to its
+  base with the parcel aboard, by a return decided as any return is (its newer order supersedes
+  the delivery; one still waiting for a person is withdrawn first), and offers each parcel again
+  once the play lets it go, not counted as a try. A parcel the play excepts carries on; one already
+  let go is counted delivered. The console's ground stop recalls; `GET /api/plays` says how many
+  it brought home and how many are still on their way.
 - **Within limits** (`limits`): an order held only for the codes the play names (soft-band codes
   the policy lets a play answer, `[plays] codes`), whose trip, parcel and battery are within its
   limits, goes as the person decided (`(play)`); one outside them waits for a person as before.

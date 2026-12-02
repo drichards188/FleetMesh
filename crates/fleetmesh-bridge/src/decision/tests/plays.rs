@@ -7,7 +7,7 @@ use crate::decision::plays::PlayAsk;
 use fleetmesh_decide::plays::{PlayKind, PlayLimits};
 
 fn ground_stop(hub: &str) -> PlayAsk {
-    PlayAsk { kind: PlayKind::GroundStop, hub: hub.into(), codes: vec![], limits: PlayLimits::default(), except_priority: Some(3), for_s: Some(600), lift: None }
+    PlayAsk { kind: PlayKind::GroundStop, hub: hub.into(), codes: vec![], limits: PlayLimits::default(), except_priority: Some(3), for_s: Some(600), lift: None, recall: false }
 }
 
 /// A held order of the dispatcher's for vehicle 7's delivery of `parcel` (a confirmation, which
@@ -63,11 +63,59 @@ async fn a_ground_stop_withdraws_the_dispatchers_held_orders_but_an_urgent_parce
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_recalling_ground_stop_brings_the_hubs_deliveries_home_but_an_urgent_parcels() {
+    let r = rig();
+    // on their way from the Crissy Field hub (hub-presidio), about 2 km out
+    r.vehicle(7, Firmware::Copter, "delivery_drone", (37.8000, -122.4420));
+    r.vehicle(8, Firmware::Copter, "delivery_drone", (37.8010, -122.4430));
+    sleep(Duration::from_millis(500)).await;
+    let zone = r.d.places().drop_zones.keys().next().expect("a drop zone").clone();
+    r.d.test_parcel("p-1", "hub-presidio", &zone, 1.0, 1);
+    r.d.test_parcel("p-2", "hub-presidio", &zone, 1.0, 3);
+    r.d.test_loaded("7", "p-1");
+    r.d.test_loaded("8", "p-2");
+    // the recalls the log says, as (vehicle, parcel, detail)
+    let recalled = |r: &Rig| -> Vec<(String, String, String)> {
+        r.log
+            .text()
+            .lines()
+            .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+            .filter(|e| e["type"] == "delivery.event" && e["kind"] == "recalled")
+            .map(|e| (e["uid"].as_str().unwrap_or("").to_string(), e["parcel"].as_str().unwrap_or("").to_string(), e["detail"].as_str().unwrap_or("").to_string()))
+            .collect()
+    };
+    // a ground stop for departures only leaves the vehicles in the air on their way (rules 8)
+    let stop = r.d.adopt_play(&op1(), ground_stop("hub-presidio")).expect("adopted");
+    assert!(stop.get("recall").is_none(), "{stop}");
+    r.d.test_recall().await;
+    assert!(recalled(&r).is_empty(), "departures only");
+    r.d.lift_play(&op1(), stop["id"].as_u64().expect("id")).expect("lifted");
+    // one that recalls brings 7 home with its parcel (its return is decided as any return: here it
+    // waits out the test vehicle's unknown navigation); 8's urgent parcel is outside it
+    let play = r.d.adopt_play(&op1(), PlayAsk { recall: true, ..ground_stop("hub-presidio") }).expect("adopted");
+    assert_eq!(play["recall"], true);
+    r.d.test_recall().await;
+    let got = recalled(&r);
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert_eq!((got[0].0.as_str(), got[0].1.as_str()), ("7", "p-1"));
+    assert!(got[0].2.contains(&format!("play {}", play["id"])), "{got:?}");
+    let listed = r.d.plays_json()["plays"][0].clone();
+    assert_eq!((listed["recalled"]["total"].as_u64(), listed["recalled"]["under_way"].as_u64()), (Some(1), Some(1)), "{listed}");
+    // a step later, nothing more: 7's delivery is a return now
+    r.d.test_recall().await;
+    assert_eq!(recalled(&r).len(), 1);
+    r.replays();
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_play_is_refused_for_an_unknown_hub_or_outside_the_policy() {
     let r = rig();
     assert!(r.d.adopt_play(&op1(), ground_stop("hub-nowhere")).is_err());
     assert!(r.d.adopt_play(&op1(), PlayAsk { for_s: Some(99_999), ..ground_stop("hub-presidio") }).is_err(), "longer than [plays] max_s");
     assert!(r.d.adopt_play(&op1(), PlayAsk { kind: PlayKind::Limits, ..ground_stop("hub-presidio") }).is_err(), "a limits play names its codes and limits");
+    let limits = PlayLimits { max_trip_m: Some(1500.0), ..PlayLimits::default() };
+    let codes = vec!["WX_GUST_LIMIT_MARGINAL".to_string()];
+    assert!(r.d.adopt_play(&op1(), PlayAsk { kind: PlayKind::Limits, codes, limits, recall: true, ..ground_stop("hub-presidio") }).is_err(), "only a ground stop recalls");
     r.replays();
 }
 

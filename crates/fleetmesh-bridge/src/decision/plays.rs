@@ -2,7 +2,8 @@
 //! hub (`POST /api/plays`), lifts it (`POST /api/plays/{id}/lift`), and the bridge lifts one whose
 //! end condition clears (the gust at its hub under the soft limit of the platforms based there
 //! for [`PLAY_CLEAR_S`]). The engine holds the plays in force and routes by them; the dispatcher
-//! holds back what they hold (`delivery_rt`).
+//! holds back what they hold (`delivery_rt`), and from rules 9 brings home what a recalling ground
+//! stop recalls.
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -33,6 +34,9 @@ pub struct PlayAsk {
     /// platforms based there for five minutes
     #[serde(default)]
     pub lift: Option<String>,
+    /// Rules 9: a ground stop that brings the hub's drones in the air home as well
+    #[serde(default)]
+    pub recall: bool,
 }
 
 fn urgent() -> Option<u8> {
@@ -66,6 +70,7 @@ impl Decision {
                 except_priority: ask.except_priority,
                 for_s: ask.for_s.unwrap_or(max_s),
                 lifts: lift.as_ref().map(|l| format!("gusts at the hub under {:.1} m/s for {} min", l.below_mps, PLAY_CLEAR_S / 60)),
+                recall: ask.recall,
             };
             let session = Self::session(&mut core.engine, &mut core.sessions, &core.logins, by, &self.consequential_operators, self.auth)?;
             core.engine.adopt_play(session.authority(), req).map_err(engine_err)?
@@ -96,11 +101,16 @@ impl Decision {
     pub fn plays_json(&self) -> Value {
         let plays = self.plays_in_force();
         let now = self.clock.now();
+        let recalls: Vec<(u64, (u32, u32))> = plays.iter().filter(|p| p.recall).map(|p| (p.id, self.recall_view(p.id))).collect();
         let rt = self.rt();
         let list: Vec<Value> = plays
             .iter()
             .map(|p| {
                 let mut v = json!(p);
+                // rules 9: what its recall has done (the deliveries brought home, those still on the way)
+                if let Some((_, (total, under_way))) = recalls.iter().find(|(id, _)| *id == p.id) {
+                    v["recalled"] = json!({ "total": total, "under_way": under_way });
+                }
                 if let Some(l) = rt.play_lifts.get(&p.id) {
                     let clear_s = l.since_ms.map_or(0, |s| (now.0 - s).max(0) / 1000);
                     v["lift"] = json!({ "below_mps": l.below_mps, "clear_s": clear_s, "needs_s": PLAY_CLEAR_S });

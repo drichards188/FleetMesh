@@ -44,6 +44,8 @@
 //!   platform's wind or gust limit, a payload over the gust's derate): a loaded vehicle at its hub
 //!   waits there with its parcel and tries again, and one under way comes home with it; nothing is
 //!   proposed for the weather to refuse, and no parcel fails on a refusal the wind will lift.
+//! - **A recalling ground stop** (rules 9): the vehicles on deliveries from its hub come home with
+//!   their parcels (`recall_for_plays`).
 //!
 //! Nothing here approves anything. Every fact it supplies is part of a decision's logged inputs
 //! or of a `delivery.event` or `dispatch.plan` of the audit log.
@@ -618,8 +620,8 @@ pub struct TryEnd {
     /// `pickup`, `deliver`, `look` (the look before departure or over the zone kept it) or `return`
     pub stage: &'static str,
     /// how it ended: `rejected` (a check refused it), `failed` (the vehicle or the task layer),
-    /// `expired` (nobody decided in time), `voided`, `aborted`, or `kept` (the look kept it aboard
-    /// or at the hub)
+    /// `expired` (nobody decided in time), `voided`, `aborted`, `kept` (the look kept it aboard
+    /// or at the hub), or `recalled` (a person's ground stop brought it home, rules 9)
     pub ended: &'static str,
     /// the reason codes of the checks that refused or held it (none for a task-layer failure)
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -732,6 +734,11 @@ pub struct Issue {
 pub struct Runtime {
     /// Rules 8: the plays the bridge lifts when their end condition clears, by play id.
     pub play_lifts: BTreeMap<u64, PlayLift>,
+    /// Rules 9: the parcels a recalling ground stop is bringing home, by parcel: the play's id, who
+    /// adopted it and its hub (until the parcel is off its vehicle at a hub again).
+    pub recalled: BTreeMap<String, (u64, String, String)>,
+    /// Rules 9: how many deliveries each recalling ground stop has brought home, by play id.
+    pub recall_counts: BTreeMap<u64, u32>,
     /// Rules 8: the watch officer's latest recommendation for each incident, by its id (a view:
     /// the person adopts a play or not).
     pub play_recs: BTreeMap<String, serde_json::Value>,
@@ -904,6 +911,8 @@ impl Decision {
         self.refresh_routes();
         self.refresh_feed(now).await;
         self.follow_jobs(now).await;
+        // rules 9: a recalling ground stop brings the hub's deliveries in the air home
+        self.recall_for_plays(now).await;
         self.watch_navigation(now).await;
         // rules 3: other traffic (the monitor under way, and the picture's own issues)
         self.watch_traffic(now).await;
@@ -1469,6 +1478,87 @@ impl Decision {
         }
     }
 
+    /// Rules 9 ([`fleetmesh_decide::GROUND_STOP_RECALL_SINCE`]): a ground stop a person adopted
+    /// with `recall` brings its hub's deliveries home. Each vehicle on a delivery that left the
+    /// play's hub, with its parcel still aboard, is sent back to its base with it by a return the
+    /// engine decides as any return (its newer order supersedes the delivery); a delivery still
+    /// waiting for a person is withdrawn first. One loaded on the hub's ground that has not set
+    /// off is held there by the stop already. A parcel the play excepts carries on. Each step, so
+    /// a delivery proposed after the stop (a vehicle heard late) is brought home too.
+    async fn recall_for_plays(&self, now: Time) {
+        if !self.rules.at_least(fleetmesh_decide::GROUND_STOP_RECALL_SINCE) {
+            return;
+        }
+        let plays: Vec<fleetmesh_decide::plays::Play> =
+            self.plays_in_force().into_iter().filter(|p| p.kind == fleetmesh_decide::plays::PlayKind::GroundStop && p.recall).collect();
+        if plays.is_empty() {
+            return;
+        }
+        let jobs: Vec<(DUid, Job, ParcelSpec)> = {
+            let rt = self.rt();
+            rt.jobs
+                .iter()
+                .filter(|(_, j)| j.stage == Stage::Deliver)
+                .filter_map(|(u, j)| Some((u.clone(), j.clone(), rt.parcels.get(j.parcel.as_deref()?)?.spec.clone())))
+                .collect()
+        };
+        for (uid, job, spec) in jobs {
+            let Some(play) = plays.iter().find(|p| p.hub == spec.from && !p.except_priority.is_some_and(|m| spec.priority >= m)) else { continue };
+            if self.vehicle_payload(&uid) == Some("released") {
+                continue;
+            }
+            let state = job.intent.and_then(|id| self.intent_state(id)).map(|(s, _)| s);
+            let going = matches!(state, Some(State::Dispatched | State::Approved | State::AutoApproved | State::Queued));
+            // on the hub's ground and not set off: the stop holds it there (propose_deliver)
+            if self.vehicle_hub(&uid).as_deref() == Some(play.hub.as_str()) && !going {
+                continue;
+            }
+            let p = spec.id.clone();
+            let reason = format!("play {} by {}: a ground stop at {} brings its drones home", play.id, play.by, play.hub);
+            if let Some(id) = job.intent
+                && state == Some(State::PendingApproval)
+                && self.agent_withdraw(&AgentId::new(DISPATCHER), id.0, &reason, Some("pending_approval")).is_err()
+            {
+                continue;
+            }
+            let at_s = self.elapsed(&self.rt(), now);
+            {
+                let mut rt = self.rt();
+                rt.jobs.remove(&uid);
+                rt.recalled.insert(p.clone(), (play.id, play.by.to_string(), play.hub.clone()));
+                *rt.recall_counts.entry(play.id).or_insert(0) += 1;
+                if let Some(r) = rt.parcels.get_mut(&p) {
+                    r.ended(TryEnd {
+                        stage: "deliver",
+                        ended: "recalled",
+                        codes: Vec::new(),
+                        detail: reason.clone(),
+                        vehicle: Some(uid.to_string()),
+                        intent: job.intent.map(|i| i.0),
+                        at_s,
+                    });
+                }
+            }
+            self.log_delivery(
+                "recalled",
+                Some(&uid),
+                Some(&p),
+                &format!("{uid} is brought home with {p} on its way to {}: {reason}", spec.to),
+                json!({ "play": play.id, "hub": play.hub, "intent": job.intent.map(|i| i.0), "was": state.map(|s| format!("{s:?}").to_lowercase()) }),
+            );
+            self.propose_return(&uid, now, Some(&p)).await;
+        }
+    }
+
+    /// Rules 9: what a recalling play has done, for `GET /api/plays`: how many deliveries it
+    /// brought home, and how many are still on their way back.
+    pub(super) fn recall_view(&self, play: u64) -> (u32, u32) {
+        let rt = self.rt();
+        let total = rt.recall_counts.get(&play).copied().unwrap_or(0);
+        let under_way = rt.recalled.values().filter(|(id, _, _)| *id == play).count() as u32;
+        (total, under_way)
+    }
+
     /// A dispatcher job for the tests: `intent` held for `uid`'s pickup or delivery of `parcel`.
     #[cfg(test)]
     pub(super) fn test_job(&self, uid: &str, parcel: &str, deliver: bool, intent: IntentId) {
@@ -1484,6 +1574,27 @@ impl Decision {
         let mut r = ParcelRec::new(spec);
         r.state = PState::Ready;
         self.rt().parcels.insert(id.into(), r);
+    }
+
+    /// The tests' parcel `parcel` loaded on `uid`, on its way (a delivery job not yet proposed).
+    #[cfg(test)]
+    pub(super) fn test_loaded(&self, uid: &str, parcel: &str) {
+        let now = self.clock.now();
+        let mut rt = self.rt();
+        if let Some(r) = rt.parcels.get_mut(parcel) {
+            r.state = PState::Loaded;
+            r.vehicle = Some(DUid::new(uid));
+        }
+        let mut j = Job::new(Some(parcel.into()), Stage::Deliver, None, now.0);
+        j.not_before_ms = i64::MAX;
+        rt.jobs.insert(DUid::new(uid), j);
+    }
+
+    /// The recall's step, for the tests.
+    #[cfg(test)]
+    pub(super) async fn test_recall(&self) {
+        let now = self.clock.now();
+        self.recall_for_plays(now).await;
     }
 
     /// Whether the tests' job for `uid` was withdrawn for a play.
@@ -1715,6 +1826,25 @@ impl Decision {
                 if state == State::Done {
                     self.rt().return_failures.remove(uid);
                 }
+                // rules 9: a recalled parcel its vehicle let go before the return reached it was
+                // delivered after all
+                if let Some(p) = job.parcel.clone()
+                    && self.rt().recalled.contains_key(&p)
+                    && self.vehicle_payload(uid) == Some("released")
+                {
+                    {
+                        let mut rt = self.rt();
+                        rt.recalled.remove(&p);
+                        if let Some(r) = rt.parcels.get_mut(&p) {
+                            r.state = PState::Delivered;
+                            r.delivered_ms = Some(now.0);
+                            r.vehicle = None;
+                        }
+                        rt.delivered += 1;
+                    }
+                    self.log_delivery("parcel", Some(uid), Some(&p), &format!("parcel {p} delivered by {uid} before the recall reached it"), json!({ "state": "delivered", "recalled": true }));
+                    return;
+                }
                 // a parcel it brought back: off the vehicle at the hub, tried again later
                 if let Some(p) = job.parcel.clone() {
                     let hub = self.vehicle_hub(uid);
@@ -1731,6 +1861,23 @@ impl Decision {
     /// open for a later try after `retry_after_s`, or failed after `max_tries`.
     fn parcel_back(&self, p: &str, hub: Option<&str>, now: Time, how: &str) {
         let a = self.auto();
+        // rules 9: one a ground stop brought home is not a try: it waits at the hub for the play
+        let recalled = self.rt().recalled.remove(p);
+        if let Some((play, _, _)) = recalled {
+            {
+                let mut rt = self.rt();
+                let Some(r) = rt.parcels.get_mut(p) else { return };
+                r.vehicle = None;
+                if let Some(h) = hub {
+                    r.spec.from = h.to_string();
+                }
+                r.state = PState::Ready;
+                r.not_before_ms = now.0;
+            }
+            let at = hub.map_or(String::new(), |h| format!(" at {h}"));
+            self.log_delivery("parcel", None, Some(p), &format!("parcel {p} {how}{at} by play {play}'s recall: offered again once the play lets it go (not a try)"), json!({ "state": "ready", "play": play }));
+            return;
+        }
         let failed = {
             let mut rt = self.rt();
             let Some(r) = rt.parcels.get_mut(p) else { return };
@@ -2879,7 +3026,9 @@ impl Decision {
         let at = self.stand_at(uid, &hub).map(|p| [p.lon, p.lat]);
         let params = TaskParams { hub: Some(hub.clone()), at, ..TaskParams::default() };
         let here = self.vehicle_hub(uid).filter(|h| *h != hub);
+        let recall = parcel.and_then(|p| self.rt().recalled.get(p).cloned());
         let why = match (parcel, &here) {
+            (Some(p), _) if let Some((id, by, at)) = &recall => format!("dispatcher: play {id} by {by}, a ground stop at {at}, brings {uid} home: back to {hub} with {p}"),
             (Some(p), _) => format!("dispatcher: {uid} could not deliver {p}: back to {hub} with it"),
             (None, Some(h)) => format!("dispatcher: {uid} is idle at {h}, away from its base: home to {hub}"),
             (None, None) if home => format!("dispatcher: {uid} is done: home to {hub}"),
