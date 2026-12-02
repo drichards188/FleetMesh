@@ -757,6 +757,9 @@ pub struct Runtime {
     /// Rules 8: the watch officer's latest recommendation for each incident, by its id (a view:
     /// the person adopts a play or not).
     pub play_recs: BTreeMap<String, serde_json::Value>,
+    /// The watch officer's latest summary of the situation (`Decision::post_summary`): its text,
+    /// who and when.
+    pub officer_summary: Option<serde_json::Value>,
     /// The Inbox's items as incidents remember them over their window (docs/design/incidents.md):
     /// each as last seen, open or settled since, by its key.
     pub incident_seen: BTreeMap<String, super::incidents::Item>,

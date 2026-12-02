@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { TriageNote } from './decisions'
 import { fmtWorldZ } from './scenarioClock'
-import { type Desk, officerDesk, STALL_RUN, type TriageRecord } from './officerDesk'
+import { type Desk, officerDesk, STALL_RUN, summaryView, type TriageRecord } from './officerDesk'
 import { useTriage } from './useTriage'
 import { spanText } from './delivery'
 import './officer.css'
@@ -117,6 +117,7 @@ export function OfficerDesk({ now, nameOf, full, onLog }: { now: () => number; n
   const { state } = useTriage()
   if (!state?.officer) return null
   const d: Desk = officerDesk(state, now(), nameOf)
+  const sum = summaryView(state.summary, now())
   return (
     <section className={`of-desk${d.stalled ? ' stalled' : ''}${d.onWatch ? '' : ' off'}`} aria-label="The AI watch officer" aria-live="polite">
       <header>
@@ -127,6 +128,19 @@ export function OfficerDesk({ now, nameOf, full, onLog }: { now: () => number; n
           Officer log
         </button>
       </header>
+      {sum && (
+        <div className={`of-summary${sum.stale ? ' stale' : ''}`} aria-label="The situation, in the officer's words">
+          <p className="of-sum-lead">{sum.lead}</p>
+          {sum.lines.length > 0 && (
+            <ul>
+              {sum.lines.map((l, k) => (
+                <li key={k}>{l}</li>
+              ))}
+            </ul>
+          )}
+          <p className="of-sum-age">{sum.stale ? `Written ${spanText(sum.ageS)} ago: the picture may have moved on.` : `Written ${spanText(sum.ageS)} ago.`}</p>
+        </div>
+      )}
       <p className="of-headline">{d.headline}</p>
       {d.stalled && (
         <p className="of-stall" role="alert">

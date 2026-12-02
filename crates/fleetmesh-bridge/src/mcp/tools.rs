@@ -282,6 +282,15 @@ pub struct TriageParams {
 }
 
 #[derive(Deserialize, JsonSchema)]
+pub struct PostSummaryParams {
+    /// The situation in a few lines, bottom line first: line 1 the state of the fleet in one
+    /// sentence, then lines starting with "- ": what matters now and what automation is doing about
+    /// it, what you settled and are watching, and what the person must decide now (or that nothing
+    /// needs them). Vehicles by callsign.
+    pub text: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
 pub struct RecommendPlayParams {
     /// The incident, as get_inbox's `incidents[].id` names it (`weather@hub-crissy`).
     pub incident: String,
@@ -593,6 +602,15 @@ pub fn tools() -> Vec<Tool> {
                 .into(),
             false,
         ),
+        tool::<PostSummaryParams>(
+            "post_summary",
+            "Write the situation summary at the head of the person's Inbox, replacing your last: \
+             what is happening, what you are handling and watching, and what the person must decide \
+             now. The person reads it instead of a card for each notice you settle. It decides \
+             nothing. Logged. Only the run's watch officer may use it."
+                .into(),
+            false,
+        ),
         tool::<RecommendPlayParams>(
             "recommend_play",
             "Recommend a play to the person for an incident (get_inbox: incidents, the items of one \
@@ -809,6 +827,10 @@ pub async fn call(
                 }
                 None => Err(refused(400, format!("verdict {:?}: handled, escalated or turned_down", p.verdict))),
             }
+        }
+        "post_summary" => {
+            let p = params!(PostSummaryParams);
+            mcp.decision.post_summary(agent, &p.text)
         }
         "recommend_play" => {
             let p = params!(RecommendPlayParams);

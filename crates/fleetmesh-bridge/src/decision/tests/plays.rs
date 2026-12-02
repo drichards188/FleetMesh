@@ -146,6 +146,23 @@ async fn a_play_is_refused_for_an_unknown_hub_or_outside_the_policy() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn the_officer_writes_the_situation_summary_and_no_one_else_does() {
+    let r = rig();
+    let officer = fleetmesh_decide::AgentId::new("agent-watch");
+    let text = "Wind rising at Crissy Field hub; deliveries going out\n- DRONE 25 lost its link; its failsafe brings it home\n- nothing needs you now";
+    assert!(r.d.post_summary(&fleetmesh_decide::AgentId::new("agent-planner"), text).is_err(), "only the watch officer");
+    assert!(r.d.post_summary(&officer, "  ").is_err(), "it says something");
+    assert!(r.d.post_summary(&officer, &"x".repeat(crate::decision::SUMMARY_MAX_CHARS + 1)).is_err(), "a few lines");
+    assert!(r.d.triage_json()["summary"].is_null(), "none yet");
+    r.d.post_summary(&officer, text).expect("posted");
+    r.d.post_summary(&officer, "Calm\n- nothing needs you now").expect("replaced");
+    let s = r.d.triage_json()["summary"].clone();
+    assert_eq!((s["text"].as_str(), s["by"].as_str()), (Some("Calm\n- nothing needs you now"), Some("agent-watch")), "the latest only: {s}");
+    assert_eq!(r.log.text().matches("officer.summary").count(), 2, "each logged as the officer's action");
+    r.replays();
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_officer_recommends_a_play_for_an_incident_it_sees_and_no_one_else_does() {
     let r = rig();
     // at the Crissy Field hub (hub-presidio in sim/hubs.toml)

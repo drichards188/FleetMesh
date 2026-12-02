@@ -27,6 +27,38 @@ export interface TriageState {
   counts: { on_watch: boolean; with_officer: number; handled: number }
   open: TriageRecord[]
   history: TriageRecord[]
+  /** the officer's latest summary of the situation (`post_summary`), bridge clock s */
+  summary?: { text: string; by: string; t: number } | null
+}
+
+/** The officer's summary as the desk shows it: its first line, then its "- " lines, and how old it
+ *  is (an old one is marked: the picture may have moved on since). */
+export interface SummaryView {
+  lead: string
+  lines: string[]
+  ageS: number
+  stale: boolean
+}
+
+/** Past this, s, a summary is marked old (the officer rewrites it on change, and on a heartbeat
+ *  once it is five minutes old; the quietest heartbeat comes every five). */
+export const SUMMARY_STALE_S = 600
+
+/** The summary in its parts; none when the officer has written none. Display only: its words are
+ *  the officer's (no markup is read; a line not starting "- " joins the one before it). */
+export function summaryView(s: TriageState['summary'], nowMs: number): SummaryView | null {
+  const text = s?.text?.trim()
+  if (!s || !text) return null
+  const rows = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
+  const lead = rows.shift() ?? ''
+  const lines: string[] = []
+  for (const r of rows) {
+    if (r.startsWith('- ')) lines.push(r.slice(2).trim())
+    else if (lines.length) lines[lines.length - 1] += ` ${r}`
+    else lines.push(r)
+  }
+  const ageS = Math.max(0, Math.round((nowMs - s.t * 1000) / 1000))
+  return { lead, lines, ageS, stale: ageS > SUMMARY_STALE_S }
 }
 
 export interface Working {

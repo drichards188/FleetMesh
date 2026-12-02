@@ -102,6 +102,9 @@ use crate::world::World;
 
 /// An orbit request without a radius gets this (as the task layer always flew it).
 pub const DEFAULT_ORBIT_RADIUS_M: f64 = 200.0;
+
+/// The longest summary of the situation the watch officer may post, characters: a few lines.
+pub const SUMMARY_MAX_CHARS: usize = 1200;
 /// The WebSocket inbox message lists this many recent intents.
 const PUSH_INTENTS: usize = 50;
 
@@ -2299,7 +2302,34 @@ impl Decision {
     /// `GET /api/triage` (rules 7): every item the watch officer triaged this run.
     pub fn triage_json(&self) -> Value {
         let officer = self.lock().engine.policy().officer.clone();
-        self.triage.lock().unwrap_or_else(|e| e.into_inner()).json(officer.as_ref())
+        let mut v = self.triage.lock().unwrap_or_else(|e| e.into_inner()).json(officer.as_ref());
+        // the officer's latest summary of the situation (2026-12-02), its words
+        v["summary"] = self.rt().officer_summary.clone().unwrap_or(Value::Null);
+        v
+    }
+
+    /// The watch officer's summary of the situation (2026-12-02): what is happening, what it is
+    /// handling and watching, and what the person must decide now, in its own words, for the head
+    /// of the person's Inbox in place of a card per notice. Kept (the latest only) and logged as the
+    /// officer's action; it decides nothing. Only the run's watch officer, at most
+    /// [`SUMMARY_MAX_CHARS`].
+    pub fn post_summary(&self, by: &fleetmesh_decide::AgentId, text: &str) -> Result<Value, DecisionError> {
+        let officer = self.lock().engine.policy().officer.as_ref().map(|o| o.agent.clone());
+        if officer.as_deref() != Some(by.as_str()) {
+            return Err(DecisionError::new(403, "only the run's watch officer posts the summary".to_string()));
+        }
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(DecisionError::new(400, "a summary says something".to_string()));
+        }
+        if text.chars().count() > SUMMARY_MAX_CHARS {
+            return Err(DecisionError::new(400, format!("a summary is at most {SUMMARY_MAX_CHARS} characters: keep it to a few lines")));
+        }
+        self.agent_action(by, "officer.summary", text)?;
+        let v = json!({ "text": text, "by": by.as_str(), "t": self.clock.now().0 as f64 / 1000.0 });
+        self.rt().officer_summary = Some(v.clone());
+        self.publish();
+        Ok(v)
     }
 
     /// The items waiting for the watch officer's verdict (rules 7; the change feed's

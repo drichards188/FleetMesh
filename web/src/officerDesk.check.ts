@@ -4,7 +4,7 @@
 // counts are the last ten minutes'; its decisions not landing (its latest items all reaching the
 // person at their deadlines) is said; off watch, everything is the person's.
 import assert from 'node:assert/strict'
-import { firstSentence, itemWords, officerDesk, type TriageRecord, type TriageState } from './officerDesk.ts'
+import { firstSentence, itemWords, officerDesk, SUMMARY_STALE_S, summaryView, type TriageRecord, type TriageState } from './officerDesk.ts'
 
 const name = (u: number | string) => `DRONE ${u}`
 const T = 10_000 // the bridge's clock now, s
@@ -58,4 +58,17 @@ assert.equal(officerDesk(state([], [rec('intent:5', 'untriaged', { at_t: T - 5 }
 // quiet, and off watch
 assert.equal(officerDesk(state([], []), T * 1000, name).headline, 'Nothing waiting on it; nothing has come in for 10 min.')
 assert.equal(officerDesk(state([], [], false), T * 1000, name).headline, 'Off watch: everything comes straight to you.')
+
+// the officer's summary: its first line, then its "- " lines (a line without one joins the line
+// before), its age, and marked old past SUMMARY_STALE_S
+const text = 'Wind rising at Crissy Field hub\n- DRONE 25 lost its link;\n  its failsafe brings it home\n- nothing needs you now\n'
+assert.deepEqual(summaryView({ text, by: 'agent-watch', t: T - 30 }, T * 1000), {
+  lead: 'Wind rising at Crissy Field hub',
+  lines: ['DRONE 25 lost its link; its failsafe brings it home', 'nothing needs you now'],
+  ageS: 30,
+  stale: false,
+})
+assert.equal(summaryView({ text, by: 'agent-watch', t: T - SUMMARY_STALE_S - 1 }, T * 1000)?.stale, true)
+assert.equal(summaryView(null, T * 1000), null)
+assert.equal(summaryView({ text: '  ', by: 'agent-watch', t: T }, T * 1000), null)
 console.log('officerDesk: ok')

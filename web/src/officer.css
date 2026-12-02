@@ -38,6 +38,12 @@
 @keyframes of-breathe { from { opacity: 1; } to { opacity: 0.35; } }
 @media (prefers-reduced-motion: reduce) { .of-live.on { animation: none; } }
 .of-headline { margin: 6px 0 0; color: var(--text); }
+.of-summary { margin: 8px 0 0; padding: 8px 10px; border-left: 2px solid var(--violet); background: var(--panel); }
+.of-summary.stale { border-left-color: var(--muted); opacity: 0.85; }
+.of-sum-lead { margin: 0; font-weight: 600; color: var(--text); }
+.of-summary ul { margin: 4px 0 0; padding-left: 16px; }
+.of-summary li { margin: 2px 0; color: var(--text); }
+.of-sum-age { margin: 4px 0 0; font-size: var(--text-label); color: var(--muted); }
 .of-stall { margin: 6px 0 0; color: var(--warn); }
 .of-working, .of-recent { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 5px; }
 .of-working li { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; align-items: baseline; }
