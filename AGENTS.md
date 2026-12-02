@@ -11,7 +11,8 @@ ground and surface craft) with real tide, current and wind, and AI assistants th
 orders. It exists so people can develop informed opinions on how automation at scale can and
 should be controlled by people. Every order is checked by a deterministic engine and routed by
 policy (sent at once, or held for a person). Say plainly that it is a working draft being
-reshaped for delivery: nothing in it is connected to anything real.
+reshaped for delivery: nothing in it is connected to anything real. The plan widens it to most of
+logistics (trucks, ships, aircraft, passengers), but only the last mile is built.
 
 ## Set up and run
 

@@ -1,0 +1,253 @@
+# Disruptions: what the person handles, at real rates
+
+Status: design draft, 2026-12-02, from the research of that day. Rates are marked P (primary
+source) or S (secondary), D where derived here from published counts, and with a confidence.
+Few operators publish rates; most numbers below come from small counts, and each says so.
+
+## 1. Purpose
+
+The person does not set up orders: routine work runs by policy, and the person handles what goes
+wrong. So the disruptions are the experiment. The three scenarios script a few (a wind ramp, an
+occupied drop zone, cellular congestion, a tower cut, GNSS degradation, jamming and spoofing, other
+traffic), each with one or two reference items. That is too few, too independent and too honest:
+the engine's picture of the world and the world agree almost everywhere, so agreeing with the
+engine is almost always right.
+
+This document sets out how runs get realistic trouble: what kinds, at what rates, how they are
+injected, and which of them a person, rather than a policy, must decide. It serves
+[evaluation.md](evaluation.md); the modes beyond the last mile are in [modes.md](modes.md).
+
+## 2. Five principles
+
+1. **Rates per exposure, not only set pieces.** Real faults arrive at a rate per flight-hour, per
+   flight, per delivery or per mile. A background rate, drawn from the scenario's seed and logged
+   by value, gives texture and scales with the fleet the way real trouble does: one fault per
+   1,000 flight-hours is one an hour at 1,000 drones in the air. Set pieces sit on top and carry
+   the planted reference items (evaluation.md section 6).
+2. **Causes, not just symptoms, and they correlate.** Real trouble comes as one cause with many
+   symptoms: fog that holds drones, slows boats and pushes demand to cars; a tower down that cuts
+   links in one area at once; one software release that brings two aircraft down four minutes
+   apart (Pendleton, 2024). In airline operations, knock-on delay is 46% of Europe's delay minutes
+   (EUROCONTROL CODA 2024, P, high), and a dispatcher takes 3 to 5 calls on a good day and over
+   100 on a bad one (Huang, Nneji and Cummings 2019, P). Bursts are the norm.
+3. **The picture can be wrong.** The engine checks what it is told. The hardest real disruptions
+   are gaps between the picture and the truth: a forecast that misses a local eddy (Zipline's own
+   slides on the San Bruno Mountain eddy, P), an aircraft that believes it has landed while in the
+   air (Pendleton), a drop point misread on a 2D map (Balbriggan, 2023), a crane raised after the
+   morning's obstacle survey (Tolleson, 2025). Without gaps, false approvals cannot exist, and the
+   error measures have nothing to find.
+4. **Some disruptions need a person.** A motor failure has a policy answer (the vehicle
+   terminates its flight; the policy grounds the platform if a second one follows). A person is
+   needed where no policy decides: a drone on a power line (who calls the utility, and does the
+   fleet keep flying), police asking to clear an area, a crowd round a downed aircraft, two
+   emergencies and one vehicle, a council cutting the flight rate. The catalog marks each entry.
+5. **Real rates first, compression stated.** At real rates the rare events a person must judge
+   hardly occur in a two-hour session at small fleet sizes. Compressing them is allowed but is a
+   study variable, stated in the report's header, and never applied to the frequent events
+   (section 5).
+
+## 3. How they are injected
+
+The scenario's `events.toml` keeps its tables (`[weather]`, `[[dropzone_event]]`, `[[event]]` for
+links and GNSS) and gains four:
+
+```toml
+# A background hazard: a rate per exposure, drawn from the scenario seed.
+[[hazard]]
+id = "drone-motor-loss"
+platforms = ["delivery_drone"]
+per = "flight_hour"          # flight_hour | flight | delivery | vehicle_hour | km
+rate = 3.0e-4                # Manna 2020-23: 2 accidents in 5,972 h (AAIU; derived, low)
+effect = { vehicle = "motor_loss" }   # the vehicle terminates its flight on its own
+source = "AAIU 2024-011"
+
+# A cause with symptoms across the fleet.
+[[cause]]
+id = "marine-stratus"
+at_s = 1500
+duration_s = 2400
+circle = { lat = 37.81, lon = -122.45, radius_m = 6000 }
+symptoms = [
+  { weather = { visibility_m = 400 } },
+  { demand = { shift_to = "delivery_car", fraction = 0.3 } },
+]
+
+# A gap: the picture says one thing, the truth another.
+[[gap]]
+id = "eddy-under-forecast"
+at_s = 2100
+duration_s = 900
+circle = { lat = 37.69, lon = -122.43, radius_m = 3000 }
+what = "wind"                # wind | battery | mass | dropzone | obstacle | position | landed
+picture = { wind_east_mps = 6.0 }
+truth = { wind_east_mps = 13.0 }
+evidence = "vehicles in the circle report ground speeds that do not match the forecast"
+
+# An outside party with a request only a person can answer.
+[[request]]
+id = "utility-line-strike"
+at_s = 3000
+from = "utility"             # utility | police | fire | public | regulator | council | customer
+about = { uid = "drone-14" }
+asks = "the line is de-energised for recovery; is anything else of yours flying near it?"
+```
+
+- Draws come from the scenario's seed, so a run is repeatable; each draw is logged by value as a
+  world event, so replay never needs the generator.
+- The **truth** drives the vehicles (battery drain, ground speed, where they come down) and goes
+  to the truth log. The **picture** is what the engine, the officer and the person see. The
+  counterfactual error measure joins the two (attention-cost.md section 4.5).
+- A gap's `evidence` names what the person could have noticed. A gap nobody could notice is a
+  test of luck and does not count as a plant.
+- What the bridge does in response (new alerts, a new grounding rule) is behaviour and is gated as
+  a rule (rules-versioning.md). The world events are inputs, not rules.
+
+## 4. The catalog
+
+"Who" says whether a fixed policy can decide the response or a person had to judge. "Here" says
+whether FleetMesh has it: **yes**, **part** or **no**.
+
+### 4.1 Vehicle
+
+| disruption | rate | source | who | here |
+| --- | --- | --- | --- | --- |
+| motor or propeller loss, flight termination, parachute | about 3e-4 per flight-hour, 2e-5 per flight | Manna: 2 accidents in about 115,000 flights and 5,972 h, 2020-23 (AAIU 2024-011, P; derived, low) | vehicle acts; person for recovery, bystanders, the regulator, whether to ground | no |
+| common-mode fault after a software change: several vehicles, minutes apart | rare; per release, not per hour | Amazon MK30, Pendleton, 16 Dec 2024: "erroneously determined it had touched down" in the air, all six motors stopped, a second aircraft the same way four minutes later (NTSB WPR25LA063, P, high on facts) | person: fleet stand-down | no |
+| latent fleet-wide defect from a maintenance change | per procedure change | Manna, Balbriggan, 14 Jul 2022: propeller bolt fatigue after a new tightening procedure; the pilot's tablet showed "crit", then "Potential Motor Failure", then "Parachute Deployed" within about 5 s (AAIU 2024-011, P) | person: which aircraft to ground | no |
+| unexplained fault, parachute landing on or by a road | about 1 per 80,000 deliveries, publicised events only | Zipline, Texas, 26 Jul and 4 Sep 2026 (S; derived, low) | person when it lands in traffic | no |
+| publicised off-nominal events of all kinds | about 1 per 2,000 to 3,000 deliveries | Amazon, about 7 events in about 16,000 US deliveries to Feb 2026 (S; derived, low) | mixed | no |
+| battery heat or fire after impact | no rate | Tolleson 2025, Huntington Woods 2026 (S) | person: fire service, site | no |
+| battery drains faster than reported | no public rate | a gap; Zipline modelled a 1.5% flight failure rate in wind of 15 m/s or more on its older aircraft (UCAR slides, P, medium) | policy if seen; a gap if not | part (battery model, no gap) |
+| upper bound for small aircraft | 32 to 334 mishaps per 100,000 flight-hours | US DoD 2003 reliability study of Predator, Hunter, Pioneer; power and propulsion 37%, human error 17% (via NATO paper, S, medium) | | |
+
+### 4.2 Link and navigation
+
+| disruption | rate | source | who | here |
+| --- | --- | --- | --- | --- |
+| command-and-control link lost over 10 s | 8.5% of flights (4 of 47), short-range radio, open sky | NASA UTM flight tests (P, medium) | policy (lost-link failsafe) | yes |
+| GNSS degraded (6 or fewer satellites over 10 s) | 1.7% of flights (2 of 118) | same | policy | yes |
+| GNSS interference and spoofing | rising: 28.1 to 60.1 signal-loss events per 1,000 aircraft since 2021 (IATA, as cited); Europe 3,115 GNSS and 550 spoofing reports in 2024 | GAO-26-108439 (P); EVAIR (S) | policy for loss; person for spoofing, because the vehicle believes its position | yes (coastal-boat) |
+| cellular congestion, tower out | no rate found | | policy | yes (harbour-city) |
+
+In the Bay, interference is rare and usually announced; the scenarios treat it as a set piece.
+
+### 4.3 Weather
+
+| disruption | rate | source | who | here |
+| --- | --- | --- | --- | --- |
+| hours not flyable | 100 largest cities: 64.3% flyable for common drones, 99.5% for weather-resistant ones; global median 23.6% and 85% | Nature Scientific Reports 2021 and its correction (P, medium); precipitation the main limit, fog not modelled | policy | part |
+| storm interaction, weather delay | 2% of flights meet a storm; 3% are delayed by weather | Zipline's UCAR slides, Apr 2024 (P, medium) | policy for launch holds; person for pop-up convection | part (wind-event) |
+| local effect the forecast misses | no rate | the same slides: forecasts down to 300 m miss the San Bruno Mountain eddy | a gap | no |
+| marine stratus and fog | SFO under 500 instrument hours a year, about 6%; May to October, burning off late morning | NOAA (S, medium); poor visibility in 4.4% of US recreational boating incidents (USCG 2024, P, high) | policy, as a cause with many symptoms | part (`visibility_m`) |
+| wind ramp through the limits | | wind-event | policy, plays | yes |
+
+### 4.4 Airspace and obstacles
+
+| disruption | rate | source | who | here |
+| --- | --- | --- | --- | --- |
+| obstacle raised after the survey (a crane) | no rate | Tolleson, 1 Oct 2025: scan clear at 06:58, crane up by 08:00, first drone struck at 09:49, a second struck the stopped crane; nothing passed the first strike to the second aircraft (NTSB preliminary, S) | person: keep flying the corridor or not; and telling the rest of the fleet | no |
+| wires at the drop point | three known cases; no rate | Waco 2025, Huntington Woods 2026, Browns Plains 2022: backyard wires 9 to 18 ft up, the MK30 lowers to about 13 ft (S) | person | no |
+| drop point wrong in the picture | no rate | Balbriggan, 4 Jun 2023: the observer moved the pin; on a 2D map the pilot took an apartment block for grass; logs normal until impact (AAIU 2026-002, P) | a gap | no |
+| uncooperative low aircraft (a paramotor) | no rate | Nampa, Idaho, Nov 2026 (S) | policy keeps clear; person hears of it | part (traffic) |
+| pop-up restriction | | | policy, keep-out | no (phase 5) |
+
+### 4.5 Hub and ground
+
+| disruption | rate | source | who | here |
+| --- | --- | --- | --- | --- |
+| drop zone occupied | | harbour-city | policy | yes |
+| failed first delivery attempt | 3 to 8% of parcels | vendor data, definitions differ (S, low) | policy | no |
+| hub outage (power, chargers, pads) | no rate | | person: where the fleet goes | no |
+| road closure, traffic jam | not found | | policy for routing; person for a long closure | no |
+
+### 4.6 Water
+
+| disruption | rate | source | who | here |
+| --- | --- | --- | --- | --- |
+| recreational vessel incidents | 33 per 100,000 vessel-years; of 3,887: collisions with fixed objects 929, with vessels 747, groundings 394, machinery 289 | USCG Recreational Boating Statistics 2024 (P, high) | | part (traffic) |
+| a low-profile uncrewed vessel struck while holding | no rate | NOAA USV, Lake Erie, 10 Aug 2024: about a foot of hull above water, monitored passively; the NTSB: monitoring should match the vessel's real autonomy (P) | person | no |
+
+### 4.7 Demand
+
+| disruption | rate | source | who | here |
+| --- | --- | --- | --- | --- |
+| lunch peak | about 200 orders a minute at noon in one Meituan city; 130 a minute average over 10:30 to 13:30 | arXiv 2502.16862 (P) | policy | part (demand pattern) |
+| a delivery operator's busiest hour | 186 deliveries; busy hubs 450 a day | Zipline, UCAR slides (P) | | |
+| emergencies among medical deliveries | 40% | Zipline Rwanda (Wharton, MSOM, P/S) | policy to prioritise; person when two emergencies compete for one vehicle | no |
+| cancellation after dispatch | "rare" | Meituan paper; no rate found | policy | no |
+
+### 4.8 Outside parties
+
+| disruption | case | who | here |
+| --- | --- | --- | --- |
+| a utility line struck | Browns Plains, 29 Sep 2022: a "precautionary controlled landing" on an 11 kV line, about 2,000 customers without power for about 45 minutes (S); Huntington Woods, 20 Nov 2026: the utility de-energised a service drop to free the drone (S) | person | no |
+| bystanders and a crowd | Balbriggan 2022: a man mowing his lawn cut, about 30 people gathered, the investigator learned of it from social media (AAIU, P) | person | no |
+| a regulator or council limit after an incident | Darlington, 2026: the council cut Amazon from 21 to 10 flights an hour, with a CAA cap of 100 deliveries a day (S) | person; the run continues under the cap | no |
+| police or fire ask to clear an area | no case found with a rate | person | no |
+
+### 4.9 Other modes, for modes.md
+
+| mode | rate | source |
+| --- | --- | --- |
+| airline | 0.9% of flights cancelled (Sep 2026), 2.1% (Jan to Sep 2026); 0.3% diverted; late-arriving aircraft the largest delay cause | BTS (P, high) |
+| airline, Europe | knock-on delay 46% of delay minutes | EUROCONTROL CODA 2024 (P, high) |
+| trucking | a roadside breakdown every 24,000 (truckload) to 46,000 (LTL) miles; a vehicle placed out of service at 22.3% of roadside inspections; detention at 39% of stops, 9.9% over 2 hours | TMC/FleetNet (S, medium); FMCSA SAFER (P, high); ATRI (P/S, medium) |
+| container shipping | 46.6% of ships on schedule (Oct 2026), late ships 6.34 days late on average | Sea-Intelligence (P, high) |
+| shipping casualties | 2,818 incidents in 2025, 1,505 of them machinery damage, 260 collisions; 43 total losses | Allianz Safety and Shipping Review 2026 (P, high) |
+| ferries | 99% of trips run, 97% within 5 minutes | San Francisco Bay Ferry (S, medium) |
+| robotaxi | any-injury crash 0.67 per million miles against a human benchmark of 3.77; remote assistance every 4 to 5 miles (Cruise, 2023) | Waymo safety hub (P, high); CNBC (S) |
+
+## 5. Real rates at scale, against a person's budget
+
+The control-room standards allow about 6 items an hour per person, 12 at most (evaluation.md
+section 2). At real rates, with the stated assumptions (a drone in service flies one flight and
+0.4 flight-hours each vehicle-hour; a robotaxi averages 10 mph):
+
+| events per hour | 300 drones | 3,000 drones | source rate |
+| --- | --- | --- | --- |
+| motor loss, flight termination | 0.04 | 0.4 | 3e-4 per flight-hour |
+| publicised off-nominal events (Amazon-like) | 0.1 | 1.2 | 1 per 2,500 deliveries |
+| link lost over 10 s | 26 | 255 | 8.5% of flights |
+| GNSS degraded | 5 | 51 | 1.7% of flights |
+| weather delay | 9 | 90 | 3% of flights |
+
+The frequent events are hundreds an hour at 3,000 vehicles: they must be policy's, and are
+(the lost-link failsafe, holds automation waits out). The rare events a person must judge stay
+at one or two an hour even at 3,000: inside a person's budget, if nothing else reaches them.
+That is the question in numbers: whether the filter between the two holds, and what the person
+misses of the rare ones when it does not.
+
+The same arithmetic checks against a real operation. A Cruise-like robotaxi asks for help every 4
+to 5 miles and spends 2 to 4% of its time in assistance, about 108 s of a person's time per
+vehicle-hour; at 70% utilisation one person covers about 23 vehicles. Cruise reported 15 to 20.
+Vehicle-level assistance at that rate cannot scale past tens per person; only exception handling
+can.
+
+**Compression.** At 300 vehicles a two-hour session sees perhaps one rare event at real rates.
+The scenario may compress the rare hazards by a factor k (say 10 to 30), never the frequent ones,
+and the report header states k. A compressed run raises the prevalence of trouble and so
+overstates vigilance (evaluation.md section 6); the main study needs the realistic regime, with
+larger fleets and longer sessions, as well.
+
+## 6. What to build, in order
+
+1. The `[[hazard]]` table and its draw, with the vehicle effects the stand-ins lack: motor loss
+   and flight termination, a common-mode fault by platform and software version, a payload
+   release that fails.
+2. The truth and picture layers: a forecast for the checks beside the truth the vehicles fly in
+   (scenarios.md open question 1 notes that scripted gusts reach the rules but not the
+   vehicles' physics today), battery truth against report, obstacles in the truth only.
+3. `[[cause]]` with symptoms, starting with marine stratus and a tower outage, and a common-mode
+   fault.
+4. `[[request]]` from outside parties, with the console's way to answer one.
+5. The first scenario that runs on background rates at real values, with set pieces and planted
+   items at 5% or less (evaluation.md section 6).
+
+## 7. Open questions
+
+1. Several rates rest on two or three events, or on what the press reported. Should the scenario
+   carry a low, central and high rate for each, and the sweep run all three?
+2. Whether a gap may ever be undetectable, to measure how often the person's trust is misplaced;
+   if so, it is reported apart from the plants.
+3. How to model a crowd, a utility or a regulator: a scripted reply per request, or the officer's
+   model speaking as them (which would make runs less repeatable).

@@ -1,7 +1,8 @@
 # FleetMesh
 
-Open-source testbed for supervising large fleets of autonomous delivery vehicles (drones first,
-then ground and surface). One operator oversees many nodes; the first question is whether human
+Open-source testbed for supervising large fleets of autonomous delivery vehicles (the last mile
+first, then most of logistics: semis, ships and the port, aircraft, passengers; see
+docs/design/modes.md). One operator oversees many nodes; the first question is whether human
 judgment over consequential decisions stays meaningful as the fleet scales. Every order is
 checked by a deterministic engine and routed by policy (sent at once, or held for a person);
 agents propose and explain but never approve; every decision is logged in a hash-chained audit
@@ -9,7 +10,7 @@ log that replay can re-derive.
 
 Status: forked from an earlier project (Murmur) and still being cut down. The rename to `fleetmesh-`
 crates, `FLEETMESH_*` env vars and paths is done (see docs/DECISIONS.md). Treat any module that
-has no delivery meaning as scheduled for removal, not as design to extend.
+has no transport meaning as scheduled for removal, not as design to extend.
 
 @AGENTS.md
 

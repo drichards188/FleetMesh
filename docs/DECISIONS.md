@@ -633,3 +633,46 @@ nothing was asked.
   delivery once it had sent GPS figures, a moment before its navigation reported a position, and
   the refusal (NAV_NO_FIX) failed the parcel at once. It now waits until navigation says it has a
   position. The dispatcher's timing only: no check or rule changed.
+
+
+## 2026-12-02: The scope widens to most of logistics, and value per operator-hour heads the evaluation
+
+The maintainer: what the market cares about is "max dollar throughput without incidents"; the
+person does not set up orders, they handle disruptions, and "the challenge is throwing in realistic
+snafus"; and the goal is "to extend to most forms of logistics transport", from people to container
+ships, airliners and freighters, semis, the last mile and drones. Research the same day (sources in
+the design documents) checked the method against the literature, industry practice, regulators'
+ratios, real incident reports and prices.
+
+- **The research question stands; its scope widens.** Whether one person's judgment over
+  consequential decisions stays meaningful as the vehicles they oversee grow, now asked of most
+  of logistics and passenger transport. The last mile stays first; each further mode comes through
+  one framework, in a fixed order (docs/design/modes.md): semis and drayage, the port and container
+  ships, freighters and airliners, then passengers. The Bay holds every mode at real volumes, so the
+  region does not change; legs that leave it enter at its edge as arrivals carrying their lateness.
+- **Three axes, never blended** (docs/design/evaluation.md). The headline is value delivered per
+  operator-hour, per mode, stated at a level of oversight quality and of harm and its precursors.
+  Value is the notional price paid for the movement, from a price list set from real prices, never
+  the goods' value; harms are counted per exposure by severity tier and never netted into dollars.
+  Why not one score: dollars alone reward removing the person (the quickest way to raise them is
+  fewer holds), and per-kg pricing lets one ship outweigh hundreds of drones.
+- **Real anchors.** No regulator publishes a ratio above about 1:20 and none gives oversight
+  quality against the ratio: FAA Part 108 (proposed, not final) defaults to 1:1 and caps the
+  ratio at what the coordinator can handle in normal, abnormal and emergency conditions; Wing was
+  approved at 1:2; makers' design concepts reach 1:20; Cruise ran 1:15 to 1:20 and Waymo at most
+  1:43; an airline dispatcher strains at 40 to 48 flights a shift. Results at those ratios are
+  anchored; above 1:43 they are exploratory and labelled so. The control-room alarm standards
+  (ISA-18.2, EEMUA 191: about 6 an hour acceptable, 12 at most, a flood at 10 in 10 minutes) bound
+  what reaches the person.
+- **Disruptions are the experiment** (docs/design/disruptions.md): background rates per exposure
+  from real reports, causes with correlated symptoms, gaps between the picture and the truth (the
+  only way a false approval can exist), and outside parties only a person can answer, with planted
+  items at realistic prevalence (5% or less) and compression a stated variable.
+- **The measures were corrected against the literature** (docs/design/attention-cost.md): 0.7
+  utilisation is a heuristic from one experiment (on missiles, not UAVs), kept as a line with 0.3
+  for underload; signal detection on planted items replaces raw agreement; the rubber-stamp flag
+  must be validated against the plants; OpenMATB is copyleft, so none of it is copied.
+
+Consequences: PLAN.md's "not in this plan" no longer excludes other vehicles; the cut rule reads
+"no transport meaning" instead of "no delivery meaning"; the README and AGENTS.md describe the
+wider aim. Nothing built changes, so no rules version.

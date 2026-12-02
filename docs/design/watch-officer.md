@@ -190,7 +190,10 @@ officer. At each fleet size:
 - items the officer handled, and its misses: handled items whose reference decision
   (`reference.toml`) was the person's, or whose outcome went wrong;
 - time from an item entering the queue to the person seeing it, and how many hit the deadline;
-- the person's decisions on escalated items against the reference.
+- the person's decisions on escalated items against the reference;
+- the person's reliance on the officer: following its right advice and overriding its wrong
+  advice, scored on planted items (evaluation.md sections 6 and 7);
+- value per operator-hour and harm in each arm (evaluation.md).
 
 ## 11. Build order
 

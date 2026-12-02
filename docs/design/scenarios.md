@@ -339,7 +339,11 @@ note = "landing site is an approved landing area"
 
 The attention tool matches an item in the log by the `match` fields within the window, takes the
 operator's decision, and scores it against `reference`. An item the log never produced is reported
-as a missed scenario step, not an error.
+as a missed scenario step, not an error. [evaluation.md](evaluation.md) section 6 adds what a
+planted item needs: its kind (`plant`), the `evidence` on the card that reveals it, its `block`
+(main or calibration) and whether it is the person's `first_failure`; and
+[disruptions.md](disruptions.md) adds the background hazards, causes, gaps and requests that
+`events.toml` gains.
 
 ## 7. Tests to write
 

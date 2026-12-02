@@ -1,12 +1,16 @@
 # Delivery plan
 
-Status as of 2026-11-25. FleetMesh is a working draft assembled from a pruned copy of an earlier
+Status as of 2026-12-02. FleetMesh is a working draft assembled from a pruned copy of an earlier
 project (commit f7b1874). Decisions made on the way are in [DECISIONS.md](DECISIONS.md). Work items are tracked in
 bd (`bd ready`); this file says what the phases are and how they depend on each other.
 
 The research question the plan serves: does human judgment over consequential decisions stay
-meaningful as the fleet scales? Every phase either makes the fleet more like a delivery fleet or
-makes the answer measurable.
+meaningful as the fleet scales? Every phase either makes the fleet more like a real one or makes
+the answer measurable. The scope is widening from the last mile to most of logistics and passenger
+transport (DECISIONS.md, 2026-12-02): semis and drayage, container ships and the port, freighters
+and airliners, ferries and robotaxis. The evaluation's headline is value delivered per
+operator-hour, per mode, stated at a level of oversight quality and of harm, never blended into
+one score ([evaluation.md](design/evaluation.md)).
 
 ## Phase summary
 
@@ -19,13 +23,19 @@ makes the answer measurable.
 | 5 | Keep-out prediction | next | [keep-out.md](design/keep-out.md) |
 | 6 | Link and GNSS delivery models | next | [link-and-gnss.md](design/link-and-gnss.md) |
 | 7 | Scenarios and console delivery UI | done (harbour-city, wind-event, coastal-boat) | [scenarios.md](design/scenarios.md) |
-| 8 | Evaluation and attention cost | next | [attention-cost.md](design/attention-cost.md) |
+| 8 | Evaluation: value, oversight quality, harm | next | [evaluation.md](design/evaluation.md), [attention-cost.md](design/attention-cost.md) |
 | 9 | Fast forward | optional, after 8 | [FASTFORWARD.md](FASTFORWARD.md) |
 | 10 | Rename and first commit | done (first commit 5c1003c) | [DECISIONS.md](DECISIONS.md) |
 | 11 | Other traffic and the company's picture of it | phases 1 to 3 done (rules 3: separation from other traffic, automation first); console layer by the console | [traffic.md](design/traffic.md) |
 | 12 | External interfaces (identity broadcasts, UTM, ATC and VTS, city and responders) | backlog | [external-interfaces.md](design/external-interfaces.md) |
 | 13 | AI watch officer triages the Inbox | built (rules 7): triage, verdicts, the officer, the menu's AI choice, the console; phase 8's two arms open (fleetmesh-ic4.6) | [watch-officer.md](design/watch-officer.md) |
 | 14 | Incidents and plays: one decision for a pattern | built (rules 8): incidents in the Inbox, ground stop and limits plays, the officer's recommendation, wind-event's exception and odd one out; rules 9: a ground stop that brings the drones in the air home, and wind-event opening on deliveries in the air; measuring item-by-item against plays is phase 8's | [incidents.md](design/incidents.md) |
+| 15 | Disruptions at real rates | next, beside 8 | [disruptions.md](design/disruptions.md) |
+| 16 | The mode framework: crewed authority, per-mode deadlines, edge arrivals, value per mode | after 8 and 15 | [modes.md](design/modes.md) |
+| 17 | Middle mile: semis and port drayage | after 16 | [modes.md](design/modes.md) |
+| 18 | The port and container ships | after 17 | [modes.md](design/modes.md) |
+| 19 | Air: freighters, then airliners | after 18 | [modes.md](design/modes.md) |
+| 20 | Passengers: robotaxis, ferries, buses | last | [modes.md](design/modes.md) |
 
 ## 1. Vehicle-side port (done)
 
@@ -130,18 +140,24 @@ Needs: phases 3, 4, 5 and (for scenario 3) 6. Blocks 8.
 Exit: each scenario runs headless for its duration with a scripted operator, its log replays, and
 its reference table is produced.
 
-## 8. Evaluation and attention cost (next)
+## 8. Evaluation: value, oversight quality, harm (next)
 
-The attention-cost measure: the new log events, the replay tool that computes the report, the
-scripted operator, the scaling sweep, the harness for sessions with people. The `eval/` directory
-holds the harness; the headless simulator produces golden episodes.
+Three axes from the log alone: value delivered per operator-hour (each job priced by a notional
+price list when it is created, logged by value), oversight quality (the attention-cost measures,
+signal detection on planted items), and harm by severity tier with its precursors, per exposure.
+The new log events, the replay tool that computes the report, the scripted operator, the queueing
+baseline, the scaling sweep over fleet size and arrival rate, the four arms (person alone or with
+the officer, item by item or with plays), the harness for sessions with people. The `eval/`
+directory holds the harness; the headless simulator produces golden episodes.
 
-Design: [attention-cost.md](design/attention-cost.md).
+Design: [evaluation.md](design/evaluation.md), [attention-cost.md](design/attention-cost.md).
 
-Needs: phases 3, 4 and 7. Blocks any claim about people.
+Needs: phases 3, 4 and 7; phase 15 for realistic runs. Blocks any claim about people.
 
-Exit: a scaling sweep report from the scripted operator at six fleet sizes, reproducible from the
-logs; a pilot protocol for human sessions written down.
+Exit: a sweep report from the scripted operator at six fleet sizes, reproducible from the logs,
+with value, oversight quality and harm per point and the anchored ratios marked; the queueing
+baseline beside it; a pilot protocol for human sessions, with hypotheses and analysis plan, written
+down.
 
 ## 9. Fast forward (optional)
 
@@ -178,6 +194,40 @@ replay of every step. Next: phase 8 measures the person alone against the person
 
 Design: [watch-officer.md](design/watch-officer.md). Needs: phases 2 to 4. Feeds phase 8.
 
+## 15. Disruptions at real rates (next, beside 8)
+
+Background hazards drawn per exposure from the scenario seed, causes with correlated symptoms,
+gaps between the picture and the truth (the truth drives the vehicles, the picture goes to the
+checks, the officer and the person), and requests from outside parties, each logged by value. The
+catalog sets each rate from real incident reports and operators' data, with its source and
+confidence. Planted reference items at 5% or less in the main block.
+
+Design: [disruptions.md](design/disruptions.md).
+
+Needs: phases 3, 4 and 7. Feeds 8.
+
+Exit: a scenario that runs on background rates at real values with set pieces and plants on top;
+the truth and picture layers for wind, battery and obstacles; the report states the regime and any
+compression.
+
+## 16 to 20. Other modes
+
+One framework, then the modes in order, each adding one new thing: crewed authority (a crew
+stand-in that accepts or refuses an order, the authority an order rests on, decisions tagged by the
+role they replace), per-mode deadlines in one Inbox ordered by time to harm, long legs entering at
+the region's edge with their lateness, value per mode (16); then semis and port drayage (17), the
+port and container ships (18), freighters at OAK then airliners at SFO (19), and passengers last
+(20), because harm to people raises the stakes on every reference answer. All in the Bay region,
+which holds every mode at real volumes. Vehicles beyond the small autonomous ones are stand-ins with
+performance tables; the person decides at the network level.
+
+Design: [modes.md](design/modes.md).
+
+Needs: 8 and 15, so the method is proven on the last mile first.
+
+Exit for each mode: its order kinds, checks, value and disruption rates; a scenario with its
+reference items; the evaluation report per mode, with its human-run baseline beside it.
+
 ## Open items
 
 - SITL gripper and params are untested: the stand-ins are exercised, ArduPilot's own builds are not.
@@ -190,7 +240,6 @@ Design: [watch-officer.md](design/watch-officer.md). Needs: phases 2 to 4. Feeds
 - `tidewater/data/cache` is a link to the earlier project's cache (`~/murmur/tidewater/data/cache`); it
   needs its own copy or a fetch before the repository stands alone.
 - The catalog decisions in `CATALOG.tsv` (many applied as `auto-judged`) need the maintainer's review.
-- The research citations in [attention-cost.md](design/attention-cost.md) need checking.
 - External interfaces a real delivery operator's command and control speaks, and FleetMesh does
   not yet: the fleet's own identity broadcasts (Remote ID, ADS-B Out and transponder codes, AIS),
   UTM strategic deconfliction (ASTM F3548 with the InterUSS DSS), NOTAM, TFR and METAR inputs,
@@ -202,7 +251,8 @@ Design: [watch-officer.md](design/watch-officer.md). Needs: phases 2 to 4. Feeds
 
 ## Ordering and risks
 
-- The critical path is 2, 3, 4, 7, 8. Phases 5 and 6 can run beside 4.
+- The critical path is 2, 3, 4, 7, 8, with 15 beside 8. Phases 5 and 6 can run beside 4. The
+  other modes (16 to 20) wait for 8 and 15: the method is proven on the last mile first.
 - Rules start at version 1 and stay at 1 until the first commit. After it, any behaviour change is
   gated ([rules-versioning.md](design/rules-versioning.md)). That favours getting the rules
   settled before the first commit.
@@ -211,10 +261,17 @@ Design: [watch-officer.md](design/watch-officer.md). Needs: phases 2 to 4. Feeds
   vehicles, group orders, the lost-link ledger idea). Prefer cutting, and restore from the earlier
   project's commit when something turns out to be needed.
 - A second risk is a measure that cannot be reproduced. Keep every metric a pure function of the log.
+- A third is scope: each mode is an industry of its own. Add a mode only through the framework of
+  phase 16, one at a time, and never before its human-run baseline and disruption rates are written
+  down.
+- A fourth is a headline that hides harm. Value, oversight quality and harm are reported side by
+  side; a sum across modes appears only where the scenario declared each mode's deliverable value.
 - Nothing here is connected to anything real. No phase changes that.
 
 ## Not in this plan
 
-Real vehicles, real airspace data, regulatory approval, payments or customer interfaces, and any
-vehicle other than the four delivery platforms. Multi-operator supervision (more than one person on
-one fleet) is a later question; the engine's roster supports it, and no scenario uses it.
+Real vehicles, real airspace data, regulatory approval, and payments or customer interfaces (the
+price list is notional). Simulating legs outside the Bay region end to end. Studying a crew's own
+decisions: a crew stand-in answers the operations centre by script. Multi-operator supervision (a
+pool of people on one Inbox, as EASA already authorises) is a later condition; the engine's roster
+supports it, and no scenario uses it.

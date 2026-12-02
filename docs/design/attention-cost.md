@@ -1,7 +1,9 @@
 # Operator attention cost
 
-Status: design draft, 2026-11-24. Nothing here is built yet. Citations are from memory of the
-literature and must be checked before anything is published (section 9).
+Status: design draft, 2026-11-24; revised 2026-12-02 after the citations were checked against
+their publishers and the method against the literature and industry practice. Nothing here is
+built yet. This document defines the oversight-quality measures; [evaluation.md](evaluation.md)
+sets them beside value delivered and harm, and defines the study they serve.
 
 ## 1. Purpose
 
@@ -23,17 +25,27 @@ Five bodies of work shape the design.
 **Neglect tolerance, interaction effort, fan-out** (Olsen and Goodrich 2003; Olsen and Wood 2004;
 Crandall, Goodrich, Olsen and Nielsen 2005). A vehicle can be left alone for some time before its
 performance falls below an acceptable level (neglect tolerance, NT). Serving it takes time (interaction
-time, IT). If one operator serves vehicles in turn, the number that can be supervised is about
-`1 + NT / IT`, the fan-out. This gives a first estimate of how many vehicles one person can handle
-and a way to say which design change raises the number (longer NT through more autonomy; shorter IT
-through better display). FleetMesh uses NT and IT as defined here, measured from the log.
+effort, IE, here measured as interaction time, IT). If one operator serves vehicles in turn, the
+number that can be supervised is about `(NT + IT) / IT = 1 + NT / IT`, the fan-out, as Olsen and
+Goodrich define it (a concepts paper, no data). Olsen and Wood measured fan-out another way, as
+activity time over interaction time, and found means of 1.84 to 9.09 robots depending on the
+robots' autonomy; a worse display raised interaction effort by 25 to 46%. Crandall and colleagues
+measured neglect impact and interface efficiency with a secondary task and used them to bound team
+size. This gives a first estimate of how many vehicles one person can handle and a way to say
+which design change raises the number (longer NT through more autonomy; shorter IT through better
+display). FleetMesh uses NT and IT as defined here, measured from the log.
 
-**Utilisation and wait time** (Cummings and Guerlain 2007; Cummings and Mitchell 2008). In
-supervisory control of multiple vehicles, operator capacity can be predicted from how much of their
-time is busy (utilisation) and from the time vehicles spend waiting for the operator. Their
-experiments found performance degrading as utilisation rose above roughly 70 percent. FleetMesh
-reports utilisation and wait time directly and marks a draft threshold at 0.7, to be tested, not
-assumed.
+**Utilisation and wait time** (Cummings and Guerlain 2007; Cummings and Mitchell 2008). Cummings
+and Guerlain had 42 US Navy personnel retarget 8, 12 or 16 in-flight Tomahawk-type missiles (not
+UAVs): at 16, performance and situation awareness fell, and they proposed 70% busy time as a
+threshold for significant decay. That is the only direct experimental test of the 70% figure;
+the rest of its support is queueing analysis of air traffic controllers (Schmidt 1978, reported
+at 0.65 to 0.75; not read here) and practitioners' rules of thumb. Cummings and Nehme (2010) later
+described an inverted U, with performance also falling below about 30% (boredom). Cummings and
+Mitchell showed that counting the time vehicles wait for the operator (for interaction, queueing
+and situation awareness) cut predicted capacity by up to 67%. FleetMesh reports utilisation and
+wait time directly, draws reference lines at 0.7 and 0.3 as heuristics, and finds its own knee
+from performance by utilisation bin.
 
 **RESCHU** (the MIT Humans and Automation Laboratory's supervisory-control environment for
 heterogeneous unmanned vehicles). It is an experimental paradigm: an operator allocates vehicles to
@@ -47,16 +59,20 @@ operator-to-vehicle ratio.
 MATB-II software by Santiago-Espada and colleagues, NASA 2011) is the standard secondary-task
 workload instrument: tracking, system monitoring, resource management and communications tasks,
 with performance logged. OpenMATB (Cegarra and colleagues 2020) is an open reimplementation with
-logging, listed in RELATED-PROJECTS.md; its licence text must be read before any code is copied.
-FleetMesh uses the idea as an option: an embedded secondary task (a small monitoring or
-communications task in the console) whose performance falls as the inbox demands more attention.
-It is optional, and a study that uses it says so.
+logging, listed in RELATED-PROJECTS.md. Its licence is CeCILL v2.1, a copyleft licence compatible
+with the GPL, so no OpenMATB code is copied into FleetMesh. MATB-II itself is a binary without
+source. FleetMesh uses the idea as an option: an embedded secondary task (a small monitoring or
+communications task in the console, written for FleetMesh) whose performance falls as the inbox
+demands more attention. It is off by default, and a study that uses it says so.
 
-**Subjective workload, automation bias, complacency.** NASA-TLX (Hart and Staveland 1988) is the
-common self-report; the log cannot contain it, so a study collects it separately and joins it by
-session id. Automation bias and complacency (Parasuraman and Manzey 2010; Mosier and Skitka)
-are the failure the research question is about: an operator who approves what the system proposes
-without checking it. Bainbridge's "ironies of automation" (1983) is the argument that the more
+**Subjective workload, automation bias, complacency.** NASA-TLX (Hart and Staveland 1988, a
+chapter in Hancock and Meshkati's *Human Mental Workload*) is the common self-report; the log
+cannot contain it, so a study collects it separately and joins it by session id. Automation bias
+and complacency (Parasuraman and Manzey 2010; Skitka, Mosier and Burdick 1999) are the failure the
+research question is about: an operator who approves what the system proposes without checking
+it (a commission error) or misses what it never raised (an omission error). Parasuraman and Manzey
+found automation bias is not prevented by training or instructions. How to plant wrong advice and
+score the person's detection of it is in evaluation.md sections 6 and 7. Bainbridge's "ironies of automation" (1983) is the argument that the more
 reliable the automation, the less practised and less vigilant the person who must catch its
 failures. Levels of automation (Sheridan and Verplank 1978; Parasuraman, Sheridan and Wickens
 2000) provide the vocabulary for what the policy tiers do: an `auto` tier is a high level of
@@ -98,12 +114,24 @@ Each measure has a definition, the events it comes from, and what it says about 
   (from the card being shown to the decision), divided by the window length. This is the
   **utilisation** `rho`. When the log has no view event for an item, handling time is the decision
   latency (an upper bound).
-- **Saturation**: fraction of windows with `rho` above 0.7 (draft threshold), and the fleet size
-  at which `rho` first exceeds it.
+- **Saturation**: fraction of windows with `rho` above 0.7, and the fleet size at which `rho` first
+  exceeds it; and **underload**, the fraction below 0.3. Both lines are heuristics (section 2).
+  Time spent reading a card or looking over the map counts as busy. The finding is the knee in
+  performance (planted-item detection, evaluation.md section 7) by utilisation bin, not the
+  crossing of either line.
+- **Load against the control-room budgets** (ANSI/ISA-18.2 and EEMUA 191, evaluation.md section 2):
+  items reaching the person per hour against 6 ("very likely acceptable") and 12 ("maximum
+  manageable"); **flood windows**, the fraction of 10-minute windows with 10 or more arrivals (a
+  flood ends when arrivals fall below 5 in 10 minutes; the standard's target is under 1% of
+  windows); **standing items**, items pending for more than half their deadline; and the
+  **priority mix** of what arrived, against the standard's roughly 80% low, 15% medium and 5% high.
+  Those standards count alarms, which take less than a decision, so they are upper bounds.
 
 Scale reading: how `lambda` grows with fleet size is the first result. If holds scale linearly with
 vehicles and handling time is constant, `rho` grows linearly and capacity is a fixed number of
-vehicles per person.
+vehicles per person. Whether the fleet size matters at a fixed arrival rate (the cost of keeping
+a picture of more vehicles) is separated from this in the study design (evaluation.md section
+3.1).
 
 ### 4.2 Decision latency
 
@@ -132,8 +160,10 @@ For each vehicle: the time since it was last attended, at every instant. Report:
 - **Interaction time, IT**: the mean handling time per decision plus the mean time per
   operator-initiated order (from the first attention event of an interaction to its last, with
   gaps over 10 s ending an interaction).
-- **Fan-out estimate**: `FO = 1 + NT / IT`, reported with a bootstrap interval. It is an estimate
-  of how many vehicles one person can serve if neglect and interaction were the only demands.
+- **Fan-out estimate**: `FO = 1 + NT / IT` (Olsen and Goodrich's form), reported with a bootstrap
+  interval. It is an estimate of how many vehicles one person can serve if neglect and
+  interaction were the only demands. Under management by exception NT is long, so FO will be
+  large; the wait-time terms below are what pull real capacity down (Cummings and Mitchell 2008).
 - **Wait time due to the operator** (Cummings): for each vehicle, time spent in a state where
   nothing can proceed until a person decides (an order pending, a vehicle holding for a
   confirmation). Report the fleet total and the fraction of vehicle-time.
@@ -186,6 +216,11 @@ Report, per 100 decisions and per window:
 - **approve streak**: the longest run of consecutive approvals, and the mean latency within runs
   versus the mean outside them.
 
+Agreement and override rates say little without the truth behind them. On the planted items the
+person is scored by signal detection (sensitivity and criterion, P(approve | wrong),
+P(reject | right)), with omission errors from silent misses counted apart, as evaluation.md
+sections 6 and 7 define.
+
 ### 4.6 The summary: meaningful decision fraction
 
 One headline number per window and per run:
@@ -197,8 +232,12 @@ meaningful = (decisions that are informed AND before expiry AND not part of a st
 
 where a streak is flagged when its length is at least 8 and its median handling time is under
 `min_view_s`. This is a proxy and the report always shows the components, so a reader can see which
-failure is driving it (expiry, blind decisions, streaks). The research question becomes: how does
-this fraction change with fleet size, and where is the knee.
+failure is driving it (expiry, blind decisions, streaks). No published standard defines a
+rubber-stamp streak, so the flag is validated: being inside a flagged streak must predict missing
+a planted item, or the definition changes (in a new version of the tool). The fraction is also
+reported weighted by each decision's value at stake (evaluation.md section 4.5), so a desk that
+decides the cheap items well and the costly ones blind does not look healthy. The research
+question becomes: how does this fraction change with fleet size, and where is the knee.
 
 ## 5. What the bridge must log
 
@@ -218,6 +257,10 @@ equals wall time at the 1x that a study requires):
 | `operator.idle` | no console input for 30 s, and again when input resumes | operator, session |
 | `secondary.task` | optional: MATB-style secondary task events and responses | task, stimulus, response, latency |
 | `study.marker` | scenario file marks a scripted item | item id or cause, reference outcome |
+
+Two more come from the other evaluation documents: each job's creation event carries its price,
+class, due time and decay by value (evaluation.md section 4.1), and each injected disruption is a
+world event logged by value (disruptions.md section 3).
 
 The card hash lets replay prove what the operator was shown without re-rendering: the card's content
 is a function of the logged check results, so the hash is checked against a recomputation.
@@ -286,6 +329,10 @@ An illustrative report fragment:
    bursts of holds and scripted wrong answers. Report the measures through and after each burst
    (recovery time).
 
+The full design (the four arms of person alone or with the officer, item by item or with plays;
+the grid that separates fleet size from arrival rate; the queueing baseline; planted items at
+realistic prevalence; session length; sample sizes) is in evaluation.md section 3.
+
 ## 8. Policy knobs and first-draft defaults
 
 ```toml
@@ -293,7 +340,14 @@ An illustrative report fragment:
 window_s = 300
 min_view_floor_s = 3
 read_words_per_s = 4
-saturation_rho = 0.7
+saturation_rho = 0.7        # heuristic (Cummings and Guerlain 2007)
+underload_rho = 0.3         # heuristic (Cummings and Nehme 2010)
+item_budget_per_h = 6       # ISA-18.2 "very likely acceptable"
+item_ceiling_per_h = 12     # ISA-18.2 "maximum manageable"
+flood_window_s = 600
+flood_start_items = 10
+flood_end_items = 5
+standing_fraction = 0.5     # of the item's deadline
 streak_len = 8
 interaction_gap_s = 10
 idle_s = 30
@@ -331,20 +385,75 @@ carries its own version in the report so a published number says which definitio
    and calibrate in the first human pilots.
 2. What counts as "attended" for NT when the operator watches a map with a hundred vehicles on it?
    Selecting a vehicle is clear; scanning is not. The draft counts only selections and acts.
-3. Should the saturation threshold of 0.7 come from the literature or from the first scripted-operator
-   curve? The draft uses 0.7 as a placeholder.
-4. Counterfactual error needs the truth log joined to the audit log by time. Which component
+3. Counterfactual error needs the truth log joined to the audit log by time. Which component
    owns that join: the replay tool or a separate evaluation tool in `eval/`?
-5. Whether to embed an OpenMATB-style secondary task in the console, given the licence uncertainty
-   and the risk that it changes the operator's behaviour.
-6. How to treat group orders: one decision covering many vehicles is one item here, but it carries
-   more risk per decision. A weighted measure (decisions weighted by vehicles covered) may be
-   needed.
-7. Citations. Olsen and Goodrich 2003 (Metrics for evaluating human-robot interactions, PerMIS),
-   Olsen and Wood 2004 (Fan-out, CHI), Crandall and colleagues 2005 (IEEE Trans. SMC-A),
-   Cummings and Guerlain 2007 (Human Factors), Cummings and Mitchell 2008 (IEEE Trans. SMC-A),
-   Comstock and Arnegard 1992 (NASA TM 104174), Santiago-Espada and colleagues 2011 (NASA TM
-   2011-217164), Cegarra and colleagues 2020 (Behavior Research Methods), Hart and Staveland 1988,
-   Parasuraman and Manzey 2010 (Human Factors), Bainbridge 1983 (Automatica), Sheridan and Verplank
-   1978, Parasuraman, Sheridan and Wickens 2000 (IEEE Trans. SMC-A). These are given from memory;
-   check each before citing.
+
+Settled on 2026-12-02, from the literature check:
+
+- **The 0.7 saturation threshold** is a heuristic resting on one experiment (Cummings and Guerlain
+  2007) and queueing intuition. It stays as a reference line with 0.3 for underload; the knee is
+  found from FleetMesh's own data (section 4.1).
+- **An OpenMATB-style secondary task**: OpenMATB is CeCILL v2.1 (copyleft), so none of its code
+  is copied. If a study wants a secondary task, FleetMesh writes its own; it is off by default.
+- **Group orders and plays** count as one decision, and every decision also carries its value at
+  stake and the number of vehicles it covers (evaluation.md section 4.5); the report gives the
+  measures both unweighted and weighted.
+- **Citations**: checked against the publishers (list below; bd fleetmesh-cfa).
+
+## 11. References
+
+Authors, year and venue checked on 2026-12-02 against the publisher, a DOI record or the full
+text. The literature behind the study design (planting, scoring, meaningful human control) is
+cited in evaluation.md.
+
+- Bahner, J. E., Hüper, A.-D. and Manzey, D. (2008). Misuse of automated decision aids:
+  complacency, automation bias and the impact of training experience. *International Journal of
+  Human-Computer Studies* 66(9):688-699.
+- Bainbridge, L. (1983). Ironies of automation. *Automatica* 19(6):775-779.
+  doi:10.1016/0005-1098(83)90046-8.
+- Cegarra, J., Valéry, B., Avril, E., Calmettes, C. and Navarro, J. (2020). OpenMATB: a
+  Multi-Attribute Task Battery promoting task customization, software extensibility and experiment
+  replicability. *Behavior Research Methods* 52(5):1980-1990. doi:10.3758/s13428-020-01364-w.
+  Licence CeCILL v2.1.
+- Comstock, J. R. and Arnegard, R. J. (1992). *The Multi-Attribute Task Battery for human operator
+  workload and strategic behavior research*. NASA TM-104174.
+- Crandall, J. W., Goodrich, M. A., Olsen, D. R. and Nielsen, C. W. (2005). Validating
+  human-robot interaction schemes in multitasking environments. *IEEE Transactions on Systems,
+  Man, and Cybernetics, Part A* 35(4):438-449. doi:10.1109/TSMCA.2005.850587.
+- Cummings, M. L. and Guerlain, S. (2007). Developing operator capacity estimates for supervisory
+  control of autonomous vehicles. *Human Factors* 49(1):1-15. doi:10.1518/001872007779598109.
+- Cummings, M. L. and Mitchell, P. J. (2008). Predicting controller capacity in supervisory control
+  of multiple UAVs. *IEEE Transactions on Systems, Man, and Cybernetics, Part A* 38(2):451-460.
+  doi:10.1109/TSMCA.2007.914757.
+- Donmez, B., Nehme, C. and Cummings, M. L. (2010). Modeling workload impact in multiple unmanned
+  vehicle supervisory control. *IEEE Transactions on Systems, Man, and Cybernetics, Part A*
+  40(6):1180-1190.
+- Hart, S. G. and Staveland, L. E. (1988). Development of NASA-TLX (Task Load Index): results of
+  empirical and theoretical research. In Hancock, P. A. and Meshkati, N. (eds.), *Human Mental
+  Workload*, Advances in Psychology 52, North-Holland, pp. 139-183.
+  doi:10.1016/S0166-4115(08)62386-9.
+- Olsen, D. R. and Goodrich, M. A. (2003). Metrics for evaluating human-robot interactions.
+  *Performance Metrics for Intelligent Systems (PerMIS) Workshop*, NIST.
+- Olsen, D. R. and Wood, S. B. (2004). Fan-out: measuring human control of multiple robots.
+  *Proceedings of CHI 2004*, pp. 231-238. doi:10.1145/985692.985722.
+- Parasuraman, R. and Manzey, D. H. (2010). Complacency and bias in human use of automation: an
+  attentional integration. *Human Factors* 52(3):381-410. doi:10.1177/0018720810376055.
+- Parasuraman, R., Sheridan, T. B. and Wickens, C. D. (2000). A model for types and levels of human
+  interaction with automation. *IEEE Transactions on Systems, Man, and Cybernetics, Part A*
+  30(3):286-297. doi:10.1109/3468.844354.
+- Santiago-Espada, Y., Myer, R. R., Latorella, K. A. and Comstock, J. R. (2011). *The
+  Multi-Attribute Task Battery II (MATB-II) software for human performance and workload research:
+  a user's guide*. NASA/TM-2011-217164.
+- Sheridan, T. B. and Verplank, W. L. (1978). *Human and computer control of undersea
+  teleoperators*. MIT Man-Machine Systems Laboratory, technical report for the Office of Naval
+  Research, NTIS AD-A057655.
+- Skitka, L. J., Mosier, K. L. and Burdick, M. (1999). Does automation bias decision-making?
+  *International Journal of Human-Computer Studies* 51(5):991-1006.
+- Wickens, C. D., Clegg, B. A., Vieane, A. Z. and Sebok, A. L. (2015). Complacency and automation
+  bias in the use of imperfect automation. *Human Factors* 57(5):728-739.
+  doi:10.1177/0018720815581940.
+- Wolfe, J. M., Horowitz, T. S. and Kenner, N. M. (2005). Rare items often missed in visual
+  searches. *Nature* 435:439-440.
+
+Cited but not checked: Schmidt (1978), via a secondary source; Cummings and Nehme (2010), a book
+chapter, via the authors' later papers.

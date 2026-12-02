@@ -3,7 +3,9 @@
 An open-source testbed for supervising large fleets of autonomous delivery vehicles: one
 operator, many nodes, real conditions (tide, current, wind), and AI assistants that propose
 orders. The question it studies is whether human judgment over consequential decisions stays
-meaningful as the fleet scales.
+meaningful as the fleet scales. It starts with the last mile and is planned to widen to most of
+logistics (semis, container ships and the port, freighters and airliners, passengers); only the
+last mile is built ([docs/PLAN.md](docs/PLAN.md)).
 
 ![The FleetMesh console running harbour-city](docs/images/console-harbour-city.png)
 
