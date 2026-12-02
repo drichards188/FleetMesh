@@ -1471,6 +1471,17 @@ fn replay_inner<S: AsRef<str>>(
                 };
                 check_terrain(&mut r, e, *intent, &inputs);
                 check_markers(&mut r, e, *intent, &inputs, &pol.rules);
+                // rules 10: the facts behind the codes, which older rules did not log
+                if !pol.rules.at_least(crate::rules::CHECK_FACTS_SINCE) && results.iter().any(|c| !c.facts.is_empty()) {
+                    bad(
+                        &mut r,
+                        e,
+                        Some(*intent),
+                        "a field newer than the log's rules version (rules markers)",
+                        "check.result.results.facts".into(),
+                        format!("absent before rules {}", crate::rules::CHECK_FACTS_SINCE),
+                    );
+                }
                 // rules 34: a group order's check is its layout and its members' results, both
                 // recomputed; any other check logs no layout
                 let group_eval = crate::group::is_group(&tr.spec, &pol.rules).then(|| crate::group::evaluate(&tr.spec, &inputs, &pol.rules));

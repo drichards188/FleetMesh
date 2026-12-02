@@ -138,6 +138,113 @@ pub struct CheckResult {
     /// or a measure reads. Empty on a pass.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub codes: Vec<String>,
+    /// Rules 10 ([`CHECK_FACTS_SINCE`]): the numbers behind each of `codes`, as data: what a
+    /// person needs to judge the reason (the gust and its limits, the other vehicle and how close)
+    /// without reading `detail`. Empty on a pass and under older rules.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub facts: Vec<CheckFact>,
+}
+
+/// Rules 10 ([`CHECK_FACTS_SINCE`]): one fact a reason code rests on. The console draws a row from
+/// it (who, value, limit) instead of reading the check's sentence; `detail` still says the same in
+/// words. Values are rounded to two decimals so a log reads plainly and replays exactly.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct CheckFact {
+    /// The reason code it backs (one of the result's `codes`).
+    pub code: String,
+    /// What the value is: `gust`, `wind`, `visibility`, `precipitation`, `current`, `depth`,
+    /// `clearance`, `freeboard`, `battery`, `parcel`, `approach`, `report_age`, `picture_age`,
+    /// `people`, `look_age`, `approval`, `confirmed_age`, `accuracy`, `satellites`, `hdop`, `jump`,
+    /// `position_age`, `range_error`, `speed`, `link_gap`, `failsafe`, `coverage`, `ahead`.
+    pub what: String,
+    /// Whom or where it is about, when not the order's own vehicle: another vehicle's uid, a
+    /// track's id, a drop zone's or a hub's id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<String>,
+    /// `about` in words, where its id is not a name a person knows (a track: "ship ROCK RUNNER").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<f64>,
+    /// The unit of `value`, `soft` and `hard` (`m/s`, `m`, `kg`, `%`, `s`, `count`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub unit: String,
+    /// Where the rule starts to hold (a soft limit, a marginal band's edge).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub soft: Option<f64>,
+    /// Where the rule refuses (a hard limit, a minimum).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hard: Option<f64>,
+    /// The limits are a floor: the value must stay above them (a separation, a battery, a
+    /// visibility); otherwise a ceiling.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub floor: bool,
+    /// When it happens, seconds after the decision (a closest approach).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub in_s: Option<f64>,
+    /// How old the fact behind it is, seconds (a look, a position report).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub age_s: Option<f64>,
+    /// A value that is no number (`withdrawn`, `RTL after 10 s`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+}
+
+/// A figure for a [`CheckFact`]: rounded to two decimals, and none when it is no number.
+pub fn fact_num(v: f64) -> Option<f64> {
+    v.is_finite().then(|| (v * 100.0).round() / 100.0)
+}
+
+impl CheckFact {
+    /// A fact for `code` about `what`.
+    pub fn new(code: &str, what: &str) -> CheckFact {
+        CheckFact { code: code.to_string(), what: what.to_string(), ..CheckFact::default() }
+    }
+
+    /// Its value and unit.
+    pub fn value(mut self, v: f64, unit: &str) -> CheckFact {
+        self.value = fact_num(v);
+        self.unit = unit.to_string();
+        self
+    }
+
+    /// Its limits: where the rule holds and where it refuses.
+    pub fn limits(mut self, soft: Option<f64>, hard: Option<f64>) -> CheckFact {
+        self.soft = soft.and_then(fact_num);
+        self.hard = hard.and_then(fact_num);
+        self
+    }
+
+    /// The limits are a floor.
+    pub fn floor(mut self) -> CheckFact {
+        self.floor = true;
+        self
+    }
+
+    pub fn about(mut self, id: impl Into<String>) -> CheckFact {
+        self.about = Some(id.into());
+        self
+    }
+
+    pub fn label(mut self, words: impl Into<String>) -> CheckFact {
+        self.label = Some(words.into());
+        self
+    }
+
+    pub fn in_s(mut self, s: f64) -> CheckFact {
+        self.in_s = fact_num(s);
+        self
+    }
+
+    pub fn age_s(mut self, s: f64) -> CheckFact {
+        self.age_s = fact_num(s);
+        self
+    }
+
+    pub fn state(mut self, words: impl Into<String>) -> CheckFact {
+        self.state = Some(words.into());
+        self
+    }
 }
 
 impl CheckResult {
@@ -151,6 +258,7 @@ impl CheckResult {
             warning: None,
             class: None,
             codes: Vec::new(),
+            facts: Vec::new(),
         }
     }
 
@@ -181,7 +289,7 @@ pub enum UnknownEndurance {
 /// with the rules it was produced under. `run.started` records it. FleetMesh starts at 1;
 /// new behaviour is gated on a named `*_SINCE` constant set to the version that adds it
 /// (never a literal), and replay is taught the same gate in the same change.
-pub const RULES_VERSION: u32 = GROUND_STOP_RECALL_SINCE;
+pub const RULES_VERSION: u32 = CHECK_FACTS_SINCE;
 
 /// Rules 2: delivery points are approved ahead of time and a person is asked only about an
 /// exception (docs/DECISIONS.md, 2026-11-25, "Routine deliveries need no person"). A drop zone
@@ -297,6 +405,14 @@ pub const PLAYS_SINCE: u32 = 8;
 /// threshold or policy key changed; the policy schema stays 5.
 pub const GROUND_STOP_RECALL_SINCE: u32 = 9;
 
+/// Rules 10: each reason code a delivery check gives carries the facts it rests on as data
+/// ([`CheckResult::facts`], docs/DECISIONS.md 2026-12-02, "A decision card shows the minimum"): the
+/// value, its unit, the soft and hard limits and whether they are a floor, whom or where it is about
+/// (another vehicle, a track, a drop zone, a hub), when, and how old. The console draws a card's
+/// rows from them instead of reading the sentence in `detail`, which is unchanged. No outcome,
+/// code, threshold or policy key changed; the policy schema stays 5.
+pub const CHECK_FACTS_SINCE: u32 = 10;
+
 /// The fields each rules version added to what a log carries: (the version that added it, where
 /// it is). Replay flags a log whose `run.started` claims an older version but that carries one of
 /// them (an event that could not have existed then: a newer log given an older header).
@@ -312,6 +428,7 @@ pub const RULES_MARKERS: &[(u32, &str)] = &[
     (PLAYS_SINCE, "policy.plays"),
     (PLAYS_SINCE, "play.adopted"),
     (GROUND_STOP_RECALL_SINCE, "play.adopted.play.recall"),
+    (CHECK_FACTS_SINCE, "check.result.results.facts"),
 ];
 
 /// The newest decision rules this build can decide under and replay: [`RULES_VERSION`] itself,

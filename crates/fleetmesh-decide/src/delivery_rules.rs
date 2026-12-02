@@ -37,7 +37,7 @@ use crate::geo::{LonLat, boundary_distance, enu, haversine_m};
 use crate::ids::Uid;
 use crate::intent::{AbortThen, IntentSpec, Task, TaskKind};
 use crate::route::{LEG_MAX_M, along, route_for};
-use crate::rules::{CheckResult, Outcome, RuleId, RulesConfig, per_vehicle};
+use crate::rules::{CheckFact, CheckResult, Outcome, RuleId, RulesConfig, per_vehicle};
 use crate::world::{NavSource, VehicleFacts, WorldSnapshot};
 
 /// Whether the delivery rule set judges this intent: a delivery order, or a hold in a world that
@@ -92,6 +92,12 @@ pub fn evaluate(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -> 
     if matches!(kind, TaskKind::Pickup | TaskKind::Deliver | TaskKind::Reroute) {
         out.extend(lost_link(spec, world, cfg));
     }
+    // rules 10: the facts behind each code; none under older rules
+    if !cfg.at_least(crate::rules::CHECK_FACTS_SINCE) {
+        for r in &mut out {
+            r.facts.clear();
+        }
+    }
     out
 }
 
@@ -106,6 +112,9 @@ struct Verdict {
     codes: Vec<String>,
     why: Vec<String>,
     notes: Vec<String>,
+    /// Rules 10: the facts behind the codes ([`CheckFact`]); only those of a code the result
+    /// keeps are logged.
+    facts: Vec<CheckFact>,
 }
 
 fn rank(o: Outcome) -> u8 {
@@ -118,7 +127,7 @@ fn rank(o: Outcome) -> u8 {
 
 impl Verdict {
     fn new(rule: RuleId, uid: &Uid) -> Verdict {
-        Verdict { rule, uid: uid.clone(), outcome: Outcome::Pass, codes: Vec::new(), why: Vec::new(), notes: Vec::new() }
+        Verdict { rule, uid: uid.clone(), outcome: Outcome::Pass, codes: Vec::new(), why: Vec::new(), notes: Vec::new(), facts: Vec::new() }
     }
 
     fn add(&mut self, outcome: Outcome, code: &str, text: String) {
@@ -143,6 +152,23 @@ impl Verdict {
         self.notes.push(text.into());
     }
 
+    /// Rules 10: a fact behind one of its codes.
+    fn fact(&mut self, f: CheckFact) {
+        self.facts.push(f);
+    }
+
+    /// A hold with the fact behind it.
+    fn hold_with(&mut self, code: &str, text: impl Into<String>, f: CheckFact) {
+        self.hold(code, text);
+        self.fact(f);
+    }
+
+    /// A refusal with the fact behind it.
+    fn refuse_with(&mut self, code: &str, text: impl Into<String>, f: CheckFact) {
+        self.refuse(code, text);
+        self.fact(f);
+    }
+
     fn has(&self, code: &str) -> bool {
         self.codes.iter().any(|c| c == code)
     }
@@ -156,13 +182,30 @@ impl Verdict {
             }
             detail.push_str(n);
         }
-        CheckResult { codes: self.codes, ..CheckResult::new(self.rule, Some(&self.uid), self.outcome, detail) }
+        let codes = self.codes;
+        let facts = self.facts.into_iter().filter(|f| codes.contains(&f.code)).collect();
+        CheckResult { codes, facts, ..CheckResult::new(self.rule, Some(&self.uid), self.outcome, detail) }
     }
 }
 
 fn inputs(world: &WorldSnapshot) -> Option<&DeliveryInputs> {
     world.delivery.as_ref()
 }
+
+/// Rules 10: the hub or drop zone a point is at (within [`PLACE_NEAR_M`]), for a fact's `about`:
+/// the weather samples are taken at the hubs and the open drop zones.
+fn place_near(world: &WorldSnapshot, at: LonLat) -> Option<String> {
+    let di = inputs(world)?;
+    let hubs = di.places.hubs.values().map(|h| (haversine_m(at, h.at()), &h.id));
+    let zones = di.places.drop_zones.values().map(|z| (haversine_m(at, z.at()), &z.id));
+    hubs.chain(zones)
+        .filter(|(d, _)| *d <= PLACE_NEAR_M)
+        .min_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(b.1)))
+        .map(|(_, id)| id.clone())
+}
+
+/// Rules 10: how near a hub or a drop zone a point must be to be named as its place, m.
+const PLACE_NEAR_M: f64 = 150.0;
 
 fn unknown_inputs(rule: RuleId, uid: &Uid, what: &str) -> CheckResult {
     CheckResult::new(rule, Some(uid), Outcome::Hold, format!("no {what} given: it cannot be verified, a person judges it"))
@@ -653,9 +696,11 @@ pub fn energy(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -> Ve
         let battery = match &v.battery_pct {
             Some(b) if world.t.ms_since(b.t) as f64 / 1000.0 <= limit => Some(b.value),
             Some(b) => {
-                x.hold(
+                let age = secs(world.t.ms_since(b.t));
+                x.hold_with(
                     "ENERGY_BATTERY_UNKNOWN",
-                    format!("battery fact is {:.1} s old (limit {limit:.0} s)", secs(world.t.ms_since(b.t))),
+                    format!("battery fact is {age:.1} s old (limit {limit:.0} s)"),
+                    CheckFact::new("ENERGY_BATTERY_UNKNOWN", "report_age").value(age, "s").limits(None, Some(limit)),
                 );
                 None
             }
@@ -735,8 +780,13 @@ pub fn energy(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -> Ve
             // with no hub the margin is judged against the route and the reserve alone
             let need = out_pct * (1.0 + d.energy.wind_margin) + reserve;
             let margin = battery - need;
+            x.fact(CheckFact::new("ENERGY_NO_HUB_REACHABLE", "battery").value(battery, "%").state("no open hub in reach"));
             if margin < 0.0 {
-                x.refuse("ENERGY_INSUFFICIENT", format!("battery {battery:.0}%, need {need:.1}% for the route and reserve {reserve:.0}%"));
+                x.refuse_with(
+                    "ENERGY_INSUFFICIENT",
+                    format!("battery {battery:.0}%, need {need:.1}% for the route and reserve {reserve:.0}%"),
+                    CheckFact::new("ENERGY_INSUFFICIENT", "battery").value(battery, "%").limits(None, Some(need)).floor(),
+                );
             }
             return x.done("");
         };
@@ -748,10 +798,13 @@ pub fn energy(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -> Ve
             (out_pct + ret) * (1.0 + d.energy.wind_margin),
             d.energy.hold_band_pct
         );
+        let battery_fact = |code: &str| {
+            CheckFact::new(code, "battery").value(battery, "%").limits(Some(need + d.energy.hold_band_pct), Some(need)).floor()
+        };
         if margin < 0.0 {
-            x.refuse("ENERGY_INSUFFICIENT", text);
+            x.refuse_with("ENERGY_INSUFFICIENT", text, battery_fact("ENERGY_INSUFFICIENT"));
         } else if margin < d.energy.hold_band_pct {
-            x.hold("ENERGY_MARGIN_THIN", text);
+            x.hold_with("ENERGY_MARGIN_THIN", text, battery_fact("ENERGY_MARGIN_THIN"));
         } else {
             x.note(text);
         }
@@ -797,12 +850,15 @@ pub fn payload(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -> V
         let gust = payload_gust(world, &d);
         let effective = effective_payload(&d, platform, ap, max, gust);
         let text = format!("parcel {mass:.2} kg, platform maximum {max:.2} kg, effective maximum {effective:.2} kg");
+        let parcel_fact = |code: &str, hard: f64| {
+            CheckFact::new(code, "parcel").value(mass, "kg").limits(Some(d.payload.hold_frac * effective), Some(hard))
+        };
         if mass > max {
-            x.refuse("PAYLOAD_OVER_MAX", text);
+            x.refuse_with("PAYLOAD_OVER_MAX", text, parcel_fact("PAYLOAD_OVER_MAX", max));
         } else if mass > effective {
-            x.refuse("PAYLOAD_OVER_DERATED", text);
+            x.refuse_with("PAYLOAD_OVER_DERATED", text, parcel_fact("PAYLOAD_OVER_DERATED", effective));
         } else if mass > d.payload.hold_frac * effective {
-            x.hold("PAYLOAD_NEAR_MAX", text);
+            x.hold_with("PAYLOAD_NEAR_MAX", text, parcel_fact("PAYLOAD_NEAR_MAX", effective));
         } else {
             x.note(text);
         }
@@ -870,27 +926,46 @@ pub fn weather(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -> V
         let gust = wx.iter().map(|w| w.gust_mps).fold(0.0, f64::max);
         let vis = wx.iter().filter_map(|w| w.visibility_m).fold(f64::INFINITY, f64::min);
         let precip = wx.iter().filter_map(|w| w.precip_mmh).fold(0.0, f64::max);
-        let above = |x: &mut Verdict, value: f64, soft: Option<f64>, hard: Option<f64>, code: &str, what: &str, unit: &str| {
-            if hard.is_some_and(|h| value > h) {
-                x.refuse(code, format!("{what} {value:.1} {unit} is above the hard limit {:.1}", hard.unwrap_or(0.0)));
-            } else if soft.is_some_and(|s| value > s) {
-                x.hold(&format!("{code}_MARGINAL"), format!("{what} {value:.1} {unit} is above the soft limit {:.1}", soft.unwrap_or(0.0)));
+        // rules 10: where the worst of each was read (the first such sample)
+        let at_worst = |v: &dyn Fn(&WxFact) -> Option<f64>, worst: f64| {
+            wx.iter().find(|w| v(w) == Some(worst)).and_then(|w| place_near(world, w.at))
+        };
+        let wind_at = at_worst(&|w| Some(w.wind_mps()), wind);
+        let gust_at = at_worst(&|w| Some(w.gust_mps), gust);
+        let vis_at = at_worst(&|w| w.visibility_m, vis);
+        let precip_at = at_worst(&|w| w.precip_mmh, precip);
+        let wx_fact = |code: &str, key: &str, value: f64, unit: &str, soft: Option<f64>, hard: Option<f64>, at: &Option<String>| {
+            let f = CheckFact::new(code, key).value(value, unit).limits(soft, hard);
+            match at {
+                Some(p) => f.about(p.clone()),
+                None => f,
             }
         };
-        let below = |x: &mut Verdict, value: f64, soft: Option<f64>, hard: Option<f64>, code: &str, what: &str, unit: &str| {
+        #[allow(clippy::too_many_arguments)]
+        let above = |x: &mut Verdict, value: f64, soft: Option<f64>, hard: Option<f64>, code: &str, what: &str, key: &str, unit: &str, at: &Option<String>| {
+            if hard.is_some_and(|h| value > h) {
+                x.refuse_with(code, format!("{what} {value:.1} {unit} is above the hard limit {:.1}", hard.unwrap_or(0.0)), wx_fact(code, key, value, unit, soft, hard, at));
+            } else if soft.is_some_and(|s| value > s) {
+                let code = format!("{code}_MARGINAL");
+                x.hold_with(&code, format!("{what} {value:.1} {unit} is above the soft limit {:.1}", soft.unwrap_or(0.0)), wx_fact(&code, key, value, unit, soft, hard, at));
+            }
+        };
+        #[allow(clippy::too_many_arguments)]
+        let below = |x: &mut Verdict, value: f64, soft: Option<f64>, hard: Option<f64>, code: &str, what: &str, key: &str, unit: &str, at: &Option<String>| {
             if !value.is_finite() {
                 return;
             }
             if hard.is_some_and(|h| value < h) {
-                x.refuse(code, format!("{what} {value:.0} {unit} is below the hard limit {:.0}", hard.unwrap_or(0.0)));
+                x.refuse_with(code, format!("{what} {value:.0} {unit} is below the hard limit {:.0}", hard.unwrap_or(0.0)), wx_fact(code, key, value, unit, soft, hard, at).floor());
             } else if soft.is_some_and(|s| value < s) {
-                x.hold(&format!("{code}_MARGINAL"), format!("{what} {value:.0} {unit} is below the soft limit {:.0}", soft.unwrap_or(0.0)));
+                let code = format!("{code}_MARGINAL");
+                x.hold_with(&code, format!("{what} {value:.0} {unit} is below the soft limit {:.0}", soft.unwrap_or(0.0)), wx_fact(&code, key, value, unit, soft, hard, at).floor());
             }
         };
-        above(&mut x, wind, l.wind_soft_mps, l.wind_hard_mps, "WX_WIND_LIMIT", "sustained wind", "m/s");
-        above(&mut x, gust, l.gust_soft_mps, l.gust_hard_mps, "WX_GUST_LIMIT", "gust", "m/s");
-        below(&mut x, vis, l.vis_soft_m, l.vis_hard_m, "WX_VISIBILITY", "visibility", "m");
-        above(&mut x, precip, l.precip_soft_mmh, l.precip_hard_mmh, "WX_PRECIP", "precipitation", "mm/h");
+        above(&mut x, wind, l.wind_soft_mps, l.wind_hard_mps, "WX_WIND_LIMIT", "sustained wind", "wind", "m/s", &wind_at);
+        above(&mut x, gust, l.gust_soft_mps, l.gust_hard_mps, "WX_GUST_LIMIT", "gust", "gust", "m/s", &gust_at);
+        below(&mut x, vis, l.vis_soft_m, l.vis_hard_m, "WX_VISIBILITY", "visibility", "visibility", "m", &vis_at);
+        above(&mut x, precip, l.precip_soft_mmh, l.precip_hard_mmh, "WX_PRECIP", "precipitation", "precipitation", "mm/h", &precip_at);
         // a boat: the current against its cruise speed, the tide against its draft
         if platform.domain == Domain::Surface {
             let cruise = platform.cruise_mps.filter(|c| *c > 0.0);
@@ -900,20 +975,49 @@ pub fn weather(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -> V
                 .fold(0.0, f64::max);
             if let Some(c) = cruise {
                 let ratio = cur / c;
+                let current_fact = |code: &str| {
+                    CheckFact::new(code, "current").value(cur, "m/s").limits(l.current_soft_ratio.map(|r| r * c), l.current_hard_ratio.map(|r| r * c))
+                };
                 if l.current_hard_ratio.is_some_and(|h| ratio > h) {
-                    x.refuse("WX_CURRENT_LIMIT", format!("current {cur:.2} m/s is {ratio:.2} of cruise, above the hard {:.2}", l.current_hard_ratio.unwrap_or(0.0)));
+                    x.refuse_with(
+                        "WX_CURRENT_LIMIT",
+                        format!("current {cur:.2} m/s is {ratio:.2} of cruise, above the hard {:.2}", l.current_hard_ratio.unwrap_or(0.0)),
+                        current_fact("WX_CURRENT_LIMIT"),
+                    );
                 } else if l.current_soft_ratio.is_some_and(|s| ratio > s) {
-                    x.hold("WX_CURRENT_MARGINAL", format!("current {cur:.2} m/s is {ratio:.2} of cruise, above the soft {:.2}", l.current_soft_ratio.unwrap_or(0.0)));
+                    x.hold_with(
+                        "WX_CURRENT_MARGINAL",
+                        format!("current {cur:.2} m/s is {ratio:.2} of cruise, above the soft {:.2}", l.current_soft_ratio.unwrap_or(0.0)),
+                        current_fact("WX_CURRENT_MARGINAL"),
+                    );
                 }
             }
             // rules 6: the water under the boat where it goes, not the shallowest anywhere
             let depth = wx.iter().filter(|w| near_route(w)).filter_map(|w| w.depth_m).fold(f64::INFINITY, f64::min);
             if depth.is_finite() {
                 let draft = platform.draft_m.unwrap_or(0.0);
+                let depth_fact = |code: &str| {
+                    let f = CheckFact::new(code, "depth")
+                        .value(depth, "m")
+                        .limits(Some(draft + d.weather.keel_clear_m), Some(draft + d.weather.keel_hard_m))
+                        .floor();
+                    match wx.iter().filter(|w| near_route(w)).find(|w| w.depth_m == Some(depth)).and_then(|w| place_near(world, w.at)) {
+                        Some(p) => f.about(p),
+                        None => f,
+                    }
+                };
                 if depth < draft + d.weather.keel_hard_m {
-                    x.refuse("TIDE_AGROUND", format!("water {depth:.2} m deep, draft {draft:.2} m, hard clearance {:.2} m", d.weather.keel_hard_m));
+                    x.refuse_with(
+                        "TIDE_AGROUND",
+                        format!("water {depth:.2} m deep, draft {draft:.2} m, hard clearance {:.2} m", d.weather.keel_hard_m),
+                        depth_fact("TIDE_AGROUND"),
+                    );
                 } else if depth < draft + d.weather.keel_clear_m {
-                    x.hold("TIDE_SHALLOW", format!("water {depth:.2} m deep, draft {draft:.2} m, clearance {:.2} m", d.weather.keel_clear_m));
+                    x.hold_with(
+                        "TIDE_SHALLOW",
+                        format!("water {depth:.2} m deep, draft {draft:.2} m, clearance {:.2} m", d.weather.keel_clear_m),
+                        depth_fact("TIDE_SHALLOW"),
+                    );
                 }
             }
             // a dock's deck against the water at the arrival
@@ -924,7 +1028,11 @@ pub fn weather(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -> V
                 && let Some(tide) = s.tide_m
                 && tide >= deck - d.weather.dock_level_band_m
             {
-                x.hold("TIDE_DOCK_LEVEL", format!("water {tide:.2} m is within {:.2} m of the dock deck at {deck:.2} m", d.weather.dock_level_band_m));
+                x.hold_with(
+                    "TIDE_DOCK_LEVEL",
+                    format!("water {tide:.2} m is within {:.2} m of the dock deck at {deck:.2} m", d.weather.dock_level_band_m),
+                    CheckFact::new("TIDE_DOCK_LEVEL", "freeboard").value(deck - tide, "m").limits(Some(d.weather.dock_level_band_m), None).floor().about(drop_zone.clone()),
+                );
             }
         }
         // a car: ground the tide can flood (rules 6: where it goes)
@@ -933,7 +1041,12 @@ pub fn weather(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -> V
                 if let (Some(tide), Some(ground)) = (w.tide_m, w.ground_m)
                     && tide > ground - d.weather.flood_clear_m
                 {
-                    x.hold("WX_FLOOD_RISK", format!("tide {tide:.2} m reaches within {:.2} m of the ground at {ground:.2} m", d.weather.flood_clear_m));
+                    let f = CheckFact::new("WX_FLOOD_RISK", "clearance").value(ground - tide, "m").limits(Some(d.weather.flood_clear_m), Some(0.0)).floor();
+                    let f = match place_near(world, w.at) {
+                        Some(p) => f.about(p),
+                        None => f,
+                    };
+                    x.hold_with("WX_FLOOD_RISK", format!("tide {tide:.2} m reaches within {:.2} m of the ground at {ground:.2} m", d.weather.flood_clear_m), f);
                     break;
                 }
             }
@@ -1031,7 +1144,12 @@ pub fn separation(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -
                 continue;
             }
             if world.t.ms_since(tf.position.t) as f64 / 1000.0 > k.max_age_s {
-                x.hold("SEP_TRAFFIC_UNKNOWN", format!("{other}'s position is {:.0} s old and it is within {:.0} km of the route", secs(world.t.ms_since(tf.position.t)), k.relevant_km));
+                let age = secs(world.t.ms_since(tf.position.t));
+                x.hold_with(
+                    "SEP_TRAFFIC_UNKNOWN",
+                    format!("{other}'s position is {age:.0} s old and it is within {:.0} km of the route", k.relevant_km),
+                    CheckFact::new("SEP_TRAFFIC_UNKNOWN", "report_age").about(other.to_string()).value(age, "s").limits(None, Some(k.max_age_s)),
+                );
                 continue;
             }
             // the minimum for this pair
@@ -1123,7 +1241,7 @@ pub fn separation(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -
                 .flatten();
             let arrived_s = route_m / other_speed.max(0.1);
             let steps = (k.horizon_s / k.step_s).floor() as usize;
-            let mut worst: Option<(f64, f64, bool)> = None; // ratio, time, in hub zone
+            let mut worst: Option<(f64, f64, bool, f64, f64)> = None; // ratio, time, in hub zone, distance, widened minimum
             for i in 0..=steps {
                 let t = i as f64 * k.step_s;
                 let a = along_poly(&pts, speed, t);
@@ -1147,35 +1265,50 @@ pub fn separation(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -
                     continue;
                 }
                 let ratio = h / (min_h + drift);
-                if worst.is_none_or(|(wr, _, _)| ratio < wr) {
+                if worst.is_none_or(|(wr, ..)| ratio < wr) {
                     let hub_zone = di.places.hubs.values().any(|hb| {
                         haversine_m(a, hb.at()) <= k.hub_zone_m && haversine_m(b, hb.at()) <= k.hub_zone_m
                     });
-                    worst = Some((ratio, t, hub_zone));
+                    worst = Some((ratio, t, hub_zone, h, min_h + drift));
                 }
             }
-            if let Some((ratio, t, hub_zone)) = worst {
+            if let Some((ratio, t, hub_zone, h, widened)) = worst {
                 let text = format!("{other}: closest approach {:.2} of the {min_h:.0} m minimum at +{t:.0} s", ratio);
+                // rules 10: how close, against the minimum widened by the uncertainty then
+                let approach = |code: &str| {
+                    CheckFact::new(code, "approach")
+                        .about(other.to_string())
+                        .value(h, "m")
+                        .limits(Some(widened * k.marginal_factor), Some(widened))
+                        .floor()
+                        .in_s(t)
+                };
                 if closest.as_ref().is_none_or(|(c, _, _)| ratio < *c) {
                     closest = Some((ratio, text.clone(), hub_zone));
                 }
                 pairs.push(text.clone());
                 if ratio < 1.0 {
                     if hub_zone && seq {
-                        x.hold(
+                        x.hold_with(
                             "SEP_HUB_ZONE",
                             format!("{other} and {uid} meet within {:.0} m of a hub at +{t:.0} s: the hub sequences them (automation holds one until the other is clear)", k.hub_zone_m),
+                            approach("SEP_HUB_ZONE"),
                         );
                     } else if hub_zone {
-                        x.hold("SEP_HUB_ZONE", format!("{other} and {uid} meet within {:.0} m of a hub at +{t:.0} s: a person decides who waits", k.hub_zone_m));
+                        x.hold_with(
+                            "SEP_HUB_ZONE",
+                            format!("{other} and {uid} meet within {:.0} m of a hub at +{t:.0} s: a person decides who waits", k.hub_zone_m),
+                            approach("SEP_HUB_ZONE"),
+                        );
                     } else {
-                        x.refuse(
+                        x.refuse_with(
                             "SEP_ROUTE_CONFLICT",
                             format!("{other}: predicted loss of separation at +{t:.0} s (delay about {:.0} s until clear, or take another layer)", (min_h / my_alt_speed(speed)).max(k.step_s)),
+                            approach("SEP_ROUTE_CONFLICT"),
                         );
                     }
                 } else if ratio < k.marginal_factor {
-                    x.hold("SEP_MARGINAL", text);
+                    x.hold_with("SEP_MARGINAL", text, approach("SEP_MARGINAL"));
                 }
             }
         }
@@ -1222,7 +1355,11 @@ fn traffic_separation(
     };
     let age = secs(world.t.ms_since(pic.t));
     if age > k.max_age_s {
-        x.hold("SEP_TRAFFIC_UNKNOWN", format!("the picture of other traffic is {age:.0} s old (over {:.0} s): it cannot be relied on", k.max_age_s));
+        x.hold_with(
+            "SEP_TRAFFIC_UNKNOWN",
+            format!("the picture of other traffic is {age:.0} s old (over {:.0} s): it cannot be relied on", k.max_age_s),
+            CheckFact::new("SEP_TRAFFIC_UNKNOWN", "picture_age").value(age, "s").limits(None, Some(k.max_age_s)),
+        );
         return;
     }
     if let Some(gap) = crate::traffic::coverage_gap(pic, platform.domain, pts) {
@@ -1266,6 +1403,14 @@ fn traffic_separation(
             _ => "it has the right of way: the vehicle waits or takes another route",
         };
         x.hold(code, format!("{}{more}; {then}", cs[0].words()));
+        // rules 10: each track it is held for (the first few), how close and when
+        for c in cs.iter().take(TRAFFIC_FACTS) {
+            let f = CheckFact::new(code, if code == "SEP_SHIP_AHEAD" { "ahead" } else { "approach" })
+                .about(c.track.clone())
+                .label(c.who())
+                .in_s(c.dt_s);
+            x.fact(if code == "SEP_SHIP_AHEAD" { f } else { f.value(c.h_m, "m").limits(None, Some(c.band_h_m)).floor() });
+        }
     }
     let closest = a.closest.as_ref().map(|c| {
         format!("; closest {} at {:.1} of its widened minimum at +{:.0} s", c.who(), c.ratio, c.dt_s)
@@ -1277,6 +1422,9 @@ fn traffic_separation(
         closest.unwrap_or_default()
     ));
 }
+
+/// Rules 10: how many of the tracks behind one traffic code a result names as facts.
+const TRAFFIC_FACTS: usize = 3;
 
 /// Rules 5: a pickup whose route is shorter than this, m, loads where the vehicle stands (the task
 /// layer flies it nothing: `crates/fleetmesh-bridge` tasks, within its home tolerance or 10 m).
@@ -1334,28 +1482,56 @@ pub fn dropzone(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -> 
         if matches!(ap, Some(AutopilotKind::Copter))
             && let Some(s) = nearest_wx(&wx, z.at())
         {
+            let gust = CheckFact::new("DZ_GUST_AT_ZONE", "gust")
+                .about(zone_id.clone())
+                .value(s.gust_mps, "m/s")
+                .limits(Some(d.dropzone.descent_gust_mps), Some(d.dropzone.descent_gust_hard_mps))
+                .age_s(secs(world.t.ms_since(s.t)).max(0.0));
             if s.gust_mps > d.dropzone.descent_gust_hard_mps {
-                x.refuse("DZ_GUST_AT_ZONE", format!("gust {:.1} m/s at the zone is above {:.1}", s.gust_mps, d.dropzone.descent_gust_hard_mps));
+                x.refuse_with("DZ_GUST_AT_ZONE", format!("gust {:.1} m/s at the zone is above {:.1}", s.gust_mps, d.dropzone.descent_gust_hard_mps), gust);
             } else if s.gust_mps > d.dropzone.descent_gust_mps {
-                x.hold("DZ_GUST_AT_ZONE", format!("gust {:.1} m/s at the zone is above the descent limit {:.1}", s.gust_mps, d.dropzone.descent_gust_mps));
+                x.hold_with("DZ_GUST_AT_ZONE", format!("gust {:.1} m/s at the zone is above the descent limit {:.1}", s.gust_mps, d.dropzone.descent_gust_mps), gust);
             }
         }
         // the latest look
-        let obs = di.observations.get(&zone_id).filter(|o| world.t.ms_since(o.t) as f64 / 1000.0 <= d.dropzone.obs_max_age_s);
+        let latest = di.observations.get(&zone_id);
+        let look_age = latest.map(|o| secs(world.t.ms_since(o.t)).max(0.0));
+        let obs = latest.filter(|o| world.t.ms_since(o.t) as f64 / 1000.0 <= d.dropzone.obs_max_age_s);
+        // rules 10: the look and its age
+        let look = |code: &str, what: &str| {
+            let f = CheckFact::new(code, what).about(zone_id.clone());
+            match look_age {
+                Some(a) => f.age_s(a),
+                None => f,
+            }
+        };
         match obs {
             Some(o) if o.state == ObservedState::Occupied => {
                 if z.kind == DropZoneKind::Pad {
-                    x.refuse("DZ_OCCUPIED", format!("the pad is occupied ({} seen)", o.count));
+                    x.refuse_with("DZ_OCCUPIED", format!("the pad is occupied ({} seen)", o.count), look("DZ_OCCUPIED", "people").value(f64::from(o.count), "count"));
                 } else {
-                    x.hold("DZ_PEOPLE_NEAR", format!("{} person(s) seen at the {:?}: a person could judge it a passer-by", o.count, z.kind).to_lowercase());
+                    x.hold_with(
+                        "DZ_PEOPLE_NEAR",
+                        format!("{} person(s) seen at the {:?}: a person could judge it a passer-by", o.count, z.kind).to_lowercase(),
+                        look("DZ_PEOPLE_NEAR", "people").value(f64::from(o.count), "count"),
+                    );
                 }
             }
             Some(o) if o.state == ObservedState::Unknown && z.populated => {
-                x.hold("DZ_OBSERVATION_STALE", "the latest look could not tell, and the zone is populated");
+                x.hold_with(
+                    "DZ_OBSERVATION_STALE",
+                    "the latest look could not tell, and the zone is populated",
+                    look("DZ_OBSERVATION_STALE", "look_age").state("could not tell"),
+                );
             }
             Some(_) => {}
             None if z.populated => {
-                x.hold("DZ_OBSERVATION_STALE", format!("no look within {:.0} s, and the zone is populated", d.dropzone.obs_max_age_s));
+                let f = look("DZ_OBSERVATION_STALE", "look_age").limits(None, Some(d.dropzone.obs_max_age_s));
+                let f = match look_age {
+                    Some(a) => f.value(a, "s"),
+                    None => f.state("no look"),
+                };
+                x.hold_with("DZ_OBSERVATION_STALE", format!("no look within {:.0} s, and the zone is populated", d.dropzone.obs_max_age_s), f);
             }
             None => {}
         }
@@ -1368,9 +1544,12 @@ pub fn dropzone(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -> 
                     Some(StandingApproval::Withdrawn) => "its standing approval was withdrawn",
                     _ => "it is not on the approved list",
                 };
-                x.hold(
+                x.hold_with(
                     "DZ_NOT_APPROVED",
                     format!("drop zone {zone_id} is not an approved delivery point ({why}): a person approves it once and it stands"),
+                    CheckFact::new("DZ_NOT_APPROVED", "approval")
+                        .about(zone_id.clone())
+                        .state(if matches!(z.approval, Some(StandingApproval::Withdrawn)) { "withdrawn" } else { "not listed" }),
                 );
             }
         } else {
@@ -1381,7 +1560,14 @@ pub fn dropzone(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -> 
                 .is_some_and(|t| (0..=i64::from(d.dropzone.confirm_valid_s) * 1000).contains(&world.t.ms_since(*t)));
             let hub_pad = z.kind == DropZoneKind::Pad && z.hub.is_some();
             if !confirmed && !hub_pad {
-                x.hold("DZ_UNCONFIRMED", format!("drop zone {zone_id} was not confirmed within {} s", d.dropzone.confirm_valid_s));
+                let f = CheckFact::new("DZ_UNCONFIRMED", "confirmed_age")
+                    .about(zone_id.clone())
+                    .limits(None, Some(f64::from(d.dropzone.confirm_valid_s)));
+                let f = match di.confirmed.get(&zone_id) {
+                    Some(t) => f.value(secs(world.t.ms_since(*t)), "s"),
+                    None => f.state("never"),
+                };
+                x.hold_with("DZ_UNCONFIRMED", format!("drop zone {zone_id} was not confirmed within {} s", d.dropzone.confirm_valid_s), f);
             }
         }
         // slope for a release on land
@@ -1389,7 +1575,11 @@ pub fn dropzone(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -> 
             && let Some(s) = z.slope_deg
             && s > d.dropzone.max_slope_deg
         {
-            x.refuse("DZ_SLOPE", format!("slope {s:.1} degrees is above {:.1}", d.dropzone.max_slope_deg));
+            x.refuse_with(
+                "DZ_SLOPE",
+                format!("slope {s:.1} degrees is above {:.1}", d.dropzone.max_slope_deg),
+                CheckFact::new("DZ_SLOPE", "slope").about(zone_id.clone()).value(s, "deg").limits(None, Some(d.dropzone.max_slope_deg)),
+            );
         }
         if standing {
             x.done(format!("drop zone {zone_id} is open, an approved delivery point, and clear"))
@@ -1530,6 +1720,44 @@ pub fn nav_state(v: &VehicleFacts, nav: Option<&NavFacts>, world: &WorldSnapshot
     (state, causes)
 }
 
+/// Rules 10: the figure behind one of [`nav_state`]'s causes, as a fact: the accuracy and its
+/// limits, the jump, the satellites, the position's age.
+fn nav_fact(code: &str, v: &VehicleFacts, nav: Option<&NavFacts>, world: &WorldSnapshot, d: &DeliveryRules) -> Option<CheckFact> {
+    let k = &d.nav;
+    let domain = v.platform.as_ref().map_or(Domain::Air, |p| p.domain);
+    let f = CheckFact::new(code, "");
+    let named = |what: &str| CheckFact { what: what.to_string(), ..f.clone() };
+    Some(match code {
+        "NAV_STALE_POSITION" => {
+            let age = secs(world.t.ms_since(v.position.as_ref()?.t));
+            named("position_age").value(age, "s").limits(None, Some(k.max_age_s))
+        }
+        "NAV_UNTRUSTED" | "NAV_DEGRADED_ACCURACY" => {
+            named("accuracy").value(nav?.h_acc_m?, "m").limits(Some(k.trusted_acc_m.get(domain)), Some(k.degraded_acc_m.get(domain)))
+        }
+        "NAV_JUMP" => {
+            let n = nav?;
+            named("jump").value(n.jump_m?, "m").limits(None, Some(k.jump_m + 3.0 * n.h_acc_m.unwrap_or(0.0)))
+        }
+        "NAV_RANGE_MISMATCH" => named("range_error").value(nav?.range_mismatch_m?, "m").limits(None, Some(k.range_tol_m)),
+        "NAV_IMPOSSIBLE_SPEED" => {
+            let max = v.platform.as_ref()?.max_mps? * k.speed_factor;
+            named("speed").value(nav?.speed_mps?, "m/s").limits(None, Some(max))
+        }
+        "NAV_LOW_SATS" => named("satellites").value(f64::from(nav?.sats?), "count").limits(Some(f64::from(k.min_sats)), None).floor(),
+        "NAV_HIGH_HDOP" => named("hdop").value(nav?.hdop?, "").limits(Some(k.max_hdop), None),
+        "NAV_RECOVERING" => named("trusted_for").value(nav?.good_for_s.unwrap_or(0.0), "s").limits(Some(k.recover_s), None).floor(),
+        "NAV_NO_FIX" | "NAV_2D_FIX" => match v.gps_fix.as_ref() {
+            Some(fx) => named("fix").state(format!("fix type {}", fx.value)),
+            None => named("fix").state("no position source"),
+        },
+        "NAV_GLITCH" => named("fix").state("glitching"),
+        "NAV_DEAD_RECKONING" => named("fix").state("dead reckoning"),
+        "NAV_WRONG_SURFACE" => named("fix").state("on the wrong surface"),
+        _ => return None,
+    })
+}
+
 /// Position fix trust, by order kind (section 9).
 pub fn nav_integrity(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -> Vec<CheckResult> {
     let d = cfg.delivery_rules();
@@ -1546,6 +1774,12 @@ pub fn nav_integrity(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig
         };
         let cause_text = causes.iter().map(|(c, t)| format!("{c}: {t}")).collect::<Vec<_>>().join(", ");
         let cause_codes: Vec<&str> = causes.iter().map(|(c, _)| *c).collect();
+        // rules 10: the figure behind each cause (the result keeps those of its codes)
+        for c in &cause_codes {
+            if let Some(f) = nav_fact(c, v, nav, world, &d) {
+                x.fact(f);
+            }
+        }
         let text = format!("navigation is {} ({})", state.as_str(), if cause_text.is_empty() { "fix, satellites and accuracy within limits".into() } else { cause_text });
         let mut apply = |outcome: Outcome, code: &str| {
             match outcome {
@@ -1608,6 +1842,10 @@ pub fn lost_link(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) ->
                     None => false,
                 };
                 if plan.action != want.action || !timer_ok {
+                    x.fact(
+                        CheckFact::new("LINK_FAILSAFE_MISMATCH", "failsafe")
+                            .state(format!("{:?} after {}", plan.action, plan.timer_s.map_or("no timer".to_string(), |t| format!("{t:.0} s")))),
+                    );
                     x.refuse(
                         "LINK_FAILSAFE_MISMATCH",
                         format!(
@@ -1627,9 +1865,10 @@ pub fn lost_link(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) ->
                 if l.trips && !l.return_ok {
                     x.refuse("LINK_FAILSAFE_UNSAFE", "the failsafe trips on the route and the return from there exceeds the energy available");
                 } else if l.trips && l.gap_s.is_some_and(|g| g > d.lost_link.gap_hold_s) && !l.backup_covers {
-                    x.hold(
+                    x.hold_with(
                         "LINK_COVERAGE_GAP",
                         format!("the link is predicted down for {:.0} s on the route (limit {:.0} s) and no backup covers it", l.gap_s.unwrap_or(0.0), d.lost_link.gap_hold_s),
+                        CheckFact::new("LINK_COVERAGE_GAP", "link_gap").value(l.gap_s.unwrap_or(0.0), "s").limits(Some(d.lost_link.gap_hold_s), None),
                     );
                 }
                 if l.on_backup {

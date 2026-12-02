@@ -587,6 +587,15 @@ with ages, the area set hash and the active temporary list, weather and tide val
 conflict list, the drop-zone record and observation, the link coverage answer, and the nav trust
 state with the checks that set it. Replay recomputes every outcome from the log alone.
 
+From rules 10 (`CHECK_FACTS_SINCE`) each code also carries the facts it rests on, as data
+(`CheckResult::facts`, one `CheckFact` each): what the value is (`gust`, `parcel`, `approach`,
+`report_age`, `look_age`, ...), whom or where it is about when not the order's own vehicle (another
+vehicle's uid, a track with its name, a drop zone, the hub or zone a weather sample was taken at),
+the value and its unit, the soft limit where the rule holds and the hard one where it refuses, and
+whether they are a floor, when (a closest approach's seconds ahead) and how old (a look, a report).
+Values are rounded to two decimals. The console's decision card draws its rows from them; the
+sentence in the detail is unchanged, and a pass carries none.
+
 Not logged because not an input: the operator's reasoning, a vehicle's firmware behaviour after
 dispatch.
 

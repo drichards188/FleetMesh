@@ -2650,3 +2650,81 @@ mod plays {
         assert!(rep.mismatches.iter().any(|m| m.what.contains("plays a decision read")), "{:?}", rep.mismatches);
     }
 }
+
+// ---- rules 10: the facts behind each reason code ---------------------------------------------
+
+/// A world where a delivery to dz-harbour-17 holds for its parcel (2.1 kg of the 2.29 the gust leaves) and for the gust
+/// at the zone (8.5 m/s, over the 8.0 descent limit).
+fn held_for_parcel_and_gust() -> WorldSnapshot {
+    let mut w = world();
+    di(&mut w).parcels.insert("p-1".into(), ParcelFact { mass_kg: Some(2.1), ..parcel(1.0, "sky-1") });
+    confirmed(&mut w, "dz-harbour-17");
+    wx_with(&mut w, |s| (s.at, s.gust_mps) = (places().drop_zones["dz-harbour-17"].at(), 8.5));
+    w
+}
+
+#[test]
+fn from_rules_10_a_hold_carries_the_facts_behind_its_codes_and_older_rules_log_none() {
+    let w = held_for_parcel_and_gust();
+    let rs = run_with(deliver(), &w, &under(CHECK_FACTS_SINCE));
+    let payload = result(&rs, RuleId::Payload);
+    assert_eq!(payload.codes, vec!["PAYLOAD_NEAR_MAX".to_string()]);
+    let [f] = payload.facts.as_slice() else { panic!("one fact: {:?}", payload.facts) };
+    assert_eq!((f.what.as_str(), f.value, f.unit.as_str(), f.floor), ("parcel", Some(2.1), "kg", false), "{f:?}");
+    assert!(f.hard.is_some_and(|h| h >= 2.1) && f.soft.is_some_and(|s| s < 2.1), "the limits bracket it: {f:?}");
+    let dz = result(&rs, RuleId::Dropzone);
+    let g = dz.facts.iter().find(|f| f.code == "DZ_GUST_AT_ZONE").expect("the gust's fact");
+    assert_eq!((g.about.as_deref(), g.value, g.soft, g.hard), (Some("dz-harbour-17"), Some(8.5), Some(8.0), Some(10.0)), "{g:?}");
+    // every fact backs a code of its own result, and a pass carries none
+    for r in &rs {
+        assert!(r.facts.iter().all(|f| r.codes.contains(&f.code)), "{r:?}");
+        if r.outcome == Outcome::Pass {
+            assert!(r.facts.is_empty(), "{r:?}");
+        }
+    }
+    // under rules 9 the same checks decide the same and log no facts
+    let old = run_with(deliver(), &w, &under(GROUND_STOP_RECALL_SINCE));
+    assert!(old.iter().all(|r| r.facts.is_empty()), "{old:?}");
+    let strip = |rs: &[CheckResult]| rs.iter().map(|r| CheckResult { facts: Vec::new(), ..r.clone() }).collect::<Vec<_>>();
+    assert_eq!(strip(&rs), old, "only the facts differ");
+}
+
+#[test]
+fn from_rules_10_separation_and_the_look_name_whom_and_how_old() {
+    let mut w = world();
+    let t = w.t;
+    // sky-2 last reported 30 s ago, 400 m from the route: the separation rule cannot rely on it
+    di(&mut w).traffic.insert(Uid::new("sky-2"), other(east_north(400.0, 0.0), Time(t.0 - 30_000), None, Domain::Air));
+    // a populated zone whose last look is 20 minutes old
+    let z = "dz-harbour-17";
+    di(&mut w).places.drop_zones.get_mut(z).expect("zone").populated = true;
+    di(&mut w).observations.insert(z.into(), DzObservation { t: Time(t.0 - 1_200_000), state: ObservedState::Clear, count: 0 });
+    let rs = run_with(deliver(), &w, &under(CHECK_FACTS_SINCE));
+    let sep = result(&rs, RuleId::Separation);
+    let f = sep.facts.iter().find(|f| f.code == "SEP_TRAFFIC_UNKNOWN").expect("the stale vehicle's fact");
+    assert_eq!((f.about.as_deref(), f.what.as_str(), f.value, f.unit.as_str()), (Some("sky-2"), "report_age", Some(30.0), "s"), "{f:?}");
+    let dz = result(&rs, RuleId::Dropzone);
+    let f = dz.facts.iter().find(|f| f.code == "DZ_OBSERVATION_STALE").expect("the look's fact");
+    assert_eq!((f.about.as_deref(), f.what.as_str(), f.value), (Some(z), "look_age", Some(1200.0)), "{f:?}");
+}
+
+#[test]
+fn a_rules_10_log_with_facts_replays_and_given_a_rules_9_header_is_found() {
+    let mut r = Rig::new();
+    r.world = held_for_parcel_and_gust();
+    let id = r.agent(deliver());
+    assert!(r.codes(id).contains(&"PAYLOAD_NEAR_MAX".to_string()), "{:?}", r.codes(id));
+    let text = r.log.text();
+    assert!(text.contains("\"facts\":[{\"code\":\"PAYLOAD_NEAR_MAX\""), "the facts are logged");
+    let report = replay_any(&text);
+    assert!(report.ok(), "{:?}", report.mismatches);
+    assert_eq!(report.rules_version, CHECK_FACTS_SINCE);
+    let mut events = fleetmesh_decide::audit::parse_log(&text).expect("parses");
+    let Some(EventBody::RunStarted { rules_version, .. }) = events.first_mut().map(|e| &mut e.body) else {
+        panic!("a log starts with run.started");
+    };
+    *rules_version = Some(GROUND_STOP_RECALL_SINCE);
+    let opts = fleetmesh_decide::replay::ReplayOptions { rules: fleetmesh_decide::replay::RulesAccepted::AtLeast(1), ..Default::default() };
+    let rep = fleetmesh_decide::replay::replay_with(&events, &opts);
+    assert!(rep.mismatches.iter().any(|m| m.what.contains("rules markers") && m.logged.contains("results.facts")), "{:?}", rep.mismatches);
+}
