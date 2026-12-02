@@ -75,6 +75,28 @@ async fn an_alert_goes_to_the_officer_first_and_reaches_the_person_only_as_it_sa
 }
 
 #[tokio::test(start_paused = true)]
+async fn the_officer_settles_a_notice_of_traffic_automation_keeps_clear_of() {
+    // 2026-12-02: a notice asks the person nothing; under the shipped policy unidentified traffic
+    // near one of ours goes to the officer first (it went straight to the person before) and the
+    // officer may settle it
+    let r = rig();
+    r.vehicle(7, Firmware::Copter, "delivery_drone", (LAT, LON));
+    r.d.agent_seen(&officer());
+    r.d.tick();
+    issue(&r, "traffic_noncooperative_near", "traffic_noncoop:trk-1");
+    r.d.tick();
+    assert!(person_sees(&r, "traffic_noncoop:trk-1").is_none(), "with the officer first");
+    let v = VerdictIn { verdict: Verdict::Handled, note: "automation keeps 7 clear of it: it holds where it is".into(), recommendation: None, intents: vec![] };
+    r.d.triage_verdict(&officer(), "alert:traffic_noncoop:trk-1", v).expect("the policy lets it settle the notice");
+    assert!(person_sees(&r, "traffic_noncoop:trk-1").is_none(), "settled: in the Officer log, not the Inbox");
+    let handle = r.d.lock().engine.policy().officer.as_ref().expect("[officer]").handle.alerts.clone();
+    for kind in ["lost_link", "not_moving", "left_task", "task_failed", "ack_timeout"] {
+        assert!(handle.iter().any(|k| k == kind), "the officer may settle {kind}");
+    }
+    r.replays();
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_turned_down_order_is_the_dispatchers_own_withdrawal() {
     let r = rig();
     r.vehicle(7, Firmware::Copter, "delivery_drone", (LAT, LON));

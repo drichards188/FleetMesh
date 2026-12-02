@@ -70,7 +70,8 @@ How the current items sort (to be settled per reason code in the policy file):
 | `drop_not_clear`, `delivery_failed`: a retry later, or another approved delivery point | `TIDE_SHALLOW`, `TIDE_DOCK_LEVEL`: send the boat or wait |
 | `parcel_no_vehicle`: wait, or offer the parcel again | `ENERGY_MARGIN_THIN` on an urgent parcel: service against safety |
 | many alerts with one cause (a tower out, a gust front): one incident | `nav_monitor`, a suspected spoof or jam: the inputs are in doubt |
-| a traffic conflict automation is already waiting out | `traffic_noncooperative_near`: risk to people outside the fleet |
+| a traffic conflict automation is already waiting out | `traffic_broadcast_disagrees`, a degraded picture: the inputs are in doubt |
+| the notices (2026-12-02): `lost_link` its failsafe answers, `not_moving`, `left_task`, `task_failed`, `ack_timeout`, `traffic_noncooperative_near` automation keeps clear of | a vehicle silent past the limit: a loss to confirm (the Review) |
 | a held order it rejects or replaces with a safer one (section 4) | a `land_now` away from a hub or landing area; an `abort` |
 | | anything where rules conflict, or its own proposal was refused |
 
@@ -131,7 +132,10 @@ bypass = { kinds = ["land_now", "abort"], severity = ["high"] }
 
 - **The Inbox** holds only what was escalated or not triaged in time. An escalated card leads
   with the officer's recommendation (bottom line, facts with ages), then the engine's checks as
-  today. An untriaged card says so.
+  today. An untriaged card says so. Its Needs you holds only what the person must decide now
+  (2026-12-02): approvals, losses to confirm, a play the officer recommends, and the alerts where
+  automation stopped and left a choice; a notice of what automation or a vehicle is already doing
+  is For information, folded while the officer is on the run, and the officer's to settle.
 - **The order log** lists every order and every triaged item, with a filter for "handled by the
   officer": what the item was, what the officer did (the orders it proposed or had withdrawn, with
   their ids), its reason, and the time it took. That is the person's audit, by hand, whenever they
