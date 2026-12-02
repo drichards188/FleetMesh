@@ -108,6 +108,32 @@ async fn a_recalling_ground_stop_brings_the_hubs_deliveries_home_but_an_urgent_p
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_drone_with_a_parcel_aboard_is_proposed_its_delivery_only_once_it_has_reported() {
+    // the first second of a run: the fleet file names drone 21, which starts in the air with its
+    // parcel, but it has sent nothing yet (2026-12-02: six such deliveries were refused for want
+    // of a position, a battery and a receiver reading, and their parcels failed at once)
+    let r = rig();
+    r.world.insert_vehicle(crate::tasks::tests::silent_cell(21));
+    let zone = r.d.places().drop_zones.keys().next().expect("a drop zone").clone();
+    r.d.test_parcel("p-air-01", "hub-presidio", &zone, 1.0, 1);
+    r.d.test_loaded("21", "p-air-01");
+    r.d.test_propose_deliver("21", "p-air-01").await;
+    let delivers = r.d.lock().engine.intents().filter(|i| i.spec().kind() == fleetmesh_decide::TaskKind::Deliver).count();
+    assert_eq!(delivers, 0, "nothing proposed before it has reported");
+    assert_eq!(r.d.test_job_state("21"), Some(("Deliver".to_string(), false)), "its delivery waits");
+    assert!(!r.log.text().contains("\"failed\""), "its parcel has not failed");
+    // once it reports, its delivery is proposed
+    r.vehicle(7, Firmware::Copter, "delivery_drone", (37.8000, -122.4420));
+    sleep(Duration::from_millis(500)).await;
+    r.d.test_parcel("p-air-02", "hub-presidio", &zone, 1.0, 1);
+    r.d.test_loaded("7", "p-air-02");
+    r.d.test_propose_deliver("7", "p-air-02").await;
+    let proposed = r.d.lock().engine.intents().filter(|i| i.spec().kind() == fleetmesh_decide::TaskKind::Deliver && i.spec().uids.iter().any(|u| u.as_str() == "7")).count();
+    assert_eq!(proposed, 1, "a drone that has reported is proposed its delivery: {:?}", r.d.test_job_state("7"));
+    r.replays();
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_play_is_refused_for_an_unknown_hub_or_outside_the_policy() {
     let r = rig();
     assert!(r.d.adopt_play(&op1(), ground_stop("hub-nowhere")).is_err());

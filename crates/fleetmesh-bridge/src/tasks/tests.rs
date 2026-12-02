@@ -623,6 +623,13 @@ fn deliver(cell: &VehicleCell, sysid: u8, msg: &MavMessage, link_stats: bool) {
 }
 
 /// A fake vehicle at (lat, lon), running until the test ends.
+/// A vehicle the bridge knows of (the fleet file names it) that has sent nothing yet: no
+/// position, battery or receiver reading.
+pub(crate) fn silent_cell(uid: Uid) -> Arc<VehicleCell> {
+    let sysid = (uid % 250 + 1) as u8;
+    Arc::new(VehicleCell::new(uid, sysid, Arc::new(FakeTx { tx: Box::new(|_| {}) }), Arc::new(Mutex::new(LinkStats::default())), None))
+}
+
 pub(crate) fn spawn_fake(
     uid: Uid,
     fw: Firmware,

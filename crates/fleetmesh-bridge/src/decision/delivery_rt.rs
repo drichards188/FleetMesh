@@ -1655,6 +1655,19 @@ impl Decision {
         rt.jobs.insert(DUid::new(uid), j);
     }
 
+    /// The dispatcher's proposal of `parcel`'s delivery by `uid`, for the tests.
+    #[cfg(test)]
+    pub(super) async fn test_propose_deliver(&self, uid: &str, parcel: &str) {
+        let now = self.clock.now();
+        self.propose_deliver(&DUid::new(uid), parcel, now).await;
+    }
+
+    /// The tests' job for `uid`: its stage's name and whether an order is out for it.
+    #[cfg(test)]
+    pub(super) fn test_job_state(&self, uid: &str) -> Option<(String, bool)> {
+        self.rt().jobs.get(&DUid::new(uid)).map(|j| (format!("{:?}", j.stage), j.intent.is_some()))
+    }
+
     /// The recall's step, for the tests.
     #[cfg(test)]
     pub(super) async fn test_recall(&self) {
@@ -1992,6 +2005,19 @@ impl Decision {
         // the rules' fact age decides every order on stale facts
         let fresh = cell.read(|v| v.seen.position).is_none_or(|t| wall - t <= f64::from(self.rules.max_fact_age_s));
         link.last_rx_t.is_none_or(|t| wall - t <= link.stale_after_s()) && fresh
+    }
+
+    /// Whether a vehicle has reported what a delivery's checks read: its position, its battery and
+    /// its receiver's accuracy, from its own telemetry. One the fleet file names that has sent none
+    /// of it yet (the first seconds of a run) is known to the bridge but not yet [`Self::heard`] in
+    /// any useful sense.
+    fn reported(&self, uid: &DUid) -> bool {
+        let Some(b) = bridge_uid(uid) else { return false };
+        self.world
+            .vehicles()
+            .into_iter()
+            .find(|c| c.uid == b)
+            .is_some_and(|c| c.read(|v| v.pos.is_some() && v.battery_pct.is_some() && (v.gps_hdop.is_some() || v.gps_h_acc_m.is_some())))
     }
 
     /// The hub a vehicle is at, if it is at one.
@@ -2452,8 +2478,9 @@ impl Decision {
             .filter(|(_, j)| j.stage == Stage::Deliver && j.intent.is_none() && now.0 >= j.not_before_ms)
             .filter_map(|(u, j)| j.parcel.clone().map(|p| (u.clone(), p)))
             .collect();
-        // one not heard is left to its own failsafe until it is heard again
-        let retry: Vec<(DUid, String)> = retry.into_iter().filter(|(u, _)| self.heard(u)).collect();
+        // one not heard is left to its own failsafe until it is heard again, and one that has not
+        // reported yet (a drone in the air at the start) waits until it has
+        let retry: Vec<(DUid, String)> = retry.into_iter().filter(|(u, _)| self.heard(u) && self.reported(u)).collect();
         for (u, p) in retry {
             self.propose_deliver(&u, &p, now).await;
         }
@@ -2865,6 +2892,17 @@ impl Decision {
             j.intent = None;
             j.by_play = false;
             j.not_before_ms = now.0 + 30_000;
+            return;
+        }
+        // not reported yet (the first seconds of a run, for a drone that starts in the air with its
+        // parcel): proposed once it has, for its checks could judge nothing and their refusal would
+        // fail its parcel
+        if !self.reported(uid) {
+            let mut rt = self.rt();
+            let j = rt.jobs.entry(uid.clone()).or_insert_with(|| Job::new(Some(parcel.into()), Stage::Deliver, None, now.0));
+            j.stage = Stage::Deliver;
+            j.intent = None;
+            j.not_before_ms = now.0 + 2_000;
             return;
         }
         // not heard: proposed once it is (its own failsafe has it meanwhile)
