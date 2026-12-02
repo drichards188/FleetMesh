@@ -94,7 +94,7 @@ fn kind_family(kind: &str) -> Option<&'static str> {
         Some("traffic")
     } else if kind == "nav_monitor" {
         Some("navigation")
-    } else if kind == "lost_link" {
+    } else if kind == "lost_link" || kind == "silent_long" {
         Some("link")
     } else if kind == "drop_not_clear" {
         Some("drop zone")

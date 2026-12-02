@@ -33,4 +33,8 @@ const rec = { pending: [], alerts: [], incidents: [{ id: 'weather@hub', items: [
 assert.deepEqual([needsYou(rec, new Set()).total, needsYou(rec, new Set()).plays], [1, 1])
 assert.equal(needsYou(rec, new Set()).says, '1 needs you: 1 play the watch officer recommends.')
 
+// a long silence asks (counted) beside the lost link (a notice), unless its vehicle is on the Review
+const silent = { pending: [], alerts: [alert('link:1', 'high'), alert('silent:1', 'high', { kind: 'silent_long' })], review: { node_losses: [] as { uid: number }[] } }
+assert.deepEqual([needsYou(silent, new Set()).decide, needsYou(silent, new Set()).notices], [1, 1])
+assert.equal(needsYou({ ...silent, review: { node_losses: [{ uid: 1 }] } }, new Set()).total, 1, 'the Review item once, not its alert too')
 console.log('needsYou: ok')

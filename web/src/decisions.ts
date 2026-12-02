@@ -170,6 +170,8 @@ export interface Alert {
   id: string // link:<uid>, op:<op id>, restore:<uid> or route:<op id>; stable while the condition lasts
   kind:
     | 'lost_link'
+    // one of ours silent five minutes: is it lost? (the person's question; 2026-12-02)
+    | 'silent_long'
     | 'not_moving'
     | 'left_task'
     | 'task_failed'
@@ -270,6 +272,7 @@ export async function submitIntent(body: Record<string, unknown>): Promise<{ int
 
 export const ALERT_LABEL: Record<Alert['kind'], string> = {
   lost_link: 'LOST LINK',
+  silent_long: 'SILENT 5 MIN',
   not_moving: 'NOT MOVING',
   left_task: 'LEFT TASK',
   task_failed: 'TASK FAILED',

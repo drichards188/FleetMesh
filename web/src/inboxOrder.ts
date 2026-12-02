@@ -45,23 +45,36 @@ export function inboxOrder<T extends Ranked>(items: readonly T[]): { needs: T[];
 
 /** The alerts that ask the person to decide now (2026-12-02: "Needs you" holds only what the
  *  person must decide then and there): automation has stopped and left a vehicle with nothing safe
- *  going (a return that failed its tries: where it goes is theirs), or a vehicle may be flying an
- *  order nothing confirmed (let it run or stop it). Every other alert is a notice of what
- *  automation or the vehicle is already doing (a lost link its failsafe answers, a vehicle not
- *  moving, traffic automation keeps clear of): "For information", and the AI watch officer's to
- *  settle while it is on watch. A notice becomes a decision when one appears: one of ours silent
- *  past the limit is presumed lost, a review item to confirm. */
-export const DECISION_ALERTS: Record<string, 'high' | 'medium'> = { return_failed: 'medium', may_be_running: 'high' }
+ *  going (a return that failed its tries: where it goes is theirs), a vehicle may be flying an
+ *  order nothing confirmed (let it run or stop it), or one of ours has been silent five minutes (is
+ *  it lost?). Every other alert is a notice of what automation or the vehicle is already doing (a
+ *  lost link its failsafe answers, a vehicle not moving, traffic automation keeps clear of): "For
+ *  information", and the AI watch officer's to settle while it is on watch. */
+export const DECISION_ALERTS: Record<string, 'high' | 'medium'> = { return_failed: 'medium', may_be_running: 'high', silent_long: 'high' }
 
-/** Whether an alert asks the person to decide now ([`DECISION_ALERTS`], at its severity or above). */
-export function isDecisionAlert(kind: string, severity: string): boolean {
-  const at = DECISION_ALERTS[kind]
-  return at != null && (severity === 'high' || (severity === 'medium' && at === 'medium'))
+/** An alert as the Inbox weighs it: its kind and severity, and whether its vehicle is on the
+ *  Review already. */
+export interface Weighed {
+  kind: string
+  severity: string
+  /** its vehicle is on the Review (presumed or flagged): the Review's card asks, not `silent_long` */
+  onReview?: boolean
+}
+
+/** Whether an alert asks the person to decide now: one of [`DECISION_ALERTS`] at its severity or
+ *  above. `silent_long` (the bridge's: one of ours silent five minutes) asks whether the vehicle may
+ *  be lost (flag it for the Review, or keep waiting) until something has put it on the Review.
+ *  Silence alone never presumes a loss in the engine (rules 30); the person decides whether it
+ *  warrants one. */
+export function isDecisionAlert(a: Weighed): boolean {
+  if (a.kind === 'silent_long' && a.onReview) return false
+  const at = DECISION_ALERTS[a.kind]
+  return at != null && (a.severity === 'high' || (a.severity === 'medium' && at === 'medium'))
 }
 
 /** An alert's place: a decision with the approvals' neighbours, a notice for information. */
-export function alertRank(kind: string, severity: string): number {
-  return isDecisionAlert(kind, severity) ? RANK.alert : RANK.note
+export function alertRank(a: Weighed): number {
+  return isDecisionAlert(a) ? RANK.alert : RANK.note
 }
 
 /** An incident's place (docs/design/incidents.md): as its most pressing item of the person's; with

@@ -256,7 +256,7 @@ pub fn resolve_home(places: &Places, named: Option<&str>, launched: Option<LonLa
 fn alert_words(kind: &str) -> Option<String> {
     Some(
         match kind {
-            "lost_link" | "damaged" | "drop_not_clear" | "zone_not_approved" | "nav_monitor" | "node_lost" => return None,
+            "lost_link" | "silent_long" | "damaged" | "drop_not_clear" | "zone_not_approved" | "nav_monitor" | "node_lost" => return None,
             "not_moving" => "not moving",
             "left_task" => "left its order",
             "task_failed" => "its order failed",

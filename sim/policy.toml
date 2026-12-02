@@ -81,13 +81,13 @@ before_expiry_s = 15   # an order reaches the person at least this long before i
 # straight to the person, never held for the officer
 [officer.bypass]
 kinds = ["land_now", "abort"]                              # their approval expires in 30 s
-alerts = ["damaged", "node_reported_again"]
+alerts = ["damaged", "node_reported_again", "silent_long"]
 severity = []
 
 # what the officer may settle without the person; anything else it may only pass on. The notices
 # (2026-12-02): what automation or a vehicle is already doing, which ask the person nothing (a lost
 # link its failsafe answers, a vehicle not moving or off its task, traffic automation keeps clear
-# of); a vehicle silent past the limit comes back to the person as a loss to confirm
+# of); a vehicle silent five minutes raises silent_long, which goes straight to the person
 [officer.handle]
 alerts = ["drop_not_clear", "delivery_failed", "return_failed", "parcel_no_vehicle", "zone_not_approved", "fleet_conflict", "return_held", "traffic_conflict",
           "lost_link", "not_moving", "left_task", "task_failed", "ack_timeout", "traffic_noncooperative_near"]

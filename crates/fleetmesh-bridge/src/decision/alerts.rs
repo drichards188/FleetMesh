@@ -13,6 +13,12 @@
 use serde::Serialize;
 
 use crate::tasks::{OpSnapshot, OpState};
+
+/// One of ours silent this long, s, raises `silent_long` beside its `lost_link` (2026-12-02): the
+/// lost link is a notice of what its failsafe does, the officer's to settle; a silence this long
+/// asks the person whether the vehicle may be lost (they flag it for the Review, or wait). Silence
+/// alone never presumes a loss in the engine (rules 30): this only asks.
+pub const SILENT_ASK_S: f64 = 300.0;
 use crate::vehicle::{Uid, VehicleCell};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -36,6 +42,8 @@ pub struct Alert {
     /// out of action; rules 25) | node_lost (rules 30: one of ours confirmed lost, for
     /// information; its lost_link, restore_pending and may_be_running alerts close behind it) |
     /// node_reported_again (rules 30: one confirmed lost reported again, the loss revoked) |
+    /// silent_long (one of ours silent past [`SILENT_ASK_S`]: whether it may be lost is the
+    /// person's question, beside the lost_link notice its failsafe answers) |
     /// signed for, its fire having ended on the window, the rounds, the target leaving, a cease
     /// or the assessment) | nav_monitor (the navigation monitor proposed a safe order) |
     /// drop_not_clear (a delivery's drop zone did not look clear: the parcel was kept) |
@@ -155,6 +163,22 @@ pub fn alerts(
                 track_id: None,
                 track_ids: Vec::new(),
             });
+            if now_wall - last >= SILENT_ASK_S {
+                out.push(Alert {
+                    id: format!("silent:{}", cell.uid),
+                    kind: "silent_long",
+                    severity: Severity::High,
+                    uid: cell.uid,
+                    callsign: callsign(cell),
+                    detail: format!("no telemetry since t={last:.1}, {:.0} min", (now_wall - last) / 60.0),
+                    since_t: last + SILENT_ASK_S,
+                    op_id: None,
+                    intent_id: None,
+                    issue: None,
+                    track_id: None,
+                    track_ids: Vec::new(),
+                });
+            }
         }
     }
     for op in ops {
@@ -272,6 +296,15 @@ mod tests {
             progress: None,
             history: vec![HistoryEntry { state, t: 100.0 }],
         }
+    }
+
+    #[test]
+    fn a_long_silence_asks_beside_the_lost_link() {
+        let cell = crate::tasks::tests::heard_cell(3, 1000.0);
+        let kinds = |now: f64| alerts(std::slice::from_ref(&cell), &[], now).iter().map(|a| (a.kind, a.since_t)).collect::<Vec<_>>();
+        assert_eq!(kinds(1000.0 + SILENT_ASK_S - 1.0), [("lost_link", 1000.0)], "a notice its failsafe answers");
+        assert_eq!(kinds(1000.0 + SILENT_ASK_S), [("lost_link", 1000.0), ("silent_long", 1000.0 + SILENT_ASK_S)], "and now the question");
+        assert!(kinds(1000.0 + 1.0).is_empty(), "heard a second ago");
     }
 
     #[test]

@@ -2,13 +2,13 @@
 // same number, and their titles say what it counts). Display only: nothing here resolves or hides
 // anything in the bridge or the engine. Pure: needsYou.check.ts.
 import type { Alert } from './decisions'
-import { isDecisionAlert } from './inboxOrder.ts'
+import { isDecisionAlert, type Weighed } from './inboxOrder.ts'
 
 interface InboxLike {
   pending: readonly unknown[]
   alerts: readonly Alert[]
   review?: {
-    node_losses?: readonly unknown[]
+    node_losses?: readonly { uid?: number | string }[]
   }
   /** rules 8: the incidents, and the plays the watch officer recommends for them */
   incidents?: readonly { id: string; items: readonly string[] }[]
@@ -37,6 +37,12 @@ export interface NeedsYou {
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 
+/** An alert as inboxOrder.ts weighs it, from the inbox it came in. */
+export function weighed(a: Pick<Alert, 'kind' | 'severity' | 'uid'>, inbox: Pick<InboxLike, 'review'> | null | undefined): Weighed {
+  const onReview = (inbox?.review?.node_losses ?? []).some((n) => n.uid != null && String(n.uid) === String(a.uid))
+  return { kind: a.kind, severity: a.severity, onReview }
+}
+
 /** The one count of what needs the person: what they must decide now. `hidden`: alerts
  *  acknowledged here. An alert folded into a swarm's counts once, as the swarm's. */
 export function needsYou(inbox: InboxLike | null | undefined, hidden: ReadonlySet<string>): NeedsYou {
@@ -44,7 +50,7 @@ export function needsYou(inbox: InboxLike | null | undefined, hidden: ReadonlySe
   const review = inbox?.review?.node_losses?.length ?? 0
   const all = (inbox?.alerts ?? []).filter((a) => !a.folded_into)
   const live = all.filter((a) => !hidden.has(a.id))
-  const decide = live.filter((a) => isDecisionAlert(a.kind, a.severity)).length
+  const decide = live.filter((a) => isDecisionAlert(weighed(a, inbox))).length
   const notices = live.length - decide
   const muted = all.length - live.length
   const plays = (inbox?.incidents ?? []).filter((i) => i.items.length === 0 && (inbox?.recommended_plays ?? []).some((r) => r.incident === i.id)).length

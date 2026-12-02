@@ -5,8 +5,9 @@ import { Bluf } from './Bluf'
 import { RefusalFold } from './RefusalFold'
 import { alertParts } from './bluf'
 import { leftText, soonestLeftS, urgentInbox } from './inboxBadge'
-import { needsYou } from './needsYou'
-import { alertRank, alertSort, incidentRank, inboxOrder, RANK } from './inboxOrder'
+import { needsYou, weighed } from './needsYou'
+import { flagNode } from './nodeLossActs'
+import { alertRank, alertSort, incidentRank, inboxOrder, isDecisionAlert, RANK } from './inboxOrder'
 import { agoWhen, plainText } from './plainText'
 import { RationaleText } from './Rationale'
 import { reviewEntries } from './reviewEntries'
@@ -91,6 +92,7 @@ const ACK_TITLE = 'Kept in this browser only: not shared with other operators or
 
 function AlertCard({
   alert: a,
+  asks,
   now,
   selected,
   muted,
@@ -105,6 +107,9 @@ function AlertCard({
   onPicture,
 }: {
   alert: Alert
+  /** `silent_long` with its vehicle on no Review: it asks whether the vehicle may be lost (flag it
+   *  for the Review, saying why, or keep waiting) */
+  asks?: boolean
   now: () => number
   selected: boolean
   muted: boolean
@@ -127,6 +132,22 @@ function AlertCard({
   // (none for the picture itself: its kind says it)
   const who = a.callsign ?? (vehicle || !traffic ? `vehicle ${a.uid}` : tracks.length ? (trackName?.(tracks[0]) ?? tracks[0]) : '')
   const age = Math.max(0, now() / 1000 - a.since_t)
+  const [flagging, setFlagging] = useState(false)
+  const [note, setNote] = useState('')
+  const [err, setErr] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const flag = async () => {
+    setBusy(true)
+    setErr(null)
+    try {
+      await flagNode(a.uid, note)
+      setFlagging(false)
+    } catch (e) {
+      setErr((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
   return (
     <article className={`ix-alert ${a.severity} ${selected ? 'sel' : ''} ${muted ? 'muted-card' : ''}`} tabIndex={0} onClick={onFocus} onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && onFocus()}>
       <header className="ix-head">
@@ -141,6 +162,26 @@ function AlertCard({
         parts={alertParts({ kind: a.kind, detail: plainText(a.detail, { nameOf: name, when: agoWhen(now()) }) }, `${Math.max(1, Math.round(age / 60))} min`, who)}
       />
       <IssueLines alert={a} />
+      {asks && !muted && (
+        <p className="ix-ask">
+          Do you think {who || 'it'} may be lost? Flagging it puts it on the Review, where an authorised operator can confirm the loss; waiting keeps it a notice
+          here.
+        </p>
+      )}
+      {asks && flagging && (
+        <div className="ix-flag" onClick={(e) => e.stopPropagation()}>
+          <textarea rows={2} value={note} placeholder="Why you think it may be lost (required, logged)" onChange={(e) => setNote(e.target.value)} />
+          {err && <p className="bad">{err}</p>}
+          <div className="ix-actions">
+            <button disabled={busy || !note.trim()} onClick={flag}>
+              Flag for review
+            </button>
+            <button className="ghost" onClick={() => setFlagging(false)}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
       {a.intent_id != null && <p className="ix-link"><span className="ix-id">i{a.intent_id}</span></p>}
       <footer className="ix-actions" onClick={(e) => e.stopPropagation()}>
         {muted ? (
@@ -179,8 +220,13 @@ function AlertCard({
               </button>
             )}
             <span className="spacer" />
+            {asks && !flagging && (
+              <button onClick={() => setFlagging(true)} title="Put it on the Review, saying why: it decides nothing until an authorised operator confirms the loss">
+                Flag as possibly lost
+              </button>
+            )}
             <button className="ghost" title={ACK_TITLE} onClick={() => mem.ack(a)}>
-              Acknowledge
+              {asks ? 'Keep waiting' : 'Acknowledge'}
             </button>
           </>
         )}
@@ -380,12 +426,13 @@ export function InboxPanel({ banners, decisions, vehicles, now, tab, setTab, sel
     const muted = hidden.has(a.id)
     items.push({
       key: a.id,
-      rank: muted ? RANK.acknowledged : alertRank(a.kind, a.severity),
+      rank: muted ? RANK.acknowledged : alertRank(weighed(a, decisions?.inbox)),
       sort: alertSort(a.severity, a.since_t),
       node: (
         <AlertCard
           key={a.id}
           alert={a}
+          asks={a.kind === 'silent_long' && isDecisionAlert(weighed(a, decisions?.inbox))}
           now={now}
           selected={selection?.kind === 'alert' && selection.id === a.id}
           muted={muted}

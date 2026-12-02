@@ -630,6 +630,14 @@ pub(crate) fn silent_cell(uid: Uid) -> Arc<VehicleCell> {
     Arc::new(VehicleCell::new(uid, sysid, Arc::new(FakeTx { tx: Box::new(|_| {}) }), Arc::new(Mutex::new(LinkStats::default())), None))
 }
 
+/// A vehicle last heard at `wall` (s), silent since.
+pub(crate) fn heard_cell(uid: Uid, wall: f64) -> Arc<VehicleCell> {
+    let sysid = (uid % 250 + 1) as u8;
+    let mut stats = LinkStats::default();
+    stats.on_packet(1, clock::mono(), wall);
+    Arc::new(VehicleCell::new(uid, sysid, Arc::new(FakeTx { tx: Box::new(|_| {}) }), Arc::new(Mutex::new(stats)), None))
+}
+
 pub(crate) fn spawn_fake(
     uid: Uid,
     fw: Firmware,

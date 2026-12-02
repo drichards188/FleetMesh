@@ -93,6 +93,9 @@
 /* an issue's three parts: what happened, what automation did, what is recommended */
 .ix-issue { margin: 4px 0 0; display: grid; grid-template-columns: max-content 1fr; gap: 2px 8px; font-size: var(--text-body); }
 .ix-issue dt { color: var(--muted); }
+.ix-ask { margin: 6px 0 0; color: var(--text); font-weight: 600; }
+.ix-flag { margin: 6px 0 0; display: grid; gap: 4px; }
+.ix-flag textarea { width: 100%; font: inherit; }
 .ix-issue dd { margin: 0; color: #c8d0d9; }
 .ix-trail .bluf-head { color: #aab6c3; }
 .ix-link { margin: 0; font: var(--text-label)/var(--leading-label) var(--font-data); color: var(--muted); }

@@ -140,6 +140,7 @@ const ALERT_HEADLINE: Record<string, string> = {
 /** An alert as headline (what it asks), the bridge's detail as up to three bullets, and the
  *  detail whole under More when it was cut. `lost_link` says how long, from the age. */
 export function alertParts(a: { kind: string; detail: string }, ageText?: string, who?: string): BlufParts {
+  if (a.kind === 'silent_long') return { headline: `${who ? `${who} has` : 'It has'} sent nothing for five minutes or more: it has not come back`, bullets: [], more: '' }
   if (a.kind === 'lost_link' && ageText) return { headline: `${who ? `${who} has had no` : 'No'} telemetry for ${ageText}: its link is down`, bullets: [], more: '' }
   const headline = ALERT_HEADLINE[a.kind] ?? ''
   if (a.kind === 'lost_link') return { headline, bullets: [], more: '' }

@@ -2265,7 +2265,7 @@ impl Decision {
             let lost = self.lost_uids(&core);
             if !lost.is_empty() {
                 alerts.retain(|a| {
-                    !(lost.contains(&a.uid) && matches!(a.kind, "lost_link" | "may_be_running" | "restore_pending"))
+                    !(lost.contains(&a.uid) && matches!(a.kind, "lost_link" | "silent_long" | "may_be_running" | "restore_pending"))
                 });
             }
             alerts.extend(self.node_alerts(&core, clock::wall()));

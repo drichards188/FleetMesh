@@ -1,6 +1,8 @@
 // Checks for inboxOrder.ts: what goes in "Needs you", what in "For information", and in what order.
 import assert from 'node:assert/strict'
-import { alertRank, alertSort, incidentRank, inboxOrder, isDecisionAlert, RANK } from './inboxOrder.ts'
+import { alertRank as rankOf, alertSort, incidentRank, inboxOrder, isDecisionAlert, RANK, type Weighed } from './inboxOrder.ts'
+
+const alertRank = (kind: string, severity: string, more: Partial<Weighed> = {}) => rankOf({ kind, severity, ...more })
 
 // the order of the Needs you list: losses to confirm, approvals by expiry, then the alerts that ask
 // for a decision now; a notice (a lost link its failsafe answers, a failed task) is for information
@@ -23,7 +25,13 @@ assert.deepEqual(
   ['presumed', 'loss', 'approval-soon', 'approval-late', 'may-run', 'return-failed'],
 )
 assert.deepEqual(info.map((x) => x.id).sort(), ['lost-link', 'may-run-silent', 'notice-high', 'notice-med'])
-assert.ok(isDecisionAlert('return_failed', 'high') && !isDecisionAlert('lost_link', 'high') && !isDecisionAlert('return_failed', 'info'))
+assert.ok(isDecisionAlert({ kind: 'return_failed', severity: 'high' }) && !isDecisionAlert({ kind: 'lost_link', severity: 'high' }) && !isDecisionAlert({ kind: 'return_failed', severity: 'info' }))
+
+// one of ours silent five minutes (the bridge's silent_long) asks whether it may be lost, unless the
+// Review has it already; its lost link stays a notice
+assert.equal(alertRank('lost_link', 'high'), RANK.note, 'its failsafe answers it')
+assert.equal(alertRank('silent_long', 'high'), RANK.alert, 'a long silence: is it lost?')
+assert.equal(alertRank('silent_long', 'high', { onReview: true }), RANK.note, 'on the Review: that card asks')
 
 // an incident: as its most pressing item of the person's; with none, a recommended play asks them
 assert.equal(incidentRank([RANK.note, RANK.approval], false), RANK.approval)
