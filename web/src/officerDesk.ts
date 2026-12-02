@@ -61,6 +61,28 @@ export function summaryView(s: TriageState['summary'], nowMs: number): SummaryVi
   return { lead, lines, ageS, stale: ageS > SUMMARY_STALE_S }
 }
 
+/** The officer's panel, short (OfficerPanel): its line 1, the line saying what the person must
+ *  decide now (the officer writes it last), and how many more lines there are. */
+export interface PanelLines {
+  lead: string
+  decide: string | null
+  more: string[]
+}
+
+export function panelLines(v: SummaryView): PanelLines {
+  const decide = v.lines.length ? v.lines[v.lines.length - 1] : null
+  return { lead: v.lead, decide, more: v.lines.slice(0, -1) }
+}
+
+/** The officer's counts over the last ten minutes, in one line: "deciding 2 (next 0:40) · settled 1 · passed 11 · 10 min". */
+export function countsLine(d: Pick<Desk, 'working' | 'settled' | 'passed' | 'untriaged'>): string {
+  const next = d.working[0]
+  const left = next ? ` (next ${Math.floor(next.leftS / 60)}:${String(next.leftS % 60).padStart(2, '0')})` : ''
+  const parts = [`deciding ${d.working.length}${left}`, `settled ${d.settled}`, `passed ${d.passed}`]
+  if (d.untriaged) parts.push(`timed out ${d.untriaged}`)
+  return `${parts.join(' · ')} · 10 min`
+}
+
 export interface Working {
   item: string
   what: string

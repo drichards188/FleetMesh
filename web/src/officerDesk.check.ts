@@ -4,7 +4,7 @@
 // counts are the last ten minutes'; its decisions not landing (its latest items all reaching the
 // person at their deadlines) is said; off watch, everything is the person's.
 import assert from 'node:assert/strict'
-import { firstSentence, itemWords, officerDesk, SUMMARY_STALE_S, summaryView, type TriageRecord, type TriageState } from './officerDesk.ts'
+import { countsLine, firstSentence, itemWords, officerDesk, panelLines, SUMMARY_STALE_S, summaryView, type TriageRecord, type TriageState } from './officerDesk.ts'
 
 const name = (u: number | string) => `DRONE ${u}`
 const T = 10_000 // the bridge's clock now, s
@@ -71,4 +71,9 @@ assert.deepEqual(summaryView({ text, by: 'agent-watch', t: T - 30 }, T * 1000), 
 assert.equal(summaryView({ text, by: 'agent-watch', t: T - SUMMARY_STALE_S - 1 }, T * 1000)?.stale, true)
 assert.equal(summaryView(null, T * 1000), null)
 assert.equal(summaryView({ text: '  ', by: 'agent-watch', t: T }, T * 1000), null)
+// the panel: line 1, then what the person must decide (the officer's last line), the rest folded
+const pv = summaryView({ text: 'Gusts 11.9 m/s at Crissy Field, over the soft limit\n- ground stop recommended\n- DRONE 28 returning\n- you decide: the ground stop and the DRONE 15 pickup', by: 'agent-watch', t: T }, T * 1000)
+assert.ok(pv)
+assert.deepEqual(panelLines(pv), { lead: 'Gusts 11.9 m/s at Crissy Field, over the soft limit', decide: 'you decide: the ground stop and the DRONE 15 pickup', more: ['ground stop recommended', 'DRONE 28 returning'] })
+assert.equal(countsLine({ working: [{ item: 'x', what: 'x', leftS: 40, left: 0.5 }], settled: 1, passed: 11, untriaged: 0 }), 'deciding 1 (next 0:40) · settled 1 · passed 11 · 10 min')
 console.log('officerDesk: ok')

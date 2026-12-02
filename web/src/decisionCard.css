@@ -74,3 +74,25 @@
 .dc-opt-sub { font-size: 12.5px; line-height: 1.35; color: #93a1af; }
 .dc-opt.risk .dc-opt-sub { color: var(--warn); }
 .dc-opt.lasting .dc-opt-sub { color: var(--accent); }
+
+/* The pattern card (IncidentCard.tsx): one answer for a whole hub, so it reads heavier than any one
+   order's card: a violet frame and band, a larger ask, its scope in pips, a full-width ground stop. */
+.dc.pattern { padding: 0 0 14px; gap: 10px; border: 2px solid color-mix(in oklch, var(--violet) 70%, #2b3a4d); background: color-mix(in oklch, var(--violet) 6%, var(--panel-2)); box-shadow: 0 0 0 4px color-mix(in oklch, var(--violet) 10%, transparent), 0 8px 22px rgba(0, 0, 0, 0.35); cursor: auto; }
+.dc.pattern:hover { border-color: var(--violet); }
+.dc.pattern > :not(.pt-band) { margin-left: 14px; margin-right: 14px; }
+.pt-band { display: flex; align-items: flex-start; gap: 10px; padding: 10px 14px 9px; border-radius: 4px 4px 0 0; background: color-mix(in oklch, var(--violet) 24%, var(--panel-2)); border-bottom: 1px solid color-mix(in oklch, var(--violet) 45%, transparent); }
+.pt-tag { font-size: 12px; font-weight: 700; letter-spacing: 0.08em; color: #e4d2ff; }
+.pt-band .dc-who { color: #c9b8e6; }
+.pt-band .dc-zero { color: #c9b8e6; }
+.dc-ask.pt-ask { font-size: 19px; }
+.pt-scope { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-radius: 4px; background: rgba(11, 15, 20, 0.55); }
+.pt-pips { display: flex; flex-wrap: wrap; gap: 4px; }
+.pt-pip { width: 10px; height: 10px; border-radius: 2px; background: var(--warn); }
+.pt-pip.air { border-radius: 50%; background: var(--air); }
+.pt-counts { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13.5px; color: #c9d3dd; }
+.pt-counts b { font-family: var(--font-data); font-size: 15px; color: #eef2f6; }
+.dc-options.stack { grid-template-columns: 1fr; }
+.dc.pattern .dc-opt.lasting { min-height: 62px; border: 2px solid color-mix(in oklch, var(--accent) 70%, #2b3a4d); background: color-mix(in oklch, var(--accent) 7%, var(--panel)); }
+.dc.pattern .dc-opt.lasting .dc-opt-label { font-size: 16px; }
+.dc-opt.link { min-height: 40px; border-style: dashed; border-color: #3a4b60; background: transparent; }
+.dc-opt.link .dc-opt-label { font-size: 14px; font-weight: 500; color: #c9d3dd; }

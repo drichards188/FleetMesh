@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { TriageNote } from './decisions'
 import { fmtWorldZ } from './scenarioClock'
-import { type Desk, officerDesk, STALL_RUN, summaryView, type TriageRecord } from './officerDesk'
+import { countsLine, type Desk, officerDesk, panelLines, STALL_RUN, summaryView, type TriageRecord } from './officerDesk'
 import { useTriage } from './useTriage'
 import { spanText } from './delivery'
 import './officer.css'
@@ -108,73 +108,59 @@ export function OfficerLog() {
   )
 }
 
-/** The AI watch officer at work, at the head of the person's Needs you (officerDesk.ts): on watch,
- *  what it is deciding now and the time it has left (it reaches the person then anyway), what it
- *  just did and why, and its counts for ten minutes; plainly, when its decisions are not landing.
- *  `full` while nothing needs the person (the desk is then what the Inbox has to say); otherwise
- *  its lines alone, under the cards' room. Read-only: the Officer log has every item. */
-export function OfficerDesk({ now, nameOf, full, onLog }: { now: () => number; nameOf: (uid: number | string) => string; full: boolean; onLog: () => void }) {
+/** The AI watch officer's panel (bd fleetmesh-n15): its own, on the map's top left, always shown
+ *  while the run has an officer, never inside the Inbox's list. Its situation line, what the person
+ *  must decide now, the rest of its lines on request, and its counts in one line; plainly, when its
+ *  decisions are not landing. Read-only: the Officer log has every item. */
+export function OfficerPanel({ now, nameOf, onLog }: { now: () => number; nameOf: (uid: number | string) => string; onLog: () => void }) {
   const { state } = useTriage()
+  const [more, setMore] = useState(false)
+  const [folded, setFolded] = useState(false)
   if (!state?.officer) return null
   const d: Desk = officerDesk(state, now(), nameOf)
   const sum = summaryView(state.summary, now())
+  const p = sum ? panelLines(sum) : null
   return (
-    <section className={`of-desk${d.stalled ? ' stalled' : ''}${d.onWatch ? '' : ' off'}`} aria-label="The AI watch officer" aria-live="polite">
+    <section className={`of-panel${d.stalled ? ' stalled' : ''}${d.onWatch ? '' : ' off'}${sum?.stale ? ' stale' : ''}`} aria-label="The AI watch officer" aria-live="polite">
       <header>
-        <span className={`of-live${d.onWatch ? ' on' : ''}`} aria-hidden="true" />
-        <span className="of-k">AI watch officer</span>
-        <span className="of-state">{d.onWatch ? 'on watch' : 'off watch'}</span>
+        <button className="of-fold" aria-expanded={!folded} onClick={() => setFolded((f) => !f)} title={folded ? 'Show its lines' : 'Fold to its first line'}>
+          <span className={`of-live${d.onWatch ? ' on' : ''}`} aria-hidden="true" />
+          <span className="of-k">AI watch officer</span>
+        </button>
+        <span className="of-state">
+          {d.onWatch ? 'on watch' : 'off watch'}
+          {sum ? ` · ${spanText(sum.ageS)} ago` : ''}
+        </span>
         <button className="link of-open" onClick={onLog}>
-          Officer log
+          Log
         </button>
       </header>
-      {sum && (
-        <div className={`of-summary${sum.stale ? ' stale' : ''}`} aria-label="The situation, in the officer's words">
-          <p className="of-sum-lead">{sum.lead}</p>
-          {sum.lines.length > 0 && (
-            <ul>
-              {sum.lines.map((l, k) => (
-                <li key={k}>{l}</li>
-              ))}
-            </ul>
+      {p ? <p className="of-lead">{p.lead}</p> : <p className="of-lead quiet">{d.onWatch ? 'No summary yet.' : 'Off watch: everything comes straight to you.'}</p>}
+      {!folded && (
+        <>
+          {p?.decide && <p className="of-decide">{p.decide}</p>}
+          {p && p.more.length > 0 && (
+            <>
+              {more && (
+                <ul className="of-more">
+                  {p.more.map((l, k) => (
+                    <li key={k}>{l}</li>
+                  ))}
+                </ul>
+              )}
+              <button className="link of-more-btn" aria-expanded={more} onClick={() => setMore((m) => !m)}>
+                {more ? 'Less' : `${p.more.length} more`}
+              </button>
+            </>
           )}
-          <p className="of-sum-age">{sum.stale ? `Written ${spanText(sum.ageS)} ago: the picture may have moved on.` : `Written ${spanText(sum.ageS)} ago.`}</p>
-        </div>
-      )}
-      <p className="of-headline">{d.headline}</p>
-      {d.stalled && (
-        <p className="of-stall" role="alert">
-          Its last {STALL_RUN} items reached you at their deadlines with no decision: its verdicts are not landing. Every item still reaches
-          you; if this goes on, its own log says why (logs/officer.log).
-        </p>
-      )}
-      {d.working.length > 0 && (
-        <ul className="of-working" aria-label="Deciding now">
-          {d.working.slice(0, full ? 4 : 2).map((w) => (
-            <li key={w.item}>
-              <span className="of-what">{w.what}</span>
-              <span className="of-left" title="It reaches you then anyway">
-                {spanText(w.leftS)}
-              </span>
-              <span className="of-clock" aria-hidden="true">
-                <span style={{ transform: `scaleX(${w.left})` }} />
-              </span>
-            </li>
-          ))}
-          {d.working.length > (full ? 4 : 2) && <li className="of-more">and {d.working.length - (full ? 4 : 2)} more</li>}
-        </ul>
-      )}
-      {full && d.recent.length > 0 && (
-        <ul className="of-recent" aria-label="Just done">
-          {d.recent.slice(0, 4).map((x) => (
-            <li key={`${x.item}@${x.atMs}`}>
-              <span className={`of-stage ${x.stage}`}>{x.verb}</span> <span className="of-what">{x.what}</span>
-              {x.why && <p>{x.why}</p>}
-            </li>
-          ))}
-        </ul>
+          {d.stalled && (
+            <p className="of-stall" role="alert">
+              Its last {STALL_RUN} items reached you at their deadlines undecided.
+            </p>
+          )}
+          {d.onWatch && <p className="of-counts">{countsLine(d)}</p>}
+        </>
       )}
     </section>
   )
 }
-

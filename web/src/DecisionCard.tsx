@@ -40,7 +40,6 @@ const AI_LABEL: Record<NonNullable<CardModel['ai']>['state'], string> = {
  *  what happened and that nothing was sent, with its buttons off. */
 export function DecisionCard({ intent: i, vehicles, now, selected, onFocus, onDone, doing, officer, gone }: DecisionCardProps) {
   const feed = useDelivery()
-  const [open, setOpen] = useState<number | null>(null)
   const [details, setDetails] = useState(false)
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
@@ -128,18 +127,8 @@ export function DecisionCard({ intent: i, vehicles, now, selected, onFocus, onDo
 
       <h3 className="dc-ask">{m.ask}</h3>
 
-      {m.ai && (
-        <div className={`dc-ai ${m.ai.state}`}>
-          <span className="dc-ai-k">{AI_LABEL[m.ai.state]}</span>
-          {m.ai.text && <span className="dc-ai-says">{m.ai.text}</span>}
-        </div>
-      )}
-
-      <div role="list" aria-label="Why it asks you" className="dc-rows">
-        {m.rows.map((r, n) => (
-          <Row key={n} r={r} open={open === n} onToggle={(e) => (e.stopPropagation(), setOpen(open === n ? null : n))} />
-        ))}
-      </div>
+      <AiLine ai={m.ai} />
+      <Rows rows={m.rows} />
 
       {(m.more || m.details.length > 0) && (
         <div className="dc-more">
@@ -201,6 +190,29 @@ export function DecisionCard({ intent: i, vehicles, now, selected, onFocus, onDo
       )}
       {error && <p className="error ix-error">{error}</p>}
     </article>
+  )
+}
+
+/** The AI officer's line, above a card's facts. */
+export function AiLine({ ai }: { ai: CardModel['ai'] }) {
+  if (!ai) return null
+  return (
+    <div className={`dc-ai ${ai.state}`}>
+      <span className="dc-ai-k">{AI_LABEL[ai.state]}</span>
+      {ai.text && <span className="dc-ai-says">{ai.text}</span>}
+    </div>
+  )
+}
+
+/** A card's fact rows, each opening to its sentence. */
+export function Rows({ rows }: { rows: CardRow[] }) {
+  const [open, setOpen] = useState<number | null>(null)
+  return (
+    <div role="list" aria-label="Why it asks you" className="dc-rows">
+      {rows.map((r, n) => (
+        <Row key={n} r={r} open={open === n} onToggle={(e) => (e.stopPropagation(), setOpen(open === n ? null : n))} />
+      ))}
+    </div>
   )
 }
 

@@ -2,6 +2,7 @@ import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 import { useBridgeClock, useHiddenAlerts, type Intent } from './decisions'
 import { FleetPanel } from './FleetPanel'
 import { InboxButton, InboxPanel, type InboxSelection, type InboxTab } from './InboxPanel'
+import { OfficerPanel } from './OfficerNote'
 import { EMPTY_PREVIEW, intentPoints, previewFeatures } from './inboxPreview'
 import { MapView, type Draft, type MapLayers } from './MapView'
 import { PlatformsPanel } from './PlatformsPanel'
@@ -1065,6 +1066,8 @@ export default function App({ onMenu }: { onMenu?: () => void }) {
           grid={weatherField.grid} error={showCoverage ? 'Hidden while the Links layer is on' : weatherField.error}
           />
         </div>
+        {/* the AI watch officer's panel: its own, always shown while the run has an officer */}
+        <OfficerPanel now={now} nameOf={(uid) => nameOf(String(uid))} onLog={() => { setDock('inbox'); setInboxTab('officer') }} />
         {/* the drawer docked over the map's right edge (Cockpit: the dock's), a direct child: the
             floating panels' area stops at it (floating.ts measureMap) */}
         {slot.drawer}

@@ -13,7 +13,8 @@ import { RationaleText } from './Rationale'
 import { reviewEntries } from './reviewEntries'
 import { ApprovalCard } from './ApprovalCard'
 import { CARD_KINDS } from './cardModel'
-import { OfficerDesk, OfficerLog, OfficerNote } from './OfficerNote'
+import { reasonOf } from './deliveryReasons'
+import { OfficerLog, OfficerNote } from './OfficerNote'
 import { IncidentCard, PlayInForce } from './IncidentCard'
 import { cardKey } from './playWords'
 import type { FleetBase } from './fleetModel'
@@ -499,8 +500,9 @@ export function InboxPanel({ banners, decisions, vehicles, now, tab, setTab, sel
   const itemWords = (key: string) => {
     const i = pending.find((x) => `intent:${x.id}` === key)
     if (i) {
-      const codes = (i.checks ?? []).filter((c) => c.outcome !== 'pass').flatMap((c) => c.codes ?? [])
-      return `${name(String(i.uids[0] ?? ''))}'s ${i.kind.replaceAll('_', ' ')}${codes.length ? ` (${codes.join(', ')})` : ''}`
+      const codes = [...new Set((i.checks ?? []).filter((c) => c.outcome !== 'pass').flatMap((c) => c.codes ?? []))]
+      const kind = i.kind === 'deliver' ? 'delivery' : i.kind.replaceAll('_', ' ')
+      return `${name(String(i.uids[0] ?? ''))}’s ${kind}${codes.length ? ` (${codes.map((c) => reasonOf(c).title.toLowerCase()).join(', ')})` : ''}`
     }
     const a = alerts.find((x) => `alert:${x.id}` === key)
     return a ? `${a.kind.replaceAll('_', ' ')}, ${name(String(a.uid))}` : key
@@ -528,7 +530,10 @@ export function InboxPanel({ banners, decisions, vehicles, now, tab, setTab, sel
           rec={recs.find((r) => r.incident === inc.id) ?? null}
           out={(base?.counts.outbound ?? 0) + (base?.counts.delivering ?? 0)}
           members={members.map((m) => m.node)}
+          memberIntents={inc.items.flatMap((k) => pending.filter((x) => `intent:${x.id}` === k))}
+          firstLeftS={members.reduce<number | null>((s, m) => (m.sort == null ? s : s == null ? m.sort : Math.min(s, m.sort)), null)}
           others={inc.others.map(itemWords)}
+          officer={officer}
           onDone={done}
         />
       ),
@@ -538,8 +543,6 @@ export function InboxPanel({ banners, decisions, vehicles, now, tab, setTab, sel
   // a play in force whose incident has gone (its items withdrawn): said at the head, to be lifted
   const loosePlays = playsAll.filter((p) => !incidents.some((i) => i.hub === p.hub))
   const { needs, info } = inboxOrder(shownItems)
-  // the officer's record names vehicles by uid, as text or a number
-  const callsignOf = (uid: number | string) => nameOf(vehicles, String(uid))
   // rules 7: an AI watch officer is on this run (on watch now, or it settled something): its log
   const officerCounts = decisions?.inbox.counts.triage
   const officerRun = !!officerCounts && (officerCounts.on_watch || officerCounts.handled > 0 || officerCounts.with_officer > 0)
@@ -590,7 +593,6 @@ export function InboxPanel({ banners, decisions, vehicles, now, tab, setTab, sel
             {/* one list, by consequence, then time left: what asks a person first (keyed, so a card
                 that moves keeps what it has open or typed) */}
             {routes.length > 0 && <p className="ix-route-note">{routes.join('; ')}</p>}
-            {officerRun && <OfficerDesk now={now} nameOf={callsignOf} full={needs.length === 0} onLog={() => setTab('officer')} />}
             {loosePlays.map((p) => (
               <PlayInForce key={`play${p.id}`} play={p} hubName={hubName(p.hub)} onDone={done} />
             ))}
