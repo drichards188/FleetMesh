@@ -9,11 +9,13 @@ last mile is built ([docs/PLAN.md](docs/PLAN.md)).
 
 ![The FleetMesh console running harbour-city](docs/images/console-harbour-city.png)
 
-*harbour-city, a normal hour on the San Francisco waterfront, 16 minutes in: 54 vehicles at two
-sites. Left, the issues that need a person, each saying what happened, what automation did and
-what it recommends. Centre, the fleet with its routes, and the air and sea traffic it does not
-control, in standard symbols (green: identified and broadcasting; yellow: unknown). Right, the
-fleet by base and by state.*
+*harbour-city, a normal hour on the San Francisco waterfront, with the AI watch officer on watch:
+54 vehicles at two sites. Left, the one decision that needs the person now: an order to bring a
+drone home on a lossy link, with its countdown and what happens at zero, the officer's advice above
+the facts, and the choices named by their outcome. Over the map, the officer's own panel: what it
+sees, what the person must decide, its counts, and a box to instruct it. Centre, the fleet with its
+routes, and the air and sea traffic it does not control, in standard symbols (green: identified
+and broadcasting; yellow: unknown). Right, the fleet by base and by state.*
 
 **Status:** a working draft forked from an earlier project and reshaped for delivery. Nothing
 here is connected to anything real.
