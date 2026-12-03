@@ -7,7 +7,7 @@
 # `climb_mps`, `turn_dps`, `loiter_radius_m`, `endurance_h`, `link`) and the decision
 # engine's catalog (`domain`, `sim`, `vehicle`, `behavior`, and the same speed and
 # endurance figures). `link` is the main link; `backup_link` records the intended backup
-# and is read by the link emulator from the fleet manifest (automatic failover). `payload_kg` is the payload rule's maximum, `typical_alt_m` the geofence rule's route altitude, `draft_m` the tide rule's keel depth, `land_now` what the platform's own safe stop is (land, loiter_land, stop, moor), `crew` the people aboard as crew and `seats` the riders it can carry (both absent = 0; risk-matrix.md section 3). How it answers an order (crates/fleetmesh-standins config.rs `Handling`): `accel_mps2`, `decel_mps2` (a planned stop), `stop_decel_mps2` and `stop_delay_s` (a stop ordered under way), `turn_radius_m` and `lateral_g` (a steered vehicle), and for an aircraft `min_mps`, `hold_mps`, `hold_leg_s`, `bank_deg` and `sink_mps`; a platform without them moves as its stand-in behaviour does (the last-mile platforms, checked against ArduPilot SITL). Keys are the platform ids.
+# and is read by the link emulator from the fleet manifest (automatic failover). `payload_kg` is the payload rule's maximum, `typical_alt_m` the geofence rule's route altitude, `draft_m` the tide rule's keel depth, `land_now` what the platform's own safe stop is (land, loiter_land, stop, moor), `crew` the people aboard as crew and `seats` the riders it can carry (both absent = 0; risk-matrix.md section 3). How it answers an order (crates/fleetmesh-standins config.rs `Handling`): `accel_mps2`, `decel_mps2` (a planned stop), `stop_decel_mps2` and `stop_delay_s` (a stop ordered under way), `turn_radius_m` and `lateral_g` (a steered vehicle), and for an aircraft `min_mps`, `hold_mps`, `hold_leg_s`, `bank_deg` and `sink_mps`; a platform without them moves as its stand-in behaviour does (the drone, the delivery plane and the delivery boat, checked against ArduPilot SITL). Keys are the platform ids.
 
 [delivery_drone]
 name = "Delivery drone"
@@ -30,7 +30,7 @@ backup_link = "los"       # first-draft value: backup
 name = "Delivery car"
 domain = "ground"
 sim = "sitl"
-vehicle = "ugv"           # ArduPilot Rover, car frame
+vehicle = "ugv"           # ArduPilot Rover, car frame (SITL model `rover`, steered): it drives as a car
 behavior = "ugv"
 cruise_mps = 6            # first-draft value
 max_mps = 12              # first-draft value
@@ -38,6 +38,12 @@ turn_dps = 40             # first-draft value
 endurance_h = 6           # first-draft value
 payload_kg = 40           # first-draft value
 land_now = "stop"         # first-draft value
+accel_mps2 = 1.5          # first-draft value: a small electric delivery car
+decel_mps2 = 2.0          # first-draft value: a comfortable stop
+stop_decel_mps2 = 3.0     # first-draft value: a prompt stop, short of emergency braking
+stop_delay_s = 0.2        # first-draft value
+turn_radius_m = 5.0       # first-draft value: a small car's turning circle, about 10 m across
+lateral_g = 0.3           # first-draft value: a comfortable corner
 link = "cellular"         # first-draft value: main link
 backup_link = "mesh"      # first-draft value: backup
 

@@ -17,7 +17,9 @@
 //! `stop_delay_s` (a truck's firm stop, a bus's limit for its standing riders); and with a
 //! `turn_radius_m` it is steered, not skid-steered: it cannot turn standing still or pivot,
 //! turns no tighter than that radius and no harder than `lateral_g`, and slows to take a sharp
-//! turn at the speed where the two meet.
+//! turn at the speed where the two meet. A point inside its turning circle it cannot reach, but
+//! it does not circle it for ever: as ArduRover (AR_WPNav, rover.rs `arrived`), it counts the
+//! point reached once it is past it, and stops within about a turning circle of it.
 //!
 //! Land only (with tidewater conditions): the latest sample is where the vehicle was up to a
 //! poll ago. A wet sample (water depth > 0) is a shoreline: the vehicle stops, backs up to the
@@ -291,7 +293,7 @@ impl Behavior for Ugv {
             str_rate.min((turn_g * 9.81 / v).to_degrees())
         };
         st.heading = (st.heading + err.clamp(-rate * dt, rate * dt)).rem_euclid(360.0);
-        let err = wrap180(want_heading - st.heading);
+        let err = if steered { err - err.clamp(-rate * dt, rate * dt) } else { wrap180(want_heading - st.heading) };
         let v_cmd = if self.pivoting {
             0.0 // stop, then turn on the spot
         } else if steered {

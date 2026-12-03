@@ -254,3 +254,16 @@ def test_only_a_platform_that_holds_instead_of_landing_says_so_in_the_manifest(p
     says = {v["platform"] for v in vehicles if v.get("land_now") == "hold"}
     assert says == AIR
     assert all("land_now" not in v for v in vehicles if v["platform"] not in AIR), "every other entry is as before"
+
+
+def test_cars_run_on_ardurovers_car_frame_not_skid_steer(platforms, tmp_path):
+    # the delivery car and the robotaxi are cars: ArduRover's steered `rover` frame in SITL
+    class A:
+        speedup, bridge_host, keep_eeprom = 1.0, "127.0.0.1", False
+
+    for pid in ("delivery_car", "robotaxi"):
+        v = swarm.plan({"unit": [unit(pid)]}, platforms)[0]
+        v.update(instance=0, sysid=1, port=14560)
+        cmd = swarm.sitl_command(v, platforms[pid], A, tmp_path)
+        assert cmd[cmd.index("--model") + 1] == "rover", pid
+        assert platforms[pid]["turn_radius_m"] > 0, f"{pid}: the stand-in steers too"

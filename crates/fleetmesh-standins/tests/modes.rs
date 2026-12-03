@@ -209,9 +209,8 @@ async fn road_vehicles_ordered_to_stop_brake_as_each_can() {
 
 /// How far sideways a vehicle on a station north of home, facing north, goes before it faces
 /// home (south) on an RTL, m.
-async fn widest_turn_m(pid: &str) -> f64 {
-    // a station north of home, facing away from it (north)
-    let mut cfg = config(catalog_spec(pid), 1.0, 0.0);
+async fn widest_turn_m(spec: Spec) -> f64 {
+    let mut cfg = config(spec, 1.0, 0.0);
     if let Some(s) = cfg.start_at.as_mut() {
         s[3] = 0.0;
     }
@@ -232,14 +231,42 @@ async fn widest_turn_m(pid: &str) -> f64 {
     widest
 }
 
-/// Sent home behind it, a semi cannot turn on the spot: it drives round a turn of at least its
-/// 14 m radius (and slows for it). A skid-steer delivery robot pivots where it stands.
+/// Sent home behind it, a vehicle that steers cannot turn on the spot: it drives round a turn
+/// of at least its turning radius (a semi's 14 m, a delivery car's 5 m). The same delivery car
+/// without a turning radius, a skid-steer robot, pivots where it stands.
 #[tokio::test]
-async fn a_semi_turns_round_where_a_skid_steer_robot_pivots() {
-    let semi = widest_turn_m("semi").await;
-    let robot = widest_turn_m("delivery_car").await;
+async fn steered_vehicles_turn_round_where_a_skid_steer_robot_pivots() {
+    let semi = widest_turn_m(catalog_spec("semi")).await;
+    let car = widest_turn_m(catalog_spec("delivery_car")).await;
+    let mut robot = catalog_spec("delivery_car");
+    robot.handling.turn_radius_m = None;
+    let robot = widest_turn_m(robot).await;
     assert!(semi >= 25.0, "the semi turned within {semi:.1} m: tighter than a 14 m radius");
-    assert!(robot < 3.0, "the delivery robot pivoted within {robot:.1} m");
+    assert!((8.0..20.0).contains(&car), "the delivery car turned within {car:.1} m (a 5 m radius)");
+    assert!(robot < 3.0, "the skid-steer robot pivoted within {robot:.1} m");
+}
+
+/// A car cannot reach a point inside its turning circle, but it never circles one: as ArduRover,
+/// it counts the point reached once past it and stops, within about a turning circle (two 5 m
+/// radii) of it. Points beside it and just behind it, a few metres off, as a kerb close to where
+/// it stopped.
+#[tokio::test]
+async fn a_delivery_car_never_circles_a_point_it_cannot_reach() {
+    for (north, east) in [(0.0, 4.0), (0.0, -4.0), (-3.0, 3.0), (-6.0, 0.0), (2.0, 3.0)] {
+        // home there, the car on a station at the origin facing north
+        let spec = catalog_spec("delivery_car");
+        let station = (HOME.0 - north / M_PER_DEG, HOME.1 - east / (M_PER_DEG * HOME.0.to_radians().cos()));
+        let mut cfg = config(spec, 0.0, 0.0);
+        cfg.start_at = Some([station.0, station.1, 0.0, 0.0]);
+        let (mut v, _s) = vehicle(cfg, None).await;
+        rtl(&mut v);
+        // it moves off, then comes to rest
+        run_until(&mut v, 10.0, |v| v.st.speed > 1.0);
+        let (took, _) = run_until(&mut v, 60.0, |v| v.st.speed < 0.05);
+        assert!(took.is_some(), "a point {north} m north and {east} m east: still moving after a minute");
+        let off = from_home_m(&v);
+        assert!(off <= 13.0, "a point {north} m north and {east} m east: stopped {off:.1} m from it");
+    }
 }
 
 /// An aircraft started in the air 40 km out flies home at cruise, slows to its holding speed

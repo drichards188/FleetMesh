@@ -62,7 +62,7 @@ VEHICLES = {
     "plane": ("arduplane", "plane", 40.0),
     "copter": ("arducopter", "quad", 20.0),
     "boat": ("ardurover", "motorboat", 150.0),
-    "ugv": ("ardurover", "rover-skid", 30.0),
+    "ugv": ("ardurover", "rover", 30.0),    # a car: ArduRover's steered (Ackermann) frame, not skid steer
 }
 STANDIN_SPACING_M = 500.0
 # The firmware a stand-in behavior imitates.

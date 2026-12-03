@@ -1,4 +1,5 @@
-# Layered on top of ArduPilot's built-in rover + skid-steer defaults.
+# Layered on top of ArduPilot's built-in rover defaults: the car frame (SITL model `rover`, steered,
+# Ackermann), as the delivery car and the robotaxi are cars, not skid-steer robots.
 # GCS (lost-link) failsafe on, as the stand-ins have it (ArduRover ships it off, action Hold):
 # RTL when no GCS heartbeat for FS_GCS_TIMEOUT, which swarm.py sets from the link profile
 # (lost_link_s in sim/links.toml).
