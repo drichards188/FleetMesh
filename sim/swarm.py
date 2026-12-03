@@ -4,7 +4,9 @@
 The fleet generator for FleetMesh. It knows the four delivery platforms in sim/platforms.toml
 (delivery_drone, delivery_car, delivery_boat, delivery_plane) and the passenger variants built on
 them (robotaxi on the car, water_taxi on the boat), and nothing else: a platform whose `vehicle`
-is not copter, ugv, boat or plane is refused. Each vehicle's manifest entry carries its
+is not copter, ugv, boat or plane is refused. The larger vehicles of the other modes (a semi, a
+ship, an airliner; docs/design/modes.md section 6) run only as stand-ins: their catalog entry says
+`sim = "standin"`, names no SITL `vehicle`, and its `behavior` must be one of those four. Each vehicle's manifest entry carries its
 main `link` and its `backup_link` (the link emulator reads `backup_link` from the manifest and
 fails the vehicle over to it).
 
@@ -585,14 +587,22 @@ def plan(fleet, platforms):
         if pid not in platforms:
             sys.exit(f"unknown platform {pid!r}; see sim/platforms.toml")
         spec = platforms[pid]
-        if spec.get("vehicle") not in VEHICLES:
+        where = f"unit of {pid}" + (f" (swarm {unit['swarm']})" if unit.get("swarm") else "")
+        sim = unit.get("sim", spec["sim"])  # a fleet may force stand-ins (load tests)
+        if spec["sim"] == "standin":
+            # a stand-in-only platform (docs/design/modes.md section 6: a semi, a ship, an
+            # airliner): no SITL vehicle, a stand-in behaviour imitating one of the autopilots
+            if spec.get("behavior") not in STANDIN_FIRMWARE:
+                sys.exit(f"platform {pid!r}: behavior {spec.get('behavior')!r} is not one of the stand-in "
+                         f"behaviours ({', '.join(STANDIN_FIRMWARE)}); see sim/platforms.toml")
+            if sim != "standin":
+                sys.exit(f"{where}: {pid} runs only as a stand-in (it has no SITL vehicle); leave sim out")
+        elif spec.get("vehicle") not in VEHICLES:
             sys.exit(f"platform {pid!r}: vehicle {spec.get('vehicle')!r} is not one of the delivery vehicles "
                      f"({', '.join(VEHICLES)}); see sim/platforms.toml")
-        sim = unit.get("sim", spec["sim"])  # a fleet may force stand-ins (load tests)
         lat0, lon0, alt, hdg = unit["spawn"]
         spacing = unit.get("spacing_m", VEHICLES[spec["vehicle"]][2] if sim == "sitl" else STANDIN_SPACING_M)
         beam = math.radians(hdg + 90)  # line abreast, perpendicular to heading
-        where = f"unit of {pid}" + (f" (swarm {unit['swarm']})" if unit.get("swarm") else "")
         start = check_start(unit["start"], where) if "start" in unit else None
         if start is not None:
             if sim != "standin":

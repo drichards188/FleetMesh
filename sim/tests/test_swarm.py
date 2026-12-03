@@ -190,3 +190,18 @@ def test_cli_manifest_only_writes_fleet_json_with_backup_links(tmp_path):
 def test_the_demo_fleet_loads(platforms):
     vehicles = swarm.plan(swarm.load_fleet("delivery-demo"), platforms)
     assert {v["platform"] for v in vehicles} == DELIVERY
+
+
+def test_a_stand_in_only_platform_plans_as_stand_ins_and_refuses_sitl(platforms):
+    # a platform of the other modes (docs/design/modes.md section 6): no SITL vehicle, a behaviour
+    cat = {**platforms, "semi": {"name": "Semi", "domain": "ground", "sim": "standin", "behavior": "ugv",
+                                 "cruise_mps": 25, "turn_dps": 10, "link": "cellular", "backup_link": "mesh"}}
+    vehicles = swarm.plan({"unit": [unit("semi", count=2)]}, cat)
+    assert [(v["callsign"], v["sim"]) for v in vehicles] == [("SEMI 1", "standin"), ("SEMI 2", "standin")]
+    # its lost-link timer under the parameter of the firmware its behaviour imitates (Rover's)
+    assert set(swarm.standin_params("semi", cat["semi"])) == {"FS_GCS_TIMEOUT"}
+    with pytest.raises(SystemExit, match="runs only as a stand-in"):
+        swarm.plan({"unit": [unit("semi", sim="sitl")]}, cat)
+    bad = {**cat, "semi": {**cat["semi"], "behavior": "drifter"}}
+    with pytest.raises(SystemExit, match="not one of the stand-in behaviours"):
+        swarm.plan({"unit": [unit("semi")]}, bad)

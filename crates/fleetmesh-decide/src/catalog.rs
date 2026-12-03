@@ -80,15 +80,17 @@ impl AutopilotKind {
     }
 
     /// From a catalog entry: SITL `vehicle` or stand-in `behavior` (as `SITL_KIND` /
-    /// `STANDIN_KIND` in the Python bridge).
+    /// `STANDIN_KIND` in the Python bridge). A stand-in-only platform (`sim = "standin"`, the
+    /// larger vehicles of the other modes, docs/design/modes.md section 6) names the behaviour
+    /// it runs on, which imitates the same autopilot as the SITL vehicle of that name.
     pub fn from_catalog(sim: &str, vehicle_or_behavior: &str) -> Option<Self> {
         Some(match (sim, vehicle_or_behavior) {
             (_, "plane") => AutopilotKind::Plane,
             ("sitl", "vtol") => AutopilotKind::Vtol,
-            ("sitl", "copter") => AutopilotKind::Copter,
+            (_, "copter") => AutopilotKind::Copter,
             ("sitl", "blimp") => AutopilotKind::Blimp,
             (_, "boat") | ("sitl", "sailboat") => AutopilotKind::Boat,
-            ("sitl", "ugv") => AutopilotKind::Ugv,
+            (_, "ugv") => AutopilotKind::Ugv,
             _ => return None,
         })
     }
@@ -438,5 +440,37 @@ mod tests {
         assert_eq!(c.get("delivery_car").unwrap().domain, Domain::Ground);
         assert_eq!(c.get("delivery_boat").unwrap().domain, Domain::Surface);
         assert!(c.get("puma").is_none(), "no platform of the earlier catalog");
+    }
+
+    /// Every shipped platform, the passenger variants and the stand-in-only ones of the other
+    /// modes included, runs as an autopilot the tasks know, with the figures the checks read.
+    #[test]
+    fn every_shipped_platform_has_an_autopilot_speed_and_endurance() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let c = Catalog::load(&root.join("sim/platforms.toml")).unwrap();
+        for (id, p) in &c.platforms {
+            assert!(p.autopilot.is_some(), "{id}: an autopilot");
+            assert!(p.cruise_mps.is_some_and(|v| v > 0.0), "{id}: a cruise speed");
+            assert!(p.endurance_h.is_some_and(|v| v > 0.0), "{id}: an endurance");
+        }
+        assert_eq!(c.get("robotaxi").unwrap().autopilot, Some(AutopilotKind::Ugv));
+        assert_eq!(c.get("water_taxi").unwrap().autopilot, Some(AutopilotKind::Boat));
+    }
+
+    /// A stand-in-only platform (no SITL `vehicle`) runs as the autopilot its `behavior`
+    /// imitates; a stand-in behaviour that imitates none (a drifter) has no autopilot.
+    #[test]
+    fn a_stand_in_only_platform_runs_as_its_behaviours_autopilot() {
+        let c = Catalog::from_toml(
+            "[semi]\ndomain = \"ground\"\nsim = \"standin\"\nbehavior = \"ugv\"\ncruise_mps = 25\n\
+             [quad]\ndomain = \"air\"\nsim = \"standin\"\nbehavior = \"copter\"\ncruise_mps = 10\n\
+             [ship]\ndomain = \"surface\"\nsim = \"standin\"\nbehavior = \"boat\"\ncruise_mps = 8\n\
+             [buoy]\ndomain = \"surface\"\nsim = \"standin\"\nbehavior = \"drifter\"\n",
+        )
+        .unwrap();
+        assert_eq!(c.get("semi").unwrap().autopilot, Some(AutopilotKind::Ugv));
+        assert_eq!(c.get("quad").unwrap().autopilot, Some(AutopilotKind::Copter));
+        assert_eq!(c.get("ship").unwrap().autopilot, Some(AutopilotKind::Boat));
+        assert_eq!(c.get("buoy").unwrap().autopilot, None);
     }
 }
