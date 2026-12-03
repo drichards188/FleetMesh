@@ -222,6 +222,71 @@ lookahead_s = 0                             # current conditions only: the archi
 # Per platform, over the kind's defaults: [rules.delivery.weather.platform.delivery_drone]
 # gust_soft_mps = 11.0
 
+# The other modes' own limits, over their kind's defaults (docs/design/modes.md; risk-matrix.md
+# section 4 measures threat as a share of these). First-draft values; a source where one was found.
+# Wind stands in for crosswind until a runway's direction is known, and the current for waves.
+[rules.delivery.weather.platform.airliner]
+wind_soft_mps = 13.0        # first-draft value: 25 knots
+wind_hard_mps = 17.0        # about 33 knots, a 737-800's demonstrated crosswind (operator figures 31 to 36; not a Boeing limit)
+gust_soft_mps = 18.0        # first-draft value: 35 knots
+gust_hard_mps = 23.0        # first-draft value: 45 knots
+vis_soft_m = 550.0          # first-draft value: a Category I approach's RVR (1,800 ft)
+vis_hard_m = 200.0          # first-draft value: Category III
+precip_soft_mmh = 8.0       # first-draft value
+precip_hard_mmh = 25.0      # first-draft value
+
+[rules.delivery.weather.platform.freighter]
+wind_soft_mps = 13.0        # first-draft value: as the airliner's
+wind_hard_mps = 17.0        # first-draft value
+gust_soft_mps = 18.0        # first-draft value
+gust_hard_mps = 23.0        # first-draft value
+vis_soft_m = 550.0          # first-draft value: Category I
+vis_hard_m = 200.0          # first-draft value: Category III
+precip_soft_mmh = 8.0       # first-draft value
+precip_hard_mmh = 25.0      # first-draft value
+
+[rules.delivery.weather.platform.container_ship]
+wind_soft_mps = 15.0        # first-draft value: 30 knots; bar pilots decide case by case (no published limit found)
+wind_hard_mps = 20.0        # first-draft value: 40 knots, a gale
+gust_soft_mps = 20.0        # first-draft value
+gust_hard_mps = 26.0        # first-draft value
+vis_soft_m = 1000.0         # first-draft value: half a mile
+vis_hard_m = 500.0          # first-draft value
+current_soft_ratio = 0.4    # first-draft value: a 2.4 m/s ebb against its 6 m/s in the Bay
+current_hard_ratio = 0.6    # first-draft value
+
+[rules.delivery.weather.platform.ferry]
+wind_soft_mps = 13.0        # first-draft value: 25 knots; SF Bay Ferry's captains decide at each landing (no published limit found)
+wind_hard_mps = 18.0        # first-draft value: 35 knots
+gust_soft_mps = 18.0        # first-draft value
+gust_hard_mps = 23.0        # first-draft value
+vis_soft_m = 500.0          # first-draft value: it runs on radar in fog
+vis_hard_m = 200.0          # first-draft value
+
+[rules.delivery.weather.platform.semi]
+wind_soft_mps = 14.0        # 31 mph, the NWS wind advisory's sustained wind
+wind_hard_mps = 18.0        # 40 mph, the NWS high wind warning's (Caltrans closes routes to high-profile vehicles in such wind)
+gust_soft_mps = 20.5        # 46 mph, the NWS wind advisory's gust
+gust_hard_mps = 26.0        # 58 mph, the NWS high wind warning's gust
+
+[rules.delivery.weather.platform.drayage_truck]
+wind_soft_mps = 14.0        # as the semi's (NWS wind advisory)
+wind_hard_mps = 18.0        # NWS high wind warning
+gust_soft_mps = 20.5
+gust_hard_mps = 26.0
+
+[rules.delivery.weather.platform.autonomous_truck]
+wind_soft_mps = 14.0        # as the semi's (NWS wind advisory)
+wind_hard_mps = 18.0        # NWS high wind warning
+gust_soft_mps = 20.5
+gust_hard_mps = 26.0
+
+[rules.delivery.weather.platform.bus]
+wind_soft_mps = 14.0        # a high-sided vehicle, as the semi's (NWS wind advisory)
+wind_hard_mps = 18.0        # NWS high wind warning
+gust_soft_mps = 20.5
+gust_hard_mps = 26.0
+
 [rules.delivery.separation]
 step_s = 5.0
 horizon_s = 300.0

@@ -814,6 +814,14 @@ fn the_shipped_policy_routes_every_delivery_kind_as_the_design_says() {
     let mut defaults = fleetmesh_decide::delivery::DeliveryRules::default();
     defaults.dropzone.standing_approvals = Some(true);
     defaults.separation.traffic = Some(fleetmesh_decide::delivery::TrafficKnobs::default());
+    // the other modes' own weather limits are the policy's alone (the code's defaults go by
+    // autopilot kind); no last-mile platform has any, so its limits are still the code's
+    let own = p.rules.delivery_rules().weather.platform;
+    assert_eq!(
+        own.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["airliner", "autonomous_truck", "bus", "container_ship", "drayage_truck", "ferry", "freighter", "semi"]
+    );
+    defaults.weather.platform = own;
     assert_eq!(p.rules.delivery_rules(), defaults);
     assert!(p.rules.standing_approvals());
     // the strict comparison policy is the same but for that one key
