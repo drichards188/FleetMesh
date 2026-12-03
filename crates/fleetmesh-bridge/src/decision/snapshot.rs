@@ -122,9 +122,9 @@ pub fn vehicle_facts(
         lost_link: None,
         // rules 32: its sensors' reach now: not filled here
         reach_now: None,
-        // rules 11: the riders aboard: no vehicle reports them yet (none of today's platforms
-        // has seats, so not reported counts as none)
-        passengers: None,
+        // rules 11: the riders aboard, as it reports them (NAMED_VALUE_INT "PAX"), stamped with
+        // its latest report; none reported on a platform with seats is classed as passengers
+        passengers: v.passengers.and_then(|n| fact(n, v.seen.passengers)),
         platform,
     }
 }
@@ -246,5 +246,74 @@ pub fn delivery_vehicle_inputs(world: &World, catalog: &Catalog, di: &mut fleetm
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use fleetmesh_decide::risk::{RiskClass, classify};
+    use fleetmesh_decide::rules::{RISK_CLASS_SINCE, RulesConfig};
+    use fleetmesh_decide::{Constraints, Grouping, IntentId, IntentSpec, OperatorId, Source, Task};
+    use mavlink::dialects::ardupilotmega::{MavMessage, NAMED_VALUE_INT_DATA};
+
+    use super::*;
+    use crate::vehicle::{Identity, PASSENGERS_NAME};
+
+    fn pax(n: i32) -> MavMessage {
+        MavMessage::NAMED_VALUE_INT(NAMED_VALUE_INT_DATA {
+            time_boot_ms: 1000,
+            name: PASSENGERS_NAME.into(),
+            value: n,
+        })
+    }
+
+    /// Rules 11 on the facts this module builds: a robotaxi (seats in the shipped catalog) is
+    /// classed as carrying passengers until it reports how many, and a report of none leaves it
+    /// a ground vehicle on a street, people near; the count is stamped with its report.
+    #[test]
+    fn a_robotaxi_carries_passengers_until_it_reports_none_aboard() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let catalog = Catalog::load(&root.join("sim/platforms.toml")).expect("the shipped catalog");
+        let entry = serde_json::json!({ "platform": "robotaxi" });
+        let mut v = Vehicle::default();
+        v.identity = Some(Arc::new(Identity::from_manifest(entry.as_object().expect("object"))));
+        let order = IntentSpec {
+            id: IntentId(1),
+            created_t: Time(0),
+            source: Source::Human { id: OperatorId::new("op-1") },
+            task: Task::Hold { max_s: None },
+            uids: vec![duid(7)],
+            constraints: Constraints::default(),
+            rationale: None,
+            grouping: Grouping::default(),
+        };
+        let cfg = RulesConfig { rules_version: RISK_CLASS_SINCE, ..RulesConfig::default() };
+        let class = |v: &Vehicle| {
+            let facts = vehicle_facts(v, &catalog, 0.0, 1000, None);
+            let mut world = WorldSnapshot::default();
+            world.vehicles.insert(duid(7), facts);
+            classify(&order, &world, &cfg)
+        };
+
+        let before = class(&v);
+        assert_eq!(v.passengers, None);
+        assert_eq!((before.class, before.passengers_unknown.clone()), (RiskClass::Passengers, vec![duid(7)]), "{before:?}");
+
+        assert!(v.apply(&pax(0), &[], 1.0));
+        let facts = vehicle_facts(&v, &catalog, 0.0, 1000, None);
+        let n = facts.passengers.expect("a count once reported");
+        assert_eq!((n.value, Some(n.t)), (0, v.seen.passengers.map(ms)));
+        let after = class(&v);
+        assert_eq!((after.class, after.passengers, after.road.clone()), (RiskClass::PeopleNear, 0, vec![duid(7)]), "{after:?}");
+
+        assert!(v.apply(&pax(3), &[], 2.0));
+        assert_eq!((class(&v).class, class(&v).passengers), (RiskClass::Passengers, 3));
+        // a negative count is no count, and another named value is not the riders
+        assert!(!v.apply(&pax(-1), &[], 3.0));
+        let other = MavMessage::NAMED_VALUE_INT(NAMED_VALUE_INT_DATA { time_boot_ms: 1, name: "RPM".into(), value: 9 });
+        v.apply(&other, &[], 4.0);
+        assert_eq!(v.passengers, Some(3));
     }
 }

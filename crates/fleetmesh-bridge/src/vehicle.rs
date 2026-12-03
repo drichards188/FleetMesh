@@ -202,6 +202,10 @@ pub struct VehicleSnapshot {
     /// `loaded` (grabbed), `released`; absent until the vehicle has reported its servos.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub payload: Option<&'static str>,
+    /// The riders aboard as the vehicle reports them (`Vehicle::passengers`); absent until it
+    /// has reported a count.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub passengers: Option<u32>,
     pub gps_fix: u8,
     pub satellites: u8,
     pub mission_seq: Option<u16>,
@@ -241,6 +245,10 @@ pub struct Vehicle {
     /// The payload gripper servo's last PWM (SERVO_OUTPUT_RAW servo 9, `GRIP_*`: 1500 neutral,
     /// 1900 grab, 1100 release) and when it came.
     pub payload_pwm: Option<u16>,
+    /// The riders aboard, as the vehicle reports them: NAMED_VALUE_INT "PAX" (a stand-in's, as
+    /// an autopilot script would send it; [`PASSENGERS_NAME`]). Rules 11: a platform with seats
+    /// whose vehicle has reported none is classed as carrying passengers.
+    pub passengers: Option<u32>,
     pub gps_fix: u8,
     pub satellites: u8,
     /// The receiver's HDOP (GPS_RAW_INT `eph`, hundredths) and horizontal accuracy (`h_acc`, mm),
@@ -320,6 +328,9 @@ pub struct Vehicle {
     boot_heard_mono: Option<f64>,
 }
 
+/// The NAMED_VALUE_INT a vehicle reports its riders aboard under (`Vehicle::passengers`).
+pub const PASSENGERS_NAME: &str = "PAX";
+
 /// Arrival times (the bridge's clock, `clock::wall`, s) of the messages behind each decision fact.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct FactTimes {
@@ -334,6 +345,8 @@ pub struct FactTimes {
     pub hl2: Option<f64>,
     /// NAV_CONTROLLER_OUTPUT (the navigation target)
     pub nav_target: Option<f64>,
+    /// NAMED_VALUE_INT "PAX" (the riders aboard)
+    pub passengers: Option<f64>,
 }
 
 /// The latest report from a vehicle's navigation filter, with its arrival time.
@@ -563,6 +576,14 @@ impl Vehicle {
                 self.seen.battery = self.battery_pct.map(|_| clock::wall());
             }
             MavMessage::SERVO_OUTPUT_RAW(m) => self.payload_pwm = Some(m.servo9_raw),
+            MavMessage::NAMED_VALUE_INT(m) if mav::chars_to_string(&m.name) == PASSENGERS_NAME => {
+                // a negative count is no count
+                let Ok(n) = u32::try_from(m.value) else {
+                    return false;
+                };
+                self.passengers = Some(n);
+                self.seen.passengers = Some(clock::wall());
+            }
             MavMessage::GPS_RAW_INT(m) => {
                 self.gps_fix = m.fix_type as u8;
                 self.gps_fix_hl2 = false;
@@ -957,6 +978,7 @@ impl Vehicle {
             airspeed: r(self.airspeed, 1),
             battery_pct: self.battery_pct,
             payload: self.payload(),
+            passengers: self.passengers,
             gps_fix: self.gps_fix,
             satellites: self.satellites,
             mission_seq: self.mission_seq,

@@ -12,7 +12,9 @@ fails the vehicle over to it).
 
 A fleet file (sim/fleets/*.toml) lists units: a platform from sim/platforms.toml, a count
 and a start point (and, for a stand-in boat or ROV at a pier, `moored = true`: the current
-leaves it where it is until it first arms), and may group them into swarms (`[[swarm]]`
+leaves it where it is until it first arms; for stand-ins of a platform with `seats`,
+`passengers = N`: the riders aboard each, which it reports on its link, as a vehicle with no
+count reported is classed as carrying passengers, docs/design/risk-matrix.md section 3), and may group them into swarms (`[[swarm]]`
 tables, "swarms" below: a swarm's members laid out as a block, a ring or a line, each vehicle's
 manifest entry naming its swarm), and a unit or a swarm may give its stand-ins one starting task
 (`start`, "starting tasks" below: the previous watch's order, which they start on station for and
@@ -600,6 +602,15 @@ def plan(fleet, platforms):
         elif spec.get("vehicle") not in VEHICLES:
             sys.exit(f"platform {pid!r}: vehicle {spec.get('vehicle')!r} is not one of the delivery vehicles "
                      f"({', '.join(VEHICLES)}); see sim/platforms.toml")
+        if "passengers" in unit:
+            n, seats = unit["passengers"], spec.get("seats", 0)
+            if not seats:
+                sys.exit(f"{where}: passengers on a platform with no seats (sim/platforms.toml `seats`)")
+            if not (isinstance(n, int) and not isinstance(n, bool) and 0 <= n <= seats):
+                sys.exit(f"{where}: passengers is a count from 0 to the platform's {seats} seats")
+            if sim != "standin":
+                sys.exit(f'{where}: riders aboard are reported by stand-ins (a SITL vehicle reports none): '
+                         f'set sim = "standin"')
         lat0, lon0, alt, hdg = unit["spawn"]
         spacing = unit.get("spacing_m", VEHICLES[spec["vehicle"]][2] if sim == "sitl" else STANDIN_SPACING_M)
         beam = math.radians(hdg + 90)  # line abreast, perpendicular to heading
@@ -635,6 +646,11 @@ def plan(fleet, platforms):
                 # a stand-in tied up at its pier until it first arms (crates/fleetmesh-standins
                 # config.rs `moored`): only when the unit says so, so every other entry is as before
                 vehicles[-1]["moored"] = True
+            if "passengers" in unit:
+                # the riders aboard, which the stand-in reports (crates/fleetmesh-standins
+                # config.rs `passengers`): only when the unit says so, so every other entry is as
+                # before
+                vehicles[-1]["passengers"] = unit["passengers"]
             if unit.get("swarm"):
                 # the swarm it belongs to (fleet_swarms): only when it has one, so a fleet without
                 # swarms writes the manifest it always did

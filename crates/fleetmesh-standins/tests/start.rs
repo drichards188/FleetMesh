@@ -40,6 +40,7 @@ fn config(spec: Spec, alt: f64, port: u16) -> VehicleConfig {
         surface_m: None,
         moored: false,
         start_at: Some([STATION.0, STATION.1, alt, 45.0]),
+        passengers: None,
     }
 }
 

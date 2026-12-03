@@ -55,6 +55,11 @@ pub struct VehicleConfig {
     /// before.
     #[serde(default)]
     pub start_at: Option<[f64; 4]>,
+    /// The riders aboard (a fleet unit's `passengers`, sim/swarm.py, for a platform with seats):
+    /// reported once a second beside the heartbeat as NAMED_VALUE_INT "PAX", as a script on the
+    /// autopilot would send it. None: it reports no count, as before.
+    #[serde(default)]
+    pub passengers: Option<u32>,
 }
 
 /// What a stand-in simulates for a platform with no `endurance_h` in `sim/platforms.toml`. The

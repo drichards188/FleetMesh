@@ -36,6 +36,7 @@ fn config(spec: Spec, km: f64, alt: f64) -> VehicleConfig {
         surface_m: Some(0.0),
         moored: false,
         start_at: Some([station.0, station.1, alt, heading]),
+        passengers: None,
     }
 }
 
@@ -157,4 +158,37 @@ async fn freighters_and_airliners_fly_home_and_hold_at_their_radius() {
         }
         assert!(closest > radius * 0.8 && farthest < radius * 1.3, "{pid}: held {closest:.0} to {farthest:.0} m from home, radius {radius}");
     }
+}
+
+/// The riders aboard a stand-in (a fleet unit's `passengers`) go out with each heartbeat as
+/// NAMED_VALUE_INT "PAX", as an autopilot script would send them; a stand-in given no count
+/// sends none (a platform with seats is then classed as carrying passengers, rules 11).
+#[tokio::test]
+async fn a_stand_in_reports_its_riders_with_each_heartbeat() {
+    use fleetmesh_standins::telemetry::PASSENGERS_NAME;
+    let riders = |v: &mut Vehicle, seconds: usize| {
+        let mut heartbeats = 0;
+        let mut counts = Vec::new();
+        for _ in 0..seconds * 10 {
+            v.step();
+            for frame in v.link.take_captured() {
+                let mut r = mavlink::peek_reader::PeekReader::new(&frame[..]);
+                match mavlink::read_v2_msg::<MavMessage, _>(&mut r).map(|(_, m)| m) {
+                    Ok(MavMessage::HEARTBEAT(_)) => heartbeats += 1,
+                    Ok(MavMessage::NAMED_VALUE_INT(m)) if m.name.to_str().ok() == Some(PASSENGERS_NAME) => counts.push(m.value),
+                    _ => {}
+                }
+            }
+        }
+        (heartbeats, counts)
+    };
+    let mut cfg = config(catalog_spec("bus"), 1.0, 0.0);
+    cfg.passengers = Some(23);
+    let (mut v, _s) = vehicle(cfg, None).await;
+    let (heartbeats, counts) = riders(&mut v, 5);
+    assert!(heartbeats >= 4, "{heartbeats} heartbeats in 5 s");
+    assert_eq!(counts, vec![23; heartbeats], "one report of 23 riders with each heartbeat");
+    let (mut v, _s) = vehicle(config(catalog_spec("bus"), 1.0, 0.0), None).await;
+    let (heartbeats, counts) = riders(&mut v, 5);
+    assert!(heartbeats >= 4 && counts.is_empty(), "{heartbeats} heartbeats, {counts:?}");
 }

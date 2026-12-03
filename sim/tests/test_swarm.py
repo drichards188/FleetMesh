@@ -232,3 +232,17 @@ def test_a_stand_in_only_platform_plans_as_stand_ins_and_refuses_sitl(platforms)
     bad = {**cat, "semi": {**cat["semi"], "behavior": "drifter"}}
     with pytest.raises(SystemExit, match="not one of the stand-in behaviours"):
         swarm.plan({"unit": [unit("semi")]}, bad)
+
+
+def test_a_units_passengers_go_to_its_stand_ins_and_only_where_there_are_seats(platforms):
+    fleet = {"unit": [unit("robotaxi", count=2, sim="standin", passengers=3), unit("robotaxi", sim="standin")]}
+    vehicles = swarm.plan(fleet, platforms)
+    assert [v.get("passengers") for v in vehicles] == [3, 3, None]
+    assert "passengers" not in vehicles[2], "a unit without riders writes the manifest it always did"
+    assert swarm.plan({"unit": [unit("bus", passengers=0)]}, platforms)[0]["passengers"] == 0
+    for bad, why in ((unit("delivery_car", sim="standin", passengers=1), "no seats"),
+                     (unit("robotaxi", sim="standin", passengers=5), "from 0 to the platform's 4 seats"),
+                     (unit("robotaxi", sim="standin", passengers=True), "from 0 to"),
+                     (unit("robotaxi", passengers=1), "reported by stand-ins")):
+        with pytest.raises(SystemExit, match=why):
+            swarm.plan({"unit": [bad]}, platforms)

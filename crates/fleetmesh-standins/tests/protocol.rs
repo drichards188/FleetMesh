@@ -96,6 +96,7 @@ async fn start(behavior: &str, alt: f64) -> Gcs {
         surface_m: None,
         moored: false,
         start_at: None,
+        passengers: None,
     };
     tokio::spawn(vehicle::run(
         Vehicle::new(cfg, sock, None).expect("vehicle"),

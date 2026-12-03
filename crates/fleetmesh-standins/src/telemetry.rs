@@ -143,6 +143,11 @@ pub fn send(v: &mut Vehicle) {
         if let Some(m) = build(v, e.id) {
             v.link.send(&m);
         }
+        if e.id == HEARTBEAT_DATA::ID
+            && let Some(m) = riders(v)
+        {
+            v.link.send(&m);
+        }
         let mut next = e.next_ms + u64::from(e.interval_ms);
         if next <= now_ms {
             next = now_ms + u64::from(e.interval_ms); // fell behind: don't burst
@@ -173,6 +178,20 @@ pub fn build(v: &Vehicle, id: u32) -> Option<MavMessage> {
         SERVO_OUTPUT_RAW_DATA::ID => servo_output_raw(v),
         _ => return None,
     })
+}
+
+/// The NAMED_VALUE_INT a vehicle reports its riders aboard under (the bridge's `PASSENGERS_NAME`).
+pub const PASSENGERS_NAME: &str = "PAX";
+
+/// The riders aboard (`VehicleConfig::passengers`), as a script on the autopilot reports them
+/// with each heartbeat: NAMED_VALUE_INT [`PASSENGERS_NAME`]. None when it carries no count.
+pub fn riders(v: &Vehicle) -> Option<MavMessage> {
+    let n = v.cfg.passengers?;
+    Some(MavMessage::NAMED_VALUE_INT(NAMED_VALUE_INT_DATA {
+        time_boot_ms: v.time_boot_ms() as u32,
+        name: CharArray::<10>::from(PASSENGERS_NAME),
+        value: i32::try_from(n).unwrap_or(i32::MAX),
+    }))
 }
 
 /// The servo outputs: the payload gripper on channel 9 (`SERVO9_FUNCTION` 28, sim/params), the

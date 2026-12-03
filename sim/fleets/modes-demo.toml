@@ -5,7 +5,9 @@
 # Building; a freighter at OAK and an airliner at SFO. Run it with `make up FLEET=modes-demo`.
 # The other modes' vehicles are stand-ins (their catalog entries say so). Positions checked with
 # `tidewater probe` on bay-region-2026-06 (land under the road and air vehicles, water under the
-# boats: the ship in 48 m, the ferry 16 m, the water taxi 23 m).
+# boats: the ship in 48 m, the ferry 16 m, the water taxi 23 m). The bus, the ferry and the
+# airliner report their riders (`passengers`); the robotaxis and water taxis run on SITL, which
+# reports none, so they are classed as carrying passengers (risk-matrix.md section 3).
 title = "Modes demo (16 vehicles)"
 
 # last mile, ground: the delivery car and the robotaxi built on it
@@ -42,6 +44,7 @@ spawn = [37.7700, -122.2350, 4, 135]   # I-880 by High Street
 [[unit]]
 platform = "bus"
 spawn = [37.7897, -122.3966, 6, 0]     # Salesforce Transit Center
+passengers = 23
 
 # water (phase 18): a container ship inbound for Oakland, a ferry at its berth
 [[unit]]
@@ -51,6 +54,7 @@ spawn = [37.8100, -122.5100, 0, 90]    # west of the Golden Gate, inbound
 platform = "ferry"
 spawn = [37.7960, -122.3895, 0, 90]    # Ferry Building, tied up until it first casts off
 moored = true
+passengers = 180
 
 # air (phase 19): a freighter at OAK, an airliner at SFO, on the ground
 [[unit]]
@@ -59,3 +63,4 @@ spawn = [37.7110, -122.2150, 2, 310]   # OAK, by runway 30
 [[unit]]
 platform = "airliner"
 spawn = [37.6130, -122.3600, 3, 298]   # SFO, by runway 28R
+passengers = 150
