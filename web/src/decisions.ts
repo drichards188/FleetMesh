@@ -129,6 +129,26 @@ export interface TriageNote {
   at_t?: number
 }
 
+/** Rules 11: who is at risk from an order and what that rests on (`crate::risk::Risk`); each
+ *  list and count is omitted when empty. */
+export interface Risk {
+  class: 'cargo_only' | 'people_near' | 'passengers'
+  /** people carried for the trip, as the vehicles report them */
+  passengers?: number
+  /** vehicles with seats that reported no count: counted as carrying passengers */
+  passengers_unknown?: string[]
+  /** crew aboard, by platform */
+  crew?: number
+  /** hazmat parcels aboard or named by the order */
+  hazmat?: string[]
+  /** populated areas it is over or its route crosses */
+  over?: string[]
+  /** its vehicles on a street */
+  road?: string[]
+  /** its vehicles not shown clear of people */
+  unplaced?: string[]
+}
+
 export interface Intent {
   id: number
   created_t: number
@@ -143,6 +163,8 @@ export interface Intent {
   rationale: string | null
   state: IntentState
   checks: Check[]
+  /** rules 11: who is at risk from it, from its last check (docs/design/risk-matrix.md section 3) */
+  risk?: Risk
   policy: PolicyDecision | null
   approval: Approval | null
   expires_t: number | null

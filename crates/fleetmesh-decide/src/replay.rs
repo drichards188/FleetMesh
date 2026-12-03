@@ -1435,6 +1435,7 @@ fn replay_inner<S: AsRef<str>>(
                 results,
                 passed,
                 layout: logged_layout,
+                risk: logged_risk,
             } => {
                 check_waiting(&mut r, e, *intent, &inputs.waiting, &intents);
                 check_silent_orders(&mut r, e, *intent, inputs, &intents, &nodes, policy.as_ref());
@@ -1513,6 +1514,23 @@ fn replay_inner<S: AsRef<str>>(
                     );
                 }
                 tr.last_check_passed = Some(again_passed);
+                // rules 11: who is at risk, derived again from the same inputs (none under older
+                // rules)
+                if pol.rules.at_least(crate::rules::RISK_CLASS_SINCE) {
+                    let risk = crate::risk::classify(&tr.spec, &inputs, &pol.rules);
+                    if logged_risk.as_ref() != Some(&risk) {
+                        bad(&mut r, e, Some(*intent), "the order's risk class differs from the one its inputs give", json(logged_risk), json(&risk));
+                    }
+                } else if logged_risk.is_some() {
+                    bad(
+                        &mut r,
+                        e,
+                        Some(*intent),
+                        "a field newer than the log's rules version (rules markers)",
+                        "check.result.risk".into(),
+                        format!("absent before rules {}", crate::rules::RISK_CLASS_SINCE),
+                    );
+                }
                 // a dispatched-phase check belongs to no kept task
                 if *phase == CheckPhase::Dispatched {
                     bad(&mut r, e, Some(*intent), "a dispatched-phase check: no running task of a kept kind is re-checked", json(&(tr.spec.kind(), tr.state)), String::new());
@@ -5610,6 +5628,31 @@ fn check_waiting(
 /// ([`crate::rules::RULES_MARKERS`]): from rules 2 a drop zone's standing `approval`, from rules
 /// 3 the traffic picture, from rules 5 the fleet's own vehicles' routes.
 fn check_markers(r: &mut ReplayReport, e: &Event, id: IntentId, w: &WorldSnapshot, rules: &crate::rules::RulesConfig) {
+    // rules 11: who is aboard (a vehicle's passengers, a platform's crew and seats)
+    if !rules.at_least(crate::rules::RISK_CLASS_SINCE) {
+        let mut aboard: Vec<String> = Vec::new();
+        for (u, v) in &w.vehicles {
+            if v.passengers.is_some() {
+                aboard.push(format!("check.result.inputs.vehicles.passengers on {u}"));
+            }
+            if v.platform.as_ref().is_some_and(|p| p.crew > 0) {
+                aboard.push(format!("check.result.inputs.vehicles.platform.crew on {u}"));
+            }
+            if v.platform.as_ref().is_some_and(|p| p.seats > 0) {
+                aboard.push(format!("check.result.inputs.vehicles.platform.seats on {u}"));
+            }
+        }
+        if !aboard.is_empty() {
+            bad(
+                r,
+                e,
+                Some(id),
+                "a field newer than the log's rules version (rules markers)",
+                aboard.join(", "),
+                format!("absent before rules {}", crate::rules::RISK_CLASS_SINCE),
+            );
+        }
+    }
     if !rules.at_least(crate::rules::TRAFFIC_SEPARATION_SINCE)
         && w.delivery.as_ref().is_some_and(|d| d.picture.is_some())
     {

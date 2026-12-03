@@ -827,6 +827,10 @@ pub struct Intent {
     spec: IntentSpec,
     state: State,
     checks: Vec<CheckResult>,
+    /// Rules 11: who is at risk from it, from its last check ([`crate::risk`]). Absent under
+    /// older rules and before its first check.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    risk: Option<crate::risk::Risk>,
     policy: Option<PolicyDecision>,
     approval: Option<Approval>,
     /// For pending approvals: when it expires.
@@ -915,6 +919,7 @@ impl Intent {
             spec,
             state: State::Proposed,
             checks: Vec::new(),
+            risk: None,
             policy: None,
             approval: None,
             expires_t: None,
@@ -1046,6 +1051,13 @@ impl Intent {
 
     pub(crate) fn set_checks(&mut self, checks: Vec<CheckResult>) {
         self.checks = checks;
+    }
+    pub(crate) fn set_risk(&mut self, risk: Option<crate::risk::Risk>) {
+        self.risk = risk;
+    }
+    /// Rules 11: who is at risk from it, from its last check.
+    pub fn risk(&self) -> Option<&crate::risk::Risk> {
+        self.risk.as_ref()
     }
     pub(crate) fn set_policy(&mut self, p: PolicyDecision) {
         self.policy = Some(p);

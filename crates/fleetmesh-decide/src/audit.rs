@@ -167,6 +167,11 @@ pub enum EventBody {
         /// member order to. Absent on any other check.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         layout: Option<Box<crate::group::Layout>>,
+        /// Rules 11 ([`crate::rules::RISK_CLASS_SINCE`]): who is at risk from the order on the
+        /// same inputs ([`crate::risk::Risk`]), which replay derives again. Absent under older
+        /// rules.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        risk: Option<crate::risk::Risk>,
     },
 
     #[serde(rename = "policy.decision")]

@@ -39,7 +39,7 @@ person and what happens if nobody answers ([risk-matrix.md](design/risk-matrix.m
 | 18 | Water: the port, container ships, ferries | after 17 | [modes.md](design/modes.md) |
 | 19 | Air: freighters at OAK, airliners at SFO | after 18 | [modes.md](design/modes.md) |
 | 20 | The whole Bay on one desk | after 19 | [modes.md](design/modes.md), [risk-matrix.md](design/risk-matrix.md) |
-| 21 | Who is at risk: three classes and the decision matrix | next, beside 8 and 15 | [risk-matrix.md](design/risk-matrix.md) |
+| 21 | Who is at risk: three classes and the decision matrix | in progress: the classes derived, logged and replayed (rules 11); the matrix next | [risk-matrix.md](design/risk-matrix.md) |
 
 ## 1. Vehicle-side port (done)
 

@@ -289,7 +289,7 @@ pub enum UnknownEndurance {
 /// with the rules it was produced under. `run.started` records it. FleetMesh starts at 1;
 /// new behaviour is gated on a named `*_SINCE` constant set to the version that adds it
 /// (never a literal), and replay is taught the same gate in the same change.
-pub const RULES_VERSION: u32 = CHECK_FACTS_SINCE;
+pub const RULES_VERSION: u32 = RISK_CLASS_SINCE;
 
 /// Rules 2: delivery points are approved ahead of time and a person is asked only about an
 /// exception (docs/DECISIONS.md, 2026-11-25, "Routine deliveries need no person"). A drop zone
@@ -413,6 +413,18 @@ pub const GROUND_STOP_RECALL_SINCE: u32 = 9;
 /// code, threshold or policy key changed; the policy schema stays 5.
 pub const CHECK_FACTS_SINCE: u32 = 10;
 
+/// Rules 11: each order gets a class by who is at risk from it ([`crate::risk`],
+/// docs/design/risk-matrix.md section 3, docs/DECISIONS.md 2026-12-02, "Who is aboard sets the
+/// threshold"): `cargo_only` (no one aboard, beneath or around), `people_near` (a crew aboard
+/// (the catalog's `crew`), a route over a `populated` area, a vehicle on a street, dangerous goods
+/// aboard or fetched) or `passengers` (people carried for the trip: a vehicle's reported
+/// `passengers`, or a platform with `seats` that reported no count), the highest that applies.
+/// What cannot be shown clear of people (a route that cannot be placed, no area set) counts as
+/// `people_near`. The check logs it with the counts behind it (`check.result.risk`) and replay
+/// derives it again from the logged inputs. Nothing routes by it yet: no outcome, code, threshold
+/// or policy key changed; the policy schema stays 5.
+pub const RISK_CLASS_SINCE: u32 = 11;
+
 /// The fields each rules version added to what a log carries: (the version that added it, where
 /// it is). Replay flags a log whose `run.started` claims an older version but that carries one of
 /// them (an event that could not have existed then: a newer log given an older header).
@@ -429,6 +441,10 @@ pub const RULES_MARKERS: &[(u32, &str)] = &[
     (PLAYS_SINCE, "play.adopted"),
     (GROUND_STOP_RECALL_SINCE, "play.adopted.play.recall"),
     (CHECK_FACTS_SINCE, "check.result.results.facts"),
+    (RISK_CLASS_SINCE, "check.result.risk"),
+    (RISK_CLASS_SINCE, "check.result.inputs.vehicles.passengers"),
+    (RISK_CLASS_SINCE, "check.result.inputs.vehicles.platform.crew"),
+    (RISK_CLASS_SINCE, "check.result.inputs.vehicles.platform.seats"),
 ];
 
 /// The newest decision rules this build can decide under and replay: [`RULES_VERSION`] itself,

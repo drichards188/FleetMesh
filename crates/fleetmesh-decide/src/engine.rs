@@ -2882,10 +2882,22 @@ impl Engine {
         let drop_class = false;
         // rules 32: nor a vehicle's sensors' reach now
         let drop_reach = false && inputs.vehicles.values().any(|v| v.reach_now.is_some());
+        // rules 11: nor who is aboard (a vehicle's passengers, a platform's crew and seats)
+        let drop_aboard = !self.policy.rules.at_least(rules::RISK_CLASS_SINCE)
+            && inputs.vehicles.values().any(|v| {
+                v.passengers.is_some() || v.platform.as_ref().is_some_and(|p| p.crew > 0 || p.seats > 0)
+            });
         let stripped;
-        let inputs = if drop_damage || drop_loss || drop_class || drop_reach {
+        let inputs = if drop_damage || drop_loss || drop_class || drop_reach || drop_aboard {
             let mut w = inputs.clone();
             for v in w.vehicles.values_mut() {
+                if drop_aboard {
+                    v.passengers = None;
+                    if let Some(p) = v.platform.as_mut() {
+                        p.crew = 0;
+                        p.seats = 0;
+                    }
+                }
                 if drop_damage {
                     v.damage = None;
                 }
@@ -3355,6 +3367,12 @@ impl Engine {
             None => rules::evaluate(spec, &inputs, &self.policy.rules),
         };
         let passed = rules::passed(&results, spec.kind());
+        // rules 11: who is at risk from it, on the same inputs
+        let risk = self
+            .policy
+            .rules
+            .at_least(rules::RISK_CLASS_SINCE)
+            .then(|| crate::risk::classify(spec, &inputs, &self.policy.rules));
         let logged = self.log_inputs_at(&inputs, None)?;
         let t = self.now();
         self.emit_at(
@@ -3366,10 +3384,12 @@ impl Engine {
                 results: results.clone(),
                 passed,
                 layout: eval.as_ref().map(|e| Box::new(e.layout.clone())),
+                risk: risk.clone(),
             },
         )?;
         let intent = self.get_mut(spec.id)?;
         intent.set_checks(results.clone());
+        intent.set_risk(risk);
         // rules 34: what a group order is dispatched with: its passing check's layout and classes
         if group {
             intent.set_group_eval(eval.filter(|_| passed));

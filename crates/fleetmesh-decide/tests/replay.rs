@@ -31,6 +31,8 @@ fn facts(id: &str, endurance_h: Option<f64>, t: Time) -> VehicleFacts {
             draft_m: None,
             land_now: None,
             formation: None,
+            crew: 0,
+            seats: 0,
         }),
         autopilot: Some(Fact::new(AutopilotKind::Copter, t)),
         nav_ready: Some(Fact::new(true, t)),
@@ -49,6 +51,7 @@ fn facts(id: &str, endurance_h: Option<f64>, t: Time) -> VehicleFacts {
         damage: None,
         lost_link: None,
         reach_now: None,
+        passengers: None,
     }
 }
 

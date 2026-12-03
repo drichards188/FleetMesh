@@ -168,6 +168,22 @@ pub struct PlatformFacts {
     /// before logging under older rules. Absent elsewhere and in older logs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub formation: Option<crate::group::Formation>,
+    /// Rules 11 ([`crate::rules::RISK_CLASS_SINCE`]): the people aboard as its crew (`crew`: a
+    /// semi's driver, a ferry's deck crew), which makes its orders `people_near`
+    /// ([`crate::risk`]). 0 for an uncrewed platform, and where the catalog does not say. The
+    /// engine drops it before logging under older rules.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub crew: u32,
+    /// Rules 11: the people it can carry for the trip (`seats`: a robotaxi's, a ferry's). A
+    /// vehicle of a platform with seats that reports no count of passengers aboard is counted as
+    /// carrying them ([`crate::risk`]: not known is never none). 0 where the catalog does not say.
+    /// The engine drops it before logging under older rules.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub seats: u32,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 /// Contact kinds the catalog's `effects` do not name, and the kind whose figures stand for each
@@ -271,6 +287,9 @@ struct RawPlatform {
     depth_band_m: Option<[f64; 2]>,
     loiter_radius_m: Option<f64>,
     typical_alt_m: Option<f64>,
+    /// Rules 11: crew aboard and seats for riders (absent: none).
+    crew: Option<u32>,
+    seats: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -375,6 +394,8 @@ impl Catalog {
                     draft_m: r.draft_m.filter(|c| c.is_finite() && *c >= 0.0),
                     land_now: r.land_now,
                     formation: None,
+                    crew: r.crew.unwrap_or(0),
+                    seats: r.seats.unwrap_or(0),
                 };
                 (id, facts)
             })

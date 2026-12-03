@@ -2,7 +2,9 @@
 
 Status: design draft, 2026-12-02, from the maintainer's decision of that day
 ([DECISIONS.md](../DECISIONS.md)) and research the same day (sources in section 9, marked P for
-primary or S for secondary, with a confidence). Nothing here is built. It changes the policy
+primary or S for secondary, with a confidence). Built: the classes (section 3), derived, logged
+and replayed from rules 11 (`RISK_CLASS_SINCE`); nothing routes by them yet. Not built: the matrix
+(section 4), the scenarios' pairs (section 6) and the measures (section 7). It changes the policy
 ([delivery-orders.md](delivery-orders.md)), the rules' margin bands
 ([delivery-rules.md](delivery-rules.md) section 2), the scenarios ([scenarios.md](scenarios.md)) and
 the evaluation ([evaluation.md](evaluation.md)).
@@ -55,6 +57,24 @@ The highest class that applies wins. The engine derives the class for every orde
 snapshot, logs it in `check.result` with the counts behind it (passengers aboard, crew, people
 beneath where the area set knows), and replay re-derives it. The counts go to the card and to the
 harm report; the routing uses only the class.
+
+**As built (rules 11, `crate::risk`).** The class reads only the decision's logged inputs:
+
+- `passengers`: a vehicle's reported `passengers` above none, or a platform with `seats`
+  (`sim/platforms.toml`) whose vehicle reports no count. Not known is never none: a robotaxi that
+  has not said how many ride with it is classed as carrying them.
+- `people_near`: a platform's `crew`; any ground vehicle (the roads are not modelled, so every
+  street counts); a `populated` area the vehicle is over now or its route crosses (the route the
+  rules judge, sampled every 20 m); a `hazmat` parcel aboard or named by a pickup or delivery; and
+  anything not shown clear of people (a vehicle with no facts, no area set, or a route that cannot
+  be placed while a populated area is in force).
+- `cargo_only`: none of these.
+
+`check.result.risk` logs the class with `passengers`, `passengers_unknown`, `crew`, `hazmat`,
+`over` (the populated areas), `road` and `unplaced`, each omitted when empty. A ride job's
+riders, as distinct from those aboard now, come with phase 16's ride jobs. The shipped area set has
+no `populated` area yet, so today a drone or boat order is `cargo_only` and a car's is
+`people_near`.
 
 Three classes, not more, because they are the distinctions regulators make (passengers, crew,
 third parties) and because a matrix a person can hold in their head is one they can be judged

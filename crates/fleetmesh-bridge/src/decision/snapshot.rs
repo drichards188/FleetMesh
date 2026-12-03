@@ -122,6 +122,9 @@ pub fn vehicle_facts(
         lost_link: None,
         // rules 32: its sensors' reach now: not filled here
         reach_now: None,
+        // rules 11: the riders aboard: no vehicle reports them yet (none of today's platforms
+        // has seats, so not reported counts as none)
+        passengers: None,
         platform,
     }
 }

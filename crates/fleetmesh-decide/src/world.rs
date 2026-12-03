@@ -107,6 +107,12 @@ pub struct VehicleFacts {
     /// changes with the conditions).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reach_now: Option<Fact<crate::reach::ReachNow>>,
+    /// Rules 11 ([`crate::rules::RISK_CLASS_SINCE`]): the people carried for the trip aboard now,
+    /// as the vehicle reports them (a robotaxi's riders, a ferry's count), stamped with the report.
+    /// Absent: not reported, which counts as none only on a platform without `seats`
+    /// ([`crate::risk`]). The engine drops it before logging under older rules.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub passengers: Option<Fact<u32>>,
 }
 
 /// Rules 30: a vehicle's own lost-link failsafe ([`VehicleFacts::lost_link`]): what it does when

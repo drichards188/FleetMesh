@@ -596,6 +596,10 @@ whether they are a floor, when (a closest approach's seconds ahead) and how old 
 Values are rounded to two decimals. The console's decision card draws its rows from them; the
 sentence in the detail is unchanged, and a pass carries none.
 
+From rules 11 (`RISK_CLASS_SINCE`) the check also records who is at risk from the order
+(`check.result.risk`: its class and the counts behind it), derived from the same inputs and
+re-derived by replay (risk-matrix.md section 3). No rule reads it.
+
 Not logged because not an input: the operator's reasoning, a vehicle's firmware behaviour after
 dispatch.
 

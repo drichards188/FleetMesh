@@ -2718,7 +2718,7 @@ fn a_rules_10_log_with_facts_replays_and_given_a_rules_9_header_is_found() {
     assert!(text.contains("\"facts\":[{\"code\":\"PAYLOAD_NEAR_MAX\""), "the facts are logged");
     let report = replay_any(&text);
     assert!(report.ok(), "{:?}", report.mismatches);
-    assert_eq!(report.rules_version, CHECK_FACTS_SINCE);
+    assert!(report.rules_version >= CHECK_FACTS_SINCE, "{}", report.rules_version);
     let mut events = fleetmesh_decide::audit::parse_log(&text).expect("parses");
     let Some(EventBody::RunStarted { rules_version, .. }) = events.first_mut().map(|e| &mut e.body) else {
         panic!("a log starts with run.started");
@@ -2727,4 +2727,147 @@ fn a_rules_10_log_with_facts_replays_and_given_a_rules_9_header_is_found() {
     let opts = fleetmesh_decide::replay::ReplayOptions { rules: fleetmesh_decide::replay::RulesAccepted::AtLeast(1), ..Default::default() };
     let rep = fleetmesh_decide::replay::replay_with(&events, &opts);
     assert!(rep.mismatches.iter().any(|m| m.what.contains("rules markers") && m.logged.contains("results.facts")), "{:?}", rep.mismatches);
+}
+
+// ---- rules 11: who is at risk ------------------------------------------------------------------
+
+fn class_of(w: &WorldSnapshot) -> fleetmesh_decide::risk::Risk {
+    fleetmesh_decide::risk::classify(&spec(deliver()), w, &under(RISK_CLASS_SINCE))
+}
+
+/// `sky-1` as `platform` with `crew` aboard as crew and `seats` for riders.
+fn aboard(w: &mut WorldSnapshot, platform: &str, crew: u32, seats: u32) {
+    let mut v = vehicle(platform, w.t);
+    let p = v.platform.as_mut().expect("platform");
+    (p.crew, p.seats) = (crew, seats);
+    w.vehicles.insert(sky(), v);
+}
+
+#[test]
+fn from_rules_11_an_order_is_classed_by_who_is_at_risk_the_highest_that_applies() {
+    use fleetmesh_decide::risk::RiskClass::{CargoOnly, Passengers, PeopleNear};
+    // a drone over the water to the harbour, no one aboard and no populated area: cargo only
+    let w = world();
+    let r = class_of(&w);
+    assert_eq!(r.class, CargoOnly, "{r:?}");
+    // a populated area on its route, and one far from it
+    let mut over = world();
+    let on = square("marina", "populated", "", mid().lon, mid().lat, 0.001);
+    let off = square("far", "populated", "", -122.40, 37.86, 0.001);
+    over.areas = Some(areas_from(&format!("{OPS},{on},{off}")));
+    let r = class_of(&over);
+    assert_eq!((r.class, r.over.clone()), (PeopleNear, vec!["marina".to_string()]), "{r:?}");
+    let mut far = world();
+    far.areas = Some(areas_from(&format!("{OPS},{off}")));
+    assert_eq!(class_of(&far).class, CargoOnly);
+    // a car is on a street
+    let mut car = world();
+    car.vehicles.insert(sky(), vehicle("delivery_car", t0()));
+    let r = class_of(&car);
+    assert_eq!((r.class, r.road.clone()), (PeopleNear, vec![sky()]), "{r:?}");
+    // a crew aboard
+    let mut crewed = world();
+    aboard(&mut crewed, "delivery_drone", 1, 0);
+    let r = class_of(&crewed);
+    assert_eq!((r.class, r.crew), (PeopleNear, 1), "{r:?}");
+    // dangerous goods aboard
+    let mut hazmat = world();
+    di(&mut hazmat).parcels.get_mut("p-1").expect("parcel").class = "hazmat".into();
+    let r = class_of(&hazmat);
+    assert_eq!((r.class, r.hazmat.clone()), (PeopleNear, vec!["p-1".to_string()]), "{r:?}");
+    // riders aboard, as the vehicle reports them, over the populated area too: passengers wins
+    let mut riders = over.clone();
+    aboard(&mut riders, "delivery_drone", 0, 4);
+    riders.vehicles.get_mut(&sky()).expect("sky-1").passengers = Some(Fact::new(2, t0()));
+    let r = class_of(&riders);
+    assert_eq!((r.class, r.passengers, r.over.clone()), (Passengers, 2, vec!["marina".to_string()]), "{r:?}");
+    // seats with no count reported: not known is never none; a count of none is
+    let mut seats = world();
+    aboard(&mut seats, "delivery_drone", 0, 4);
+    let r = class_of(&seats);
+    assert_eq!((r.class, r.passengers_unknown.clone()), (Passengers, vec![sky()]), "{r:?}");
+    seats.vehicles.get_mut(&sky()).expect("sky-1").passengers = Some(Fact::new(0, t0()));
+    assert_eq!(class_of(&seats).class, CargoOnly);
+    // what cannot be shown clear of people: no area set, or a route that cannot be placed while
+    // a populated area is in force
+    let mut no_areas = world();
+    no_areas.areas = None;
+    let r = class_of(&no_areas);
+    assert_eq!((r.class, r.unplaced.clone()), (PeopleNear, vec![sky()]), "{r:?}");
+    let mut stale = over.clone();
+    stale.t = Time(t0().0 + 3_600_000);
+    let r = class_of(&stale);
+    assert_eq!((r.class, r.unplaced.clone()), (PeopleNear, vec![sky()]), "{r:?}");
+    let mut stale_far = far.clone();
+    stale_far.t = stale.t;
+    assert_eq!(class_of(&stale_far).class, PeopleNear, "a populated area is in force, and the route cannot be shown clear of it");
+    let mut stale_shipped = world();
+    stale_shipped.t = stale.t;
+    assert_eq!(class_of(&stale_shipped).class, CargoOnly, "no populated area in force: nothing to be near");
+}
+
+/// The rig's world with a populated area on the route to the harbour.
+fn over_the_marina() -> WorldSnapshot {
+    let mut w = world();
+    let on = square("marina", "populated", "", mid().lon, mid().lat, 0.001);
+    w.areas = Some(areas_from(&format!("{OPS},{on}")));
+    w
+}
+
+#[test]
+fn a_rules_11_log_carries_the_risk_class_and_replay_finds_one_changed_or_under_a_rules_10_header() {
+    let mut r = Rig::new();
+    r.world = over_the_marina();
+    aboard(&mut r.world, "delivery_drone", 1, 0);
+    let id = r.agent(deliver());
+    let risk = r.engine.intent(id).expect("intent").risk().cloned().expect("a class");
+    assert_eq!((risk.class, risk.crew, risk.over.clone()), (fleetmesh_decide::risk::RiskClass::PeopleNear, 1, vec!["marina".to_string()]));
+    let text = r.log.text();
+    assert!(text.contains("\"risk\":{\"class\":\"people_near\",\"crew\":1,\"over\":[\"marina\"]}"), "logged with its counts");
+    assert!(text.contains("\"crew\":1"), "the platform's crew is in the inputs");
+    let report = r.replays();
+    assert_eq!(report.rules_version, RISK_CLASS_SINCE);
+    // a class changed in the log: derived again from the inputs, it differs
+    let events = fleetmesh_decide::audit::parse_log(&text).expect("parses");
+    let opts = fleetmesh_decide::replay::ReplayOptions { rules: fleetmesh_decide::replay::RulesAccepted::AtLeast(1), ..Default::default() };
+    let mut changed = events.clone();
+    for e in &mut changed {
+        if let EventBody::CheckResult { risk: Some(k), .. } = &mut e.body {
+            k.class = fleetmesh_decide::risk::RiskClass::CargoOnly;
+        }
+    }
+    let rep = fleetmesh_decide::replay::replay_with(&changed, &opts);
+    assert!(rep.mismatches.iter().any(|m| m.what.contains("risk class differs")), "{:?}", rep.mismatches);
+    // under a rules 10 header the class and the crew could not have been logged
+    let mut old = events;
+    let Some(EventBody::RunStarted { rules_version, .. }) = old.first_mut().map(|e| &mut e.body) else {
+        panic!("a log starts with run.started");
+    };
+    *rules_version = Some(CHECK_FACTS_SINCE);
+    let rep = fleetmesh_decide::replay::replay_with(&old, &opts);
+    for want in ["check.result.risk", "platform.crew on sky-1"] {
+        assert!(rep.mismatches.iter().any(|m| m.what.contains("rules markers") && m.logged.contains(want)), "{want}: {:?}", rep.mismatches);
+    }
+}
+
+#[test]
+fn under_rules_10_the_same_order_logs_no_class_and_no_one_aboard_and_routes_the_same() {
+    let mut now = Rig::new();
+    now.world = over_the_marina();
+    aboard(&mut now.world, "delivery_drone", 1, 0);
+    let a = now.agent(deliver());
+    let mut p = Policy::load(&root().join("sim/policy.toml")).expect("the shipped policy");
+    p.rules.rules_version = CHECK_FACTS_SINCE;
+    let mut before = Rig::with_policy(p);
+    before.world = now.world.clone();
+    let b = before.agent(deliver());
+    // nothing routes by the class yet
+    assert_eq!((now.state(a), now.tier(a)), (before.state(b), before.tier(b)));
+    assert_eq!(now.engine.intent(a).expect("i").checks(), before.engine.intent(b).expect("i").checks());
+    assert!(before.engine.intent(b).expect("i").risk().is_none());
+    let text = before.log.text();
+    assert!(!text.contains("\"risk\"") && !text.contains("\"crew\""), "rules 10 logs neither the class nor who is aboard");
+    let report = replay_any(&text);
+    assert!(report.ok(), "{:?}", report.mismatches);
+    assert_eq!(report.rules_version, CHECK_FACTS_SINCE);
 }

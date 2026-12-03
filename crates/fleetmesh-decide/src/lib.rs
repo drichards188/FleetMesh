@@ -221,7 +221,7 @@
 //!         id: "delivery_drone".into(), domain: Domain::Air, cruise_mps: Some(12.0),
 //!         min_turn_radius_m: None, endurance_h: Some(0.65), autopilot: Some(AutopilotKind::Copter),
 //!         sensors: Vec::new(), climb_mps: None, max_mps: None, payload_kg: None,
-//!         typical_alt_m: None, draft_m: None, land_now: None, formation: None,
+//!         typical_alt_m: None, draft_m: None, land_now: None, formation: None, crew: 0, seats: 0,
 //!     }),
 //!     autopilot: Some(Fact::new(AutopilotKind::Copter, t)),
 //!     nav_ready: Some(Fact::new(true, t)),
@@ -240,6 +240,7 @@
 //!     damage: None,
 //!     lost_link: None,
 //!     reach_now: None,
+//!     passengers: None,
 //! });
 //!
 //! // An agent proposes; policy sends it to the inbox.
@@ -287,6 +288,7 @@ pub mod policy;
 pub mod queue;
 pub mod reach;
 pub mod replay;
+pub mod risk;
 pub mod route;
 pub mod rules;
 pub mod silent;
@@ -332,7 +334,7 @@ pub use queue::{
 pub use reach::{ReachNow, SensorNow};
 pub use route::{LegKind, Route, RouteLeg, Segment};
 pub use rules::{
-    CHECK_FACTS_SINCE, CheckFact, CheckResult, Outcome, POLICY_SCHEMA, POLICY_SCHEMA_NEWEST, RULES_MARKERS, RULES_NEWEST, RULES_VERSION, RuleId,
+    CHECK_FACTS_SINCE, CheckFact, RISK_CLASS_SINCE, CheckResult, Outcome, POLICY_SCHEMA, POLICY_SCHEMA_NEWEST, RULES_MARKERS, RULES_NEWEST, RULES_VERSION, RuleId,
     FLOOD_ALONG_ROUTE_SINCE, HOME_BASE_SINCE, HUB_SEQUENCING_SINCE, GROUND_STOP_RECALL_SINCE, OFFICER_TRIAGE_SINCE, PLAYS_SINCE, RulesConfig, STANDING_APPROVALS_SINCE, TRAFFIC_SEPARATION_SINCE, UnknownEndurance,
 };
 pub use nodes::{Evidence, LostMark, NodeLedger, Presumption, Revocation};
