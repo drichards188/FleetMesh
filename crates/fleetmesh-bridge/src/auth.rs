@@ -598,7 +598,7 @@ impl Auth {
 
     /// Who an operator request acts for. Credentials run: the login the cookie names (an
     /// action, so its idle timer restarts); a dev run: the `X-FleetMesh-Operator` header (or,
-    /// `legacy`, the first operator).
+    /// `legacy`, the first operator), and 403 for a request that comes as an agent.
     pub fn actor(&self, headers: &HeaderMap, legacy: bool) -> Result<Actor, DecisionError> {
         self.actor_as(headers, legacy, true)
     }
@@ -658,6 +658,15 @@ impl Auth {
     fn actor_as(&self, headers: &HeaderMap, legacy: bool, activity: bool) -> Result<Actor, DecisionError> {
         let named = headers.get(OPERATOR_HEADER).and_then(|v| v.to_str().ok()).map(str::trim).filter(|s| !s.is_empty());
         if !self.credentials() {
+            // a dev run believes the operator header on its own, so a request that comes as an
+            // agent (its id header, or a key) is refused whatever operator it names, or none
+            // (`legacy` would make it the first operator): an agent never acts for a person
+            if headers.contains_key(crate::mcp::AGENT_HEADER) || headers.contains_key(header::AUTHORIZATION) {
+                return Err(DecisionError::new(
+                    403,
+                    "this request comes as an agent (its X-FleetMesh-Agent header or a key): an agent proposes over /mcp and never acts for an operator; a person decides at the console",
+                ));
+            }
             return self.decision.operator(named, legacy).map(Actor::asserted);
         }
         if self.tokens(headers).len() > 1 {

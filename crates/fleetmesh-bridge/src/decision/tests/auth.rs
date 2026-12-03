@@ -545,6 +545,58 @@ async fn an_agent_key_never_authorizes() {
     h.no_secret_logged(&[&op1]);
 }
 
+/// fleetmesh-hfj: a dev run believes the operator header, so a request that also comes as an
+/// agent (its id header, or a key) is refused on every operator route, whatever operator it
+/// names, the console's legacy path (which would act as the first operator) included. The order
+/// stays the person's, and a person's own request still decides it.
+#[tokio::test]
+async fn an_agent_never_acts_for_an_operator_in_a_dev_run() {
+    // the order waits for a person's sign-off (not the proposer's own request)
+    let wait = |p: &mut Policy| {
+        let tier = p.tiers.iter_mut().find(|t| t.name == "endurance-unknown").expect("the endurance-unknown tier");
+        tier.submitter_authorizes = Some(false);
+    };
+    let e = super::credentials_rig(AuthMode::Dev, wait, Vec::new(), fleetmesh_decide::StartCarry::default(), None, None);
+    let auth = Auth::new(AuthSettings::dev(), e.r.d.clone(), CredentialFile::default()).expect("auth");
+    let h = H { app: app(&e, auth.clone()), e, auth, file: PathBuf::new(), key: String::new() };
+    h.place().await;
+    let order = json!({ "task": "orbit", "uids": [1], "center": [super::LON + 0.004, super::LAT], "radius": 150.0 });
+    let (s, _, v) = h.call("POST", "/api/intents", Some(order.clone()), &[("x-fleetmesh-operator", "op-1")]).await;
+    assert_eq!((s, v["intent"]["state"].clone()), (StatusCode::CREATED, json!("pending_approval")), "{v}");
+    let id = v["intent"]["id"].as_u64().expect("id");
+    let before = h.log();
+
+    let view = json!({ "intent_id": id, "event": "open", "shown": { "checks": [], "warnings": [], "rationale": false }, "client_t": 0 });
+    for who in [
+        vec![("x-fleetmesh-agent", "agent-planner")],
+        vec![("x-fleetmesh-agent", "agent-planner"), ("x-fleetmesh-operator", "op-2")],
+        vec![("authorization", "Bearer some-agent-key"), ("x-fleetmesh-operator", "op-2")],
+    ] {
+        for (path, body) in [
+            (format!("/api/intents/{id}/approve"), json!({})),
+            (format!("/api/intents/{id}/reject"), json!({ "note": "the agent says no" })),
+            (format!("/api/intents/{id}/cancel"), json!({})),
+            ("/api/intents".to_string(), order.clone()),
+            ("/api/tasks".to_string(), json!({ "task": "hold", "uids": [1] })),
+            ("/api/plays".to_string(), json!({ "kind": "ground_stop", "hub": "hub-presidio" })),
+            ("/api/plays/1/lift".to_string(), json!({})),
+            ("/api/operator/view".to_string(), view.clone()),
+        ] {
+            let (s, _, v) = h.call("POST", &path, Some(body), &who).await;
+            assert_eq!(s, StatusCode::FORBIDDEN, "{who:?} {path}: {v}");
+        }
+    }
+    assert_eq!(h.e.r.state(IntentId(id)), State::PendingApproval);
+    assert_eq!(h.log(), before, "nothing an agent sent was logged");
+
+    // the person's own request, as before
+    let (s, _, v) = h.call("POST", &format!("/api/intents/{id}/approve"), Some(json!({})), &[("x-fleetmesh-operator", "op-2")]).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_ne!(h.e.r.state(IntentId(id)), State::PendingApproval);
+    let r = replay::replay_str(&h.log()).expect("parses");
+    assert!(r.ok(), "{:?}", r.mismatches);
+}
+
 #[tokio::test]
 async fn removing_or_changing_a_credential_ends_its_sessions() {
     let h = harness(Duration::from_secs(1800));

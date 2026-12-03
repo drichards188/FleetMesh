@@ -1504,9 +1504,10 @@ async fn operator_views_need_an_operator_over_http() {
         "shown": { "checks": ["readiness:3"], "warnings": ["armed platform: vehicle 3"], "rationale": true },
     });
     assert_eq!(post(None, view.clone()).await, StatusCode::UNAUTHORIZED);
+    // an agent is refused as one (fleetmesh-hfj), as the node and store routes refuse it
     assert_eq!(
         post(Some((AGENT_HEADER, "agent-planner")), view.clone()).await,
-        StatusCode::UNAUTHORIZED
+        StatusCode::FORBIDDEN
     );
     assert_eq!(
         post(Some(("X-FleetMesh-Operator", "op-9")), view.clone()).await,
