@@ -778,6 +778,8 @@ pub fn next_state(from: State, transition: Transition) -> Result<State, IllegalT
         (S::PendingApproval, T::Approve) => S::Approved,
         (S::PendingApproval, T::Reject) => S::Rejected,
         (S::PendingApproval, T::Expire) => S::Expired,
+        // rules 12: no answer by its deadline, and its decision matrix cell goes on
+        (S::PendingApproval, T::AutoApprove) => S::AutoApproved,
         (S::PendingApproval | S::AutoApproved | S::Approved | S::Queued, T::Void) => S::Voided,
         (S::AutoApproved | S::Approved | S::Queued, T::Dispatch) => S::Dispatched,
         (S::AutoApproved | S::Approved, T::Queue) => S::Queued,

@@ -1,6 +1,6 @@
 # FleetMesh DRAFT policy. First-draft values for a delivery fleet, not tuned and not reviewed by
 # the maintainer. Read by crates/fleetmesh-decide; the whole file is logged at the
-# start of every run and replay decides with that copy. Policy schema 5, rules version 8.
+# start of every run and replay decides with that copy. Policy schema 6, rules version 12.
 #
 # Routing follows docs/design/delivery-orders.md section 9: the nine delivery kinds (pickup,
 # deliver, hold, reroute, return_to_hub, land_now, abort, swap_battery, confirm_drop_zone). The
@@ -62,6 +62,35 @@
 [plays]
 codes = ["WX_GUST_LIMIT_MARGINAL", "WX_WIND_LIMIT_MARGINAL", "DZ_GUST_AT_ZONE"]
 max_s = 3600
+
+# Rules 12 (docs/design/risk-matrix.md section 4): who is at risk sets how an order near its
+# vehicle's limit waits. Each order has a class (rules 11): cargo_only, people_near (crew aboard, a
+# street, a populated area on the route, dangerous goods) or passengers. An order held for one of
+# `codes` (conditions against the vehicle's own limit: the marginal band) gets its class's cell:
+#   go        sent at once
+#   ask_go    held; with no answer by its deadline it is checked again and goes on
+#   ask_safe  held; with no answer by its deadline nothing is sent (as every hold before rules 12)
+#   stop      held; a person may send it only with a typed reason (an override, logged)
+# Any other hold beside them (a new drop zone, a thin energy margin, a parcel near the payload
+# limit) makes go and ask_go an ask_safe: silence never sends what the matrix does not cover.
+# The elevated band (60 to 80% of the limit) needs thresholds the checks do not report yet.
+[risk]
+elevated_from = 0.60
+marginal_from = 0.80
+codes = ["WX_WIND_LIMIT_MARGINAL", "WX_GUST_LIMIT_MARGINAL", "WX_VISIBILITY_MARGINAL", "WX_PRECIP_MARGINAL",
+         "WX_CURRENT_MARGINAL", "DZ_GUST_AT_ZONE", "TIDE_SHALLOW", "WX_FLOOD_RISK", "NAV_DEGRADED_ACCURACY"]
+
+[risk.class.cargo_only]
+elevated = "go"
+marginal = "ask_go"
+
+[risk.class.people_near]
+elevated = "go"
+marginal = "ask_safe"
+
+[risk.class.passengers]
+elevated = "ask_safe"
+marginal = "stop"
 
 # The AI watch officer's triage (rules 7, docs/design/watch-officer.md). With an officer on watch
 # (its agent made an MCP call within absent_after_s), each order waiting for a person and each

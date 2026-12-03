@@ -656,6 +656,9 @@ struct Tracked {
     granted_at_submission: bool,
     rejected_by_human: bool,
     expired: bool,
+    /// Rules 12: its deadline passed with no answer and its matrix cell went on
+    /// (`approval.went_on`).
+    went_on: bool,
     /// The recomputed decision's signature count and proposer exclusion.
     approvers: u32,
     proposer_excluded: bool,
@@ -765,6 +768,7 @@ impl Tracked {
             granted_at_submission: false,
             rejected_by_human: false,
             expired: false,
+            went_on: false,
             approvers: 1,
             proposer_excluded: false,
             step_up: false,
@@ -1285,6 +1289,17 @@ fn replay_inner<S: AsRef<str>>(
                         format!("absent before rules {}", crate::rules::STANDING_APPROVALS_SINCE),
                     );
                 }
+                // rules 12: the decision matrix, a section rules 11 did not have
+                if !p.rules.at_least(crate::rules::RISK_MATRIX_SINCE) && p.risk.is_some() {
+                    bad(
+                        &mut r,
+                        e,
+                        None,
+                        "a field newer than the log's rules version (rules markers)",
+                        "policy.risk".into(),
+                        format!("absent before rules {}", crate::rules::RISK_MATRIX_SINCE),
+                    );
+                }
                 // rules 7: the watch officer's triage, a section rules 6 did not have
                 if !p.rules.at_least(crate::rules::OFFICER_TRIAGE_SINCE) && p.officer.is_some() {
                     bad(
@@ -1723,8 +1738,16 @@ fn replay_inner<S: AsRef<str>>(
                 session,
                 supersedes,
                 step_up,
+                note,
                 ..
             } => {
+                // rules 12: a stop is overridden only with a typed reason
+                if let Some(tr) = intents.get(intent)
+                    && tr.decision.as_ref().and_then(|d| d.matrix.as_ref()).is_some_and(|m| m.cell == crate::risk::Cell::Stop)
+                    && note.as_deref().is_none_or(|n| n.trim().is_empty())
+                {
+                    bad(&mut r, e, Some(*intent), "a stop overridden without a typed reason", json(note), "a reason".into());
+                }
                 let Some(tr) = intents.get_mut(intent) else {
                     bad(
                         &mut r,
@@ -1923,6 +1946,35 @@ fn replay_inner<S: AsRef<str>>(
                 if let Some(tr) = intents.get_mut(intent) {
                     tr.rejected_by_human = true;
                 }
+            }
+            // rules 12: no answer by its deadline, and its cell goes on: the check just before it
+            // passed (a deadline re-check) and the decision on its inputs is still ask_go
+            EventBody::ApprovalWentOn { intent, expires_t } => {
+                let (Some(pol), Some(tr)) = (&policy, intents.get_mut(intent)) else {
+                    bad(&mut r, e, Some(*intent), "approval.went_on without run.started or intent.created", String::new(), String::new());
+                    continue;
+                };
+                if !pol.rules.at_least(crate::rules::RISK_MATRIX_SINCE) {
+                    bad(
+                        &mut r,
+                        e,
+                        Some(*intent),
+                        "a field newer than the log's rules version (rules markers)",
+                        "approval.went_on".into(),
+                        format!("absent before rules {}", crate::rules::RISK_MATRIX_SINCE),
+                    );
+                }
+                if e.t < *expires_t || Some(*expires_t) != tr.expires_t || tr.state != State::PendingApproval {
+                    bad(&mut r, e, Some(*intent), "went on before its deadline, or not while waiting for a person", json(&(e.t, tr.state)), format!(">= {}, pending_approval", expires_t.0));
+                }
+                // what went on is still ask_go at the deadline, or now needs no person
+                let rechecked = tr.last_check_passed == Some(true) && tr.last_phase == Some(CheckPhase::Approve);
+                let d = tr.last_inputs.as_deref().map(|w| policy::decide(&tr.spec, w, pol));
+                let goes = d.as_ref().is_some_and(|d| d.tier == Tier::Auto || d.matrix.as_ref().is_some_and(|m| m.cell == crate::risk::Cell::AskGo));
+                if !rechecked || !goes {
+                    bad(&mut r, e, Some(*intent), "went on without a passing deadline re-check whose decision is still ask_go or auto", json(&(rechecked, d.map(|d| (d.tier, d.matrix)))), "a passing approve-phase check, ask_go or auto".into());
+                }
+                tr.went_on = true;
             }
             EventBody::ApprovalExpired { intent, expires_t } => {
                 if let Some(tr) = intents.get_mut(intent) {
@@ -5543,6 +5595,10 @@ fn unbacked(tr: &Tracked, t: Transition) -> Option<&'static str> {
         }
         Transition::ChecksFailed if tr.last_check_passed != Some(false) => {
             Some("rejected by rules that passed")
+        }
+        // rules 12: from the inbox only by its matrix cell going on at the deadline
+        Transition::AutoApprove if tr.state == State::PendingApproval => {
+            (!tr.went_on || tr.last_check_passed != Some(true)).then_some("sent from the inbox without an approval.went_on and a passing re-check")
         }
         Transition::AutoApprove
             if tr.last_check_passed != Some(true) || tr.tier != Some(Tier::Auto) =>

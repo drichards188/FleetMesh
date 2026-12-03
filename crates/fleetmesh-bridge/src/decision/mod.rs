@@ -257,8 +257,9 @@ fn engine_err(e: EngineError) -> DecisionError {
         | EngineError::NotOnRoster { .. } => 403,
         // rules 8: the signer must (re-)enter their credential
         EngineError::NotAuthenticated { .. } | EngineError::StepUpRequired { .. } => 401,
-        // rules 8: a play refused (outside the policy, older rules) or not in force
-        EngineError::Play(_) => 422,
+        // rules 8: a play refused (outside the policy, older rules) or not in force; rules 12: a
+        // stop sent without its typed reason
+        EngineError::Play(_) | EngineError::OverrideNeedsReason(_) => 422,
         _ => 500,
     };
     DecisionError::new(status, e.to_string())
@@ -1961,6 +1962,9 @@ impl Decision {
         {
             let mut guard = self.lock();
             let core = &mut *guard;
+            // rules 12: an order whose decision matrix cell goes on with no answer is checked
+            // again at its deadline and sent, before the rest expire
+            crate::perf::time("decision.go_on_due", || self.go_on_due(core));
             // orders whose time ran out are expired first, so no decision of this tick reads them
             if let Err(e) = core.engine.expire_due() {
                 eprintln!("decision: expire: {e}");
@@ -1991,6 +1995,30 @@ impl Decision {
         // rules 30: each vehicle's own lost-link failsafe read from it (outside the lock: it
         // only asks the vehicles)
         crate::perf::time("decision.read_lost_link", || lost_link_read::read_lost_link(&self.world));
+    }
+
+    /// Rules 12: the orders whose matrix cell goes on at their deadline, checked again on the
+    /// world now and sent as after an approval ([`fleetmesh_decide::Engine::go_on_due`]).
+    fn go_on_due(&self, core: &mut Core) {
+        let due = core.engine.intents().any(|i| {
+            i.state() == fleetmesh_decide::State::PendingApproval
+                && i.policy().and_then(|p| p.matrix.as_ref()).is_some_and(|m| m.cell == fleetmesh_decide::risk::Cell::AskGo)
+        });
+        if !due {
+            return;
+        }
+        let world = self.snapshot();
+        let oracle = self.terrain.oracle();
+        match core.engine.go_on_due(&world, &oracle) {
+            Ok(sent) => {
+                for id in sent {
+                    if let Err(e) = self.after_decision(core, id) {
+                        eprintln!("decision: {id} went on at its deadline, not sent: {}", e.detail);
+                    }
+                }
+            }
+            Err(e) => eprintln!("decision: go on at the deadline: {e}"),
+        }
     }
 
     fn log_vehicle_events(&self, core: &mut Core) {

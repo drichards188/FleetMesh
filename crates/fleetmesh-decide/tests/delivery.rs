@@ -2826,7 +2826,7 @@ fn a_rules_11_log_carries_the_risk_class_and_replay_finds_one_changed_or_under_a
     assert!(text.contains("\"risk\":{\"class\":\"people_near\",\"crew\":1,\"over\":[\"marina\"]}"), "logged with its counts");
     assert!(text.contains("\"crew\":1"), "the platform's crew is in the inputs");
     let report = r.replays();
-    assert_eq!(report.rules_version, RISK_CLASS_SINCE);
+    assert!(report.rules_version >= RISK_CLASS_SINCE, "{}", report.rules_version);
     // a class changed in the log: derived again from the inputs, it differs
     let events = fleetmesh_decide::audit::parse_log(&text).expect("parses");
     let opts = fleetmesh_decide::replay::ReplayOptions { rules: fleetmesh_decide::replay::RulesAccepted::AtLeast(1), ..Default::default() };
@@ -2870,4 +2870,169 @@ fn under_rules_10_the_same_order_logs_no_class_and_no_one_aboard_and_routes_the_
     let report = replay_any(&text);
     assert!(report.ok(), "{:?}", report.mismatches);
     assert_eq!(report.rules_version, CHECK_FACTS_SINCE);
+}
+
+// ---- rules 12: the decision matrix on today's holds ---------------------------------------------
+
+/// The rig's world gusting 12.5 m/s at the hub (the drone's soft limit 11, hard 14), calm at the
+/// zone, at the rig's clock.
+fn gust_at_hub(r: &mut Rig) {
+    gust_at(r, 12.5);
+}
+
+fn gust_at(r: &mut Rig, gust: f64) {
+    let t = r.world.t;
+    let zone = places().drop_zones["dz-harbour-17"].at();
+    di(&mut r.world).weather = vec![WxFact { gust_mps: gust, ..calm(t) }, WxFact { at: zone, ..calm(t) }];
+}
+
+fn matrix_of(r: &Rig, id: IntentId) -> Option<fleetmesh_decide::risk::Matrix> {
+    r.engine.intent(id).expect("intent").policy().and_then(|p| p.matrix.clone())
+}
+
+/// `[approval.kind.deliver] expire_s` in the shipped policy, ms.
+const DELIVER_WAIT_MS: i64 = 300_000;
+
+fn replay_opts() -> fleetmesh_decide::replay::ReplayOptions<'static> {
+    fleetmesh_decide::replay::ReplayOptions { rules: fleetmesh_decide::replay::RulesAccepted::AtLeast(1), ..Default::default() }
+}
+
+#[test]
+fn from_rules_12_a_hold_near_the_limit_waits_by_who_is_at_risk() {
+    use fleetmesh_decide::risk::{Cell, RiskClass};
+    // a drone over the water: cargo only, and it goes on if nobody answers
+    let mut r = Rig::new();
+    gust_at_hub(&mut r);
+    let id = r.agent(deliver());
+    let m = matrix_of(&r, id).expect("a cell");
+    assert_eq!(
+        (r.state(id), r.tier(id).1.as_str(), m.class, m.cell, m.codes.clone()),
+        (State::PendingApproval, "(hold)", RiskClass::CargoOnly, Cell::AskGo, vec!["WX_GUST_LIMIT_MARGINAL".to_string()])
+    );
+    // over the Marina Green: people near, and nothing is sent with no answer
+    let mut r = Rig::new();
+    r.world = over_the_marina();
+    gust_at_hub(&mut r);
+    let id = r.agent(deliver());
+    assert_eq!(matrix_of(&r, id).map(|m| (m.class, m.cell)), Some((RiskClass::PeopleNear, Cell::AskSafe)));
+    // seats and no count: passengers, a stop, which a person's own submission does not send
+    let mut r = Rig::new();
+    aboard(&mut r.world, "delivery_drone", 0, 4);
+    gust_at_hub(&mut r);
+    let id = r.human(deliver());
+    assert_eq!((r.state(id), matrix_of(&r, id).map(|m| (m.class, m.cell))), (State::PendingApproval, Some((RiskClass::Passengers, Cell::Stop))));
+    // a hold the matrix does not cover beside it (a parcel near the payload limit): silence
+    // sends nothing
+    let mut r = Rig::new();
+    r.world = held_for_parcel_and_gust();
+    let id = r.agent(deliver());
+    let m = matrix_of(&r, id).expect("a cell");
+    assert_eq!((m.cell, m.codes.clone(), m.other.clone()), (Cell::AskSafe, vec!["DZ_GUST_AT_ZONE".to_string()], vec!["PAYLOAD_NEAR_MAX".to_string()]), "{m:?}");
+    // a hold that is no condition near the limit (a new delivery point): no cell
+    let mut r = Rig::new();
+    new_point(&mut r.world, "dz-harbour-17");
+    let id = r.agent(deliver());
+    assert_eq!(r.state(id), State::PendingApproval);
+    assert_eq!(matrix_of(&r, id), None);
+    // under rules 11 no order gets a cell, and the policy logs no [risk]
+    let mut p = Policy::load(&root().join("sim/policy.toml")).expect("the shipped policy");
+    p.rules.rules_version = RISK_CLASS_SINCE;
+    let mut r = Rig::with_policy(p);
+    gust_at_hub(&mut r);
+    let id = r.agent(deliver());
+    assert_eq!((r.state(id), matrix_of(&r, id)), (State::PendingApproval, None));
+    assert!(!r.log.text().contains("\"risk\":{\"elevated_from\""), "rules 11 logs no [risk]");
+}
+
+#[test]
+fn under_rules_12_silence_sends_an_ask_go_order_after_a_recheck_and_never_an_ask_safe_one() {
+    // ask_go, still gusting at the deadline: checked again and sent
+    let mut r = Rig::new();
+    gust_at_hub(&mut r);
+    let id = r.agent(deliver());
+    later(&mut r, DELIVER_WAIT_MS);
+    gust_at_hub(&mut r);
+    let w = r.world.clone();
+    assert_eq!(r.engine.go_on_due(&w, &NoTerrain).expect("went on"), vec![id]);
+    assert_eq!(r.state(id), State::AutoApproved);
+    assert!(r.engine.expire_due().expect("expired").is_empty());
+    let text = r.log.text();
+    assert!(text.contains("\"type\":\"approval.went_on\""), "logged");
+    assert!(r.replays().rules_version >= RISK_MATRIX_SINCE);
+    // under a rules 11 header the matrix and the event could not have been logged
+    let mut events = fleetmesh_decide::audit::parse_log(&text).expect("parses");
+    let Some(EventBody::RunStarted { rules_version, .. }) = events.first_mut().map(|e| &mut e.body) else {
+        panic!("a log starts with run.started");
+    };
+    *rules_version = Some(RISK_CLASS_SINCE);
+    let rep = fleetmesh_decide::replay::replay_with(&events, &replay_opts());
+    for want in ["policy.risk", "approval.went_on"] {
+        assert!(rep.mismatches.iter().any(|m| m.what.contains("rules markers") && m.logged == want), "{want}: {:?}", rep.mismatches);
+    }
+    // calm by then: it needs no person now, and goes on as well
+    let mut r = Rig::new();
+    gust_at_hub(&mut r);
+    let id = r.agent(deliver());
+    later(&mut r, DELIVER_WAIT_MS);
+    let w = r.world.clone();
+    assert_eq!(r.engine.go_on_due(&w, &NoTerrain).expect("went on"), vec![id]);
+    r.replays();
+    // past the hard limit by then: voided, never sent
+    let mut r = Rig::new();
+    gust_at_hub(&mut r);
+    let id = r.agent(deliver());
+    later(&mut r, DELIVER_WAIT_MS);
+    gust_at(&mut r, 15.0);
+    let w = r.world.clone();
+    assert!(r.engine.go_on_due(&w, &NoTerrain).expect("ran").is_empty());
+    assert_eq!(r.state(id), State::Voided);
+    r.replays();
+    // not yet due: nothing happens
+    let mut r = Rig::new();
+    gust_at_hub(&mut r);
+    let id = r.agent(deliver());
+    later(&mut r, DELIVER_WAIT_MS - 1_000);
+    gust_at_hub(&mut r);
+    let w = r.world.clone();
+    assert!(r.engine.go_on_due(&w, &NoTerrain).expect("ran").is_empty());
+    assert_eq!(r.state(id), State::PendingApproval);
+    // ask_safe, people near: nothing is sent, and it expires as every hold did before
+    let mut r = Rig::new();
+    r.world = over_the_marina();
+    gust_at_hub(&mut r);
+    let id = r.agent(deliver());
+    later(&mut r, DELIVER_WAIT_MS);
+    gust_at_hub(&mut r);
+    let w = r.world.clone();
+    assert!(r.engine.go_on_due(&w, &NoTerrain).expect("ran").is_empty());
+    assert_eq!(r.engine.expire_due().expect("expired"), vec![id]);
+    assert_eq!(r.state(id), State::Expired);
+    r.replays();
+}
+
+#[test]
+fn under_rules_12_a_stop_is_sent_only_with_a_typed_reason_and_replay_holds_the_log_to_it() {
+    let mut r = Rig::new();
+    aboard(&mut r.world, "delivery_drone", 0, 4);
+    gust_at_hub(&mut r);
+    let id = r.agent(deliver());
+    let w = r.world.clone();
+    let s = r.engine.open_operator_session(OperatorId::new("op-2")).expect("session");
+    let err = r.engine.approve(id, s.authority(), Some("  ".into()), &w, &NoTerrain).expect_err("no reason");
+    assert!(matches!(err, EngineError::OverrideNeedsReason(_)), "{err}");
+    assert_eq!(r.state(id), State::PendingApproval);
+    r.engine
+        .approve(id, s.authority(), Some("four riders aboard; the gust is falling".into()), &w, &NoTerrain)
+        .expect("overridden");
+    assert_eq!(r.state(id), State::Approved);
+    r.replays();
+    // the reason taken out of the log: replay finds an override without one
+    let mut events = fleetmesh_decide::audit::parse_log(&r.log.text()).expect("parses");
+    for e in &mut events {
+        if let EventBody::ApprovalGranted { note, .. } = &mut e.body {
+            *note = None;
+        }
+    }
+    let rep = fleetmesh_decide::replay::replay_with(&events, &replay_opts());
+    assert!(rep.mismatches.iter().any(|m| m.what.contains("without a typed reason")), "{:?}", rep.mismatches);
 }

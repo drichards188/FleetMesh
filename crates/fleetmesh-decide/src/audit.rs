@@ -287,6 +287,12 @@ pub enum EventBody {
     #[serde(rename = "approval.expired")]
     ApprovalExpired { intent: IntentId, expires_t: Time },
 
+    /// Rules 12 ([`crate::rules::RISK_MATRIX_SINCE`]): no answer by its deadline, and its decision
+    /// matrix cell goes on (`ask_go`): checked again (the `check.result` before it) and approved by
+    /// policy.
+    #[serde(rename = "approval.went_on")]
+    ApprovalWentOn { intent: IntentId, expires_t: Time },
+
     #[serde(rename = "intent.dispatched")]
     IntentDispatched {
         intent: IntentId,

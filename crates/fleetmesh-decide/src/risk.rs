@@ -184,3 +184,160 @@ fn hazmat_of(spec: &IntentSpec, world: &WorldSnapshot) -> Vec<String> {
         .map(|(id, _)| id.clone())
         .collect()
 }
+
+// ---- rules 12: the decision matrix (risk-matrix.md section 4) ----------------------------------
+
+/// How close the conditions are to the vehicle's own limit. Rules 12 reads the marginal band from
+/// the holds the policy names (`[risk] codes`); the elevated band needs thresholds the checks do
+/// not report yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Band {
+    Elevated,
+    Marginal,
+}
+
+/// What the matrix does with an order at a band.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Cell {
+    /// Sent at once, as an auto tier.
+    Go,
+    /// Held for the person; at its deadline, checked again and sent if it still passes.
+    AskGo,
+    /// Held for the person; at its deadline nothing is sent.
+    AskSafe,
+    /// Held, and a person may send it only with a typed reason (an override, logged and
+    /// counted); at its deadline nothing is sent.
+    Stop,
+}
+
+impl Cell {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Cell::Go => "go",
+            Cell::AskGo => "ask_go",
+            Cell::AskSafe => "ask_safe",
+            Cell::Stop => "stop",
+        }
+    }
+}
+
+/// A class's cells: what the elevated and the marginal bands do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClassCells {
+    pub elevated: Cell,
+    pub marginal: Cell,
+}
+
+/// `[risk]` in the policy file (rules 12, schema 6).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RiskPolicy {
+    /// Shares of the vehicle's own limit where the elevated and marginal bands start.
+    pub elevated_from: f64,
+    pub marginal_from: f64,
+    /// The hold codes that are conditions against the vehicle's own limit: a hold for one of
+    /// these is the marginal band. Any other hold is not the matrix's.
+    pub codes: Vec<String>,
+    /// The cells of each class; all three are required.
+    pub class: std::collections::BTreeMap<RiskClass, ClassCells>,
+}
+
+impl RiskPolicy {
+    /// Why the file's `[risk]` is refused, if it is.
+    pub fn validate(&self) -> Result<(), String> {
+        let (e, m) = (self.elevated_from, self.marginal_from);
+        if !(e.is_finite() && m.is_finite() && 0.0 < e && e < m && m < 1.0) {
+            return Err(format!("[risk] needs 0 < elevated_from < marginal_from < 1, got {e} and {m}"));
+        }
+        if self.codes.is_empty() || self.codes.iter().any(|c| c.trim().is_empty()) {
+            return Err("[risk] codes names at least one code, and no empty one".into());
+        }
+        for c in [RiskClass::CargoOnly, RiskClass::PeopleNear, RiskClass::Passengers] {
+            if !self.class.contains_key(&c) {
+                return Err(format!("[risk.class.{}] is missing", c.as_str()));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn cell(&self, class: RiskClass, band: Band) -> Cell {
+        let c = self.class.get(&class).copied().unwrap_or(ClassCells { elevated: Cell::AskSafe, marginal: Cell::AskSafe });
+        match band {
+            Band::Elevated => c.elevated,
+            Band::Marginal => c.marginal,
+        }
+    }
+}
+
+/// The matrix's answer for an order, as `policy.decision` logs it (`matrix`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Matrix {
+    pub class: RiskClass,
+    pub band: Band,
+    pub cell: Cell,
+    /// Its holds the policy names as the band's (`[risk] codes`).
+    pub codes: Vec<String>,
+    /// Its other holds, which keep silence from sending it (`ask_go` and `go` become
+    /// `ask_safe`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub other: Vec<String>,
+}
+
+/// Rules 12: where an order held only for a person (`decision` human, by its holds) is held for
+/// codes `[risk] codes` names, its class's cell at the marginal band decides how it waits, and
+/// the decision says so (`matrix`, and its reason). It stays the `(hold)` rule unless the cell
+/// sends it (`go`: `(risk go)`). Nothing changes for an order with no such hold.
+pub fn route_matrix(
+    spec: &IntentSpec,
+    world: &WorldSnapshot,
+    checks: &[crate::rules::CheckResult],
+    policy: &crate::policy::Policy,
+    d: &mut crate::policy::PolicyDecision,
+) {
+    let Some(rp) = &policy.risk else { return };
+    let mut codes = BTreeSet::new();
+    let mut other = BTreeSet::new();
+    for c in checks.iter().filter(|c| c.outcome == crate::rules::Outcome::Hold) {
+        for code in &c.codes {
+            if rp.codes.contains(code) {
+                codes.insert(code.clone());
+            } else {
+                other.insert(code.clone());
+            }
+        }
+    }
+    if codes.is_empty() {
+        return;
+    }
+    let class = classify(spec, world, &policy.rules).class;
+    let mut cell = rp.cell(class, Band::Marginal);
+    if !other.is_empty() && matches!(cell, Cell::Go | Cell::AskGo) {
+        cell = Cell::AskSafe;
+    }
+    let list = |s: &BTreeSet<String>| s.iter().cloned().collect::<Vec<_>>().join(", ");
+    let near = format!("{} near its limit ({})", class.as_str(), list(&codes));
+    match cell {
+        Cell::Go => {
+            d.tier = crate::policy::Tier::Auto;
+            d.rule = "(risk go)".into();
+            d.reason = format!("{near}: the matrix sends it");
+            d.submitter_authorizes = false;
+        }
+        Cell::AskGo => {
+            d.reason = format!("{near}: a person may stop it; with no answer by its deadline it is checked again and goes on");
+        }
+        Cell::AskSafe => {
+            let why = if other.is_empty() { String::new() } else { format!(" (and held for {}, which no deadline sends)", list(&other)) };
+            d.reason = format!("{near}{why}: a person decides; with no answer by its deadline nothing is sent");
+        }
+        Cell::Stop => {
+            d.reason = format!("{near}: stopped; a person may send it only with a typed reason (an override)");
+            // a person's own submission is no override: it waits for one with a reason
+            d.submitter_authorizes = false;
+        }
+    }
+    d.matrix = Some(Matrix { class, band: Band::Marginal, cell, codes: codes.into_iter().collect(), other: other.into_iter().collect() });
+}

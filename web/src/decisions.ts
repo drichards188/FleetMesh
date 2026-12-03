@@ -83,6 +83,16 @@ export interface PolicyDecision {
   /** rules 8: each approval re-enters the approver's password (a step-up; any tier the policy
    *  marks consequential) */
   step_up?: boolean
+  /** rules 12: the decision matrix's answer for an order held near its vehicle's limit: who is at
+   *  risk, the band, and what silence does (`ask_go`: checked again and sent at the deadline;
+   *  `ask_safe`: nothing sent; `stop`: sent only with a typed reason) */
+  matrix?: {
+    class: Risk['class']
+    band: 'elevated' | 'marginal'
+    cell: 'go' | 'ask_go' | 'ask_safe' | 'stop'
+    codes: string[]
+    other?: string[]
+  }
 }
 
 export interface Approval {

@@ -308,6 +308,11 @@ pub struct Policy {
     /// last ([`crate::plays`]). Absent: no play is adopted. Absent from logs of older rules.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plays: Option<crate::plays::PlaysPolicy>,
+    /// `[risk]` (rules 12, policy schema 6): the decision matrix's bands, threat codes and cells
+    /// per class ([`crate::risk::route_matrix`], docs/design/risk-matrix.md section 4). Absent: no
+    /// matrix. Absent from logs of older rules.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub risk: Option<crate::risk::RiskPolicy>,
 }
 
 /// The keys a policy file may set looser than the file it extends (a file that extends none:
@@ -407,6 +412,10 @@ impl Policy {
         if !self.rules.at_least(crate::rules::PLAYS_SINCE) {
             self.plays = None;
         }
+        // rules 12: the decision matrix, which older rules never had
+        if !self.rules.at_least(crate::rules::RISK_MATRIX_SINCE) {
+            self.risk = None;
+        }
         self
     }
 
@@ -439,6 +448,9 @@ impl Policy {
         }
         if let Some(o) = &p.officer {
             o.validate().map_err(PolicyError::Invalid)?;
+        }
+        if let Some(r) = &p.risk {
+            r.validate().map_err(PolicyError::Invalid)?;
         }
         for (kind, k) in &p.approval.kind {
             if k.expire_s == Some(0) {
@@ -906,6 +918,11 @@ pub struct PolicyDecision {
     /// consequential kind.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub step_up: bool,
+    /// Rules 12: the decision matrix's answer for an order held for a condition near its
+    /// vehicle's limit ([`crate::risk::route_matrix`]): its class, band and cell. Absent under
+    /// older rules, with no `[risk]`, and for an order with no such hold.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matrix: Option<crate::risk::Matrix>,
 }
 
 /// Whether the delivery conditions of a tier's `when` hold on the order's delivery facts. A
@@ -1191,10 +1208,16 @@ fn decide_by_file(spec: &IntentSpec, world: &WorldSnapshot, policy: &Policy, gro
                     approvers: 1,
                     proposer_excluded: false,
                     step_up: false,
+                    matrix: None,
                 };
                 // rules 8: unless a person's play in force answers it
                 if policy.rules.at_least(crate::rules::PLAYS_SINCE) {
                     crate::plays::route_limits(spec, world, &checks, &mut d);
+                }
+                // rules 12: how it waits, by who is at risk, where its holds are conditions near
+                // the vehicle's limit
+                if d.tier == Tier::Human && policy.rules.at_least(crate::rules::RISK_MATRIX_SINCE) {
+                    crate::risk::route_matrix(spec, world, &checks, policy, &mut d);
                 }
                 return d;
             }
@@ -1211,6 +1234,7 @@ fn decide_by_file(spec: &IntentSpec, world: &WorldSnapshot, policy: &Policy, gro
                     approvers: 1,
                     proposer_excluded: false,
                     step_up: false,
+                    matrix: None,
                 };
             }
             let human = rule.tier == Tier::Human;
@@ -1231,6 +1255,7 @@ fn decide_by_file(spec: &IntentSpec, world: &WorldSnapshot, policy: &Policy, gro
                 approvers: if human { rule.approvers.unwrap_or(1).max(1) } else { 1 },
                 proposer_excluded: human && rule.proposer_may_approve == Some(false),
                 step_up,
+                matrix: None,
             };
         }
     }
@@ -1243,6 +1268,7 @@ fn decide_by_file(spec: &IntentSpec, world: &WorldSnapshot, policy: &Policy, gro
         approvers: 1,
         proposer_excluded: false,
         step_up: false,
+        matrix: None,
     }
 }
 

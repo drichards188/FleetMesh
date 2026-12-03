@@ -289,7 +289,7 @@ pub enum UnknownEndurance {
 /// with the rules it was produced under. `run.started` records it. FleetMesh starts at 1;
 /// new behaviour is gated on a named `*_SINCE` constant set to the version that adds it
 /// (never a literal), and replay is taught the same gate in the same change.
-pub const RULES_VERSION: u32 = RISK_CLASS_SINCE;
+pub const RULES_VERSION: u32 = RISK_MATRIX_SINCE;
 
 /// Rules 2: delivery points are approved ahead of time and a person is asked only about an
 /// exception (docs/DECISIONS.md, 2026-11-25, "Routine deliveries need no person"). A drop zone
@@ -425,6 +425,16 @@ pub const CHECK_FACTS_SINCE: u32 = 10;
 /// or policy key changed; the policy schema stays 5.
 pub const RISK_CLASS_SINCE: u32 = 11;
 
+/// Rules 12: the decision matrix on today's holds (docs/design/risk-matrix.md section 4, the
+/// policy's `[risk]`, schema 6). An order held for a code the policy names as a condition against
+/// the vehicle's own limit (`[risk] codes`: the marginal band) gets its class's cell
+/// ([`crate::risk::route_matrix`], logged in `policy.decision` as `matrix`): `ask_go` (held, and at
+/// its deadline checked again and sent if it still passes and still goes on: `approval.went_on`),
+/// `ask_safe` (held, nothing sent at its deadline, as before), `stop` (held, and approved only with
+/// a typed reason: an override) or `go` (sent). A hold the policy does not name makes `ask_go` and
+/// `go` an `ask_safe`. With no `[risk]`, or for an order with no such hold, nothing changes.
+pub const RISK_MATRIX_SINCE: u32 = 12;
+
 /// The fields each rules version added to what a log carries: (the version that added it, where
 /// it is). Replay flags a log whose `run.started` claims an older version but that carries one of
 /// them (an event that could not have existed then: a newer log given an older header).
@@ -445,6 +455,9 @@ pub const RULES_MARKERS: &[(u32, &str)] = &[
     (RISK_CLASS_SINCE, "check.result.inputs.vehicles.passengers"),
     (RISK_CLASS_SINCE, "check.result.inputs.vehicles.platform.crew"),
     (RISK_CLASS_SINCE, "check.result.inputs.vehicles.platform.seats"),
+    (RISK_MATRIX_SINCE, "policy.risk"),
+    (RISK_MATRIX_SINCE, "policy.decision.decision.matrix"),
+    (RISK_MATRIX_SINCE, "approval.went_on"),
 ];
 
 /// The newest decision rules this build can decide under and replay: [`RULES_VERSION`] itself,
@@ -467,7 +480,10 @@ pub const PREPARED_SPACE_MAX_AGE_MS: i64 = 5_000;
 /// keys it does not log). Schema 2 (rules 2, [`STANDING_APPROVALS_SINCE`]) adds
 /// `[rules.delivery.dropzone] standing_approvals`; schema 3 (rules 3,
 /// [`TRAFFIC_SEPARATION_SINCE`]) adds `[rules.delivery.separation.traffic]`.
-pub const POLICY_SCHEMA: u32 = PLAYS_SCHEMA;
+pub const POLICY_SCHEMA: u32 = RISK_MATRIX_SCHEMA;
+
+/// The policy schema rules 12 logs: `[risk]` ([`RISK_MATRIX_SINCE`]).
+pub const RISK_MATRIX_SCHEMA: u32 = 6;
 
 /// The policy schema rules 8 logs: `[plays]` ([`PLAYS_SINCE`]).
 pub const PLAYS_SCHEMA: u32 = 5;
@@ -562,7 +578,9 @@ impl RulesConfig {
     /// rules 8 (`[plays]`), 4 from rules 7 (`[officer]`), 3 from rules 3 (the traffic figures), 2
     /// from rules 2 (`standing_approvals`), 1 before.
     pub fn policy_schema(&self) -> u32 {
-        if self.at_least(PLAYS_SINCE) {
+        if self.at_least(RISK_MATRIX_SINCE) {
+            RISK_MATRIX_SCHEMA
+        } else if self.at_least(PLAYS_SINCE) {
             PLAYS_SCHEMA
         } else if self.at_least(OFFICER_TRIAGE_SINCE) {
             OFFICER_TRIAGE_SCHEMA

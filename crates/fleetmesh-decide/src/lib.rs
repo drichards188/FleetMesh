@@ -334,7 +334,7 @@ pub use queue::{
 pub use reach::{ReachNow, SensorNow};
 pub use route::{LegKind, Route, RouteLeg, Segment};
 pub use rules::{
-    CHECK_FACTS_SINCE, CheckFact, RISK_CLASS_SINCE, CheckResult, Outcome, POLICY_SCHEMA, POLICY_SCHEMA_NEWEST, RULES_MARKERS, RULES_NEWEST, RULES_VERSION, RuleId,
+    CHECK_FACTS_SINCE, CheckFact, RISK_CLASS_SINCE, RISK_MATRIX_SINCE, CheckResult, Outcome, POLICY_SCHEMA, POLICY_SCHEMA_NEWEST, RULES_MARKERS, RULES_NEWEST, RULES_VERSION, RuleId,
     FLOOD_ALONG_ROUTE_SINCE, HOME_BASE_SINCE, HUB_SEQUENCING_SINCE, GROUND_STOP_RECALL_SINCE, OFFICER_TRIAGE_SINCE, PLAYS_SINCE, RulesConfig, STANDING_APPROVALS_SINCE, TRAFFIC_SEPARATION_SINCE, UnknownEndurance,
 };
 pub use nodes::{Evidence, LostMark, NodeLedger, Presumption, Revocation};

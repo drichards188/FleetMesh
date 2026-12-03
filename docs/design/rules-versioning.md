@@ -140,7 +140,10 @@ each reason code), flagged in a log that claims rules 9 or older. Rules 11 marks
 result's `risk` (`check.result.risk`, who is at risk from the order, docs/design/risk-matrix.md) and
 who is aboard in its inputs (a vehicle's `passengers`, a platform's `crew` and `seats`), flagged in
 a log that claims rules 10 or older; a run under older rules logs none of them, and replay derives
-the class again from the logged inputs. Replay
+the class again from the logged inputs. Rules 12 marks `[risk]` in the logged policy, a decision's
+`matrix` and `approval.went_on` (the decision matrix, risk-matrix.md section 4), flagged in a log
+that claims rules 11 or older; a run under older rules logs no `[risk]` (`Policy::as_logged`).
+Replay
 flags a log whose version is older than a
 marker it contains (an event that
 cannot have existed then), which catches a log edited to include newer events under an older

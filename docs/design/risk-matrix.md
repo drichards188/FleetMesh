@@ -3,8 +3,10 @@
 Status: design draft, 2026-12-02, from the maintainer's decision of that day
 ([DECISIONS.md](../DECISIONS.md)) and research the same day (sources in section 9, marked P for
 primary or S for secondary, with a confidence). Built: the classes (section 3), derived, logged
-and replayed from rules 11 (`RISK_CLASS_SINCE`); nothing routes by them yet. Not built: the matrix
-(section 4), the scenarios' pairs (section 6) and the measures (section 7). It changes the policy
+and replayed from rules 11 (`RISK_CLASS_SINCE`); the matrix on today's holds, the marginal band
+(section 4, "As built"), from rules 12 (`RISK_MATRIX_SINCE`). Not built: the elevated band, the
+safe action sent to a vehicle under way, the scenarios' pairs (section 6) and the measures
+(section 7). It changes the policy
 ([delivery-orders.md](delivery-orders.md)), the rules' margin bands
 ([delivery-rules.md](delivery-rules.md) section 2), the scenarios ([scenarios.md](scenarios.md)) and
 the evaluation ([evaluation.md](evaluation.md)).
@@ -150,8 +152,36 @@ elevated = "ask_safe"
 marginal = "stop"             # the safe action at once; a person may override with a reason
 ```
 
-The behaviour is gated by `RISK_CLASS_SINCE` and added to replay in the same change
-([rules-versioning.md](rules-versioning.md)).
+The class is gated by `RISK_CLASS_SINCE`, the matrix by `RISK_MATRIX_SINCE`, each added to replay
+in the same change ([rules-versioning.md](rules-versioning.md)).
+
+**As built (rules 12, `crate::risk::route_matrix`).** The first slice works on today's holds:
+
+- **The band.** A hold for one of `[risk] codes` is the marginal band. The shipped list is the
+  conditions against the vehicle's own limit: wind, gust, visibility and precipitation past their
+  soft limits, the current, the gust at the drop zone, shallow water, flooding, and degraded
+  navigation. A thin energy margin and a parcel near the payload limit are not on it: the worked
+  example in section 5 sends a marginal cargo delivery "unless the energy margin is thin", so
+  silence must never send those. The elevated band (60 to 80%) is not seen yet: no check reports
+  a value below its soft limit.
+- **The cell.** An order held for a listed code gets its class's marginal cell, logged in
+  `policy.decision` as `matrix` (class, band, cell, the listed codes, and its `other` holds). Any
+  other hold beside them makes `go` and `ask_go` an `ask_safe`: silence never sends what the
+  matrix does not cover. The rule name stays `(hold)` (`go`: `(risk go)`); the reason says what
+  silence does.
+- **ask_go.** At its deadline the bridge's tick checks the order again on the world then
+  (`Engine::go_on_due`, before the expiries). Failing now, it is voided; passing and still
+  `ask_go`, or now needing no person at all (calmer by then), it is logged `approval.went_on`,
+  approved by policy and sent. Otherwise it expires as before.
+- **ask_safe.** As every hold before rules 12: nothing is sent at the deadline.
+- **stop.** Held, and sent only by a person's approval with a typed reason (an override, its
+  reason in the approval's note; refused without one, and a person's own submission is no
+  override). Nothing is sent at the deadline. Sending the vehicle under way its safe action at once
+  waits for each mode's safe action (fleetmesh-spi.2.3, fleetmesh-3jp.1.4).
+
+Replay recomputes each decision's cell, checks every `approval.went_on` (at or after its deadline,
+after a passing deadline re-check whose decision is still `ask_go` or auto), refuses an order sent
+from the Inbox without one, and flags an override with no reason.
 
 **On the card and in the Inbox.** The card's first fact line says who is at risk ("142 passengers
 aboard", "parcel, over the water", "driver aboard"), under the officer's line. The Inbox orders by
