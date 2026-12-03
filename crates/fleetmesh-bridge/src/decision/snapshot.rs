@@ -242,6 +242,8 @@ pub fn delivery_vehicle_inputs(world: &World, catalog: &Catalog, di: &mut fleetm
                         route: Vec::new(),
                         speed_mps: cell.read(|v| v.groundspeed),
                         domain,
+                        queued_since: None,
+                        queued_to: Vec::new(),
                     },
                 );
             }

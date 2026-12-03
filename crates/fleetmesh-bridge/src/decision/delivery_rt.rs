@@ -685,6 +685,8 @@ struct Job {
     /// Rules 8: a person's play holds this job's order back (it was withdrawn for the play): not a
     /// try, and its next proposal waits for the play to end.
     by_play: bool,
+    /// Rules 14: where a return waiting for the hub's sequencing waits to fly (its stand).
+    wants: Vec<LonLat>,
 }
 
 impl Job {
@@ -703,6 +705,7 @@ impl Job {
             replanned: false,
             turned_down: false,
             by_play: false,
+            wants: Vec::new(),
         }
     }
 }
@@ -1056,6 +1059,18 @@ impl Decision {
                 .collect()
         };
         self.feed().routes = routes;
+        // rules 14: each return waiting only on the fleet's own sequencing keeps its place
+        if self.rules.at_least(fleetmesh_decide::HUB_QUEUE_SINCE) {
+            let queue: BTreeMap<DUid, (i64, Vec<LonLat>)> = self
+                .rt()
+                .jobs
+                .iter()
+                .filter(|(_, j)| j.stage == Stage::Return && j.intent.is_none() && !j.wants.is_empty())
+                .filter(|(_, j)| !j.waiting_on.is_empty() && j.waiting_on.iter().all(|c| c == ROUTE_CONFLICT || SEQUENCE_CODES.contains(&c.as_str())))
+                .filter_map(|(u, j)| Some((u.clone(), (j.waiting_since_ms?, j.wants.clone()))))
+                .collect();
+            self.feed().queue = queue;
+        }
     }
 
     /// Rules 5: where at `hub` vehicle `uid` parks. At its home base, its own stand (where it was
@@ -3176,6 +3191,11 @@ impl Decision {
         if let Some((codes, why)) = self.sequenced_why(&req, Stage::Return).await {
             let since = since.unwrap_or(now.0);
             self.wait_for_fleet(uid, parcel, Stage::Return, &codes, &why, since, now);
+            // rules 14: its place in the hub's queue: the stand it waits to fly to
+            let to = req.params.at.map(|[lon, lat]| LonLat::new(lon, lat)).or_else(|| self.places.hubs.get(&hub).map(|h| h.at()));
+            if let (Some(j), Some(to)) = (self.rt().jobs.get_mut(uid), to) {
+                j.wants = vec![to];
+            }
             return Some(hub);
         }
         if !job.as_ref().is_some_and(|j| j.escalated)

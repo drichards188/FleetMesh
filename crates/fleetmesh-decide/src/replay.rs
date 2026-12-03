@@ -5721,6 +5721,26 @@ fn check_markers(r: &mut ReplayReport, e: &Event, id: IntentId, w: &WorldSnapsho
             format!("absent before rules {}", crate::rules::TRAFFIC_SEPARATION_SINCE),
         );
     }
+    // rules 14: a place in the hub's queue
+    if !rules.at_least(crate::rules::HUB_QUEUE_SINCE) {
+        let queued: Vec<String> = w
+            .delivery
+            .iter()
+            .flat_map(|d| d.traffic.iter())
+            .filter(|(_, t)| t.queued_since.is_some() || !t.queued_to.is_empty())
+            .map(|(u, _)| u.to_string())
+            .collect();
+        if !queued.is_empty() {
+            bad(
+                r,
+                e,
+                Some(id),
+                "a field newer than the log's rules version (rules markers)",
+                format!("check.result.inputs.delivery.traffic.queued_since on {}", queued.join(", ")),
+                format!("absent before rules {}", crate::rules::HUB_QUEUE_SINCE),
+            );
+        }
+    }
     // rules 13: a leg routed round the fleet's own aircraft holding on it
     if !rules.at_least(crate::rules::FLEET_DETOUR_SINCE) {
         let detoured: Vec<String> = w

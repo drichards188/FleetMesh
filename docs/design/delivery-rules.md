@@ -416,6 +416,27 @@ widened minimum, provided the route never comes nearer to it than three quarters
 now (checked every metre); the detail says so. A route through it, or one under way, is judged as
 before. No minimum, threshold, outcome or policy key changed.
 
+**From rules 14 (`HUB_QUEUE_SINCE`, bd fleetmesh-r1c): the hub keeps its arrivals in order.** Under
+rules 13 a return waiting for the hub to sequence it reserved nothing: every later order whose own
+check was clear went first, and in wind-event one return waited nine minutes while later arrivals
+landed. From rules 14 the dispatcher marks each of ours whose return waits only on the fleet's own
+sequencing (`SEP_HUB_ZONE`, `SEP_MARGINAL`, `SEP_ROUTE_CONFLICT`; not other traffic or the weather)
+with since when and where it waits to fly (`queued_since`, `queued_to` on its traffic fact, logged
+with the decision). The separation rule judges an aircraft's order against the place of each one
+queued before its own vehicle (or at the same time with the lower uid) as well as against where it
+hovers: as if it flew to its stand now, at the order's vehicle's cruise speed and height, and was
+parked once there; the detail names it "(queued)". A later arrival that would meet it in the hub
+zone waits for it, unless the later one is in its way now (within 1.5 x the air minimum of its way
+to its stand): that one must move first, and in wind-event keeping the place against it held both
+(a drone queued first, hovering 16 m behind another that waited for its place); the one queued
+first is not held by a later one's place. And an order whose
+route ends on a hub's stand is parked there from when it arrives: the times after its own arrival
+are the hub's, as another's are after it arrives, so two arrivals no longer hold each other over a
+meeting that would happen after one of them has landed. Rules 13's leaving of one of ours
+holding still applies from within its marginal band too (1.5 x the minimum), not only from within
+the minimum: two braked 65 m apart held each other, one marginal at +0 s and the other's way
+through it. No minimum, threshold, outcome or policy key changed.
+
 ## 9. Navigation integrity (`nav_integrity`)
 
 A vehicle whose position fix is wrong is a vehicle that does not know where it is. The rule keeps

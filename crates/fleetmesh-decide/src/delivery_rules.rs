@@ -1136,7 +1136,46 @@ pub fn separation(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -
         let mut closest: Option<(f64, String, bool)> = None;
         let mut pairs: Vec<String> = Vec::new();
         let mut left: Vec<String> = Vec::new();
-        for (other, tf) in &di.traffic {
+        // rules 14: the place in the hub's queue of each of ours queued before this vehicle, as
+        // if it flew to its stand now at this vehicle's cruise speed and height
+        let queue = cfg.at_least(crate::rules::HUB_QUEUE_SINCE);
+        let mine = di.traffic.get(uid).and_then(|t| t.queued_since);
+        let queued: Vec<(Uid, crate::delivery::TrafficFact)> = if queue && platform.domain == Domain::Air {
+            di.traffic
+                .iter()
+                .filter(|(other, tf)| !spec.uids.contains(other) && tf.domain == Domain::Air && tf.route.is_empty() && !tf.queued_to.is_empty())
+                .filter_map(|(other, tf)| {
+                    let since = tf.queued_since?;
+                    // not against this vehicle when it is in that one's way now: it must move first
+                    let to = *tf.queued_to.last()?;
+                    if pts.first().is_some_and(|here| to_segment_m(*here, tf.position.value, to) < k.marginal_factor * k.air_air_h_m) {
+                        return None;
+                    }
+                    let ahead = mine.is_none_or(|m| since < m || (since == m && other < uid));
+                    ahead.then(|| {
+                        (
+                            Uid::new(format!("{other} (queued)")),
+                            crate::delivery::TrafficFact {
+                                position: tf.position.clone(),
+                                alt_m: Some(my_alt),
+                                velocity_mps: None,
+                                route: tf.queued_to.clone(),
+                                speed_mps: Some(speed),
+                                domain: tf.domain,
+                                queued_since: None,
+                                queued_to: Vec::new(),
+                            },
+                        )
+                    })
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        // rules 14: this order's own vehicle is parked on its stand from when it arrives
+        let my_arrival_s = (queue && pts.last().is_some_and(|end| di.places.hubs.values().any(|hb| haversine_m(*end, hb.at()) <= hb.radius_m)))
+            .then(|| polyline_m(&pts) / speed);
+        for (other, tf) in di.traffic.iter().chain(queued.iter().map(|(u, t)| (u, t))) {
             if spec.uids.contains(other) {
                 continue;
             }
@@ -1243,20 +1282,24 @@ pub fn separation(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -
             let arrived_s = route_m / other_speed.max(0.1);
             let steps = (k.horizon_s / k.step_s).floor() as usize;
             // rules 13: one of ours holding still that this vehicle is already within the
-            // minimum of (two braked side by side) is not separated by waiting: a route that takes
-            // it away, never nearer than it is now, is judged from when it is clear
+            // minimum of (two braked side by side; from rules 14 within its marginal band) is not
+            // separated by waiting: a route that takes it away, never nearer than it is now, is
+            // judged from when it is clear
             let from_t = if seq && still && cfg.at_least(crate::rules::FLEET_DETOUR_SINCE) {
-                leaves(&pts, speed, tf.position.value, min_h, k, (min_v, other_alt, my_alt))
+                // rules 14: also from within the marginal band of it
+                let band = if queue { k.marginal_factor } else { 1.0 };
+                leaves(&pts, speed, tf.position.value, min_h * band, min_h, k, (min_v, other_alt, my_alt))
             } else {
                 None
             };
             if let Some(t_open) = from_t {
-                left.push(format!("; {other} is within the {min_h:.0} m minimum of it now and this route leaves it, clear by +{t_open:.0} s"));
+                let how = if haversine_m(pts[0], tf.position.value) < min_h { format!("within the {min_h:.0} m minimum") } else { format!("within the marginal band of the {min_h:.0} m minimum") };
+                left.push(format!("; {other} is {how} of it now and this route leaves it, clear by +{t_open:.0} s"));
             }
             let mut worst: Option<(f64, f64, bool, f64, f64)> = None; // ratio, time, in hub zone, distance, widened minimum
             for i in 0..=steps {
                 let t = i as f64 * k.step_s;
-                if from_t.is_some_and(|t_open| t < t_open) {
+                if from_t.is_some_and(|t_open| t < t_open) || my_arrival_s.is_some_and(|at| t > at) {
                     continue;
                 }
                 let a = along_poly(&pts, speed, t);
@@ -1459,19 +1502,20 @@ pub(crate) const PICKUP_IN_PLACE_M: f64 = 10.0;
 pub(crate) const LANDED_M: f64 = 2.0;
 
 /// Rules 13 ([`crate::rules::FLEET_DETOUR_SINCE`]): when the route `pts` (flown at `speed`)
-/// leaves a still vehicle at `at` that its start is already within the minimum `min_h` of (at
-/// the same height, `(min_v, other_alt, my_alt)`), the first step at which the pair is past the
+/// leaves a still vehicle at `at` that its start is already within `within` of (the minimum
+/// `min_h`; from rules 14 its marginal band) at the same height (`(min_v, other_alt, my_alt)`),
+/// the first step at which the pair is past the
 /// marginal band of the minimum widened by the drift, provided the route never comes nearer to it
 /// on the way than three quarters of the distance now (checked every metre). None when it is not
 /// within the minimum now, when the route closes on it, or when it is not clear within the horizon.
-fn leaves(pts: &[LonLat], speed: f64, at: LonLat, min_h: f64, k: &crate::delivery::SeparationKnobs, (min_v, other_alt, my_alt): (Option<f64>, Option<f64>, f64)) -> Option<f64> {
+fn leaves(pts: &[LonLat], speed: f64, at: LonLat, within: f64, min_h: f64, k: &crate::delivery::SeparationKnobs, (min_v, other_alt, my_alt): (Option<f64>, Option<f64>, f64)) -> Option<f64> {
     if let (Some(mv), Some(alt)) = (min_v, other_alt)
         && (my_alt - alt).abs() >= mv
     {
         return None;
     }
     let now = haversine_m(*pts.first()?, at);
-    if now >= min_h {
+    if now >= within {
         return None;
     }
     let steps = (k.horizon_s / k.step_s).floor() as usize;
@@ -1482,6 +1526,15 @@ fn leaves(pts: &[LonLat], speed: f64, at: LonLat, min_h: f64, k: &crate::deliver
     let metres = (speed * t_open).ceil() as usize;
     let nearest = (0..=metres).map(|m| haversine_m(along_poly(pts, speed, m as f64 / speed), at)).fold(f64::INFINITY, f64::min);
     (nearest >= 0.75 * now).then_some(t_open)
+}
+
+/// Rules 14: how far `p` is from the segment `a` to `b`, m.
+fn to_segment_m(p: LonLat, a: LonLat, b: LonLat) -> f64 {
+    let (be, bn) = enu(a, b);
+    let (pe, pn) = enu(a, p);
+    let len2 = be * be + bn * bn;
+    let f = if len2 > 0.0 { ((pe * be + pn * bn) / len2).clamp(0.0, 1.0) } else { 0.0 };
+    (pe - f * be).hypot(pn - f * bn)
 }
 
 fn my_alt_speed(speed: f64) -> f64 {

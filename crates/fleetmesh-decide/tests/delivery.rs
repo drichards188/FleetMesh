@@ -1230,6 +1230,8 @@ fn other(at: LonLat, t: Time, alt: Option<f64>, domain: Domain) -> TrafficFact {
         route: Vec::new(),
         speed_mps: Some(0.0),
         domain,
+        queued_since: None,
+        queued_to: Vec::new(),
     }
 }
 
@@ -3170,4 +3172,99 @@ fn from_rules_13_a_drone_braked_beside_one_of_ours_may_fly_away_from_it_but_not_
     di(&mut w).traffic.insert(Uid::new("sky-2"), moving);
     let rs = run_with(home, &w, &under(FLEET_DETOUR_SINCE));
     assert!(!result(&rs, RuleId::Separation).detail.contains("this route leaves it"), "{}", result(&rs, RuleId::Separation).detail);
+}
+
+// ---- rules 14: the hub keeps its arrivals in order ---------------------------------------------
+
+/// sky-1 holding 400 m east of the hub, sent home to the hub's point.
+fn home_from_east(w: &mut WorldSnapshot) -> Task {
+    w.vehicles.get_mut(&sky()).expect("sky-1").position = Some(Fact::new(east_north(400.0, 0.0), t0()));
+    Task::ReturnToHub { hub: Some(presidio_at(hub())) }
+}
+
+/// One of ours holding still at `at`, at cruise height, its return queued since `ago_s` before t0.
+fn queued(at: LonLat, ago_s: i64) -> TrafficFact {
+    TrafficFact { queued_since: Some(Time(t0().0 - ago_s * 1000)), queued_to: vec![hub()], ..other(at, t0(), Some(80.0), Domain::Air) }
+}
+
+#[test]
+fn from_rules_14_a_later_arrival_waits_for_one_queued_before_it_and_not_the_other_way_round() {
+    let mut w = world();
+    let home = home_from_east(&mut w);
+    // sky-2 has waited two minutes 400 m north of the hub for its turn to land
+    di(&mut w).traffic.insert(Uid::new("sky-2"), queued(east_north(0.0, 400.0), 120));
+    // rules 13: sky-2 hovering far off sky-1's way is no matter: sky-1 goes first
+    expect_pass(&run_with(home.clone(), &w, &under(FLEET_DETOUR_SINCE)), RuleId::Separation);
+    // rules 14: had sky-2 gone now they would meet at the hub: sky-1 waits for it
+    let rs = run_with(home.clone(), &w, &under(HUB_QUEUE_SINCE));
+    expect(&rs, RuleId::Separation, Outcome::Hold, Some("SEP_HUB_ZONE"));
+    assert!(result(&rs, RuleId::Separation).detail.contains("sky-2 (queued)"), "{}", result(&rs, RuleId::Separation).detail);
+    // sky-1 queued five minutes ago, before sky-2: sky-2's place does not hold it
+    let mut mine = queued(east_north(400.0, 0.0), 300);
+    mine.queued_to = vec![hub()];
+    di(&mut w).traffic.insert(sky(), mine);
+    expect_pass(&run_with(home, &w, &under(HUB_QUEUE_SINCE)), RuleId::Separation);
+}
+
+#[test]
+fn from_rules_14_an_arrival_is_parked_on_its_stand_once_it_is_there() {
+    let mut w = world();
+    w.vehicles.get_mut(&sky()).expect("sky-1").position = Some(Fact::new(east_north(150.0, 0.0), t0()));
+    let home = Task::ReturnToHub { hub: Some(presidio_at(hub())) };
+    // sky-2 flying in from 700 m north, landing at the hub after sky-1 has
+    let mut inbound = other(east_north(0.0, 700.0), t0(), Some(80.0), Domain::Air);
+    inbound.route = vec![east_north(0.0, 5.0)];
+    inbound.speed_mps = Some(12.0);
+    di(&mut w).traffic.insert(Uid::new("sky-2"), inbound);
+    // rules 13: sky-1 on its stand was still in sky-2's way at +55 s: both held
+    expect(&run_with(home.clone(), &w, &under(FLEET_DETOUR_SINCE)), RuleId::Separation, Outcome::Hold, Some("SEP_HUB_ZONE"));
+    // rules 14: once there it is the hub's
+    expect_pass(&run_with(home, &w, &under(HUB_QUEUE_SINCE)), RuleId::Separation);
+}
+
+#[test]
+fn a_rules_14_queue_replays_and_given_a_rules_13_header_is_found() {
+    let mut r = Rig::new();
+    di(&mut r.world).traffic.insert(Uid::new("sky-2"), queued(east_north(0.0, 400.0), 120));
+    let id = r.agent(deliver());
+    let _ = r.codes(id);
+    let text = r.log.text();
+    assert!(text.contains("\"queued_since\""), "the queue is logged with the decision");
+    let report = r.replays();
+    assert!(report.rules_version >= HUB_QUEUE_SINCE, "{}", report.rules_version);
+    let mut events = fleetmesh_decide::audit::parse_log(&text).expect("parses");
+    let Some(EventBody::RunStarted { rules_version, .. }) = events.first_mut().map(|e| &mut e.body) else {
+        panic!("a log starts with run.started");
+    };
+    *rules_version = Some(FLEET_DETOUR_SINCE);
+    let opts = fleetmesh_decide::replay::ReplayOptions { rules: fleetmesh_decide::replay::RulesAccepted::AtLeast(1), ..Default::default() };
+    let rep = fleetmesh_decide::replay::replay_with(&events, &opts);
+    assert!(rep.mismatches.iter().any(|m| m.what.contains("rules markers") && m.logged.contains("traffic.queued_since")), "{:?}", rep.mismatches);
+}
+
+#[test]
+fn from_rules_14_a_drone_within_the_marginal_band_of_one_of_ours_may_fly_away_from_it() {
+    // sky-1 holding 600 m east of the hub, sent home; sky-2 holding 65 m behind it: past the 50 m
+    // minimum, inside its marginal band
+    let mut w = world();
+    w.vehicles.get_mut(&sky()).expect("sky-1").position = Some(Fact::new(east_north(600.0, 0.0), t0()));
+    let home = Task::ReturnToHub { hub: Some(presidio_at(hub())) };
+    di(&mut w).traffic.insert(Uid::new("sky-2"), other(east_north(660.0, 25.0), t0(), Some(80.0), Domain::Air));
+    expect(&run_with(home.clone(), &w, &under(FLEET_DETOUR_SINCE)), RuleId::Separation, Outcome::Hold, Some("SEP_MARGINAL"));
+    let rs = run_with(home, &w, &under(HUB_QUEUE_SINCE));
+    expect_pass(&rs, RuleId::Separation);
+    let detail = &result(&rs, RuleId::Separation).detail;
+    assert!(detail.contains("sky-2 is within the marginal band of the 50 m minimum of it now and this route leaves it"), "{detail}");
+}
+
+#[test]
+fn under_rules_14_a_queue_place_is_not_kept_against_one_already_in_its_way() {
+    // sky-2 queued first, 420 m east of the hub; sky-1 hovering 20 m ahead of it on its way home
+    let mut w = world();
+    w.vehicles.get_mut(&sky()).expect("sky-1").position = Some(Fact::new(east_north(400.0, 0.0), t0()));
+    let home = Task::ReturnToHub { hub: Some(presidio_at(hub())) };
+    di(&mut w).traffic.insert(Uid::new("sky-2"), queued(east_north(420.0, 0.0), 300));
+    let rs = run_with(home, &w, &under(HUB_QUEUE_SINCE));
+    expect_pass(&rs, RuleId::Separation);
+    assert!(!result(&rs, RuleId::Separation).detail.contains("(queued)"), "{}", result(&rs, RuleId::Separation).detail);
 }

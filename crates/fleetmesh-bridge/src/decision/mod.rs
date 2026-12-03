@@ -1689,6 +1689,15 @@ impl Decision {
                 }
             }
         }
+        // rules 14: the places in the hub's queue
+        if self.rules.at_least(fleetmesh_decide::HUB_QUEUE_SINCE) {
+            for (uid, (since, to)) in &feed.queue {
+                if let Some(t) = di.traffic.get_mut(uid) {
+                    t.queued_since = Some(Time(*since));
+                    t.queued_to = to.clone();
+                }
+            }
+        }
         // rules 3: the picture of other traffic, when this run has one
         if self.rules.at_least(fleetmesh_decide::TRAFFIC_SEPARATION_SINCE)
             && self.traffic.active()
@@ -2817,6 +2826,9 @@ pub struct DeliveryFeed {
     /// points in travel order, for the separation rule's prediction of the fleet's own vehicles
     /// (the part still ahead of each is cut at each decision).
     pub routes: BTreeMap<DUid, Vec<LonLat>>,
+    /// Rules 14: each of ours whose return waits only on the fleet's own sequencing: since when,
+    /// ms, and the stand it waits to fly to (its place in the hub's queue).
+    pub queue: BTreeMap<DUid, (i64, Vec<LonLat>)>,
 }
 
 /// The world's hubs and drop zones: `FLEETMESH_HUBS`, else `sim/hubs.toml` under the root; none

@@ -366,6 +366,13 @@ pub struct TrafficFact {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speed_mps: Option<f64>,
     pub domain: crate::catalog::Domain,
+    /// Rules 14 ([`crate::rules::HUB_QUEUE_SINCE`]): one of ours whose return has waited for the
+    /// hub to sequence it (only the fleet's own sequencing, not other traffic or the weather):
+    /// since when, and where it waits to fly (its stand). Its place in the hub's queue.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queued_since: Option<crate::time::Time>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub queued_to: Vec<LonLat>,
 }
 
 /// Rules 3 ([`crate::rules::TRAFFIC_SEPARATION_SINCE`]): the company's picture of the traffic it

@@ -289,7 +289,7 @@ pub enum UnknownEndurance {
 /// with the rules it was produced under. `run.started` records it. FleetMesh starts at 1;
 /// new behaviour is gated on a named `*_SINCE` constant set to the version that adds it
 /// (never a literal), and replay is taught the same gate in the same change.
-pub const RULES_VERSION: u32 = FLEET_DETOUR_SINCE;
+pub const RULES_VERSION: u32 = HUB_QUEUE_SINCE;
 
 /// Rules 2: delivery points are approved ahead of time and a person is asked only about an
 /// exception (docs/DECISIONS.md, 2026-11-25, "Routine deliveries need no person"). A drop zone
@@ -455,6 +455,26 @@ pub const RISK_MATRIX_SINCE: u32 = 12;
 /// threshold, outcome or policy key changed; the policy schema stays 6.
 pub const FLEET_DETOUR_SINCE: u32 = 13;
 
+/// Rules 14: the hub keeps its arrivals in order (bd fleetmesh-r1c). Under rules 13 a return that
+/// waited for the hub to sequence it reserved nothing, and every later order whose own check was
+/// clear went first: in wind-event one waited nine minutes while later arrivals landed. From rules
+/// 14 the bridge marks each of ours whose return waits only on the fleet's own sequencing with
+/// since when and where it waits to fly (`TrafficFact::queued_since`, `queued_to`), and the
+/// separation rule judges an order against the place of each one queued before its own vehicle
+/// (or queued at the same time with the lower uid) as well as against where it hovers: as if it
+/// flew to its stand now, at the order's own vehicle's cruise speed and height, parked once there.
+/// A later arrival that would meet it in the hub zone waits for it (`SEP_HUB_ZONE`), unless the
+/// later one is in its way now (within the marginal band of the air minimum of its way to its
+/// stand): that one must move first, and keeping the place against it held both. And an order
+/// whose route ends on a hub's stand is parked there from when it arrives: the times after its own
+/// arrival are the hub's, as another's are after it arrives (rules 5), so two arrivals no longer
+/// hold each other over a meeting that would happen after one has landed. And rules 13's leaving
+/// of one of ours holding still applies from within its marginal band too, not only from within
+/// the minimum (two braked 65 m apart held each other in wind-event: one marginal at +0 s, the
+/// other's way through it). No minimum, threshold, outcome or policy key changed; the policy
+/// schema stays 6.
+pub const HUB_QUEUE_SINCE: u32 = 14;
+
 /// The fields each rules version added to what a log carries: (the version that added it, where
 /// it is). Replay flags a log whose `run.started` claims an older version but that carries one of
 /// them (an event that could not have existed then: a newer log given an older header).
@@ -479,6 +499,7 @@ pub const RULES_MARKERS: &[(u32, &str)] = &[
     (RISK_MATRIX_SINCE, "policy.decision.decision.matrix"),
     (RISK_MATRIX_SINCE, "approval.went_on"),
     (FLEET_DETOUR_SINCE, "check.result.inputs.route_plans.met fleet"),
+    (HUB_QUEUE_SINCE, "check.result.inputs.delivery.traffic.queued_since"),
 ];
 
 /// The newest decision rules this build can decide under and replay: [`RULES_VERSION`] itself,
