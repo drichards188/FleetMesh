@@ -1,13 +1,13 @@
-# FleetMesh DRAFT platform catalog: four civilian last-mile delivery platforms, and the
-# passenger variants built on them (docs/design/modes.md section 7: a robotaxi on the car, a
-# water taxi on the boat). Rewritten from scratch
+# FleetMesh DRAFT platform catalog: four civilian last-mile delivery platforms, the passenger
+# variants built on them (docs/design/modes.md section 7: a robotaxi on the car, a water taxi on
+# the boat), and the stand-in vehicles of the other modes (road, water, air). Rewritten from scratch
 # for FleetMesh (the earlier catalog is not carried over); every figure is a first-draft
 # value to be tuned, not a measurement. Schema as read by crates/fleetmesh-linkemu (`link`,
 # `space_class`), crates/fleetmesh-standins (`name`, `behavior`, `cruise_mps`, `max_mps`,
 # `climb_mps`, `turn_dps`, `loiter_radius_m`, `endurance_h`, `link`) and the decision
 # engine's catalog (`domain`, `sim`, `vehicle`, `behavior`, and the same speed and
 # endurance figures). `link` is the main link; `backup_link` records the intended backup
-# and is read by the link emulator from the fleet manifest (automatic failover). `payload_kg` is the payload rule's maximum, `typical_alt_m` the geofence rule's route altitude, `draft_m` the tide rule's keel depth, and `land_now` what the platform's own safe stop is (land, loiter_land, stop, moor). Keys are the platform ids.
+# and is read by the link emulator from the fleet manifest (automatic failover). `payload_kg` is the payload rule's maximum, `typical_alt_m` the geofence rule's route altitude, `draft_m` the tide rule's keel depth, `land_now` what the platform's own safe stop is (land, loiter_land, stop, moor), `crew` the people aboard as crew and `seats` the riders it can carry (both absent = 0; risk-matrix.md section 3). Keys are the platform ids.
 
 [delivery_drone]
 name = "Delivery drone"
@@ -76,8 +76,8 @@ link = "los"              # first-draft value: main link
 backup_link = "satcom_leo" # first-draft value: backup
 
 # Passenger variants on the platforms above (modes.md section 7.2, phase 16). Riders are people
-# carried for the trip, not payload: `payload_kg` is their luggage. Who is aboard (crew,
-# passengers) comes with the risk classes (risk-matrix.md section 3), not from these entries.
+# carried for the trip, not payload: `payload_kg` is their luggage, `seats` how many it can carry
+# (risk-matrix.md section 3: the riders aboard are the vehicle's to report).
 
 [robotaxi]
 name = "Robotaxi"
@@ -91,6 +91,7 @@ turn_dps = 30             # first-draft value
 endurance_h = 10          # first-draft value: an electric car's shift
 payload_kg = 150          # first-draft value: luggage
 land_now = "stop"         # first-draft value: pull over, its minimal risk condition
+seats = 4                 # first-draft value
 link = "cellular"         # first-draft value: main link
 backup_link = "mesh"      # first-draft value: backup
 
@@ -108,5 +109,152 @@ endurance_h = 8           # first-draft value
 payload_kg = 200          # first-draft value: luggage
 draft_m = 1.0             # first-draft value
 land_now = "moor"         # first-draft value
+seats = 6                 # first-draft value: a six-passenger boat
 link = "cellular"         # first-draft value: main link, near shore
 backup_link = "satcom_leo" # first-draft value: backup offshore
+
+# The other modes (docs/design/modes.md sections 6 and 7): stand-ins with performance tables, not
+# ArduPilot SITL, so each says `sim = "standin"` and names only the behaviour it runs on. A trucking,
+# port or airline desk decides at the network level: a semi is a rover with a truck's speeds and
+# stops, a ship a boat with a ship's, an airliner a plane flying a schedule. `crew` is the people
+# aboard as crew and `seats` the riders it can carry (risk-matrix.md section 3; absent is 0).
+
+# ---- road (phase 17, modes.md section 7.3) ----
+
+[semi]
+name = "Truckload semi"
+domain = "ground"
+sim = "standin"
+behavior = "ugv"
+cruise_mps = 24           # first-draft value: 55 mph, California's truck limit
+max_mps = 25              # first-draft value
+turn_dps = 8              # first-draft value
+endurance_h = 24          # first-draft value: the tank; the driver's hours are a check, not this
+payload_kg = 20000        # first-draft value
+land_now = "stop"         # first-draft value: park at the next safe stop
+crew = 1                  # first-draft value: the driver
+link = "cellular"         # first-draft value: main link
+backup_link = "satcom_leo" # first-draft value: backup
+
+[drayage_truck]
+name = "Drayage truck"
+callsign = "DRAY"
+domain = "ground"
+sim = "standin"
+behavior = "ugv"
+cruise_mps = 18           # first-draft value: port and short-haul runs
+max_mps = 25              # first-draft value
+turn_dps = 8              # first-draft value
+endurance_h = 16          # first-draft value
+payload_kg = 26000        # first-draft value: one loaded forty-foot box
+land_now = "stop"         # first-draft value: park at the next safe stop
+crew = 1                  # first-draft value: the driver
+link = "cellular"         # first-draft value: main link
+backup_link = "mesh"      # first-draft value: backup, in the port
+
+[autonomous_truck]
+name = "Autonomous truck"
+callsign = "AUTO TRUCK"
+domain = "ground"
+sim = "standin"
+behavior = "ugv"
+cruise_mps = 27           # first-draft value: about 60 mph on the interstate
+max_mps = 29              # first-draft value: 65 mph
+turn_dps = 8              # first-draft value
+endurance_h = 24          # first-draft value
+payload_kg = 20000        # first-draft value
+land_now = "stop"         # first-draft value: its minimal risk condition, on the shoulder
+link = "cellular"         # first-draft value: main link
+backup_link = "satcom_leo" # first-draft value: backup
+
+[bus]
+name = "Bus"
+domain = "ground"
+sim = "standin"
+behavior = "ugv"
+cruise_mps = 9            # first-draft value: city running speed between stops
+max_mps = 18              # first-draft value
+turn_dps = 15             # first-draft value
+endurance_h = 14          # first-draft value: a service day
+payload_kg = 500          # first-draft value: luggage
+land_now = "stop"         # first-draft value: hold at the stop
+crew = 1                  # first-draft value: the driver
+seats = 60                # first-draft value: seated and standing
+link = "cellular"         # first-draft value: main link
+backup_link = "mesh"      # first-draft value: backup
+
+# ---- water (phase 18, modes.md section 7.4) ----
+
+[container_ship]
+name = "Container ship"
+callsign = "SHIP"
+domain = "surface"
+sim = "standin"
+behavior = "boat"
+cruise_mps = 6            # first-draft value: about 12 knots in the Bay
+max_mps = 11              # first-draft value: about 21 knots at sea
+turn_dps = 1              # first-draft value
+endurance_h = 720         # first-draft value: a month at sea
+payload_kg = 100000000    # first-draft value: about 8,000 TEU, deadweight
+draft_m = 14.5            # first-draft value: Oakland's channel is 50 ft (15.2 m) deep
+land_now = "stop"         # first-draft value: hold at anchorage
+crew = 22                 # first-draft value
+link = "satcom"           # first-draft value: main link
+space_class = "starlink"  # first-draft value: its SATCOM service (sim/links.toml space_class_profile)
+backup_link = "satcom_ku_geo" # first-draft value: backup, VSAT
+
+[ferry]
+name = "Ferry"
+domain = "surface"
+sim = "standin"
+behavior = "boat"
+cruise_mps = 13           # first-draft value: about 25 knots, a high-speed catamaran
+max_mps = 17              # first-draft value
+turn_dps = 6              # first-draft value
+endurance_h = 12          # first-draft value: a service day
+payload_kg = 3000         # first-draft value: luggage and bicycles
+draft_m = 1.8             # first-draft value
+land_now = "moor"         # first-draft value: stay at the berth, or return to it
+crew = 4                  # first-draft value
+seats = 400               # first-draft value
+link = "cellular"         # first-draft value: main link
+backup_link = "los"       # first-draft value: backup, VHF
+
+# ---- air (phase 19, modes.md section 7.5) ----
+
+[freighter]
+name = "Cargo freighter"
+domain = "air"
+sim = "standin"
+behavior = "plane"
+cruise_mps = 240          # first-draft value: about Mach 0.8 at cruise
+max_mps = 260             # first-draft value
+climb_mps = 12            # first-draft value
+turn_dps = 3              # first-draft value: a standard-rate turn
+loiter_radius_m = 5000    # first-draft value: a holding pattern
+endurance_h = 11          # first-draft value
+payload_kg = 52000        # first-draft value: a widebody freighter
+typical_alt_m = 10700     # first-draft value: 35,000 ft
+land_now = "loiter_land"  # first-draft value; its safe action is to hold or divert
+crew = 2                  # first-draft value: the pilots
+link = "los"              # first-draft value: main link, VHF datalink
+backup_link = "satcom"    # first-draft value: backup, geostationary
+
+[airliner]
+name = "Airliner"
+domain = "air"
+sim = "standin"
+behavior = "plane"
+cruise_mps = 230          # first-draft value: about Mach 0.78 at cruise
+max_mps = 250             # first-draft value
+climb_mps = 12            # first-draft value
+turn_dps = 3              # first-draft value: a standard-rate turn
+loiter_radius_m = 5000    # first-draft value: a holding pattern
+endurance_h = 6           # first-draft value: a narrowbody
+payload_kg = 5000         # first-draft value: bags and belly cargo
+typical_alt_m = 10700     # first-draft value: 35,000 ft
+land_now = "loiter_land"  # first-draft value; its safe action is to hold or divert
+crew = 6                  # first-draft value: two pilots, four cabin crew
+seats = 160               # first-draft value
+link = "los"              # first-draft value: main link, VHF datalink
+backup_link = "satcom"    # first-draft value: backup, geostationary

@@ -999,8 +999,8 @@ mod tests {
         let platforms: toml::Table = include_str!("../../../sim/platforms.toml")
             .parse()
             .expect("sim/platforms.toml");
-        // the four delivery platforms and the passenger variants on the car and the boat
-        assert_eq!(platforms.len(), 6);
+        // the four delivery platforms, the passenger variants and the other modes' stand-ins
+        assert_eq!(platforms.len(), 14);
         let profile_of = |plat: &str| {
             let spec = &platforms[plat];
             let link = spec["link"].as_str().expect("link").to_string();
@@ -1024,11 +1024,21 @@ mod tests {
             ("delivery_plane", "los"),
             ("robotaxi", "cellular"),
             ("water_taxi", "cellular"),
+            ("semi", "cellular"),
+            ("drayage_truck", "cellular"),
+            ("autonomous_truck", "cellular"),
+            ("bus", "cellular"),
+            ("ferry", "cellular"),
+            ("freighter", "los"),
+            ("airliner", "los"),
         ] {
             let (got, resolved) = profile_of(p);
             assert_eq!(got, link, "{p}");
             assert!(resolved.space_class.is_none(), "{p}");
         }
+        // a main SATCOM link takes its profile from the platform's space class
+        let (got, resolved) = profile_of("container_ship");
+        assert_eq!((got.as_str(), resolved.space_class.as_deref()), ("satcom", Some("starlink")));
         // every platform's main and backup link resolve to a profile that loads
         for (name, spec) in &platforms {
             for key in ["link", "backup_link"] {

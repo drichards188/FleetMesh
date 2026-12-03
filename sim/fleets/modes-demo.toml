@@ -1,9 +1,12 @@
-# A small first-draft fleet of every mode built so far (docs/design/modes.md section 7), each
-# cargo platform beside the passenger variant on the same autopilot: delivery cars and robotaxis
-# in the Marina, delivery boats and water taxis off Pier 39. Run it with `make up FLEET=modes-demo`.
-# It grows with each stage (road, water, air). Positions are rough and are to be checked against
-# tidewater's terrain (boats in water, cars on land).
-title = "Modes demo (8 vehicles)"
+# A small first-draft fleet of every mode (docs/design/modes.md section 7), cargo beside
+# passengers in each medium: delivery cars and robotaxis in the Marina, delivery boats and water
+# taxis off Pier 39; semis, drayage and an autonomous truck by the Port of Oakland and on I-880, a
+# bus at the Transit Center; a container ship inbound at the Golden Gate and a ferry at the Ferry
+# Building; a freighter at OAK and an airliner at SFO. Run it with `make up FLEET=modes-demo`.
+# The other modes' vehicles are stand-ins (their catalog entries say so). Positions checked with
+# `tidewater probe` on bay-region-2026-06 (land under the road and air vehicles, water under the
+# boats: the ship in 48 m, the ferry 16 m, the water taxi 23 m).
+title = "Modes demo (16 vehicles)"
 
 # last mile, ground: the delivery car and the robotaxi built on it
 [[unit]]
@@ -24,3 +27,35 @@ spawn = [37.8170, -122.4150, 0, 90]    # north of Pier 39, in the Bay
 platform = "water_taxi"
 count = 2
 spawn = [37.8150, -122.4050, 0, 90]    # off Pier 39's east side, in the Bay
+
+# road (phase 17): truckload and drayage from the Port of Oakland, an autonomous truck on I-880,
+# and a bus
+[[unit]]
+platform = "drayage_truck"
+spawn = [37.8030, -122.3200, 5, 90]    # Port of Oakland, Outer Harbor terminals
+[[unit]]
+platform = "semi"
+spawn = [37.7990, -122.2960, 3, 135]   # West Oakland, by I-880
+[[unit]]
+platform = "autonomous_truck"
+spawn = [37.7700, -122.2350, 4, 135]   # I-880 by High Street
+[[unit]]
+platform = "bus"
+spawn = [37.7897, -122.3966, 6, 0]     # Salesforce Transit Center
+
+# water (phase 18): a container ship inbound for Oakland, a ferry at its berth
+[[unit]]
+platform = "container_ship"
+spawn = [37.8100, -122.5100, 0, 90]    # west of the Golden Gate, inbound
+[[unit]]
+platform = "ferry"
+spawn = [37.7960, -122.3895, 0, 90]    # Ferry Building, tied up until it first casts off
+moored = true
+
+# air (phase 19): a freighter at OAK, an airliner at SFO, on the ground
+[[unit]]
+platform = "freighter"
+spawn = [37.7110, -122.2150, 2, 310]   # OAK, by runway 30
+[[unit]]
+platform = "airliner"
+spawn = [37.6130, -122.3600, 3, 298]   # SFO, by runway 28R

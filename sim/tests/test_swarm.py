@@ -19,6 +19,10 @@ import swarm  # noqa: E402
 DELIVERY = {"delivery_drone", "delivery_car", "delivery_boat", "delivery_plane"}
 # the passenger variants on them (docs/design/modes.md section 7.2)
 PASSENGER = {"robotaxi", "water_taxi"}
+# the other modes' stand-in vehicles (modes.md sections 6 and 7)
+ROAD = {"semi", "drayage_truck", "autonomous_truck", "bus"}
+WATER = {"container_ship", "ferry"}
+AIR = {"freighter", "airliner"}
 MANIFEST_KEYS = {"platform", "callsign", "sim", "home", "name", "domain", "link", "backup_link",
                  "space_class", "cruise_alt_m", "min_turn_radius_m"}
 
@@ -28,10 +32,31 @@ def platforms():
     return swarm.load_platforms()
 
 
-def test_the_catalog_is_the_delivery_platforms_and_their_passenger_variants(platforms):
-    assert set(platforms) == DELIVERY | PASSENGER
+def test_the_catalog_is_the_delivery_platforms_their_passenger_variants_and_the_other_modes(platforms):
+    assert set(platforms) == DELIVERY | PASSENGER | ROAD | WATER | AIR
     assert set(swarm.VEHICLES) == {"copter", "ugv", "boat", "plane"}
-    assert {p["vehicle"] for p in platforms.values()} == set(swarm.VEHICLES)
+    sitl = {pid for pid, p in platforms.items() if p["sim"] == "sitl"}
+    assert sitl == DELIVERY | PASSENGER, "SITL is for the small autonomous vehicles only"
+    assert {platforms[pid]["vehicle"] for pid in sitl} == set(swarm.VEHICLES)
+
+
+def test_the_other_modes_run_as_stand_ins_with_crew_and_seats(platforms):
+    by_domain = {"ground": ROAD, "surface": WATER, "air": AIR}
+    for domain, pids in by_domain.items():
+        for pid in pids:
+            p = platforms[pid]
+            assert (p["domain"], p["sim"]) == (domain, "standin"), pid
+            assert "vehicle" not in p and p["behavior"] in swarm.STANDIN_FIRMWARE, pid
+            assert p["backup_link"] != p["link"], pid
+    crew = {pid: p.get("crew", 0) for pid, p in platforms.items()}
+    seats = {pid: p.get("seats", 0) for pid, p in platforms.items()}
+    # uncrewed: the last mile, the robotaxi and the autonomous truck; crewed: the rest
+    assert {pid for pid, n in crew.items() if n == 0} == DELIVERY | PASSENGER | {"autonomous_truck"}
+    assert {pid for pid, n in seats.items() if n > 0} == PASSENGER | {"bus", "ferry", "airliner"}
+    vehicles = swarm.plan({"unit": [unit(pid) for pid in sorted(ROAD | WATER | AIR)]}, platforms)
+    assert all(v["sim"] == "standin" for v in vehicles)
+    assert sorted(v["callsign"] for v in vehicles) == [
+        "AIRLINER 1", "AUTO TRUCK 1", "BUS 1", "DRAY 1", "FERRY 1", "FREIGHTER 1", "SEMI 1", "SHIP 1"]
 
 
 def unit(pid, **kw):
@@ -85,6 +110,8 @@ def test_sitl_command_uses_the_vehicles_firmware(platforms):
 
     got = {}
     for pid, spec in platforms.items():
+        if spec["sim"] != "sitl":
+            continue  # the other modes' vehicles have no SITL firmware
         v = swarm.plan({"unit": [unit(pid)]}, platforms)[0]
         v.update(instance=0, sysid=1, port=14560)
         import tempfile

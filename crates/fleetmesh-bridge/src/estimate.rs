@@ -2384,10 +2384,15 @@ mod tests {
         let car = &limits.platforms["delivery_car"];
         assert_eq!(car.max_mps, 12.0);
         assert_eq!(car.domain, "ground");
-        // the four delivery platforms and the passenger variants on the car and the boat
-        assert_eq!(limits.platforms.len(), 6);
+        // the four delivery platforms, the passenger variants on the car and the boat, and the
+        // other modes' stand-ins (four on the road, two on the water, two in the air)
+        assert_eq!(limits.platforms.len(), 14);
         assert_eq!(limits.platforms["robotaxi"].domain, "ground");
         assert_eq!(limits.platforms["water_taxi"].domain, "surface");
+        assert_eq!(limits.platforms["semi"].domain, "ground");
+        assert_eq!(limits.platforms["container_ship"].domain, "surface");
+        let airliner = &limits.platforms["airliner"];
+        assert_eq!((airliner.domain.as_str(), airliner.loiter_radius_m), ("air", Some(5000.0)));
         let text = std::fs::read_to_string(root.join("sim/links.toml")).expect("links");
         let ll = LostLink::from_toml(&text).expect("timers");
         assert_eq!(ll.for_vehicle(Some("x"), Some("satcom"), Some("inmarsat")), Some(("satcom".into(), 120.0)));
