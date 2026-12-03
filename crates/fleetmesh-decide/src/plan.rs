@@ -56,6 +56,79 @@ pub const NOGO_CLEARANCE_M: f64 = 100.0;
 /// The most waypoints a planned leg adds [E]: more is a maze, not a detour.
 pub const MAX_WAYPOINTS: usize = 12;
 
+/// Rules 13 ([`crate::rules::FLEET_DETOUR_SINCE`]): how a planned leg's `met` starts when it goes
+/// round the fleet's own aircraft holding on it.
+pub const FLEET_MET: &str = "fleet ";
+
+/// Rules 13: how much later than on the straight leg a detour may reach a holding aircraft, as a
+/// factor on the time [E]: the room kept from it allows for the drift the separation rule adds by
+/// then.
+pub const DETOUR_SLACK: f64 = 1.25;
+
+/// Rules 13: the fleet's own aircraft the transit leg `from` to `to` of `uid` goes round: each of
+/// ours (not one of the order's own vehicles, `world.vehicles`) in the air (above `LANDED_M`),
+/// still (no route to fly, slower than [`crate::rules::STILL_MPS`]), its position fresh, within
+/// the air vertical minimum of the height the leg flies, and nearer the straight leg than the room
+/// the separation rule keeps (the air minimum widened by the drift until the leg reaches it, the
+/// time stretched by [`DETOUR_SLACK`], times the marginal factor) plus a grid cell. Each with that
+/// room, in uid order. None within its room of either end of the leg (the hub sequences a
+/// departure from beside it or an arrival under it), none for a vehicle that is not an aircraft,
+/// and none under older rules.
+pub fn holders(from: LonLat, to: LonLat, uid: &Uid, world: &WorldSnapshot, cfg: &RulesConfig) -> Vec<(Uid, LonLat, f64)> {
+    if !cfg.at_least(crate::rules::FLEET_DETOUR_SINCE) {
+        return Vec::new();
+    }
+    let Some(platform) = world.vehicles.get(uid).and_then(|v| v.platform.as_ref()) else {
+        return Vec::new();
+    };
+    let Some(di) = world.delivery.as_ref() else {
+        return Vec::new();
+    };
+    if platform.domain != crate::catalog::Domain::Air {
+        return Vec::new();
+    }
+    let d = cfg.delivery_rules();
+    let k = &d.separation;
+    let my_alt = platform.typical_alt_m.unwrap_or(0.0);
+    let speed = platform.cruise_mps.unwrap_or(0.0).max(0.1);
+    let (le, ln) = enu(from, to);
+    let len2 = le * le + ln * ln;
+    let mut out = Vec::new();
+    for (other, tf) in &di.traffic {
+        if world.vehicles.contains_key(other) || tf.domain != crate::catalog::Domain::Air {
+            continue;
+        }
+        if world.t.ms_since(tf.position.t) as f64 / 1000.0 > k.max_age_s {
+            continue;
+        }
+        let Some(alt) = tf.alt_m else { continue };
+        if alt <= crate::delivery_rules::LANDED_M || (my_alt - alt).abs() >= k.air_air_v_m {
+            continue;
+        }
+        let at = tf.position.value;
+        let route_m: f64 = std::iter::once(at).chain(tf.route.iter().copied()).collect::<Vec<_>>().windows(2).map(|w| haversine_m(w[0], w[1])).sum();
+        let moving = tf.speed_mps.or_else(|| tf.velocity_mps.map(|[e, n]| e.hypot(n))).unwrap_or(0.0);
+        if route_m >= crate::delivery_rules::PICKUP_IN_PLACE_M || moving >= crate::rules::STILL_MPS {
+            continue;
+        }
+        let (pe, pn) = enu(from, at);
+        let f = if len2 > 0.0 { ((pe * le + pn * ln) / len2).clamp(0.0, 1.0) } else { 0.0 };
+        let off = (pe - f * le).hypot(pn - f * ln);
+        let reach_s = f * len2.sqrt() / speed * DETOUR_SLACK;
+        let room = k.marginal_factor * (k.air_air_h_m + k.drift_mps * reach_s) + CELL_M;
+        if off >= room || haversine_m(at, from) < room || haversine_m(at, to) < room {
+            continue;
+        }
+        out.push((other.clone(), at, room));
+    }
+    out
+}
+
+/// Rules 13: what a leg routed round `held` met (`"fleet aircraft holding on it (25, 32)"`).
+fn fleet_met(held: &[(Uid, LonLat, f64)]) -> String {
+    format!("{FLEET_MET}aircraft holding on it ({})", held.iter().map(|(u, _, _)| u.to_string()).collect::<Vec<_>>().join(", "))
+}
+
 /// One leg's grid as logged: its south-west corner, its cell, its size, and each cell's surface,
 /// row by row from the south-west, run-length coded (`"312w4l..."`: a count, then a letter: `w`
 /// water, `d` water too shallow, `l` land, `o` outside coverage). Empty for an aircraft, whose
@@ -197,7 +270,7 @@ fn encode(letters: &[char]) -> String {
 
 /// Plan the leg from `from` to `to` on `grid` (its cells: the surface to keep to, `keeps` its
 /// letter; none for an aircraft) round `no_go`. The waypoints it adds, or why there is no route.
-pub fn plan_leg(from: LonLat, to: LonLat, keeps: Option<char>, grid: &PlanGrid, no_go: &[&Area]) -> Result<Vec<LonLat>, String> {
+pub fn plan_leg(from: LonLat, to: LonLat, keeps: Option<char>, grid: &PlanGrid, no_go: &[&Area], around: &[(Uid, LonLat, f64)]) -> Result<Vec<LonLat>, String> {
     let n = grid.len();
     let letters = match keeps {
         Some(_) => Some(grid.letters().ok_or("the planner's grid is malformed")?),
@@ -231,6 +304,8 @@ pub fn plan_leg(from: LonLat, to: LonLat, keeps: Option<char>, grid: &PlanGrid, 
         .map(|i| {
             let p = grid.centre(i);
             no_go.iter().any(|a| a.contains(p) || boundary_distance(p, a) < NOGO_CLEARANCE_M)
+                // rules 13: and the room kept from each of ours holding on the leg
+                || around.iter().any(|(_, at, room)| haversine_m(p, *at) < *room)
         })
         .collect();
     // the clearance from the wrong surface is waived within it of the leg's own ends
@@ -369,7 +444,8 @@ fn met(leg: &RouteLeg, need: Option<&str>, world: &WorldSnapshot, oracle: &dyn T
 
 /// The legs of `spec`'s vehicles a plan may route: a vehicle's transit and, for a patrol, its
 /// legs, each with what it met and the surface it keeps to.
-fn needing(spec: &IntentSpec, world: &WorldSnapshot, oracle: &dyn TerrainOracle, cfg: &RulesConfig) -> Vec<(Uid, RouteLeg, String, Option<&'static str>)> {
+#[allow(clippy::type_complexity)]
+fn needing(spec: &IntentSpec, world: &WorldSnapshot, oracle: &dyn TerrainOracle, cfg: &RulesConfig) -> Vec<(Uid, RouteLeg, String, Option<&'static str>, Vec<(Uid, LonLat, f64)>)> {
     // a delivery order's transit leg is planned round the wrong surface and no-go areas as a
     // patrol's is (its own route points are the proposer's)
     if !matches!(
@@ -397,8 +473,12 @@ fn needing(spec: &IntentSpec, world: &WorldSnapshot, oracle: &dyn TerrainOracle,
             if !plannable {
                 continue;
             }
-            if let Some(m) = met(&leg, need, world, oracle) {
-                out.push((uid.clone(), leg, m, need));
+            // rules 13: an aircraft's leg goes round ours holding on it too
+            let held = if leg.name.starts_with(crate::route::LegKind::Transit.as_str()) { holders(leg.from, leg.to, uid, world, cfg) } else { Vec::new() };
+            match met(&leg, need, world, oracle) {
+                Some(m) => out.push((uid.clone(), leg, m, need, held)),
+                None if !held.is_empty() => out.push((uid.clone(), leg, fleet_met(&held), need, held)),
+                None => {}
             }
         }
     }
@@ -411,8 +491,8 @@ fn needing(spec: &IntentSpec, world: &WorldSnapshot, oracle: &dyn TerrainOracle,
 pub fn grid_points(spec: &IntentSpec, world: &WorldSnapshot, oracle: &dyn TerrainOracle, cfg: &RulesConfig) -> Vec<LonLat> {
     needing(spec, world, oracle, cfg)
         .into_iter()
-        .filter(|(_, _, _, need)| need.is_some())
-        .flat_map(|(_, leg, _, _)| geometry(leg.from, leg.to).centres())
+        .filter(|(_, _, _, need, _)| need.is_some())
+        .flat_map(|(_, leg, _, _, _)| geometry(leg.from, leg.to).centres())
         .collect()
 }
 
@@ -420,7 +500,7 @@ pub fn grid_points(spec: &IntentSpec, world: &WorldSnapshot, oracle: &dyn Terrai
 /// that needs one, routed or not. Empty under older rules and when every leg is clear.
 pub fn plans_for(spec: &IntentSpec, world: &WorldSnapshot, oracle: &dyn TerrainOracle, cfg: &RulesConfig) -> BTreeMap<Uid, Vec<PlannedLeg>> {
     let mut out: BTreeMap<Uid, Vec<PlannedLeg>> = BTreeMap::new();
-    for (uid, leg, met, need) in needing(spec, world, oracle, cfg) {
+    for (uid, leg, met, need, held) in needing(spec, world, oracle, cfg) {
         let no_go: Vec<&Area> = world.areas.as_ref().map(|a| a.no_go().collect()).unwrap_or_default();
         let mut grid = geometry(leg.from, leg.to);
         let keeps = need.map(|n| if n == "water" { 'w' } else { 'l' });
@@ -435,7 +515,12 @@ pub fn plans_for(spec: &IntentSpec, world: &WorldSnapshot, oracle: &dyn TerrainO
                 Err(e) => Err(format!("no land/water answers for the planner's grid ({e})")),
             },
         };
-        let planned = sampled.and_then(|()| plan_leg(leg.from, leg.to, keeps, &grid, &no_go));
+        let planned = sampled.and_then(|()| plan_leg(leg.from, leg.to, keeps, &grid, &no_go, &held));
+        // rules 13: no way round ours holding on it is no plan: the separation rule holds the
+        // straight leg as before, and automation waits
+        if planned.is_err() && met.starts_with(FLEET_MET) {
+            continue;
+        }
         let straight = haversine_m(leg.from, leg.to);
         let (via, no_route) = match planned {
             Ok(v) => (v, None),
@@ -463,12 +548,14 @@ pub fn plans_for(spec: &IntentSpec, world: &WorldSnapshot, oracle: &dyn TerrainO
 }
 
 /// Replay: the waypoints `p` adds, planned again from its own logged grid (and the no-go areas
-/// the decision read), or why
-/// there is no route.
-pub fn replan(p: &PlannedLeg, world: &WorldSnapshot, _uid: &Uid, _cfg: &RulesConfig) -> Result<Vec<LonLat>, String> {
+/// the decision read, and from rules 13 the fleet's aircraft holding on it in the logged
+/// traffic), or why there is no route.
+pub fn replan(p: &PlannedLeg, world: &WorldSnapshot, uid: &Uid, cfg: &RulesConfig) -> Result<Vec<LonLat>, String> {
     let no_go: Vec<&Area> = world.areas.as_ref().map(|a| a.no_go().collect()).unwrap_or_default();
     let keeps = p.keeps.as_deref().map(|n| if n == "water" { 'w' } else { 'l' });
-    plan_leg(p.from, p.to, keeps, &p.grid, &no_go)
+    // rules 13: round ours holding on its transit, found again in the logged traffic
+    let held = if p.leg.starts_with(crate::route::LegKind::Transit.as_str()) { holders(p.from, p.to, uid, world, cfg) } else { Vec::new() };
+    plan_leg(p.from, p.to, keeps, &p.grid, &no_go, &held)
 }
 
 /// What a dispatch carries of `spec`'s plans: each vehicle's transit waypoints, and a patrol's

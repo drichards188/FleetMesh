@@ -391,6 +391,31 @@ for one (docs/DECISIONS.md 2026-11-25, "Hubs sequence their own traffic"). From 
 
 No minimum, threshold or policy key changed.
 
+**From rules 13 (`FLEET_DETOUR_SINCE`, bd fleetmesh-bbr): a leg goes round one of ours holding on
+it.** Waiting is the remedy for a vehicle that moves; one that holds still in the air (its own
+order held for other traffic, the weather or a person) moves only when its own wait ends, and an
+order held behind it waited as long. In wind-event a return held behind a drone hovering on its way
+home waited for minutes and often for good (a drone sent home at 277 s still held at 765 s), so a
+ground stop's recall sent drones home that never arrived. From rules 13 the planner (`plan.rs`,
+`holders`) routes the transit leg of an aircraft's pickup, delivery or return round each of the
+fleet's own aircraft that is in the air (above 2 m), still (no route, slower than `STILL_MPS`), its
+position fresh, within the air vertical minimum of the height the leg flies, and nearer the
+straight leg than `marginal_factor` x (`air_air_h_m` + `drift_mps` x the time the leg takes to
+reach it, x 1.25) plus a 40 m grid cell. The plan is the planner's as for a no-go area (an A* over
+40 m cells, pulled straight, at most 12 waypoints), logged with the decision (`route_plans`, its
+`met` "fleet aircraft holding on it (25, 32)"), flown as the order's waypoints, and judged by every
+rule as any leg is; the separation rule's detail names it. Replay plans it again from the logged
+traffic. One within that room of either end of the leg is not gone round (a departure from beside
+it, or an arrival under it, is the hub's to sequence, and `SEP_HUB_ZONE` is waited out as before),
+nor one at another height or under way; when no way round exists the straight leg is held as
+before. Rules 13 also frees two that braked side by side: in wind-event two returns held each
+other 5 m apart for good, since every route starts inside the minimum and waiting keeps them
+there. A route that leaves one of ours holding still that its vehicle is already within the
+minimum of is judged from the first step at which the pair is past the marginal band of the
+widened minimum, provided the route never comes nearer to it than three quarters of the distance
+now (checked every metre); the detail says so. A route through it, or one under way, is judged as
+before. No minimum, threshold, outcome or policy key changed.
+
 ## 9. Navigation integrity (`nav_integrity`)
 
 A vehicle whose position fix is wrong is a vehicle that does not know where it is. The rule keeps

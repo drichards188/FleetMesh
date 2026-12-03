@@ -3044,3 +3044,130 @@ fn under_rules_12_a_stop_is_sent_only_with_a_typed_reason_and_replay_holds_the_l
     let rep = fleetmesh_decide::replay::replay_with(&events, &replay_opts());
     assert!(rep.mismatches.iter().any(|m| m.what.contains("without a typed reason")), "{:?}", rep.mismatches);
 }
+
+// ---- rules 13: a leg goes round one of ours holding on it ---------------------------------------
+
+/// The world `task` is decided on under `cfg`, as the engine builds it (planned), and its checks.
+fn planned(task: Task, w: &WorldSnapshot, cfg: &RulesConfig) -> (WorldSnapshot, Vec<CheckResult>) {
+    let s = spec(task);
+    let pw = w.for_intent_with(&s, &NoTerrain, cfg);
+    let rs = rules::evaluate(&s, &pw, cfg);
+    (pw, rs)
+}
+
+/// The closest the polyline `pts` comes to `at`, m (sampled every metre or so).
+fn closest_m(pts: &[LonLat], at: LonLat) -> f64 {
+    let mut best = f64::INFINITY;
+    for w in pts.windows(2) {
+        let d = fleetmesh_decide::geo::haversine_m(w[0], w[1]);
+        let n = d.ceil().max(1.0) as usize;
+        for i in 0..=n {
+            let f = i as f64 / n as f64;
+            let p = LonLat::new(w[0].lon + (w[1].lon - w[0].lon) * f, w[0].lat + (w[1].lat - w[0].lat) * f);
+            best = best.min(fleetmesh_decide::geo::haversine_m(p, at));
+        }
+    }
+    best
+}
+
+#[test]
+fn from_rules_13_a_leg_goes_round_one_of_ours_holding_on_it_where_rules_12_waited_for_it() {
+    let mut w = world();
+    // sky-2 hovering still on the way to the harbour zone, at the drone's cruise height
+    di(&mut w).traffic.insert(Uid::new("sky-2"), other(mid(), t0(), Some(80.0), Domain::Air));
+    // rules 12: no plan, and the straight leg is refused for it (automation waited, for good)
+    let (old, rs) = planned(deliver(), &w, &under(RISK_MATRIX_SINCE));
+    assert!(old.route_plans.is_empty(), "{:?}", old.route_plans);
+    expect(&rs, RuleId::Separation, Outcome::Fail, Some("SEP_ROUTE_CONFLICT"));
+    // rules 13: the transit leg goes round it, and the routed leg is clear
+    let (now, rs) = planned(deliver(), &w, &under(FLEET_DETOUR_SINCE));
+    let plans = &now.route_plans[&sky()];
+    assert_eq!(plans.len(), 1, "{plans:?}");
+    let p = &plans[0];
+    assert!(p.met.starts_with(fleetmesh_decide::plan::FLEET_MET) && p.met.contains("sky-2"), "{}", p.met);
+    assert!(p.no_route.is_none() && !p.via.is_empty() && p.added_m > 0.0, "{p:?}");
+    expect_pass(&rs, RuleId::Separation);
+    expect_pass(&rs, RuleId::Geofence);
+    let detail = &result(&rs, RuleId::Separation).detail;
+    assert!(detail.contains("routed around fleet aircraft holding on it (sky-2)"), "{detail}");
+    // the way it flies keeps more than the marginal band from it
+    let way: Vec<LonLat> = std::iter::once(hub()).chain(p.via.iter().copied()).chain(std::iter::once(p.to)).collect();
+    assert!(closest_m(&way, mid()) > 1.5 * 50.0, "{} m", closest_m(&way, mid()));
+    // the domain rule and the geofence do not claim the detour
+    assert!(!result(&rs, RuleId::Geofence).detail.contains("fleet aircraft"), "{}", result(&rs, RuleId::Geofence).detail);
+}
+
+#[test]
+fn under_rules_13_a_leg_does_not_go_round_one_at_another_height_one_under_way_or_one_over_its_end() {
+    let dz = places().drop_zones["dz-harbour-17"].at();
+    let cases: Vec<(&str, TrafficFact)> = vec![
+        // 40 m below the cruise height: vertical separation is enough, as before
+        ("below", other(mid(), t0(), Some(40.0), Domain::Air)),
+        // flying a route of its own: waiting is the remedy for one that moves
+        ("under way", {
+            let mut o = other(mid(), t0(), Some(80.0), Domain::Air);
+            o.route = vec![east_north(-3000.0, 0.0)];
+            o.speed_mps = Some(12.0);
+            o
+        }),
+        // over the leg's own end: no detour helps (the zone or the hub sequences it)
+        ("over its end", other(dz, t0(), Some(80.0), Domain::Air)),
+        // on the ground under the route
+        ("landed", other(mid(), t0(), Some(0.0), Domain::Air)),
+    ];
+    for (what, tf) in cases {
+        let mut w = world();
+        di(&mut w).traffic.insert(Uid::new("sky-2"), tf);
+        let (pw, _) = planned(deliver(), &w, &under(FLEET_DETOUR_SINCE));
+        assert!(pw.route_plans.is_empty(), "{what}: {:?}", pw.route_plans);
+    }
+}
+
+#[test]
+fn a_rules_13_detour_replays_and_given_a_rules_12_header_is_found() {
+    let mut r = Rig::new();
+    let t = r.world.t;
+    di(&mut r.world).traffic.insert(Uid::new("sky-2"), other(mid(), t, Some(80.0), Domain::Air));
+    let id = r.agent(deliver());
+    assert!(!r.codes(id).contains(&"SEP_ROUTE_CONFLICT".to_string()), "{:?}", r.codes(id));
+    r.run_out(id);
+    let text = r.log.text();
+    assert!(text.contains("fleet aircraft holding on it (sky-2)"), "the detour is logged with the decision");
+    let report = r.replays();
+    assert!(report.rules_version >= FLEET_DETOUR_SINCE, "{}", report.rules_version);
+    // the same log with a rules 12 header carries what rules 12 could not have planned
+    let mut events = fleetmesh_decide::audit::parse_log(&text).expect("parses");
+    let Some(EventBody::RunStarted { rules_version, .. }) = events.first_mut().map(|e| &mut e.body) else {
+        panic!("a log starts with run.started");
+    };
+    *rules_version = Some(RISK_MATRIX_SINCE);
+    let opts = fleetmesh_decide::replay::ReplayOptions { rules: fleetmesh_decide::replay::RulesAccepted::AtLeast(1), ..Default::default() };
+    let rep = fleetmesh_decide::replay::replay_with(&events, &opts);
+    assert!(rep.mismatches.iter().any(|m| m.what.contains("rules markers") && m.logged.contains("route_plans.met fleet")), "{:?}", rep.mismatches);
+}
+
+#[test]
+fn from_rules_13_a_drone_braked_beside_one_of_ours_may_fly_away_from_it_but_not_through_it() {
+    // sky-1 holding 600 m east of the hub, sent home; sky-2 holding beside it at the same height
+    let mut w = world();
+    let here = east_north(600.0, 0.0);
+    w.vehicles.get_mut(&sky()).expect("sky-1").position = Some(Fact::new(here, t0()));
+    let home = Task::ReturnToHub { hub: Some(presidio_at(hub())) };
+    // 5 m behind it (east), as two drones that braked side by side
+    di(&mut w).traffic.insert(Uid::new("sky-2"), other(east_north(604.0, 3.0), t0(), Some(80.0), Domain::Air));
+    expect(&run_with(home.clone(), &w, &under(RISK_MATRIX_SINCE)), RuleId::Separation, Outcome::Fail, Some("SEP_ROUTE_CONFLICT"));
+    let rs = run_with(home.clone(), &w, &under(FLEET_DETOUR_SINCE));
+    expect_pass(&rs, RuleId::Separation);
+    let detail = &result(&rs, RuleId::Separation).detail;
+    assert!(detail.contains("sky-2 is within the 50 m minimum of it now and this route leaves it"), "{detail}");
+    // 5 m ahead of it on its way home: leaving means flying through it, refused as before
+    di(&mut w).traffic.insert(Uid::new("sky-2"), other(east_north(595.0, 0.0), t0(), Some(80.0), Domain::Air));
+    expect(&run_with(home.clone(), &w, &under(FLEET_DETOUR_SINCE)), RuleId::Separation, Outcome::Fail, Some("SEP_ROUTE_CONFLICT"));
+    // under way (it has a route): the two are sequenced by waiting, as before
+    let mut moving = other(east_north(604.0, 3.0), t0(), Some(80.0), Domain::Air);
+    moving.route = vec![east_north(-400.0, 3.0)];
+    moving.speed_mps = Some(12.0);
+    di(&mut w).traffic.insert(Uid::new("sky-2"), moving);
+    let rs = run_with(home, &w, &under(FLEET_DETOUR_SINCE));
+    assert!(!result(&rs, RuleId::Separation).detail.contains("this route leaves it"), "{}", result(&rs, RuleId::Separation).detail);
+}

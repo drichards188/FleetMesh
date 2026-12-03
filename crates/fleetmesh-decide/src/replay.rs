@@ -5721,6 +5721,25 @@ fn check_markers(r: &mut ReplayReport, e: &Event, id: IntentId, w: &WorldSnapsho
             format!("absent before rules {}", crate::rules::TRAFFIC_SEPARATION_SINCE),
         );
     }
+    // rules 13: a leg routed round the fleet's own aircraft holding on it
+    if !rules.at_least(crate::rules::FLEET_DETOUR_SINCE) {
+        let detoured: Vec<String> = w
+            .route_plans
+            .iter()
+            .filter(|(_, ps)| ps.iter().any(|p| p.met.starts_with(crate::plan::FLEET_MET)))
+            .map(|(u, _)| u.to_string())
+            .collect();
+        if !detoured.is_empty() {
+            bad(
+                r,
+                e,
+                Some(id),
+                "a field newer than the log's rules version (rules markers)",
+                format!("check.result.inputs.route_plans.met fleet on {}", detoured.join(", ")),
+                format!("absent before rules {}", crate::rules::FLEET_DETOUR_SINCE),
+            );
+        }
+    }
     // rules 5: the fleet's own vehicles' routes in the separation rule's inputs
     if !rules.at_least(crate::rules::HUB_SEQUENCING_SINCE) {
         let routed: Vec<String> = w

@@ -143,6 +143,10 @@ a log that claims rules 10 or older; a run under older rules logs none of them, 
 the class again from the logged inputs. Rules 12 marks `[risk]` in the logged policy, a decision's
 `matrix` and `approval.went_on` (the decision matrix, risk-matrix.md section 4), flagged in a log
 that claims rules 11 or older; a run under older rules logs no `[risk]` (`Policy::as_logged`).
+Rules 13 marks a route plan that goes round the fleet's own aircraft holding on a leg
+(`check.result.inputs.route_plans.met fleet`, a plan whose `met` starts `fleet `, delivery-rules.md
+section 8), flagged in a log that claims rules 12 or older; replay plans the detour again from the
+logged traffic.
 Replay
 flags a log whose version is older than a
 marker it contains (an event that

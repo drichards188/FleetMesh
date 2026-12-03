@@ -1135,6 +1135,7 @@ pub fn separation(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -
         let my_alt = if platform.domain == Domain::Air { platform.typical_alt_m.unwrap_or(0.0) } else { 0.0 };
         let mut closest: Option<(f64, String, bool)> = None;
         let mut pairs: Vec<String> = Vec::new();
+        let mut left: Vec<String> = Vec::new();
         for (other, tf) in &di.traffic {
             if spec.uids.contains(other) {
                 continue;
@@ -1241,9 +1242,23 @@ pub fn separation(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -
                 .flatten();
             let arrived_s = route_m / other_speed.max(0.1);
             let steps = (k.horizon_s / k.step_s).floor() as usize;
+            // rules 13: one of ours holding still that this vehicle is already within the
+            // minimum of (two braked side by side) is not separated by waiting: a route that takes
+            // it away, never nearer than it is now, is judged from when it is clear
+            let from_t = if seq && still && cfg.at_least(crate::rules::FLEET_DETOUR_SINCE) {
+                leaves(&pts, speed, tf.position.value, min_h, k, (min_v, other_alt, my_alt))
+            } else {
+                None
+            };
+            if let Some(t_open) = from_t {
+                left.push(format!("; {other} is within the {min_h:.0} m minimum of it now and this route leaves it, clear by +{t_open:.0} s"));
+            }
             let mut worst: Option<(f64, f64, bool, f64, f64)> = None; // ratio, time, in hub zone, distance, widened minimum
             for i in 0..=steps {
                 let t = i as f64 * k.step_s;
+                if from_t.is_some_and(|t_open| t < t_open) {
+                    continue;
+                }
                 let a = along_poly(&pts, speed, t);
                 let the_hubs = |hb: &crate::delivery::Hub| haversine_m(a, hb.at()) <= hb.radius_m || leaves_or_reaches(hb);
                 if parked_at.is_some_and(the_hubs) || arrives_at.is_some_and(|hb| t >= arrived_s && the_hubs(hb)) {
@@ -1316,9 +1331,19 @@ pub fn separation(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -
         if cfg.at_least(crate::rules::TRAFFIC_SEPARATION_SINCE) {
             traffic_separation(&mut x, uid, v, platform, &pts, speed, spec, world, di, &d);
         }
+        // rules 13: the leg the planner routed round one of ours holding on it, named
+        let detour: String = world
+            .route_plans
+            .get(uid)
+            .into_iter()
+            .flatten()
+            .filter(|p| p.no_route.is_none() && p.met.starts_with(crate::plan::FLEET_MET))
+            .map(|p| format!("; {}", p.summary()))
+            .chain(left)
+            .collect();
         match closest {
-            Some((_, text, _)) => x.done(format!("clear of {} vehicles (closest: {text})", pairs.len())),
-            None => x.done("no other vehicle within reach of the route"),
+            Some((_, text, _)) => x.done(format!("clear of {} vehicles (closest: {text}){detour}", pairs.len())),
+            None => x.done(format!("no other vehicle within reach of the route{detour}")),
         }
     })
 }
@@ -1428,10 +1453,36 @@ const TRAFFIC_FACTS: usize = 3;
 
 /// Rules 5: a pickup whose route is shorter than this, m, loads where the vehicle stands (the task
 /// layer flies it nothing: `crates/fleetmesh-bridge` tasks, within its home tolerance or 10 m).
-const PICKUP_IN_PLACE_M: f64 = 10.0;
+pub(crate) const PICKUP_IN_PLACE_M: f64 = 10.0;
 
 /// Rules 5: an aircraft this low above its home, m, is on the ground (it is predicted at rest).
-const LANDED_M: f64 = 2.0;
+pub(crate) const LANDED_M: f64 = 2.0;
+
+/// Rules 13 ([`crate::rules::FLEET_DETOUR_SINCE`]): when the route `pts` (flown at `speed`)
+/// leaves a still vehicle at `at` that its start is already within the minimum `min_h` of (at
+/// the same height, `(min_v, other_alt, my_alt)`), the first step at which the pair is past the
+/// marginal band of the minimum widened by the drift, provided the route never comes nearer to it
+/// on the way than three quarters of the distance now (checked every metre). None when it is not
+/// within the minimum now, when the route closes on it, or when it is not clear within the horizon.
+fn leaves(pts: &[LonLat], speed: f64, at: LonLat, min_h: f64, k: &crate::delivery::SeparationKnobs, (min_v, other_alt, my_alt): (Option<f64>, Option<f64>, f64)) -> Option<f64> {
+    if let (Some(mv), Some(alt)) = (min_v, other_alt)
+        && (my_alt - alt).abs() >= mv
+    {
+        return None;
+    }
+    let now = haversine_m(*pts.first()?, at);
+    if now >= min_h {
+        return None;
+    }
+    let steps = (k.horizon_s / k.step_s).floor() as usize;
+    let t_open = (1..=steps).map(|i| i as f64 * k.step_s).find(|t| {
+        let h = haversine_m(along_poly(pts, speed, *t), at);
+        h >= k.marginal_factor * (min_h + k.drift_mps * t)
+    })?;
+    let metres = (speed * t_open).ceil() as usize;
+    let nearest = (0..=metres).map(|m| haversine_m(along_poly(pts, speed, m as f64 / speed), at)).fold(f64::INFINITY, f64::min);
+    (nearest >= 0.75 * now).then_some(t_open)
+}
 
 fn my_alt_speed(speed: f64) -> f64 {
     speed.max(0.1)

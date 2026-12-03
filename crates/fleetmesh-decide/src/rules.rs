@@ -289,7 +289,7 @@ pub enum UnknownEndurance {
 /// with the rules it was produced under. `run.started` records it. FleetMesh starts at 1;
 /// new behaviour is gated on a named `*_SINCE` constant set to the version that adds it
 /// (never a literal), and replay is taught the same gate in the same change.
-pub const RULES_VERSION: u32 = RISK_MATRIX_SINCE;
+pub const RULES_VERSION: u32 = FLEET_DETOUR_SINCE;
 
 /// Rules 2: delivery points are approved ahead of time and a person is asked only about an
 /// exception (docs/DECISIONS.md, 2026-11-25, "Routine deliveries need no person"). A drop zone
@@ -435,6 +435,26 @@ pub const RISK_CLASS_SINCE: u32 = 11;
 /// `go` an `ask_safe`. With no `[risk]`, or for an order with no such hold, nothing changes.
 pub const RISK_MATRIX_SINCE: u32 = 12;
 
+/// Rules 13: an aircraft's leg goes round the fleet's own aircraft holding still on it (bd
+/// fleetmesh-bbr). Before, a leg the separation rule held for one of ours hovering in its way
+/// (its order held for traffic, the weather or a person) waited for it to move, and a return held
+/// behind it waited as long, minutes on end in wind-event, often for good. Now the planner
+/// ([`crate::plan::holders`]) routes the transit leg of an aircraft's pickup, delivery or return
+/// round each of ours in the air, still and with no route, at the height the leg flies and nearer
+/// it than the separation rule keeps (the air minimum widened by the drift until the leg reaches
+/// it, times the marginal factor) plus a grid cell; the plan is logged with the decision
+/// (`route_plans`, its `met` naming the fleet's aircraft), replay plans it again from the logged
+/// traffic, and the routed leg is judged by every rule as any leg is (the separation rule names
+/// the detour). One within that room of either end of the leg is not gone round: a departure from
+/// beside it or an arrival under it is the hub's to sequence (`SEP_HUB_ZONE`, waited out as
+/// before). And one of ours holding still that the order's vehicle is already within the
+/// minimum of (two drones braked side by side: in wind-event two held a return each 5 m apart for
+/// good, since every route starts inside the minimum) is judged from when the route has left it
+/// past the marginal band, provided the route never comes nearer to it than three quarters of the
+/// distance now; a route through it, or one under way, is judged as before. No minimum,
+/// threshold, outcome or policy key changed; the policy schema stays 6.
+pub const FLEET_DETOUR_SINCE: u32 = 13;
+
 /// The fields each rules version added to what a log carries: (the version that added it, where
 /// it is). Replay flags a log whose `run.started` claims an older version but that carries one of
 /// them (an event that could not have existed then: a newer log given an older header).
@@ -458,6 +478,7 @@ pub const RULES_MARKERS: &[(u32, &str)] = &[
     (RISK_MATRIX_SINCE, "policy.risk"),
     (RISK_MATRIX_SINCE, "policy.decision.decision.matrix"),
     (RISK_MATRIX_SINCE, "approval.went_on"),
+    (FLEET_DETOUR_SINCE, "check.result.inputs.route_plans.met fleet"),
 ];
 
 /// The newest decision rules this build can decide under and replay: [`RULES_VERSION`] itself,
@@ -1127,7 +1148,7 @@ fn plan_note(world: &WorldSnapshot, uid: &Uid, routed: bool, no_go: bool) -> Str
         .get(uid)
         .into_iter()
         .flatten()
-        .filter(|p| p.no_route.is_none() == routed && p.met.starts_with("no-go") == no_go)
+        .filter(|p| p.no_route.is_none() == routed && p.met.starts_with("no-go") == no_go && !p.met.starts_with(crate::plan::FLEET_MET))
         .map(|p| format!("; {}", p.summary()))
         .collect()
 }
