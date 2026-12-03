@@ -100,7 +100,7 @@ def test_a_spec_checks_its_steps(tmp_path):
         load_spec(bad)
 
 
-def test_the_delivery_platforms_are_the_catalog():
+def test_the_catalog_is_the_delivery_platforms_and_their_passenger_variants():
     import tomllib
 
     from eval import REPO
@@ -108,7 +108,8 @@ def test_the_delivery_platforms_are_the_catalog():
     cat = tomllib.loads((REPO / "sim" / "platforms.toml").read_text()) if (REPO / "sim" / "platforms.toml").exists() else None
     if cat is None:
         pytest.skip("sim/platforms.toml is not in this tree")
-    assert sorted(cat) == ["delivery_boat", "delivery_car", "delivery_drone", "delivery_plane"]
+    assert sorted(cat) == ["delivery_boat", "delivery_car", "delivery_drone", "delivery_plane",
+                           "robotaxi", "water_taxi"]
 
 
 def test_a_report_of_no_runs_builds(tmp_path):

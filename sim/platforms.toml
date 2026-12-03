@@ -1,4 +1,6 @@
-# FleetMesh DRAFT platform catalog: four civilian delivery platforms. Rewritten from scratch
+# FleetMesh DRAFT platform catalog: four civilian last-mile delivery platforms, and the
+# passenger variants built on them (docs/design/modes.md section 7: a robotaxi on the car, a
+# water taxi on the boat). Rewritten from scratch
 # for FleetMesh (the earlier catalog is not carried over); every figure is a first-draft
 # value to be tuned, not a measurement. Schema as read by crates/fleetmesh-linkemu (`link`,
 # `space_class`), crates/fleetmesh-standins (`name`, `behavior`, `cruise_mps`, `max_mps`,
@@ -72,3 +74,39 @@ land_now = "loiter_land"  # first-draft value
 typical_alt_m = 120       # first-draft value
 link = "los"              # first-draft value: main link
 backup_link = "satcom_leo" # first-draft value: backup
+
+# Passenger variants on the platforms above (modes.md section 7.2, phase 16). Riders are people
+# carried for the trip, not payload: `payload_kg` is their luggage. Who is aboard (crew,
+# passengers) comes with the risk classes (risk-matrix.md section 3), not from these entries.
+
+[robotaxi]
+name = "Robotaxi"
+domain = "ground"
+sim = "sitl"
+vehicle = "ugv"           # ArduPilot Rover, car frame: the delivery car's autopilot
+behavior = "ugv"
+cruise_mps = 11           # first-draft value: about 40 km/h in the city
+max_mps = 20              # first-draft value
+turn_dps = 30             # first-draft value
+endurance_h = 10          # first-draft value: an electric car's shift
+payload_kg = 150          # first-draft value: luggage
+land_now = "stop"         # first-draft value: pull over, its minimal risk condition
+link = "cellular"         # first-draft value: main link
+backup_link = "mesh"      # first-draft value: backup
+
+[water_taxi]
+name = "Water taxi"
+callsign = "WATER TAXI"
+domain = "surface"
+sim = "sitl"
+vehicle = "boat"          # ArduPilot Rover, boat frame: the delivery boat's autopilot
+behavior = "boat"
+cruise_mps = 9            # first-draft value: about 17 knots
+max_mps = 13              # first-draft value
+turn_dps = 20             # first-draft value
+endurance_h = 8           # first-draft value
+payload_kg = 200          # first-draft value: luggage
+draft_m = 1.0             # first-draft value
+land_now = "moor"         # first-draft value
+link = "cellular"         # first-draft value: main link, near shore
+backup_link = "satcom_leo" # first-draft value: backup offshore

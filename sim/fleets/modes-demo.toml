@@ -1,0 +1,26 @@
+# A small first-draft fleet of every mode built so far (docs/design/modes.md section 7), each
+# cargo platform beside the passenger variant on the same autopilot: delivery cars and robotaxis
+# in the Marina, delivery boats and water taxis off Pier 39. Run it with `make up FLEET=modes-demo`.
+# It grows with each stage (road, water, air). Positions are rough and are to be checked against
+# tidewater's terrain (boats in water, cars on land).
+title = "Modes demo (8 vehicles)"
+
+# last mile, ground: the delivery car and the robotaxi built on it
+[[unit]]
+platform = "delivery_car"
+count = 2
+spawn = [37.8057, -122.4370, 4, 0]     # Marina
+[[unit]]
+platform = "robotaxi"
+count = 2
+spawn = [37.8030, -122.4400, 4, 90]    # Marina, Chestnut Street side
+
+# last mile, water: the delivery boat and the water taxi built on it
+[[unit]]
+platform = "delivery_boat"
+count = 2
+spawn = [37.8170, -122.4150, 0, 90]    # north of Pier 39, in the Bay
+[[unit]]
+platform = "water_taxi"
+count = 2
+spawn = [37.8150, -122.4050, 0, 90]    # off Pier 39's east side, in the Bay

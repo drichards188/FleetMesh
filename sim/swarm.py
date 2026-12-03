@@ -2,8 +2,9 @@
 """Launch a fleet: ArduPilot SITL vehicles plus lightweight stand-ins.
 
 The fleet generator for FleetMesh. It knows the four delivery platforms in sim/platforms.toml
-(delivery_drone, delivery_car, delivery_boat, delivery_plane) and nothing else: a platform whose
-`vehicle` is not copter, ugv, boat or plane is refused. Each vehicle's manifest entry carries its
+(delivery_drone, delivery_car, delivery_boat, delivery_plane) and the passenger variants built on
+them (robotaxi on the car, water_taxi on the boat), and nothing else: a platform whose `vehicle`
+is not copter, ugv, boat or plane is refused. Each vehicle's manifest entry carries its
 main `link` and its `backup_link` (the link emulator reads `backup_link` from the manifest and
 fails the vehicle over to it).
 

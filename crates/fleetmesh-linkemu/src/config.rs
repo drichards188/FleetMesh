@@ -999,7 +999,8 @@ mod tests {
         let platforms: toml::Table = include_str!("../../../sim/platforms.toml")
             .parse()
             .expect("sim/platforms.toml");
-        assert_eq!(platforms.len(), 4);
+        // the four delivery platforms and the passenger variants on the car and the boat
+        assert_eq!(platforms.len(), 6);
         let profile_of = |plat: &str| {
             let spec = &platforms[plat];
             let link = spec["link"].as_str().expect("link").to_string();
@@ -1021,6 +1022,8 @@ mod tests {
             ("delivery_car", "cellular"),
             ("delivery_boat", "cellular"),
             ("delivery_plane", "los"),
+            ("robotaxi", "cellular"),
+            ("water_taxi", "cellular"),
         ] {
             let (got, resolved) = profile_of(p);
             assert_eq!(got, link, "{p}");

@@ -1,4 +1,5 @@
-"""Unit tests for the fleet generator (sim/swarm.py): the four delivery platforms, the manifest
+"""Unit tests for the fleet generator (sim/swarm.py): the four delivery platforms and their
+passenger variants, the manifest
 it writes (with `backup_link`), swarms and starting tasks. No simulator, bridge or network.
 
     .venv/bin/python -m pytest -q sim/tests
@@ -16,6 +17,8 @@ sys.path.insert(0, str(SIM))
 import swarm  # noqa: E402
 
 DELIVERY = {"delivery_drone", "delivery_car", "delivery_boat", "delivery_plane"}
+# the passenger variants on them (docs/design/modes.md section 7.2)
+PASSENGER = {"robotaxi", "water_taxi"}
 MANIFEST_KEYS = {"platform", "callsign", "sim", "home", "name", "domain", "link", "backup_link",
                  "space_class", "cruise_alt_m", "min_turn_radius_m"}
 
@@ -25,8 +28,8 @@ def platforms():
     return swarm.load_platforms()
 
 
-def test_the_catalog_is_the_four_delivery_platforms(platforms):
-    assert set(platforms) == DELIVERY
+def test_the_catalog_is_the_delivery_platforms_and_their_passenger_variants(platforms):
+    assert set(platforms) == DELIVERY | PASSENGER
     assert set(swarm.VEHICLES) == {"copter", "ugv", "boat", "plane"}
     assert {p["vehicle"] for p in platforms.values()} == set(swarm.VEHICLES)
 
@@ -90,7 +93,16 @@ def test_sitl_command_uses_the_vehicles_firmware(platforms):
             cmd = swarm.sitl_command(v, spec, A, Path(d))
             got[pid] = Path(cmd[0]).name
     assert got == {"delivery_drone": "arducopter", "delivery_car": "ardurover",
-                   "delivery_boat": "ardurover", "delivery_plane": "arduplane"}
+                   "delivery_boat": "ardurover", "delivery_plane": "arduplane",
+                   "robotaxi": "ardurover", "water_taxi": "ardurover"}
+
+
+def test_a_passenger_variant_runs_on_its_cargo_platforms_autopilot(platforms):
+    for variant, base in (("robotaxi", "delivery_car"), ("water_taxi", "delivery_boat")):
+        for k in ("domain", "vehicle", "behavior", "land_now"):
+            assert platforms[variant][k] == platforms[base][k], (variant, k)
+    vehicles = swarm.plan({"unit": [unit("robotaxi", count=2), unit("water_taxi")]}, platforms)
+    assert [v["callsign"] for v in vehicles] == ["ROBOTAXI 1", "ROBOTAXI 2", "WATER TAXI 1"]
 
 
 def test_lost_link_timer_comes_from_the_link_profile(platforms):
