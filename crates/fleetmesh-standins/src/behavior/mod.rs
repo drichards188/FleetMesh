@@ -25,6 +25,7 @@ mod blimp;
 mod boat;
 mod copter;
 mod drifter;
+pub mod holding;
 mod marine;
 pub mod modes;
 mod plane;

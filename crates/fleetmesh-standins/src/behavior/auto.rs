@@ -246,6 +246,7 @@ pub(super) mod testkit {
                 loiter_radius_m: None,
                 endurance_h: None,
                 link: None,
+                handling: Default::default(),
             };
             let mut mission = Mission::default();
             mission.cfg.firmware = b.firmware();

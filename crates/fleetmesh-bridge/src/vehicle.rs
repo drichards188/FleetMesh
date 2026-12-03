@@ -124,7 +124,7 @@ pub fn boot_rate(samples: &VecDeque<(f64, f64)>) -> (f64, f64) {
 pub struct Identity(pub Map<String, Value>);
 
 impl Identity {
-    const KEYS: [&str; 12] = [
+    const KEYS: [&str; 13] = [
         "callsign",
         "platform",
         "name",
@@ -138,6 +138,9 @@ impl Identity {
         "armed",
         "cruise_alt_m",
         "min_turn_radius_m",
+        // its own safe stop when it is not the kind's (`hold`: an airliner flies its holding
+        // pattern on a land_now, it does not land where it is)
+        "land_now",
     ];
 
     pub fn from_manifest(entry: &Map<String, Value>) -> Identity {

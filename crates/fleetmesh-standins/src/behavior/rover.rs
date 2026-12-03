@@ -273,3 +273,40 @@ pub fn ring_heading(lat: f64, lon: f64, clat: f64, clon: f64, radius: f64) -> f6
     let corr = ((dist - radius) / radius.max(1.0) * 90.0).clamp(-90.0, 90.0);
     wrap180(btc - 90.0 + corr).rem_euclid(360.0)
 }
+
+/// Below this a vehicle stopping counts as stopped, m/s.
+pub const STOPPED_MPS: f64 = 0.3;
+
+/// A stop ordered under way (`Handling::stop_decel_mps2`, `stop_delay_s`): entering one of the
+/// stopping modes while moving, the vehicle runs on at its speed for the delay (a ship's engine
+/// going astern), then slows at its stopping rate until it is stopped. Nothing for a platform
+/// without a stopping rate: it stops as its behaviour always did.
+#[derive(Debug, Default)]
+pub struct StopNow {
+    mode: &'static str,
+    /// seconds of the delay left, while a stop is under way
+    delay_left: Option<f64>,
+}
+
+impl StopNow {
+    /// Each tick: the deceleration to apply now (0 during the delay) while a stop ordered in one
+    /// of `modes` is under way, else None.
+    pub fn rate(&mut self, t: &Tick, modes: &[&str]) -> Option<f64> {
+        let h = &t.spec.handling;
+        let stop = h.stop_decel_mps2.filter(|d| *d > 0.0)?;
+        if t.st.mode != self.mode {
+            self.mode = t.st.mode;
+            let under_way = t.st.armed && t.st.speed.abs() > STOPPED_MPS;
+            self.delay_left = (modes.contains(&t.st.mode) && under_way).then(|| h.stop_delay_s.unwrap_or(0.0).max(0.0));
+        }
+        if !t.st.armed || t.st.speed.abs() <= STOPPED_MPS {
+            self.delay_left = None;
+        }
+        let left = self.delay_left.as_mut()?;
+        if *left > 0.0 {
+            *left -= t.dt;
+            return Some(0.0);
+        }
+        Some(stop)
+    }
+}

@@ -33,6 +33,15 @@
 //! refused ("Must already be flying!"). A landing under way (AUTOLAND, or AUTO on its LAND
 //! item) is not broken off by a battery failsafe (failsafe.rs, Plane::handle_battery_failsafe).
 //!
+//! A transport aircraft (catalog handling, sim/platforms.toml: the airliner, the freighter) flies
+//! as one: turns no harder than its bank (`bank_deg`: standard rate or 25 degrees, whichever is
+//! less, so an airliner at cruise turns on a radius of kilometres), speeds up and slows at
+//! `accel_mps2` / `decel_mps2` in the air, flies no slower than `min_mps` (its approach speed,
+//! which it lands at, and lifts off at), descends at `sink_mps`, and holds as it is told to:
+//! with `hold_leg_s`, LOITER (a hold) and RTL's hold over home are a racetrack at `hold_mps`
+//! (holding.rs), entered over the fix on the course it arrives on; an RTL heads for home at
+//! cruise and slows to its holding speed in time to cross the fix at it.
+//!
 //! TKOFF_THR_MINACC above 0 is a hand or bungee launch: ArduPlane's auto takeoff waits for the
 //! throw. A stand-in has no launch crew but where it starts (its first takeoff runs as a runway
 //! one), so a plane that has flown and come down again refuses to arm ("Arm: landed, no crew
@@ -40,11 +49,12 @@
 
 use mavlink::dialects::ardupilotmega::{MavCmd, MavResult, MavSeverity, MavType};
 
+use super::holding::Racetrack;
 use super::{Behavior, Command, Ctx, Tick, modes};
 use crate::config::Spec;
 use crate::geo::{M_PER_DEG, bearing_deg, distance_m, wrap180};
 use crate::kinematics::{
-    Out, State, Target, TargetKind, climb, guide, integrate, turn_and_accelerate,
+    Out, State, Target, TargetKind, climb, guide, integrate, turn_and_change_speed,
 };
 use crate::mission::{Mission, is_nav};
 
@@ -175,6 +185,8 @@ pub struct Plane {
     autoland_dir: Option<f64>,
     /// has been in the air since it started
     flown: bool,
+    /// the holding pattern it flies, while it holds (a platform with `hold_leg_s`)
+    hold: Option<Racetrack>,
 }
 
 impl Default for Plane {
@@ -194,6 +206,7 @@ impl Plane {
             autoland: None,
             autoland_dir: None,
             flown: false,
+            hold: None,
         }
     }
 
@@ -263,6 +276,44 @@ impl Plane {
         })
     }
 
+    /// A transport aircraft's hold (`hold_leg_s`): on a LOITER or RTL's hold point, the racetrack
+    /// at its holding speed (holding.rs). An RTL heads for home at cruise first and slows in time
+    /// to cross home at its holding speed; it enters over home on the course it arrives on. Nothing for a
+    /// platform without a holding pattern: it circles as ArduPlane does.
+    fn fly_hold(&mut self, t: &Tick, g: &Target, want: &mut crate::kinematics::Want) {
+        let h = &t.spec.handling;
+        let (Some(leg_s), Some(speed)) = (h.hold_leg_s, h.hold_mps.filter(|v| *v > 0.0)) else {
+            return;
+        };
+        let st = &*t.st;
+        let fix = (g.lat, g.lon);
+        if self.hold.is_some_and(|rt| rt.fix != fix) {
+            self.hold = None;
+        }
+        let turn = h.turn_dps_at(t.spec.turn_dps(), speed);
+        let dist = distance_m(st.lat, st.lon, fix.0, fix.1);
+        if self.hold.is_none() {
+            // a hold is entered where the order finds it; an RTL's over home
+            let over_fix = g.kind == TargetKind::Hold || dist < (st.speed * 5.0).max(300.0);
+            if over_fix {
+                self.hold = Some(Racetrack::new(fix, st.heading, speed, turn, leg_s));
+            } else {
+                // slowing to its holding speed in time to cross the fix at it, half a minute
+                // early (the AIM: start the reduction within 3 minutes of the fix)
+                let cruise = t.spec.cruise_mps;
+                let decel = h.decel_mps2.filter(|d| *d > 0.0).unwrap_or(GROUND_DECEL_MPS2);
+                let slow_from = (cruise * cruise - speed * speed).max(0.0) / (2.0 * decel) + cruise * 30.0;
+                want.heading = bearing_deg(st.lat, st.lon, fix.0, fix.1);
+                want.speed = if dist <= slow_from { speed } else { cruise };
+                return;
+            }
+        }
+        if let Some(rt) = self.hold {
+            want.heading = rt.heading(st.lat, st.lon);
+            want.speed = speed;
+        }
+    }
+
     /// No thrust in the air: glide straight on and down until it meets the surface.
     fn glide(&self, t: &mut Tick) {
         let cruise = t.spec.cruise_mps;
@@ -283,6 +334,7 @@ impl Plane {
         let from = self.mode_seen;
         self.mode_seen = t.st.mode;
         self.takeoff = None;
+        self.hold = None;
         // Mode::enter: checked_for_autoland = false
         self.rtl_checked = false;
         self.rtl_since = t.mission.cfg.now;
@@ -632,6 +684,9 @@ impl Behavior for Plane {
             (t.st.speed * 3.0).max(t.params.f("WP_RADIUS", 90.0))
         };
         let mut want = guide(t.st, tgt.as_ref(), reach, false, t.mission, t.out);
+        if airborne && let Some(g) = tgt.filter(|g| matches!(g.kind, TargetKind::Hold | TargetKind::Rtl)) {
+            self.fly_hold(t, &g, &mut want);
+        }
         if let Some(g) = tgt.filter(|_| taking_off && !unthrown) {
             self.takeoff_texts(t, &g);
         }
@@ -639,10 +694,18 @@ impl Behavior for Plane {
             self.landing_texts(t, &g);
         }
         let on_ground = t.st.alt - t.st.home.2 < 1.0;
+        let h = &t.spec.handling;
         if airborne {
-            // a fixed wing keeps flying: no slower than AIRSPEED_MIN (or 0.8 cruise)
-            let min = t.params.f("AIRSPEED_MIN", cruise * 0.8).min(cruise);
-            want.speed = want.speed.max(min.max(cruise * 0.8));
+            // a fixed wing keeps flying: no slower than its lowest flying speed (a transport
+            // aircraft's catalog `min_mps`), else AIRSPEED_MIN (or 0.8 cruise)
+            let floor = match h.min_mps.filter(|m| *m > 0.0) {
+                Some(m) => m.min(cruise),
+                None => t.params.f("AIRSPEED_MIN", cruise * 0.8).min(cruise).max(cruise * 0.8),
+            };
+            want.speed = want.speed.max(floor);
+            if landing && let Some(m) = h.min_mps.filter(|m| *m > 0.0) {
+                want.speed = m; // the approach at its approach speed
+            }
         } else if on_ground && (!taking_off || unthrown) && !landing {
             // on the ground the throttle is suppressed (Plane::suppress_throttle) until an
             // auto takeoff: armed in any other mode, with no RC, it does not move
@@ -657,10 +720,25 @@ impl Behavior for Plane {
                 self.autoland_disarm(t, &g);
             }
         }
-        turn_and_accelerate(t.st, &want, t.dt, t.spec.turn_dps(), GROUND_DECEL_MPS2);
+        let turn = h.turn_dps_at(t.spec.turn_dps(), t.st.speed);
+        let (accel, decel) = if airborne {
+            (
+                h.accel_mps2.filter(|a| *a > 0.0).unwrap_or(GROUND_DECEL_MPS2),
+                h.decel_mps2.filter(|d| *d > 0.0).unwrap_or(GROUND_DECEL_MPS2),
+            )
+        } else {
+            (GROUND_DECEL_MPS2, GROUND_DECEL_MPS2)
+        };
+        turn_and_change_speed(t.st, &want, t.dt, turn, accel, decel);
         let mut max_climb = t.spec.climb_mps.unwrap_or(CLIMB_DEFAULT_MPS);
-        if !airborne && !landing && t.st.speed < cruise * 0.6 {
+        let liftoff = h.min_mps.filter(|m| *m > 0.0).unwrap_or(cruise * 0.6);
+        if !airborne && !landing && t.st.speed < liftoff {
             max_climb = 0.0; // still on the runway
+        }
+        if want.alt < t.st.alt
+            && let Some(sink) = h.sink_mps.filter(|s| *s > 0.0)
+        {
+            max_climb = sink; // down at its descent rate
         }
         climb(t.st, &want, t.dt, max_climb);
         integrate(t.st, t.dt, 0.0, 0.0);

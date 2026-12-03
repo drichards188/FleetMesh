@@ -25,6 +25,7 @@ fn spec(behavior: &str, cruise: f64) -> Spec {
         loiter_radius_m: Some(80.0),
         endurance_h: Some(10.0),
         link: None,
+        handling: Default::default(),
     }
 }
 

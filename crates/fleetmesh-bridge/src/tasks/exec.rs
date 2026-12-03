@@ -1657,8 +1657,14 @@ impl Task<'_> {
     }
 
     /// `land_now`: the vehicle's own way down where it is. A multirotor in its LAND mode; a fixed
-    /// wing by a landing mission at its position; a car or a boat stops (its hold mode).
+    /// wing by a landing mission at its position; a car or a boat stops (its hold mode). A
+    /// platform whose catalog says its safe stop is `hold` (an airliner, a freighter: the fleet
+    /// manifest's `land_now`) cannot stop or land where it is: it holds (its holding pattern).
     async fn land(&self) -> Result {
+        let holds = self.v().read(|s| s.identity.as_ref().and_then(|i| i.str("land_now")) == Some("hold"));
+        if holds {
+            return self.hold().await;
+        }
         if let Some(mode) = self.caps.land {
             self.mark_starting(&format!("commanding {mode}"))?;
             let n = self.set_mode(mode).await?;

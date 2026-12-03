@@ -78,3 +78,10 @@ pub fn settle(t: &mut Tick, drift: (f64, f64)) -> (f64, f64) {
 pub fn draft_m(max_mps: f64) -> f64 {
     0.5 + if max_mps > 10.0 { 2.0 } else { 0.0 }
 }
+
+/// A hull's draft for grounding: its catalog keel depth where that is deeper (a container
+/// ship's 14.5 m), else [`draft_m`]'s (so a small boat grounds as it always did).
+pub fn hull_draft_m(spec: &crate::config::Spec) -> f64 {
+    let derived = draft_m(spec.max_mps);
+    spec.handling.draft_m.filter(|d| d.is_finite()).map_or(derived, |d| d.max(derived))
+}

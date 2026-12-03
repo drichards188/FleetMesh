@@ -2392,7 +2392,8 @@ mod tests {
         assert_eq!(limits.platforms["semi"].domain, "ground");
         assert_eq!(limits.platforms["container_ship"].domain, "surface");
         let airliner = &limits.platforms["airliner"];
-        assert_eq!((airliner.domain.as_str(), airliner.loiter_radius_m), ("air", Some(5000.0)));
+        // its loiter radius is its holding pattern's reach from the fix
+        assert_eq!((airliner.domain.as_str(), airliner.loiter_radius_m), ("air", Some(10125.0)));
         let text = std::fs::read_to_string(root.join("sim/links.toml")).expect("links");
         let ll = LostLink::from_toml(&text).expect("timers");
         assert_eq!(ll.for_vehicle(Some("x"), Some("satcom"), Some("inmarsat")), Some(("satcom".into(), 120.0)));

@@ -141,6 +141,16 @@ pub fn turn_and_accelerate(st: &mut State, want: &Want, dt: f64, turn_dps: f64, 
     st.demand = want.speed;
 }
 
+/// Turn toward `want` within the platform's turn rate, speeding up at `accel_mps2` and slowing
+/// at `decel_mps2` (a hull or a truck slows no faster than it can stop).
+pub fn turn_and_change_speed(st: &mut State, want: &Want, dt: f64, turn_dps: f64, accel_mps2: f64, decel_mps2: f64) {
+    let turn = turn_dps * dt;
+    st.heading = (st.heading + clamp(wrap180(want.heading - st.heading), turn)).rem_euclid(360.0);
+    let dv = want.speed - st.speed;
+    st.speed += if dv >= 0.0 { dv.min(accel_mps2 * dt) } else { dv.max(-decel_mps2 * dt) };
+    st.demand = want.speed;
+}
+
 /// Climb or dive toward `want.alt`, at most `climb_mps`.
 pub fn climb(st: &mut State, want: &Want, dt: f64, climb_mps: f64) {
     st.vz = clamp(want.alt - st.alt, climb_mps);

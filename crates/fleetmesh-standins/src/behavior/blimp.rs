@@ -331,6 +331,7 @@ mod tests {
             loiter_radius_m: None,
             endurance_h: None,
             link: None,
+            handling: Default::default(),
         }
     }
 

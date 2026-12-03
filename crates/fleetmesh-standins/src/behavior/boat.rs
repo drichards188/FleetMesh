@@ -6,29 +6,40 @@
 //! reset on a disarm outside AUTO, arming refused in RTL.
 //!
 //! Movement: heads for the goal at the mission's speed (the catalog cruise, or a
-//! DO_CHANGE_SPEED), accelerates at ACCEL_MPS2, turns at the catalog rate, brakes to stop at
-//! a point it holds; drifts with the current and runs aground (marine.rs).
+//! DO_CHANGE_SPEED), speeds up and slows at its catalog handling (`accel_mps2`, `decel_mps2`;
+//! ACCEL_MPS2 for a platform without them), turns at the catalog rate (or, with a
+//! `turn_radius_m`, no tighter than that at its speed: a ship turns only under way), brakes to
+//! stop at a point it holds; drifts with the current and runs aground (marine.rs).
+//!
+//! A hold ordered under way (LOITER or HOLD entered moving) on a platform with a stopping rate
+//! is its stop now: it runs on at its speed for `stop_delay_s` (a ship's engine going astern),
+//! then slows at `stop_decel_mps2` (a container ship's crash stop, IMO MSC.137(76): track reach
+//! within 15 ship lengths), and holds where it comes to rest, not where the order found it: a
+//! ship does not turn back a mile to the point. A ship (a `turn_radius_m`: no thrusters, no
+//! turning standing still) then lies at anchor there. A platform without them stops as before.
 
 use mavlink::dialects::ardupilotmega::{MavParamType, MavType};
 
 use super::marine::{self, Hull};
-use super::rover::{self, Goal, Nav};
+use super::rover::{self, Goal, Nav, STOPPED_MPS, StopNow};
 use super::{Behavior, Tick, modes};
 use crate::config::Spec;
 use crate::geo::{bearing_deg, distance_m};
-use crate::kinematics::{State, Want, integrate, turn_and_accelerate};
+use crate::kinematics::{State, Want, integrate, turn_and_change_speed};
 
 /// A hull's acceleration and braking, m/s/s (estimate).
 const ACCEL_MPS2: f64 = 0.5;
 
 pub struct Boat {
     nav: Nav,
+    stopping: StopNow,
 }
 
 impl Boat {
     pub fn new() -> Boat {
         Boat {
             nav: Nav::new(true, "LOIT_RADIUS"),
+            stopping: StopNow::default(),
         }
     }
 }
@@ -79,8 +90,37 @@ impl Behavior for Boat {
 
     fn step(&mut self, t: &mut Tick) {
         let goal = self.nav.goal(t);
+        let h = &t.spec.handling;
+        let accel = h.accel_mps2.filter(|a| *a > 0.0).unwrap_or(ACCEL_MPS2);
+        let decel = h.decel_mps2.filter(|d| *d > 0.0).unwrap_or(accel);
+        let turn_dps = h.steered_dps_at(t.st.speed).unwrap_or_else(|| t.spec.turn_dps());
+        if let Some(rate) = self.stopping.rate(t, &["LOITER", "HOLD"]) {
+            // stopping now: on along its heading, then slowing at its stopping rate; it holds
+            // where it comes to rest
+            let st = &mut *t.st;
+            st.speed = (st.speed - rate * t.dt).max(0.0);
+            st.demand = 0.0;
+            if st.mode == "LOITER" {
+                st.hold_point = (st.lat, st.lon);
+            }
+            let drift = marine::water(t, Hull::Surface { draft_m: marine::hull_draft_m(t.spec) });
+            let (e, n) = marine::settle(t, drift);
+            integrate(t.st, t.dt, e, n);
+            return;
+        }
+        if h.turn_radius_m.is_some() && matches!(t.st.mode, "LOITER" | "HOLD") && t.st.armed && t.st.speed.abs() <= STOPPED_MPS {
+            // a ship has no thrusters to hold station with and cannot turn standing still: on a
+            // hold, once stopped, it lies at anchor where it came to rest (the last of its way
+            // off at its stopping rate)
+            let rate = h.stop_decel_mps2.filter(|d| *d > 0.0).unwrap_or(decel);
+            t.st.speed = (t.st.speed.abs() - rate * t.dt).max(0.0);
+            t.st.demand = 0.0;
+            t.st.hold_point = (t.st.lat, t.st.lon);
+            integrate(t.st, t.dt, 0.0, 0.0);
+            return;
+        }
         let st = &*t.st;
-        let brake = |d: f64| (2.0 * ACCEL_MPS2 * (d - 1.0).max(0.0)).sqrt();
+        let brake = |d: f64| (2.0 * decel * (d - 1.0).max(0.0)).sqrt();
         let (heading, speed) = match goal {
             Goal::Stop => (st.heading, 0.0),
             Goal::Go {
@@ -115,11 +155,11 @@ impl Behavior for Boat {
             heading,
             alt: st.alt,
         };
-        turn_and_accelerate(t.st, &want, t.dt, t.spec.turn_dps(), ACCEL_MPS2);
+        turn_and_change_speed(t.st, &want, t.dt, turn_dps, accel, decel);
         let drift = marine::water(
             t,
             Hull::Surface {
-                draft_m: marine::draft_m(t.spec.max_mps),
+                draft_m: marine::hull_draft_m(t.spec),
             },
         );
         let (e, n) = marine::settle(t, drift);

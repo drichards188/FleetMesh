@@ -11,6 +11,14 @@
 //! beyond it stops the vehicle and turns it in place at WP_PIVOT_RATE until within 5 deg.
 //! WP_RADIUS 3 m, as the rover-skid SITL frame.
 //!
+//! A platform with catalog handling (sim/platforms.toml; a truck, a bus, a robotaxi) moves as
+//! that vehicle does instead: it speeds up at `accel_mps2` and slows for a stop at `decel_mps2`;
+//! a hold ordered under way (HOLD entered moving) brakes at `stop_decel_mps2` after
+//! `stop_delay_s` (a truck's firm stop, a bus's limit for its standing riders); and with a
+//! `turn_radius_m` it is steered, not skid-steered: it cannot turn standing still or pivot,
+//! turns no tighter than that radius and no harder than `lateral_g`, and slows to take a sharp
+//! turn at the speed where the two meet.
+//!
 //! Land only (with tidewater conditions): the latest sample is where the vehicle was up to a
 //! poll ago. A wet sample (water depth > 0) is a shoreline: the vehicle stops, backs up to the
 //! last dry sample point, says so in a STATUSTEXT once, and refuses to drive toward the water
@@ -27,7 +35,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use mavlink::dialects::ardupilotmega::{MavParamType, MavSeverity, MavType};
 
-use super::rover::{self, Goal, Nav};
+use super::rover::{self, Goal, Nav, StopNow};
 use super::{Behavior, Tick, modes};
 use crate::conditions::Sample;
 use crate::config::Spec;
@@ -73,6 +81,7 @@ pub struct Ugv {
     elev0: Option<f64>,
     looked: bool,
     pivoting: bool,
+    stopping: StopNow,
 }
 
 impl Ugv {
@@ -86,6 +95,7 @@ impl Ugv {
             elev0: None,
             looked: false,
             pivoting: false,
+            stopping: StopNow::default(),
         }
     }
 
@@ -208,7 +218,11 @@ impl Behavior for Ugv {
     fn step(&mut self, t: &mut Tick) {
         self.terrain(t);
         let goal = self.nav.goal(t);
-        let accel = t.params.f("ATC_ACCEL_MAX", 1.0).max(0.1);
+        let stop_now = self.stopping.rate(t, &["HOLD"]);
+        let h = &t.spec.handling;
+        let steered = h.turn_radius_m.is_some_and(|r| r > 0.0);
+        let accel = h.accel_mps2.filter(|a| *a > 0.0).unwrap_or_else(|| t.params.f("ATC_ACCEL_MAX", 1.0).max(0.1));
+        let decel = h.decel_mps2.filter(|d| *d > 0.0).unwrap_or(accel);
         let str_rate = t.params.f("ATC_STR_RAT_MAX", 120.0).max(1.0);
         let turn_g = t.params.f("ATC_TURN_MAX_G", 0.6).max(0.01);
         let pivot_angle = t.params.f("WP_PIVOT_ANGLE", 0.0);
@@ -243,7 +257,7 @@ impl Behavior for Ugv {
                 let d = distance_m(st.lat, st.lon, lat, lon);
                 let mut v = speed;
                 if stop {
-                    v = v.min((2.0 * accel * (d - 0.5).max(0.0)).sqrt());
+                    v = v.min((2.0 * decel * (d - 0.5).max(0.0)).sqrt());
                 }
                 (bearing_deg(st.lat, st.lon, lat, lon), v)
             }
@@ -262,14 +276,16 @@ impl Behavior for Ugv {
         }
         // skid steer: turn rate limited by the steering rate and, at speed, lateral accel
         let err = wrap180(want_heading - st.heading);
-        if pivot_angle > PIVOT_ACCURACY_DEG && want_speed > 0.0 && err.abs() > pivot_angle {
+        if !steered && pivot_angle > PIVOT_ACCURACY_DEG && want_speed > 0.0 && err.abs() > pivot_angle {
             self.pivoting = true;
         }
         if self.pivoting && (err.abs() < PIVOT_ACCURACY_DEG || want_speed == 0.0) {
             self.pivoting = false;
         }
         let v = st.speed.abs().max(0.1);
-        let rate = if self.pivoting && st.speed.abs() < 0.1 {
+        let rate = if let Some(r) = h.steered_dps_at(st.speed) {
+            r // steered: no tighter than its turning radius, no harder than its lateral limit
+        } else if self.pivoting && st.speed.abs() < 0.1 {
             pivot_rate
         } else {
             str_rate.min((turn_g * 9.81 / v).to_degrees())
@@ -278,11 +294,21 @@ impl Behavior for Ugv {
         let err = wrap180(want_heading - st.heading);
         let v_cmd = if self.pivoting {
             0.0 // stop, then turn on the spot
+        } else if steered {
+            // it turns only moving: a sharp turn at the speed it can take its tightest turn at
+            match h.turning_mps() {
+                Some(turning) if err.abs() > 20.0 => want_speed.min(turning),
+                _ => want_speed * err.to_radians().cos().max(0.0),
+            }
         } else {
             want_speed * err.to_radians().cos().max(0.0)
         };
         st.demand = v_cmd;
-        let dv = (v_cmd - st.speed).clamp(-accel * dt, accel * dt);
+        let dv = match stop_now {
+            // a hold ordered under way: braking at its stopping rate (none during the delay)
+            Some(rate) => -st.speed.signum() * (rate * dt).min(st.speed.abs()),
+            None => (v_cmd - st.speed).clamp(-decel * dt, accel * dt),
+        };
         st.speed += dv;
         if st.speed.abs() < 1e-3 {
             st.speed = 0.0;
@@ -342,6 +368,7 @@ mod tests {
             loiter_radius_m: None,
             endurance_h: None,
             link: None,
+            handling: Default::default(),
         };
         let mut params = Params::seed(Firmware::Rover, &spec, 1);
         params.extend(ugv.extra_params(&spec));

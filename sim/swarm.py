@@ -634,6 +634,9 @@ def plan(fleet, platforms):
                 "sim": sim,
                 "home": [round(lat, 7), round(lon, 7), alt, hdg],
                 **{k: spec[k] for k in ("name", "domain", "link")},
+                # its own safe stop (the catalog's `land_now`): the bridge flies an aircraft's
+                # `hold` as a hold, not a landing where it is
+                **({"land_now": spec["land_now"]} if spec.get("land_now") == "hold" else {}),
                 # the backup radio (the link emulator fails the vehicle over to it on its own)
                 "backup_link": spec.get("backup_link"),
                 # SATCOM class from the catalog, for the link emulator (None off satcom)

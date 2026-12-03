@@ -74,6 +74,7 @@ fn spec(behavior: &str) -> Spec {
         loiter_radius_m: Some(300.0),
         endurance_h: Some(10.0),
         link: None,
+        handling: Default::default(),
     }
 }
 

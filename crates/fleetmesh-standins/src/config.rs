@@ -82,6 +82,84 @@ pub struct Spec {
     /// los | mesh | cellular | satcom | acoustic | tether: what carries its telemetry (telemetry.rs)
     #[serde(default)]
     pub link: Option<String>,
+    /// How it speeds up, slows, stops, turns and holds (the same catalog entry's keys).
+    #[serde(flatten)]
+    pub handling: Handling,
+}
+
+/// How a platform answers our orders (sim/platforms.toml; docs/design/modes.md section 6): a
+/// container ship ordered to stop runs on for most of a mile, a semi brakes hard, a bus no harder
+/// than its standing riders can bear, a steered vehicle cannot turn on the spot, and an airliner
+/// cannot stop at all: it slows to its holding speed and flies a racetrack. Every figure is
+/// optional: a platform without it keeps its behaviour's own (the last-mile platforms, as
+/// before).
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct Handling {
+    /// Speeding up, m/s/s.
+    pub accel_mps2: Option<f64>,
+    /// Slowing for a planned stop (a waypoint it stops at, coming to rest where it holds), m/s/s.
+    pub decel_mps2: Option<f64>,
+    /// Stopping now, when a hold or a stop is ordered under way (a ship's crash stop, a truck's
+    /// firm braking, a bus's limit for standing riders), m/s/s.
+    pub stop_decel_mps2: Option<f64>,
+    /// Seconds from a stop ordered under way to the stopping force (a ship's engine going
+    /// astern); it runs on at its speed meanwhile.
+    pub stop_delay_s: Option<f64>,
+    /// A steered vehicle's tightest turn, m: it cannot turn on the spot, and slows for a sharp
+    /// turn. None: it turns as its behaviour does (a skid-steer robot pivots).
+    pub turn_radius_m: Option<f64>,
+    /// The sideways acceleration it turns at, at most, g.
+    pub lateral_g: Option<f64>,
+    /// An aircraft's holding speed, m/s.
+    pub hold_mps: Option<f64>,
+    /// An aircraft's holding pattern: the straight legs, s, a racetrack of right turns with the
+    /// inbound leg ending at the fix. None: it circles.
+    pub hold_leg_s: Option<f64>,
+    /// An aircraft's bank in turns, deg: its turn rate at speed (a standard-rate turn or this
+    /// bank, whichever is less).
+    pub bank_deg: Option<f64>,
+    /// An aircraft's lowest flying speed, m/s (its approach speed).
+    pub min_mps: Option<f64>,
+    /// An aircraft's descent rate, m/s (else it descends at its climb rate).
+    pub sink_mps: Option<f64>,
+    /// A hull's keel depth below the waterline, m (the catalog's `draft_m`, the tide rule's
+    /// figure too): it runs aground in water shallower than this.
+    pub draft_m: Option<f64>,
+}
+
+/// Standard gravity, m/s/s.
+pub const G: f64 = 9.80665;
+
+impl Handling {
+    /// The fastest an aircraft at `speed` turns, deg/s: `turn_dps` (a standard-rate turn), or
+    /// less where that would take more than its bank.
+    pub fn turn_dps_at(&self, turn_dps: f64, speed: f64) -> f64 {
+        match self.bank_deg {
+            Some(b) if b > 0.0 && speed > 1.0 => turn_dps.min((G * b.to_radians().tan() / speed).to_degrees()),
+            _ => turn_dps,
+        }
+    }
+
+    /// A steered vehicle's turn rate at `speed`, deg/s: no tighter than its turning radius and
+    /// no harder than its lateral limit; none standing still. None: not a steered vehicle.
+    pub fn steered_dps_at(&self, speed: f64) -> Option<f64> {
+        let r = self.turn_radius_m.filter(|r| *r > 0.0)?;
+        let v = speed.abs();
+        if v < 0.05 {
+            return Some(0.0);
+        }
+        let by_radius = v / r;
+        let by_g = self.lateral_g.filter(|g| *g > 0.0).map_or(f64::INFINITY, |g| g * G / v);
+        Some(by_radius.min(by_g).to_degrees())
+    }
+
+    /// The speed a steered vehicle takes its tightest turn at: where its turning radius meets
+    /// its lateral limit. None: not a steered vehicle, or no lateral limit.
+    pub fn turning_mps(&self) -> Option<f64> {
+        let r = self.turn_radius_m.filter(|r| *r > 0.0)?;
+        let g = self.lateral_g.filter(|g| *g > 0.0)?;
+        Some((g * G * r).sqrt())
+    }
 }
 
 impl Spec {

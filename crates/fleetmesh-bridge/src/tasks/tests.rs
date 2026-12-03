@@ -924,6 +924,34 @@ async fn hold_and_rtl() {
     assert_eq!(s.detail, "home");
 }
 
+/// A platform that cannot stop or land where it is (an airliner: the fleet manifest's
+/// `land_now = "hold"`) answers a land_now with its hold, not its landing: the branch comes
+/// before the kind's own way down, so the fake copter shows it (a fake plane is not here): with
+/// the key it holds in BRAKE, without it it lands in LAND.
+#[tokio::test(start_paused = true)]
+async fn a_land_now_is_a_hold_for_a_platform_that_holds_instead() {
+    let identity = |v: serde_json::Value| Some(Arc::new(crate::vehicle::Identity::from_manifest(v.as_object().expect("object"))));
+    let tm = TaskManager::default();
+    let holds = spawn_fake(5, Firmware::Copter, LAT, LON, quick());
+    holds.write(|v| v.identity = identity(serde_json::json!({ "platform": "airliner", "land_now": "hold" })));
+    let lands = spawn_fake(6, Firmware::Copter, LAT, LON, quick());
+    lands.write(|v| v.identity = identity(serde_json::json!({ "platform": "delivery_drone" })));
+    sleep(Duration::from_millis(500)).await;
+    let fl = fleet(&[&holds, &lands]);
+    let order = tm.dispatch_unchecked(
+        TaskOrder::new(request("land", &[5], TaskParams::default()), &fl).unwrap_or_else(|e| panic!("{e}")),
+    );
+    let s = settle(&order.ops[0], 60).await;
+    assert_eq!((states(&s), s.detail.as_str()), (vec![Queued, Starting, Acked, Done], "holding"), "{s:?}");
+    assert_eq!(holds.read(|v| v.mode.clone()).as_deref(), Some("BRAKE"));
+    let order = tm.dispatch_unchecked(
+        TaskOrder::new(request("land", &[6], TaskParams::default()), &fl).unwrap_or_else(|e| panic!("{e}")),
+    );
+    let s = settle(&order.ops[0], 60).await;
+    assert_ne!(s.detail, "holding", "{s:?}");
+    assert_eq!(lands.read(|v| v.mode.clone()).as_deref(), Some("LAND"));
+}
+
 #[tokio::test(start_paused = true)]
 async fn leaving_the_task_fails_the_op_with_the_autopilots_words() {
     let q = Quirks {

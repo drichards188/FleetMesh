@@ -165,7 +165,9 @@ impl Params {
                 // 100 m, which would bring a HALE aircraft down from 18 km)
                 p.put("RTL_ALTITUDE", F32, -1.0, false);
                 p.put("AIRSPEED_CRUISE", F32, cruise, false);
-                p.put("AIRSPEED_MIN", I16, (cruise * 0.6).round(), false);
+                // a transport aircraft's lowest flying speed from its catalog handling
+                let min = spec.handling.min_mps.filter(|m| *m > 0.0).map_or(cruise * 0.6, |m| m as f32);
+                p.put("AIRSPEED_MIN", I16, min.round(), false);
                 p.put("AIRSPEED_MAX", I16, max.round(), false);
                 p.put("TRIM_THROTTLE", I8, 45.0, false);
                 p.put("TKOFF_ALT", I16, 60.0, false);
@@ -316,6 +318,7 @@ mod tests {
             loiter_radius_m: Some(3500.0),
             endurance_h: Some(35.0),
             link: link.map(Into::into),
+            handling: Default::default(),
         }
     }
 

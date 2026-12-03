@@ -246,3 +246,11 @@ def test_a_units_passengers_go_to_its_stand_ins_and_only_where_there_are_seats(p
                      (unit("robotaxi", passengers=1), "reported by stand-ins")):
         with pytest.raises(SystemExit, match=why):
             swarm.plan({"unit": [bad]}, platforms)
+
+
+def test_only_a_platform_that_holds_instead_of_landing_says_so_in_the_manifest(platforms):
+    # an airliner cannot stop or land where it is (land_now = "hold"): the bridge holds it
+    vehicles = swarm.plan({"unit": [unit(pid) for pid in sorted(platforms)]}, platforms)
+    says = {v["platform"] for v in vehicles if v.get("land_now") == "hold"}
+    assert says == AIR
+    assert all("land_now" not in v for v in vehicles if v["platform"] not in AIR), "every other entry is as before"

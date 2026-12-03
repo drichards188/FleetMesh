@@ -414,6 +414,7 @@ fn configured_parameters_are_the_stand_ins_own() {
         loiter_radius_m: None,
         endurance_h: None,
         link: Some(link.into()),
+        handling: Default::default(),
     };
     let cases = [
         (Kind::Plane, AutopilotKind::Plane, Fw::Plane, "plane", "los", "LOITER", Rtl),

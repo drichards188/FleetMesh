@@ -104,6 +104,10 @@ pub enum LandNowBehavior {
     LoiterLand,
     Stop,
     Moor,
+    /// It cannot stop or land where it is: it flies its holding pattern (an airliner, a
+    /// freighter; diverting to an alternate is an order of its own). Only a catalog entry says
+    /// so: no autopilot kind defaults to it.
+    Hold,
 }
 
 impl LandNowBehavior {

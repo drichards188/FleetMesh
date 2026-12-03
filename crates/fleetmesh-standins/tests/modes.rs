@@ -98,66 +98,221 @@ fn run_until(v: &mut Vehicle, limit_s: f64, done: impl Fn(&Vehicle) -> bool) -> 
     (None, fastest)
 }
 
-/// A road or water vehicle sent home from `km` out arrives no sooner than its top speed allows,
-/// no later than its cruise speed (with time to turn and speed up) allows, and never faster
-/// than its top speed.
+/// Seconds to cover `d` m from rest to rest: up to `cruise` at `accel`, down at `decel`.
+fn trip_s(d: f64, cruise: f64, accel: f64, decel: f64) -> f64 {
+    let ramps = cruise * cruise / 2.0 * (1.0 / accel + 1.0 / decel);
+    if ramps <= d {
+        cruise / accel + cruise / decel + (d - ramps) / cruise
+    } else {
+        // never reaches cruise: the peak speed where the two ramps meet
+        let peak = (2.0 * d / (1.0 / accel + 1.0 / decel)).sqrt();
+        peak / accel + peak / decel
+    }
+}
+
+/// A road or water vehicle sent home from `km` out, from rest, gets there in the time its own
+/// figures allow (speeding up, cruising, slowing for home), never over its top speed.
 async fn goes_home_at_its_speed(pid: &str, km: f64, water: Option<Arc<Slot>>) {
     let spec = catalog_spec(pid);
     let (cruise, max) = (spec.cruise_mps, spec.max_mps);
+    let h = spec.handling.clone();
+    let (accel, decel) = (h.accel_mps2.expect("accel"), h.decel_mps2.expect("decel"));
     let (mut v, _s) = vehicle(config(spec, km, 0.0), water).await;
     assert!(v.st.armed, "{pid}: armed on its station");
     rtl(&mut v);
     let d = km * 1000.0;
-    let (took, fastest) = run_until(&mut v, d / cruise * 2.0, |v| from_home_m(v) < 30.0);
-    let took = took.unwrap_or_else(|| panic!("{pid}: not home in {:.0} s", d / cruise * 2.0));
-    assert!(took >= (d - 30.0) / max, "{pid}: home in {took} s, faster than {max} m/s allows");
-    assert!(took <= d / cruise * 1.25, "{pid}: home in {took} s, slower than its cruise {cruise} m/s");
+    let expect = trip_s(d, cruise, accel, decel);
+    let (took, fastest) = run_until(&mut v, expect * 2.0, |v| from_home_m(v) < 30.0 && v.st.speed < 0.5);
+    let took = took.unwrap_or_else(|| panic!("{pid}: not home in {:.0} s", expect * 2.0));
+    assert!((expect * 0.9..=expect * 1.2).contains(&took), "{pid}: home in {took} s, its figures say {expect:.0}");
     assert!(fastest <= max + 0.5, "{pid}: {fastest:.1} m/s, over its top speed {max}");
     assert!(fastest >= cruise * 0.9, "{pid}: never reached its cruise {cruise} m/s ({fastest:.1})");
 }
 
 #[tokio::test]
 async fn road_vehicles_drive_home_at_their_own_speed() {
-    for pid in ["semi", "drayage_truck", "autonomous_truck", "bus"] {
+    for pid in ["semi", "drayage_truck", "autonomous_truck", "bus", "robotaxi"] {
         goes_home_at_its_speed(pid, 5.0, None).await;
     }
 }
 
 #[tokio::test]
 async fn ships_and_ferries_sail_home_at_their_own_speed() {
-    for pid in ["container_ship", "ferry"] {
-        goes_home_at_its_speed(pid, 4.0, Some(deep_water())).await;
+    for pid in ["container_ship", "ferry", "water_taxi"] {
+        goes_home_at_its_speed(pid, 6.0, Some(deep_water())).await;
     }
 }
 
-/// An aircraft started in the air 40 km out flies home at about its cruise speed and holds
-/// there on a circle of its holding radius, still flying.
+/// Under way at `speed` toward home, then a hold ordered (`mode`): metres run from the order to
+/// rest, the seconds it took, the hardest it slowed (m/s/s), and where it came to rest.
+fn stop_from(v: &mut Vehicle, speed: f64, mode: &'static str) -> (f64, f64, f64, (f64, f64)) {
+    v.st.speed = speed;
+    v.set_mode(mode);
+    let (lat0, lon0, _) = v.truth();
+    let mut hardest: f64 = 0.0;
+    for i in 1..=36_000 {
+        let before = v.st.speed;
+        v.step();
+        v.link.take_captured();
+        hardest = hardest.max((before - v.st.speed) / 0.1);
+        if v.st.speed < 0.05 {
+            let (lat, lon, _) = v.truth();
+            return (distance_m(lat0, lon0, lat, lon), i as f64 / 10.0, hardest, (lat, lon));
+        }
+    }
+    panic!("not stopped in an hour");
+}
+
+/// A container ship ordered to hold at Bay speed runs on while its engine goes astern, then
+/// crash-stops: about 1.5 km (0.8 nm) in about 7 minutes, and from full sea speed within IMO's
+/// 15 ship lengths (4.5 km for a 300 m ship). It holds where it comes to rest; it does not turn
+/// back to where the order found it.
 #[tokio::test]
-async fn freighters_and_airliners_fly_home_and_hold_at_their_radius() {
+async fn a_container_ship_ordered_to_stop_runs_on_for_most_of_a_mile() {
+    let (mut v, _s) = vehicle(config(catalog_spec("container_ship"), 20.0, 0.0), Some(deep_water())).await;
+    rtl(&mut v);
+    let (run, took, hardest, rest) = stop_from(&mut v, 6.0, "LOITER");
+    assert!((1_300.0..=1_700.0).contains(&run), "{run:.0} m from the order to rest");
+    assert!((380.0..=480.0).contains(&took), "{took} s");
+    assert!(hardest <= 0.017, "slowed at {hardest:.3} m/s/s");
+    // ten minutes later it is still where it stopped
+    for _ in 0..6000 {
+        v.step();
+        v.link.take_captured();
+    }
+    let (lat, lon, _) = v.truth();
+    assert!(distance_m(lat, lon, rest.0, rest.1) < 60.0, "held where it came to rest");
+
+    let (mut v, _s) = vehicle(config(catalog_spec("container_ship"), 20.0, 0.0), Some(deep_water())).await;
+    rtl(&mut v);
+    let (run, _, _, _) = stop_from(&mut v, 11.0, "LOITER");
+    assert!(run <= 15.0 * 300.0, "{run:.0} m from full sea speed: over 15 lengths of a 300 m ship");
+}
+
+/// The same order on the road: a semi brakes firmly (about 110 m from 55 mph), a bus no harder
+/// than its standing riders bear (2 m/s/s), a robotaxi promptly; a skid-steer delivery robot
+/// stops at its old rate.
+#[tokio::test]
+async fn road_vehicles_ordered_to_stop_brake_as_each_can() {
+    for (pid, speed, metres, limit) in [
+        ("semi", 24.0, 90.0..=130.0, 3.01),
+        ("bus", 9.0, 18.0..=32.0, 2.01),
+        ("robotaxi", 11.0, 18.0..=26.0, 3.01),
+    ] {
+        let (mut v, _s) = vehicle(config(catalog_spec(pid), 5.0, 0.0), None).await;
+        rtl(&mut v);
+        let (run, _, hardest, _) = stop_from(&mut v, speed, "HOLD");
+        assert!(metres.contains(&run), "{pid}: {run:.0} m from {speed} m/s");
+        assert!(hardest <= limit, "{pid}: slowed at {hardest:.2} m/s/s");
+    }
+}
+
+/// How far sideways a vehicle on a station north of home, facing north, goes before it faces
+/// home (south) on an RTL, m.
+async fn widest_turn_m(pid: &str) -> f64 {
+    // a station north of home, facing away from it (north)
+    let mut cfg = config(catalog_spec(pid), 1.0, 0.0);
+    if let Some(s) = cfg.start_at.as_mut() {
+        s[3] = 0.0;
+    }
+    let (mut v, _s) = vehicle(cfg, None).await;
+    rtl(&mut v);
+    let (lat0, lon0, _) = v.truth();
+    let mut widest: f64 = 0.0;
+    for _ in 0..1200 {
+        v.step();
+        v.link.take_captured();
+        let (_, lon, _) = v.truth();
+        // sideways from the line through the station and home (east-west)
+        widest = widest.max(distance_m(lat0, lon0, lat0, lon));
+        if (v.st.heading - 180.0).abs() < 5.0 {
+            break;
+        }
+    }
+    widest
+}
+
+/// Sent home behind it, a semi cannot turn on the spot: it drives round a turn of at least its
+/// 14 m radius (and slows for it). A skid-steer delivery robot pivots where it stands.
+#[tokio::test]
+async fn a_semi_turns_round_where_a_skid_steer_robot_pivots() {
+    let semi = widest_turn_m("semi").await;
+    let robot = widest_turn_m("delivery_car").await;
+    assert!(semi >= 25.0, "the semi turned within {semi:.1} m: tighter than a 14 m radius");
+    assert!(robot < 3.0, "the delivery robot pivoted within {robot:.1} m");
+}
+
+/// An aircraft started in the air 40 km out flies home at cruise, slows to its holding speed
+/// and flies its holding pattern over home: through the fix, within the pattern's reach,
+/// always flying, never slower than its approach speed. Its turns at cruise are its bank's,
+/// kilometres wide.
+#[tokio::test]
+async fn freighters_and_airliners_fly_home_and_hold_in_a_racetrack() {
     for pid in ["freighter", "airliner"] {
         let spec = catalog_spec(pid);
         let (cruise, max) = (spec.cruise_mps, spec.max_mps);
-        let radius = spec.loiter_radius_m.expect("a holding radius");
+        let h = spec.handling.clone();
+        let (hold, min) = (h.hold_mps.expect("hold speed"), h.min_mps.expect("min speed"));
+        let reach = spec.loiter_radius_m.expect("the pattern's reach");
         let (mut v, _s) = vehicle(config(spec, 40.0, 3000.0), None).await;
         assert!(v.behavior.airborne(&v.st), "{pid}: in the air on its station");
         rtl(&mut v);
-        let limit = 40_000.0 / cruise * 1.5;
-        let (took, fastest) = run_until(&mut v, limit, |v| from_home_m(v) < radius * 1.2);
-        let took = took.unwrap_or_else(|| panic!("{pid}: not at its hold in {limit:.0} s"));
-        assert!(took <= (40_000.0 - radius) / cruise * 1.25, "{pid}: {took} s to its hold");
+        let limit = 40_000.0 / cruise * 3.0;
+        let (took, fastest) = run_until(&mut v, limit, |v| from_home_m(v) < 500.0);
+        took.unwrap_or_else(|| panic!("{pid}: not over home in {limit:.0} s"));
         assert!(fastest <= max + 1.0, "{pid}: {fastest:.1} m/s, over its top speed {max}");
-        // ten minutes on the hold: always flying, never inside or far outside the circle
-        let mut closest = f64::MAX;
-        let mut farthest: f64 = 0.0;
-        for _ in 0..6000 {
+        // twenty minutes on the hold
+        let (mut closest, mut farthest, mut slowest, mut fastest) = (f64::MAX, 0.0f64, f64::MAX, 0.0f64);
+        let mut over_fix = 0;
+        let mut was_near = true;
+        for i in 0..12_000 {
             v.step();
             v.link.take_captured();
             assert!(v.behavior.airborne(&v.st), "{pid}: still flying on the hold");
-            closest = closest.min(from_home_m(&v));
-            farthest = farthest.max(from_home_m(&v));
+            let d = from_home_m(&v);
+            if i > 1200 {
+                (closest, farthest) = (closest.min(d), farthest.max(d));
+                (slowest, fastest) = (slowest.min(v.st.speed), fastest.max(v.st.speed));
+            }
+            let near = d < 800.0;
+            if near && !was_near {
+                over_fix += 1;
+            }
+            was_near = near;
         }
-        assert!(closest > radius * 0.8 && farthest < radius * 1.3, "{pid}: held {closest:.0} to {farthest:.0} m from home, radius {radius}");
+        assert!(farthest <= reach + 500.0, "{pid}: {farthest:.0} m from the fix, its pattern reaches {reach}");
+        assert!(farthest >= reach * 0.8, "{pid}: only {farthest:.0} m out: a circle, not its racetrack");
+        assert!(over_fix >= 3, "{pid}: over the fix {over_fix} times in 20 minutes");
+        assert!(closest < 800.0, "{pid}");
+        assert!(slowest >= min - 0.5 && (fastest - hold).abs() < 2.0, "{pid}: {slowest:.0} to {fastest:.0} m/s, holding at {hold}");
     }
+}
+
+/// An airliner turning at speed banks no more than 25 degrees: about 1.1 deg/s at 230 m/s, a
+/// radius over 11 km, not the 3 deg/s standard rate a slow aircraft turns at. Sent home behind
+/// it, it turns at its bank's rate for the speed it has (slowing for its hold as it turns).
+#[tokio::test]
+async fn an_airliner_at_speed_turns_at_its_bank_not_a_standard_rate() {
+    let spec = catalog_spec("airliner");
+    let (mut v, _s) = vehicle(config(spec, 40.0, 3000.0), None).await;
+    // facing away from home: an RTL is a long turn
+    v.st.heading = 0.0;
+    v.st.speed = 230.0;
+    rtl(&mut v);
+    let bank_rate = |speed: f64| (9.80665 * 25f64.to_radians().tan() / speed).to_degrees();
+    let mut closest: f64 = 0.0;
+    for _ in 0..300 {
+        let (h0, v0) = (v.st.heading, v.st.speed);
+        v.step();
+        v.link.take_captured();
+        let rate = fleetmesh_standins::geo::wrap180(v.st.heading - h0).abs() / 0.1;
+        assert!(rate <= bank_rate(v0) * 1.01, "{rate:.2} deg/s at {v0:.0} m/s: over 25 degrees of bank");
+        closest = closest.max(rate / bank_rate(v0));
+        if v0 > 220.0 {
+            assert!(rate < 1.25, "{rate:.2} deg/s at {v0:.0} m/s");
+        }
+    }
+    assert!(closest > 0.98, "it turns at its bank's rate ({closest:.2} of it)");
 }
 
 /// The riders aboard a stand-in (a fleet unit's `passengers`) go out with each heartbeat as

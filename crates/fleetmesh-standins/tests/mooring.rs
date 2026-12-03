@@ -31,6 +31,7 @@ fn boat(moored: bool, port: u16) -> VehicleConfig {
             loiter_radius_m: None,
             endurance_h: Some(10.0),
             link: None,
+            handling: Default::default(),
         },
         params: Default::default(),
         surface_m: None,
