@@ -846,3 +846,33 @@ below was shown as a before and after on the same seeds and the same data.
   describe the arm's parameters, not attention, and every report says so.
 
 All three rules 15 gates were added in one version by two changes made side by side.
+
+## 2026-12-04: Aircraft are predicted through their climb (rules 16), and coastal-boat starts on the ebb
+
+Follow-ups to the rules 15 entry above, each measured before and after on the same seeds.
+
+- **A vehicle on the ground is predicted rising, then climbing to cruise (rules 16,
+  `CLIMB_OUT_SINCE`).** Rules 15 took every one of ours at cruise height from the first second,
+  so each departure waited until the one before had left the band and wind-event's hub launched
+  one drone every 25 to 30 s. Each traffic fact now carries a climb rate and a takeoff height.
+  The gap fell to about 15 s; the 50 m / 30 m minimum inside the hub zone still paces departures,
+  and a smaller hub-zone minimum is the maintainer's decision, not made here (bd fleetmesh-sff).
+- **The fleet is watched on its way, not only at dispatch.** Orders that go on at their deadline
+  go one at a time on a fresh world, the fleet's routes include their via points, and one of ours
+  whose way ahead meets another stopped in the air after its order was decided is held and
+  offered again. harbour-city delivers 3 to 8 percent fewer for it and is below the separation
+  minimum a fifth to a half as often.
+- **Headless runs start a vehicle with a parcel aboard in the air**, as the live stack does.
+- **After a jam, automation waits for navigation and puts boats back on station.** A boat left in
+  HOLD with a good fix is given a hold on station; automation sends no order of its own to a
+  vehicle whose position is untrusted or recovering, and a refusal only for navigation is no try
+  against the parcel. A boat aground is offered no work and raised once. Drift in HOLD during a
+  jam is kept: it is what the autopilot does without a position.
+- **coastal-boat starts at 12:00Z**, on the morning ebb its design assumed, where 17:00Z put a
+  flood against the outbound boat. The supply boat now passes the Gate and fails over to
+  satellite, and the mooring boat is spoofed at Sausalito in some seeds.
+
+Two findings stand as open questions rather than fixes: a spoofed position is never detected
+while the spoof lasts, and the boat it misleads goes aground (bd fleetmesh-nwz); and the
+uncertainty kept around radar-only surface traffic stops boats for a fifth to two fifths of a run
+(bd fleetmesh-82y).
