@@ -11,6 +11,10 @@ crates/fleetmesh-headless/tests/delivery_e2e.rs).
 scenario's `seed`. The bridge's seed (demand, observations) is `FLEETMESH_SCENARIO_SEED`, set by
 whoever starts the episode (eval/headless/run.py sets both to the same value).
 
+`--scenario-dir DIR` reads the scenario's files from DIR in place of sim/scenarios/<name>/: a
+scenario with more sites, as eval/headless/sites.py writes one (the bridge reads the same
+directory, `FLEETMESH_SCENARIO_DIR`).
+
 The water (bd fleetmesh-ivb.15): a live run's tide, current and depth come from `tidewater serve`
 (scripts/up.sh); a headless run has no server, so the same facts come from files baked here from
 the scenario's tidewater data (`tidewater = "<name>"` in scenario.toml, its cache in
@@ -258,8 +262,10 @@ def main():
     ap.add_argument("--water", choices=("auto", "off"), default="auto",
                     help="auto: the tide, current and depth from the scenario's tidewater data when it is fetched "
                          "(default); off: still water, said so")
+    ap.add_argument("--scenario-dir", default=None,
+                    help="read the scenario from this directory (default sim/scenarios/<scenario>)")
     args = ap.parse_args()
-    d = REPO / "sim" / "scenarios" / args.scenario
+    d = Path(args.scenario_dir) if args.scenario_dir else REPO / "sim" / "scenarios" / args.scenario
     sc = tomllib.loads((d / "scenario.toml").read_text())
     os.environ["FLEETMESH_SCENARIO_SCALE"] = str(args.scale)
     platforms = swarm.load_platforms()

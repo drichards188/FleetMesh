@@ -1,6 +1,7 @@
 """compare(run_dirs, baseline): runs grouped by (variant, arm), paired with the baseline group by
-(scenario, seed, scale), each headline measure's paired difference with a seeded bootstrap 95%
-interval and the unpaired means; never pooled across scenarios (METRICS.md section 6)."""
+(scenario, seed, scale, sites), each headline measure's paired difference with a seeded bootstrap
+95% interval and the unpaired means; never pooled across scenarios (METRICS.md section 6). A run
+from before there were sites has 1."""
 
 from __future__ import annotations
 
@@ -159,9 +160,21 @@ def _key_group(m: dict[str, Any]) -> str:
     return f"{h.get('variant') or '-'}/{h.get('arm') or '-'}"
 
 
-def _key_pair(m: dict[str, Any]) -> tuple[str, Any, Any]:
+def _sites(m: dict[str, Any]) -> int:
+    """The run's sites (eval/headless/sites.py); 1 for a run, or a cached measures.json, from
+    before there were sites."""
+    s = m["header"].get("sites")
+    return int(s) if isinstance(s, (int, float)) and not isinstance(s, bool) and s >= 1 else 1
+
+
+def _key_pair(m: dict[str, Any]) -> tuple[str, Any, Any, int]:
     h = m["header"]
-    return (str(h.get("scenario")), h.get("seed"), h.get("scale"))
+    return (str(h.get("scenario")), h.get("seed"), h.get("scale"), _sites(m))
+
+
+def size_label(scale: Any, sites: int) -> str:
+    """A (scale, sites) cell as the tables name it: `x1`, `x1 4 sites`."""
+    return f"x{scale}" + (f" {sites} sites" if sites != 1 else "")
 
 
 def compare(run_dirs: list[Path | str], baseline: str | None = None, recompute: bool = False) -> dict[str, Any]:
@@ -183,7 +196,7 @@ def compare(run_dirs: list[Path | str], baseline: str | None = None, recompute: 
     for p, m in ms:
         h = m["header"]
         rows.append({"dir": str(p), "group": _key_group(m), "scenario": h.get("scenario"), "seed": h.get("seed"),
-                     "scale": h.get("scale"), "vehicles": h.get("vehicles"), "dev_run": h.get("dev_run"),
+                     "scale": h.get("scale"), "sites": _sites(m), "vehicles": h.get("vehicles"), "dev_run": h.get("dev_run"),
                      "synthetic_jobs": bool(_g(m, "value", "synthetic_jobs")),
                      "operator_kind": _g(h, "operator", "kind"), "log_sha256": h.get("log_sha256"),
                      "vehicles_per_operator": h.get("vehicles_per_operator"),
@@ -191,16 +204,18 @@ def compare(run_dirs: list[Path | str], baseline: str | None = None, recompute: 
                      "officer_usd": _g(m, "spend", "by_actor", "officer", "usd"),
                      **{k: f(m) for k, _, f, _ in HEADLINE}})
 
-    # unpaired means by group and scale within a scenario (a scale changes the fleet and the demand)
+    # unpaired means by group, scale and sites within a scenario (each changes the fleet and the demand)
     unpaired: dict[str, dict[str, Any]] = {}
     for s in scenarios:
         unpaired[s] = {}
         for g in names:
-            scales = sorted({_key_pair(m)[2] for m in groups[g] if _key_pair(m)[0] == s}, key=lambda x: (x is None, x))
-            for sc in scales:
-                xs = [m for m in groups[g] if _key_pair(m)[0] == s and _key_pair(m)[2] == sc]
-                unpaired[s][f"{g} x{sc}"] = {"group": g, "scale": sc, "runs": len(xs),
-                                             **{k: _r(mean(_num(f(m)) for m in xs)) for k, _, f, _ in HEADLINE}}
+            sizes = sorted({_key_pair(m)[2:] for m in groups[g] if _key_pair(m)[0] == s},
+                           key=lambda x: (x[0] is None, x[0] or 0, x[1]))
+            for sc, n in sizes:
+                xs = [m for m in groups[g] if _key_pair(m)[0] == s and _key_pair(m)[2:] == (sc, n)]
+                unpaired[s][f"{g} {size_label(sc, n)}"] = {
+                    "group": g, "scale": sc, "sites": n, "runs": len(xs),
+                    **{k: _r(mean(_num(f(m)) for m in xs)) for k, _, f, _ in HEADLINE}}
 
     paired: dict[str, dict[str, Any]] = {}
     if baseline is not None:
@@ -224,7 +239,8 @@ def compare(run_dirs: list[Path | str], baseline: str | None = None, recompute: 
     return {
         "version": VERSION,
         "not_evidence": NOT_EVIDENCE,
-        "bootstrap": {"seed": BOOTSTRAP_SEED, "n": BOOTSTRAP_N, "level": 0.95, "unit": "a (scenario, seed, scale) pair"},
+        "bootstrap": {"seed": BOOTSTRAP_SEED, "n": BOOTSTRAP_N, "level": 0.95,
+                      "unit": "a (scenario, seed, scale, sites) pair"},
         "baseline": baseline,
         "groups": {g: len(groups[g]) for g in names},
         "scenarios": scenarios,
@@ -251,15 +267,15 @@ def _r(x: float | None, d: int = 4) -> float | None:
 
 
 def counterfactual(ms: list[tuple[Path, dict[str, Any]]]) -> dict[str, Any]:
-    """For each (scenario, seed, scale): every parcel whose order reached a person in at least one
-    run, its outcome and value under each (variant, arm), and what became of its held orders
-    there. Runs diverge after their first differing decision: this compares outcomes under
+    """For each (scenario, seed, scale, sites): every parcel whose order reached a person in at
+    least one run, its outcome and value under each (variant, arm), and what became of its held
+    orders there. Runs diverge after their first differing decision: this compares outcomes under
     policies, not one decision with all else equal (METRICS.md section 6)."""
-    by_pair: dict[tuple[str, Any, Any], list[dict[str, Any]]] = defaultdict(list)
+    by_pair: dict[tuple[str, Any, Any, int], list[dict[str, Any]]] = defaultdict(list)
     for _, m in ms:
         by_pair[_key_pair(m)].append(m)
     out = {}
-    for key, xs in sorted(by_pair.items(), key=lambda kv: (str(kv[0][0]), str(kv[0][1]), str(kv[0][2]))):
+    for key, xs in sorted(by_pair.items(), key=lambda kv: (str(kv[0][0]), str(kv[0][1]), str(kv[0][2]), kv[0][3])):
         reached = set()
         for m in xs:
             for pid, p in (m.get("parcels") or {}).items():
@@ -291,7 +307,8 @@ def counterfactual(ms: list[tuple[Path, dict[str, Any]]]) -> dict[str, Any]:
                           "held": actions.get(g, {}).get(pid, [])}
             row["price"] = price
             rows.append(row)
-        out[f"{key[0]} seed {key[1]} scale {key[2]}"] = {"groups": groups, "parcels": rows}
+        sites = f" sites {key[3]}" if key[3] != 1 else ""
+        out[f"{key[0]} seed {key[1]} scale {key[2]}{sites}"] = {"groups": groups, "parcels": rows}
     return out
 
 
@@ -334,26 +351,44 @@ def _vehicle_per_delivery(m: dict[str, Any]) -> float | None:
     return sum(xs) if xs and all(x is not None for x in xs) else None
 
 
+def _g_num(x: Any) -> str:
+    return f"{x:g}" if isinstance(x, (int, float)) and not isinstance(x, bool) else str(x)
+
+
 def sweep(ms: list[tuple[Path, dict[str, Any]]]) -> dict[str, Any]:
-    """Where a (scenario, variant, arm) was run at several scales: the headline against fleet
+    """Where a (scenario, variant, arm) was run at several sizes: the headline against fleet
     size and vehicles per operator (evaluation.md section 8's frontier), cost beside value, and
-    the queueing prediction beside the observed unanswered fraction."""
-    by: dict[tuple[str, str], dict[Any, list[dict[str, Any]]]] = defaultdict(lambda: defaultdict(list))
+    the queueing prediction beside the observed unanswered fraction. A line along each axis that
+    varied: by scale (the scenario's own hubs, more vehicles on each; at each site count) and by
+    sites (more hubs, each with its scale-1 fleet; at each scale). The run at scale 1 and one
+    site is a point of both. A scale line at one site keeps the name `<scenario> <group>`; the
+    others say their axis. Each point says its `scale`, `sites` and the line's `axis`."""
+    by: dict[tuple[str, str], dict[tuple[Any, int], list[dict[str, Any]]]] = defaultdict(lambda: defaultdict(list))
     for _, m in ms:
-        by[(_key_pair(m)[0], _key_group(m))][m["header"].get("scale")].append(m)
+        k = _key_pair(m)
+        by[(k[0], _key_group(m))][(k[2], k[3])].append(m)
+    order = lambda c: (c[0] is None, c[0] or 0, c[1])  # noqa: E731
     out = {}
-    for (s, g), scales in sorted(by.items()):
-        if len(scales) < 2:
-            continue
-        pts = []
-        for sc in sorted(scales, key=lambda x: (x is None, x)):
-            xs = scales[sc]
-            pt: dict[str, Any] = {"scale": sc, "runs": len(xs)}
-            for k, f, d in SWEEP_POINT:
-                pt[k] = _r(mean(_num(f(m)) for m in xs), d)
-            pt["ratio_label"] = xs[0]["header"].get("ratio_label")
-            pts.append(pt)
-        out[f"{s} {g}"] = pts
+    for (s, g), cells in sorted(by.items()):
+        lines: list[tuple[str, str, list[tuple[Any, int]]]] = []
+        for n in sorted({c[1] for c in cells}):
+            along = [c for c in cells if c[1] == n]
+            if len({c[0] for c in along}) >= 2:
+                lines.append((f"{s} {g}" + (f" at {n} sites" if n != 1 else ""), "scale", along))
+        for sc in sorted({c[0] for c in cells}, key=lambda x: (x is None, x or 0)):
+            along = [c for c in cells if c[0] == sc]
+            if len({c[1] for c in along}) >= 2:
+                lines.append((f"{s} {g} by sites" + (f" at x{_g_num(sc)}" if sc != 1 else ""), "sites", along))
+        for key, axis, along in lines:
+            pts = []
+            for c in sorted(along, key=order):
+                xs = cells[c]
+                pt: dict[str, Any] = {"scale": c[0], "sites": c[1], "axis": axis, "runs": len(xs)}
+                for k, f, d in SWEEP_POINT:
+                    pt[k] = _r(mean(_num(f(m)) for m in xs), d)
+                pt["ratio_label"] = xs[0]["header"].get("ratio_label")
+                pts.append(pt)
+            out[key] = pts
     return out
 
 
@@ -382,11 +417,13 @@ TRIAGE_POINT: list[tuple[str, Callable[[dict[str, Any]], Any], int]] = [
 
 def triage_table(ms: list[tuple[Path, dict[str, Any]]]) -> dict[str, Any]:
     """What reached the person with and without the watch officer, and what the officer did: per
-    scenario where some run had the officer, the mean per run of each (group, scale) (METRICS.md
-    section 6). A group with no officer shows what appeared, all of which reached the person."""
+    scenario where some run had the officer, the mean per run of each (group, scale, sites)
+    (METRICS.md section 6). A group with no officer shows what appeared, all of which reached the
+    person."""
     by: dict[str, dict[str, list[dict[str, Any]]]] = defaultdict(lambda: defaultdict(list))
     for _, m in ms:
-        by[_key_pair(m)[0]][f"{_key_group(m)} x{m['header'].get('scale')}"].append(m)
+        k = _key_pair(m)
+        by[k[0]][f"{_key_group(m)} {size_label(k[2], k[3])}"].append(m)
     out: dict[str, Any] = {}
     for s, gs in sorted(by.items()):
         # only where some run had the officer: without one, what appeared all reached the person

@@ -12,6 +12,16 @@ fleet's sequencing that any rules version shows. The contact proxy now counts pa
 by rules 17's pad columns: two aircraft in one column are a contact, two over neighbouring stands are
 not (section 4). Runs measured under `measure-3` gave no contact at a hub at all.
 
+Sites (2026-12-05, no change of version: no number of a run from before changes): a headless run
+may grow its scenario by sites (`--sites N`, eval/headless/sites.py), its drone hubs copied where
+the site spec's constraints allow (sim/sites.toml: on level land with data, spacing, clear of the
+areas) toward its outcomes (sites, fleet and orders an hour per site, drop zones in reach,
+coverage), so runs carry a second size beside the scale. The header says `sites`, those placed (1
+for a run from before); where fewer fitted than were asked, run.json's `sites_asked` and
+`sites_fit` (the fit report: what bound, each outcome asked against got) say so. A run with more
+sites is measured against its own copy of the scenario (section 1), and compare pairs, groups and
+sweeps by it (section 6).
+
 `measure-3` added the AI watch officer (section 3.7): every appearance of an item is its own round,
 alerts included, so the officer's counts equal the audit log's triage records; what reached the
 person with and without it, what it settled, the delay it added, its escalations and whether the
@@ -41,7 +51,9 @@ gzipped as `<name>.gz`) and, when the runner copies it, `audit.fleet.json` (the 
 `model_calls.jsonl` (one line per call, with its `actor`: `operator` or `officer`), and one with the
 watch officer `officer.jsonl` (its wakes, turns and budget events); both are optional. The scenario's own files are read from
 `sim/scenarios/<scenario>/`: `dispatch.toml` (hubs and drop zones, for where a vehicle stood) and
-`reference.toml`; `sim/platforms.toml` gives each platform's domain and vehicle kind;
+`reference.toml`; a run with more sites ran a copy of the scenario written into its run directory
+(run.json `scenario_dir`, normally `scenario/`, with its copied hubs and their drop zones), and
+those files are read from there; `sim/platforms.toml` gives each platform's domain and vehicle kind;
 `sim/costs.toml` is the notional cost list (section 8).
 
 - **Time.** Seconds into the run: `(t - t0) / 1000`, `t0` the `run` delivery event's `t` (else
@@ -494,13 +506,18 @@ on), or its outcome. An item the log never produced is a **missed scenario step*
 
 ## 6. Comparing runs (`compare`)
 
-- **Groups** are (variant, arm) from run.json; **pairs** are (scenario, seed, scale). The
+- **Groups** are (variant, arm) from run.json; **pairs** are (scenario, seed, scale, sites). The
   baseline group is the one named (`<variant>/<arm>`), else `base/silent`, else the first group
-  ending `/silent`, else the first by name.
+  ending `/silent`, else the first by name. **Sites** is run.json's `sites`: how many times the
+  run's scenario had its drone hubs, each copy with the scale-1 fleet and demand of the hub it
+  copies (eval/headless/sites.py); a run.json without it, from before there were sites, is 1.
+  The two sizes compose: the scale multiplies each unit's vehicles and the demand on every hub,
+  copies included.
 - **Paired differences**, per scenario and per group against the baseline: for each headline
   measure, the mean over pairs of (group less baseline), with a percentile bootstrap 95% interval
   over pairs (seed 1, 2,000 resamples, both recorded in the output). One pair has no interval.
-- **Unpaired means** per scenario, group and scale. Scenarios and scales are never pooled.
+- **Unpaired means** per scenario, group, scale and sites (`<group> x<scale>`, with `<N> sites`
+  after it where more than one). Scenarios, scales and site counts are never pooled.
 - **The headline measures**: value per operator-hour and per run-hour, capture ratio, on time of
   offered, value lost, value lost waiting for a person; operating cost per delivery, the
   operator's cost per delivery and share of cost, margin per operator-hour and per run-hour
@@ -517,14 +534,19 @@ on), or its outcome. An item the log never produced is a **missed scenario step*
   shortest and median gap between launches at one hub, arrival holds per run-hour, their mean and
   longest, the battery they used, and the waits in the air for the fleet's sequencing and their
   mean (section 4.4).
-- **Per-parcel counterfactual**: demand is seeded, so a (scenario, seed, scale) has the same parcel
+- **Per-parcel counterfactual**: demand is seeded, so a (scenario, seed, scale, sites) has the same parcel
   ids in every run. For each parcel whose order reached the person in at least one run, its fate
   and earnings under each group and what became of its held orders there ("approve: on time
   $6.51" against "expired: failed"). **Runs diverge after their first differing decision** (a
   vehicle freed early takes another parcel, the next hold falls elsewhere), so this compares
   outcomes under policies, not one decision with everything else equal.
-- **Sweep**: where a (scenario, group) ran at several scales, the mean over its seeds at each
-  scale of: vehicles and vehicles per operator; value per operator-hour and per run-hour; capture;
+- **Sweep**: where a (scenario, group) ran at several sizes, one line along each axis that varied:
+  **by scale** (the scenario's own hubs with more vehicles on each; at each site count, named
+  `<scenario> <group>` at one site, `... at <N> sites` otherwise) and **by sites** (more hubs, each
+  with its scale-1 fleet; at each scale, named `<scenario> <group> by sites`, `... at x<scale>`
+  otherwise). The run at scale 1 and one site is a point of both lines, and each point says its
+  `scale`, `sites` and the line's `axis`. At each point, the mean over its seeds of: vehicles and
+  vehicles per operator; value per operator-hour and per run-hour; capture;
   deliveries and deliveries per vehicle-hour; cost per run-hour, cost per delivery and its
   operator and vehicle parts (capital, maintenance and energy), the operator's share; margin per
   operator-hour and per run-hour; items and held orders per operator-hour and per run-hour; the
@@ -533,9 +555,9 @@ on), or its outcome. An item the log never produced is a **missed scenario step*
   frontier). The HTML draws the frontier inline (SVG, no script): value per operator-hour,
   capture, the unanswered fraction (observed solid, predicted from the run's own arrivals dashed)
   and cost per delivery (the operator's part dashed) against vehicles per operator on a log axis,
-  one line per (scenario, group); a silent arm, with nobody on duty, is placed at its vehicle
-  count.
-- **Triage** (`triage`): per scenario where some run had the officer, for each group and scale,
+  one line per (scenario, group, axis), so the two ways of growing the fleet are read against the
+  same vehicle counts; a silent arm, with nobody on duty, is placed at its vehicle count.
+- **Triage** (`triage`): per scenario where some run had the officer, for each group, scale and sites,
   the mean per run of what appeared and what reached the person (items, held, alerts, per
   run-hour), what the officer settled per run-hour, its escalations, releases (and those after it
   stopped waking), refused verdicts, when it stopped waking, the p50 delays (routing to verdict,
@@ -554,7 +576,8 @@ on), or its outcome. An item the log never produced is a **missed scenario step*
 **The cache.** A run's `measures.json` carries `cache_key`: the package version and the sha256 of
 every input (audit.jsonl, truth.jsonl, decisions.jsonl, officer.jsonl, model_calls.jsonl, each or
 its `.gz`; run.json; audit.fleet.json) and of the files read beside it (the scenario's reference.toml and dispatch
-file, sim/platforms.toml, sim/prices.toml, sim/costs.toml). compare reuses the file only when the
+file, the run directory's own copy where the run has more sites, sim/platforms.toml, sim/prices.toml,
+sim/costs.toml). compare reuses the file only when the
 key matches, so a changed reference file, price list or cost list recomputes; `--recompute`
 recomputes regardless. `python -m eval.measure run <dir> --html out.html` writes one run's report
 as a self-contained HTML file, in the compare HTML's style (with several runs, `--html` names a
@@ -562,7 +585,8 @@ directory and each run gets `<run>.html`).
 
 ## 7. The header (evaluation.md section 8)
 
-Tool and version; scenario, seed, scale, variant, arm, the operator (kind, id, backend, model),
+Tool and version; scenario, seed, scale, sites (1 for a run from before there were sites), variant,
+arm, the operator (kind, id, backend, model),
 the operator arm and the watch officer (id, kind, backend, model, its stronger model, effort, clock;
 null with none), operators, clock; the policy file, its sha256 and overrides; the log's sha256, line count and chain
 check; `rules_version` and the build from `run.started`; `auth` and `dev_run` (the roster's `auth`

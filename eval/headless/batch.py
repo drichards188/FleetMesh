@@ -1,7 +1,9 @@
-"""A batch of headless runs: scenarios x seeds x scales x variants x arms x officers, a few at a time.
+"""A batch of headless runs: scenarios x seeds x scales x sites x variants x arms x officers, a few
+at a time.
 
     python -m eval.headless.batch --scenarios harbour-city --seeds 11-13 --scales 0.5 \\
         --arms silent,approve-all,reject-all,careful --end-s 1800 --parallel 4
+    python -m eval.headless.batch --config eval/headless/batches/site-sweep.toml --parallel 12
     python -m eval.headless.batch --config batch.toml --arms ai --only-variants base --parallel-ai 1
     python -m eval.headless.batch --config batch.toml --arms ai,silent --officers none,ai --only-variants base
 
@@ -30,7 +32,8 @@ spends one check call, not one a run. If that check fails, no model run starts.
 invocations of the same batch directory: the model arms on the base policy only, say).
 
 The batch directory holds `<variant>/<arm>/<scenario>-s<seed>-x<scale>/`, one run directory each
-(`<arm>` with the officer named where there is one).
+(`<arm>` with the officer named where there is one, and `-sites<N>` after the scale where the run
+has more than one site: eval/headless/run.py `--sites`, eval/headless/sites.py).
 
 A config file (TOML); every key is optional and the command line overrides it:
 
@@ -38,6 +41,7 @@ A config file (TOML); every key is optional and the command line overrides it:
     scenarios = ["harbour-city"]
     seeds = "11-13"              # or [11, 12, 13]; default: each scenario's own seed
     scales = [0.5]
+    sites = [1, 2, 4]            # the drone hubs copied (default [1]); crossed with scales
     arms = ["silent", "approve-all", "reject-all", "careful", "ai"]
     officers = ["none", "ai"]    # default ["none"]
     end_s = 1800                 # default: each scenario's duration
@@ -87,7 +91,7 @@ from . import REPO, diskguard
 from .arms import ARMS
 from .officer import OFFICERS, label, parse_label
 from .run import (PORT_SLOTS, PY, PolicyOverrideError, add_run_args, dump_value, parse_env, parse_overrides,
-                  scenario_info)
+                  scenario_info, size_tag)
 
 RUN_KEYS = ("end_s", "step_s", "handling_s", "clock", "binary", "careful_table")
 AI_KEYS = ("backend", "model", "effort", "max_calls", "max_tokens", "max_usd", "batch_max", "call_timeout_s")
@@ -115,6 +119,7 @@ class Job:
     arm: str
     out: Path
     officer: str = "none"
+    sites: int = 1
 
     @property
     def group(self) -> str:
@@ -123,7 +128,7 @@ class Job:
 
     @property
     def label(self) -> str:
-        return f"{self.variant.name}/{self.group}/{self.scenario}-s{self.seed}-x{self.scale:g}"
+        return f"{self.variant.name}/{self.group}/{self.scenario}-s{self.seed}-{size_tag(self.scale, self.sites)}"
 
     def uses_model(self, cfg: dict) -> bool:
         """Whether the run calls a model (the ai arm on a real backend, or the ai officer)."""
@@ -155,6 +160,14 @@ def parse_seeds(v: Any) -> list[int] | None:
         else:
             out.append(int(part))
     return out
+
+
+def _whole(x: Any) -> int:
+    """A site count: a whole number (`4`, `"4"`, `4.0`), never a fraction."""
+    f = float(x)
+    if not f.is_integer():
+        raise ValueError(f"sites are whole numbers, not {x!r}")
+    return int(f)
 
 
 def _list(v: Any, cast=str) -> list:
@@ -195,9 +208,12 @@ def plan(cfg: dict) -> list[Job]:
             seeds = cfg["seeds"] or [sc["seed"]]
             for seed in seeds:
                 for scale in cfg["scales"]:
-                    for arm, officer in arm_officers(cfg):
-                        job_out = out / variant.name / label(arm, officer) / f"{scenario}-s{seed}-x{scale:g}"
-                        jobs.append(Job(scenario, int(seed), float(scale), variant, arm, job_out, officer))
+                    for sites in cfg.get("sites") or [1]:
+                        for arm, officer in arm_officers(cfg):
+                            job_out = (out / variant.name / label(arm, officer)
+                                       / f"{scenario}-s{seed}-{size_tag(float(scale), int(sites))}")
+                            jobs.append(Job(scenario, int(seed), float(scale), variant, arm, job_out, officer,
+                                            int(sites)))
     return jobs
 
 
@@ -225,6 +241,8 @@ def argv_of(job: Job, cfg: dict, slot: int) -> list[str]:
     a = [str(PY), "-m", "eval.headless.run", job.scenario, "--arm", job.arm, "--seed", str(job.seed),
          "--scale", repr(job.scale), "--variant", job.variant.name, "--out", str(job.out),
          "--port-slot", str(slot % PORT_SLOTS)]
+    if job.sites != 1:
+        a += ["--sites", str(job.sites)]
     if job.officer != "none":
         a += ["--officer", job.officer]
         for k in OFFICER_KEYS:
@@ -288,7 +306,7 @@ def load_config(args: argparse.Namespace) -> dict:
     raw: dict[str, Any] = {}
     if args.config:
         raw = tomllib.loads(Path(args.config).read_text())
-    unknown = set(raw) - {"out", "scenarios", "seeds", "scales", "arms", "officers", "parallel", "parallel_ai",
+    unknown = set(raw) - {"out", "scenarios", "seeds", "scales", "sites", "arms", "officers", "parallel", "parallel_ai",
                           "baseline", "variant", "ai", "officer", *RUN_KEYS}
     if unknown:
         raise ValueError(f"{args.config}: unknown key(s) {sorted(unknown)}")
@@ -339,6 +357,9 @@ def load_config(args: argparse.Namespace) -> dict:
         if o not in OFFICERS:
             raise ValueError(f"unknown officer {o!r} (one of {', '.join(OFFICERS)})")
     scales = _list(args.scales, float) or _list(raw.get("scales"), float) or [1.0]
+    sites = _list(getattr(args, "sites", None), _whole) or _list(raw.get("sites"), _whole) or [1]
+    if any(n < 1 for n in sites):
+        raise ValueError(f"sites are whole numbers, 1 or more: {sites}")
     seeds = parse_seeds(args.seeds) if args.seeds else parse_seeds(raw.get("seeds"))
     out = args.out or raw.get("out") or str(
         REPO / "logs" / "headless" / "batches" / dt.datetime.now().strftime("%Y%m%d-%H%M%S"))
@@ -346,7 +367,8 @@ def load_config(args: argparse.Namespace) -> dict:
     parallel_ai = args.parallel_ai if args.parallel_ai is not None else raw.get("parallel_ai", 1)
     if not 1 <= int(parallel) <= MAX_PARALLEL:
         raise ValueError(f"--parallel is 1 to {MAX_PARALLEL}")
-    return {"out": str(Path(out).resolve()), "scenarios": scenarios, "seeds": seeds, "scales": scales, "arms": arms,
+    return {"out": str(Path(out).resolve()), "scenarios": scenarios, "seeds": seeds, "scales": scales, "sites": sites,
+            "arms": arms,
             "officers": officers, "variants": variants, "run": run, "ai": ai, "officer": officer,
             "parallel": int(parallel), "parallel_ai": max(0, min(int(parallel_ai), int(parallel))),
             "baseline": args.baseline or raw.get("baseline"), "force": bool(args.force), "keep_raw": bool(getattr(args, "keep_raw", False)),
@@ -476,6 +498,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--scenarios", default=None, help="comma-separated (default harbour-city)")
     ap.add_argument("--seeds", default=None, help="11,12 or 1-10 (default: each scenario's own)")
     ap.add_argument("--scales", default=None, help="comma-separated (default 1)")
+    ap.add_argument("--sites", default=None,
+                    help="comma-separated site counts (default 1): the scenario's drone hubs copied, each with its "
+                         "scale-1 fleet (eval/headless/sites.py); crossed with --scales")
     ap.add_argument("--arms", default=None, help=f"comma-separated from {', '.join(ARMS)}, each optionally with "
                                                  "+officer or +fake-officer (default silent,approve-all,reject-all)")
     ap.add_argument("--officers", default=None,

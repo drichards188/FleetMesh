@@ -35,12 +35,27 @@ def scenario_dir(name: str | None, root: Path | None = None) -> Path | None:
     return d if d.is_dir() else None
 
 
-def load_dispatch(name: str | None, root: Path | None = None) -> dict[str, Any]:
-    d = scenario_dir(name, root)
-    if d is None:
+def run_scenario_dir(run_dir: Path | str | None, run: dict[str, Any]) -> Path | None:
+    """The scenario files a run ran with: the run directory's own copy where run.json names one
+    (`scenario_dir`: a run with more sites, eval/headless/sites.py), else sim/scenarios/<name>."""
+    own = run.get("scenario_dir")
+    if run_dir is not None and isinstance(own, str) and own:
+        d = Path(run_dir) / own
+        if d.is_dir():
+            return d
+    return scenario_dir(run.get("scenario"))
+
+
+def dispatch_name(d: Path) -> str:
+    return _load(d / "scenario.toml").get("dispatch") or "dispatch.toml"
+
+
+def load_dispatch(name: str | Path | None, root: Path | None = None) -> dict[str, Any]:
+    """The dispatch file of a scenario named under sim/scenarios, or of a scenario directory."""
+    d = name if isinstance(name, Path) else scenario_dir(name, root)
+    if d is None or not d.is_dir():
         return {}
-    sc = _load(d / "scenario.toml")
-    return _load(d / (sc.get("dispatch") or "dispatch.toml"))
+    return _load(d / dispatch_name(d))
 
 
 def places(dispatch: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
@@ -52,9 +67,9 @@ def places(dispatch: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
             "zones": [one(z) for z in dispatch.get("dropzone") or []]}
 
 
-def load_reference(name: str | None, root: Path | None = None) -> list[dict[str, Any]]:
-    d = scenario_dir(name, root)
-    if d is None:
+def load_reference(name: str | Path | None, root: Path | None = None) -> list[dict[str, Any]]:
+    d = name if isinstance(name, Path) else scenario_dir(name, root)
+    if d is None or not d.is_dir():
         return []
     return list(_load(d / "reference.toml").get("item") or [])
 

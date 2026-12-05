@@ -1,0 +1,70 @@
+# Growing a scenario by sites (eval/headless/sites.py, `--sites N`): what a new site must satisfy
+# (the constraints: [hub] and [zone]), what the network should achieve ([outcomes]) and how the
+# fitter looks ([search]). These are the defaults. A scenario's own sites.toml, beside its
+# scenario.toml, changes any of them, and a run's `--set sites.<key>=<value>` any one
+# (`--set sites.hub.spacing_m=1500`). The place comes from the scenario ([location]): its areas and
+# its baked grids, so the same constraints fit another place by pointing at another scenario.
+#
+# The fitter takes the hubs of a site in turn (copy 2 of each, then copy 3, ...) and puts each at
+# the nearest candidate point to the scenario's own hubs that meets every constraint; nothing is
+# random. It reports which constraints turned candidates away and which outcomes it met or fell
+# short of, by how much (the run's scenario/sites.json and run.json `sites_fit`).
+
+# Fail when an outcome falls short (true), or write the best fit and say what fell short (false).
+strict = false
+
+[location]
+# Each empty: the scenario's own. `areas`: a directory of *.geojson (approved, no_go and
+# restricted polygons; scenario.toml `areas`). `land_water` and `surface`: baked grids
+# (eval/headless/bake_world.py), from the repository root (scenario.toml [terrain]): water depth,
+# above 0 water and else land, with no data outside the area whose terrain, tide, current and wind
+# the run has; and the surface's height.
+areas = ""
+land_water = ""
+surface = ""
+
+[hub]
+# A new hub: its landing zone (its radius, sampled round its edge) and its vehicles' stands.
+surface = "land"            # on land with data in both grids (the only kind placed yet)
+level_m = 12.0              # the surface's range across it, at most: a car park, not a hillside
+same_land = true            # on the connected land the hub it copies stands on, not across the water
+home_land_m = 500.0         # that land: the most of it within this of the original
+inside_approved_m = 500.0   # inside the approved area by this much
+clear_of = ["no_go", "restricted"]
+clear_m = 300.0             # clear of every area of those kinds by this much
+spacing_m = 1300.0          # from every other hub, at least
+keep_out = ["dropzone"]     # nothing of these kinds ("dropzone", "hub") within its radius and
+keep_out_m = 100.0          # this much
+
+[zone]
+# A new hub's drop zones: one for each of the original's, of the same kind at the same distance,
+# where the original could stand.
+inside_approved_m = 100.0
+no_go_clear_m = 200.0
+restricted_clear_m = 100.0
+apart_m = 25.0              # from every other zone
+land_ring_m = 10.0          # a land zone's circle and this much round it on land
+dock_depth_m = 2.0          # a dock on water this deep,
+dock_shore_m = 300.0        # with land within this
+route_clear_m = 30.0        # its straight way from the hub this far inside the approved area and clear of no-go areas
+turn_step_deg = 5.0         # the original's pattern turned (or mirrored) in these steps to fit, then a zone alone,
+stretch = [1.0, 0.95, 1.05, 0.9, 1.1, 0.85, 1.15, 0.8, 1.2, 0.75, 1.25, 0.7, 0.6, 0.5]  # its distance scaled by these in turn
+
+[outcomes]
+sites = 1                   # sites wanted, the scenario's own counted as one (`--sites N`)
+copy = "air"                # the hubs a site has: "air" (each hub whose vehicles all fly) or a list of hub ids
+# Each new site's fleet: by default each copied hub's own units. `{ hub-marina = "hub-pier" }`
+# gives the copies of hub-marina hub-pier's units; `{ hub-marina = { delivery_drone = 12 } }`
+# states a platform's count (0 leaves it out).
+fleet = {}
+# Orders an hour each new site takes: "original" (its hubs' own at scale 1), or a number, shared
+# among the site's hubs as the originals share theirs (in steps of the demand list's one entry).
+demand_per_site_per_hour = "original"
+zones_in_range = 1.0        # of the original hub's drop zones, the share each copy places (within its fleet's reach where the original's is), at least
+coverage = 0.0              # the share of the approved area's land within coverage_m of a copied hub or a copy, at least (0: no target)
+coverage_m = 0.0            # 0: the median distance from the copied hubs to their drop zones
+
+[search]
+lattice_m = 250.0           # candidate points this far apart over the approved area, nearest the scenario's own hubs first
+ring_points = 16            # samples round a hub's edge
+max_sites = 16

@@ -56,6 +56,14 @@ Seeds: `--seed N` goes to `FLEETMESH_SCENARIO_SEED` (the bridge: demand, observa
 scenario's own seed. A binary older than the seed override ignores the variable (run.json says
 which seed was asked for; the audit log's run header, where the binary writes one, says which
 one ran).
+
+Two ways to grow the fleet, which compose: `--scale K` multiplies every unit's vehicles and the
+demand's rate on the scenario's own hubs (`FLEETMESH_SCENARIO_SCALE`); `--sites N` copies the
+scenario's drone hubs N times, each copy with the scale-1 fleet, stands, pads, packs and demand of
+the hub it copies at its own place in the area (eval/headless/sites.py says where and how). With
+N above 1 the scenario the run reads is written into the run directory's `scenario/` (its
+`sites.json` says what was placed), the bridge and the stand-ins read it there, and run.json says
+`sites`, `scenario_dir` and the hubs placed; `sites` is 1 otherwise.
 """
 
 from __future__ import annotations
@@ -429,7 +437,10 @@ def scenario_info(name: str) -> dict:
         raise ValueError(f"no scenario {name!r} (sim/scenarios: {known})")
     sc = tomllib.loads(path.read_text())
     at = dt.datetime.fromisoformat(sc["at"].replace("Z", "+00:00"))
+    # the domain rule's land and water: the scenario's own grid ([terrain] land_water), else the Golden Gate's
+    lw = (sc.get("terrain") or {}).get("land_water")
     return {"name": name, "dir": d, "title": sc.get("title"), "brief": sc.get("brief"),
+            "land_water": REPO / lw if lw else LAND_WATER_GRID,
             "seed": int(sc.get("seed", 1)), "duration_s": float(sc.get("duration_s", 3600)),
             "areas": sc.get("areas", "areas"), "policy": sc.get("policy", "sim/policy.toml"),
             "epoch": at.timestamp(), "at": sc["at"]}
@@ -483,6 +494,8 @@ class RunConfig:
     out: Path
     seed: int | None = None
     scale: float = 1.0
+    # the scenario's drone hubs copied this many times (eval/headless/sites.py); 1: as written
+    sites: int = 1
     policy: str | None = None
     sets: dict[str, Any] = field(default_factory=dict)
     set_new: bool = False
@@ -690,19 +703,35 @@ class Stepper:
             self.t = nxt
 
 
+# what an earlier episode in the same run directory left behind
+STALE_FILES = ("decisions.jsonl", "truth.jsonl", "model_calls.jsonl", "model_prompts.jsonl", "error.txt",
+               "measures.json", "measure_error.txt", "audit.jsonl", "audit.fleet.json", "officer.jsonl",
+               "officer_prompt.md", "policy.toml", "spec.json", "sim.log")
+STALE_DIRS = ("work", "scenario")
+
+
+def clear_run_dir(run_dir: Path) -> None:
+    """Remove what an earlier episode in `run_dir` left, its working directory included: one that
+    did not finish (stopped, or the machine went down) leaves the bridge's log in work/, and the
+    next episode's bridge appended to it, so a rerun's audit log began with the stopped one's. The
+    gzipped copies a batch leaves (eval/headless/diskguard.py) go too."""
+    for name in STALE_FILES:
+        (run_dir / name).unlink(missing_ok=True)
+        (run_dir / (name + ".gz")).unlink(missing_ok=True)
+    for name in STALE_DIRS:
+        if (run_dir / name).is_dir():
+            shutil.rmtree(run_dir / name)
+
+
 def run_episode(cfg: RunConfig) -> dict:
     """Run one episode and write its run directory; returns run.json's content."""
     t_wall = time.monotonic()
     run_dir = Path(cfg.out).resolve()
     run_dir.mkdir(parents=True, exist_ok=True)
-    for name in ("decisions.jsonl", "truth.jsonl", "model_calls.jsonl", "model_prompts.jsonl", "error.txt",
-                 "measures.json", "audit.jsonl"):
-        (run_dir / name).unlink(missing_ok=True)
-    for name in ("officer.jsonl", "officer_prompt.md"):
-        (run_dir / name).unlink(missing_ok=True)
+    clear_run_dir(run_dir)
     binary = resolve_binary(cfg.binary)
     info: dict[str, Any] = {
-        "ok": False, "scenario": cfg.scenario, "seed": cfg.seed, "scale": cfg.scale, "arm": cfg.label,
+        "ok": False, "scenario": cfg.scenario, "seed": cfg.seed, "scale": cfg.scale, "sites": cfg.sites, "arm": cfg.label,
         "operator_arm": cfg.arm, "officer": None,
         "variant": cfg.variant, "policy": None, "policy_sha256": None, "policy_overrides": dict(cfg.sets),
         "env_overrides": dict(cfg.env), "duration_s": None, "end_s": cfg.end_s, "step_s": cfg.step_s,
@@ -726,7 +755,31 @@ def run_episode(cfg: RunConfig) -> dict:
             raise ValueError(f"--clock is charged or paused, not {cfg.clock!r}")
         if cfg.step_s <= 0:
             raise ValueError("--step-s must be above 0")
+        if int(cfg.sites) != cfg.sites or cfg.sites < 1:
+            raise ValueError(f"--sites is a whole number, 1 or more, not {cfg.sites!r}")
         sc = scenario_info(cfg.scenario)
+        # `--set sites.<key>=<value>` sets the site spec (sim/sites.toml), any other key the policy
+        site_sets = {k: v for k, v in cfg.sets.items() if k.startswith("sites.")}
+        policy_sets = {k: v for k, v in cfg.sets.items() if not k.startswith("sites.")}
+        info["policy_overrides"] = dict(policy_sets)
+        # the scenario as written, or with its drone hubs copied (eval/headless/sites.py)
+        scenario_dir = run_dir / "scenario"
+        land_water = sc["land_water"]
+        if cfg.sites > 1:
+            from .sites import write as write_sites
+            about = write_sites(sc["dir"], int(cfg.sites), scenario_dir, overrides=site_sets)
+            info["scenario_dir"] = "scenario"
+            # the sites placed (short of those asked where they did not fit: sites_fit says why)
+            info["sites"] = about["sites"]
+            info["sites_asked"] = int(cfg.sites)
+            info["sites_overrides"] = site_sets
+            info["sites_fit"] = about["fit"]
+            info["sites_placed"] = [{k: h[k] for k in ("id", "copy_of", "lat", "lon")} for h in about["hubs"]]
+            info["sites_demand"] = about["demand"]
+            land_water = Path(about["grids"]["land_water"])
+            _write_json(run_dir / "run.json", info)
+        else:
+            scenario_dir = sc["dir"]
         seed = sc["seed"] if cfg.seed is None else int(cfg.seed)
         info["seed"] = seed
         info["scenario_seed"] = sc["seed"]
@@ -743,16 +796,15 @@ def run_episode(cfg: RunConfig) -> dict:
         info["policy"] = rel(base)
         info["policy_base_sha256"] = sha256_file(base)
         policy_used = base
-        if cfg.sets:
-            text, _, how = apply_overrides(base.read_text(), cfg.sets, cfg.set_new)
+        if policy_sets:
+            text, _, how = apply_overrides(base.read_text(), policy_sets, cfg.set_new)
             head = (f"# eval/headless/run.py: {rel(base)} with "
-                    + ", ".join(f"{k} = {dump_value(v)}" for k, v in cfg.sets.items())
+                    + ", ".join(f"{k} = {dump_value(v)}" for k, v in policy_sets.items())
                     + f" ({'edited in place' if how == 'edited' else 'written out again'})\n")
             policy_used = run_dir / "policy.toml"
             policy_used.write_text(head + text)
             info["policy_file"] = "policy.toml"
             info["policy_written"] = how
-            info["policy_overrides"] = {k: v for k, v in cfg.sets.items()}
         info["policy_sha256"] = sha256_file(policy_used)
         policy_doc = tomllib.loads(policy_used.read_text())
 
@@ -784,6 +836,8 @@ def run_episode(cfg: RunConfig) -> dict:
                     "--workdir", str(work), "--http-port", str(ports["http_port"]),
                     "--vehicle-base", str(ports["vehicle_base"]), "--bridge-base", str(ports["bridge_base"]),
                     "--seed", str(seed), "--water", cfg.water]
+        if cfg.sites > 1:
+            spec_cmd += ["--scenario-dir", str(scenario_dir)]
         p = subprocess.run(spec_cmd, cwd=REPO, capture_output=True, text=True, timeout=300)
         if p.returncode != 0:
             raise RuntimeError(f"scenario_spec.py failed: {p.stderr.strip()[-2000:]}")
@@ -798,12 +852,13 @@ def run_episode(cfg: RunConfig) -> dict:
         env = {k: v for k, v in os.environ.items() if not k.startswith("FLEETMESH_")}
         env.update({
             "FLEETMESH_ROOT": str(REPO),
-            "FLEETMESH_SCENARIO_DIR": f"sim/scenarios/{cfg.scenario}",
+            "FLEETMESH_SCENARIO_DIR": str(scenario_dir) if cfg.sites > 1 else f"sim/scenarios/{cfg.scenario}",
             "FLEETMESH_SCENARIO_SCALE": str(cfg.scale),
             "FLEETMESH_SCENARIO_SEED": str(seed),
-            "FLEETMESH_AREAS": f"sim/scenarios/{cfg.scenario}/{sc['areas']}",
+            "FLEETMESH_AREAS": (str(scenario_dir / sc["areas"]) if cfg.sites > 1
+                                else f"sim/scenarios/{cfg.scenario}/{sc['areas']}"),
             "FLEETMESH_WEATHER_ARCHIVE": "on",
-            "FLEETMESH_LAND_WATER_GRID": str(LAND_WATER_GRID),
+            "FLEETMESH_LAND_WATER_GRID": str(land_water),
             "FLEETMESH_ANCHORS": "0",
             "FLEETMESH_RESUME": "0",
             "FLEETMESH_RUN_ID": run_id,
@@ -816,7 +871,8 @@ def run_episode(cfg: RunConfig) -> dict:
             info["env"]["FLEETMESH_RULES"] = os.environ["FLEETMESH_RULES"]
         audit_src = work / f"{run_id}.jsonl"
         _write_json(run_dir / "run.json", info)
-        log(cfg, f"starting: scale {cfg.scale}, to {end_s:.0f} s, {info['vehicles']} vehicles, {binary.name}")
+        sites_note = f", {cfg.sites} sites" if cfg.sites > 1 else ""
+        log(cfg, f"starting: scale {cfg.scale}{sites_note}, to {end_s:.0f} s, {info['vehicles']} vehicles, {binary.name}")
         sim = Sim(spec, env, binary=binary, log=run_dir / "sim.log")
         get = lambda path: sim.api("GET", path)  # noqa: E731
         epoch = float(spec["epoch"])
@@ -990,9 +1046,15 @@ def parse_env(pairs: list[str]) -> dict[str, str]:
     return out
 
 
-def default_out(scenario: str, arm: str, seed: int | None, scale: float, variant: str) -> Path:
+def size_tag(scale: float, sites: int = 1) -> str:
+    """A run's size in its directory's name: `x1`, `x2`, and `-sites4` after it with sites."""
+    return f"x{scale:g}" + (f"-sites{sites}" if sites != 1 else "")
+
+
+def default_out(scenario: str, arm: str, seed: int | None, scale: float, variant: str, sites: int = 1) -> Path:
     stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
-    return REPO / "logs" / "headless" / "runs" / f"{stamp}-{scenario}-{variant}-{arm}-s{seed if seed is not None else 'd'}-x{scale:g}"
+    return (REPO / "logs" / "headless" / "runs"
+            / f"{stamp}-{scenario}-{variant}-{arm}-s{seed if seed is not None else 'd'}-{size_tag(scale, sites)}")
 
 
 def add_run_args(ap: argparse.ArgumentParser) -> None:
@@ -1048,10 +1110,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--officer", choices=OFFICERS, default="none",
                     help="the AI watch officer beside the arm: none (default), ai (a model) or fake (deterministic)")
     ap.add_argument("--seed", type=int, default=None)
-    ap.add_argument("--scale", type=float, default=1.0)
+    ap.add_argument("--scale", type=float, default=1.0,
+                    help="every unit's vehicles and the demand's rate, on the scenario's own hubs (default 1)")
+    ap.add_argument("--sites", type=int, default=1,
+                    help="the scenario's drone hubs copied this many times, each with the scale-1 fleet and "
+                         "demand of the hub it copies, at its own place (eval/headless/sites.py; default 1)")
     ap.add_argument("--policy", default=None, help="the policy file (default: the scenario's)")
     ap.add_argument("--set", dest="sets", action="append", default=[], metavar="KEY.PATH=VALUE",
-                    help="a policy override (repeatable)")
+                    help="a policy override, or with sites. first a site spec setting (sim/sites.toml: "
+                         "sites.hub.spacing_m=1500) (repeatable)")
     ap.add_argument("--set-new", action="store_true", help="let --set add a key the policy does not have")
     ap.add_argument("--env", dest="envs", action="append", default=[], metavar="K=V",
                     help="an environment override for the episode (repeatable)")
@@ -1069,8 +1136,9 @@ def main(argv: list[str] | None = None) -> int:
         envs = parse_env(a.envs)
     except ValueError as e:
         ap.error(str(e))
-    out = Path(a.out) if a.out else default_out(a.scenario, label(a.arm, a.officer), a.seed, a.scale, a.variant)
-    cfg = RunConfig(scenario=a.scenario, arm=a.arm, out=out, seed=a.seed, scale=a.scale, policy=a.policy,
+    out = Path(a.out) if a.out else default_out(a.scenario, label(a.arm, a.officer), a.seed, a.scale, a.variant,
+                                                a.sites)
+    cfg = RunConfig(scenario=a.scenario, arm=a.arm, out=out, seed=a.seed, scale=a.scale, sites=a.sites, policy=a.policy,
                     sets=sets, set_new=a.set_new, env=envs, end_s=a.end_s, step_s=a.step_s,
                     handling_s=a.handling_s, clock=a.clock, variant=a.variant, water=a.water, port_slot=a.port_slot,
                     binary=a.binary, measure=not a.no_measure, backend=a.backend, model=a.model,

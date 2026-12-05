@@ -53,10 +53,10 @@ eval: build ## evaluation batch on isolated stacks (eval/README.md): SCENARIOS=,
 	  $(PY) -m eval.run batch $(if $(SCENARIOS),--scenarios $(SCENARIOS)) $(if $(ARMS),--arms $(ARMS)) --seeds $(or $(SEEDS),1 2 3) $(if $(PARALLEL),--parallel $(PARALLEL)); \
 	else $(call skip,eval/run.py); fi
 
-headless: ## headless batch (eval/headless/batch.py): CONFIG=<toml>, SCENARIOS=harbour-city, SEEDS=11-13, SCALES=0.5, ARMS=silent,approve-all,reject-all (ai: a model on your own CLI login), PARALLEL=, OUT=
+headless: ## headless batch (eval/headless/batch.py): CONFIG=<toml>, SCENARIOS=harbour-city, SEEDS=11-13, SCALES=0.5, SITES=1,4, ARMS=silent,approve-all,reject-all (ai: a model on your own CLI login), PARALLEL=, OUT=
 	@if [ -d crates/fleetmesh-headless ] && [ -f eval/headless/batch.py ]; then \
 	  $(CARGO) build --release -p fleetmesh-headless && \
-	  $(PY) -m eval.headless.batch $(if $(CONFIG),--config $(CONFIG)) $(if $(SCENARIOS),--scenarios $(SCENARIOS)) $(if $(SEEDS),--seeds $(SEEDS)) $(if $(SCALES),--scales $(SCALES)) $(if $(ARMS),--arms $(ARMS)) $(if $(PARALLEL),--parallel $(PARALLEL)) $(if $(OUT),--out $(OUT)); \
+	  $(PY) -m eval.headless.batch $(if $(CONFIG),--config $(CONFIG)) $(if $(SCENARIOS),--scenarios $(SCENARIOS)) $(if $(SEEDS),--seeds $(SEEDS)) $(if $(SCALES),--scales $(SCALES)) $(if $(SITES),--sites $(SITES)) $(if $(ARMS),--arms $(ARMS)) $(if $(PARALLEL),--parallel $(PARALLEL)) $(if $(OUT),--out $(OUT)); \
 	else $(call skip,crates/fleetmesh-headless or eval/headless/); fi
 
 # Python test directories that exist (a part not ported yet has none)

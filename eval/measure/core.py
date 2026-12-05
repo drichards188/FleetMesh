@@ -19,7 +19,7 @@ from .logs import RunDir, find, read_run_dir
 from .model import build, keyed_decisions, operators_of
 from .oversight import KNOBS, PASS_MARKS_VERSION, compute_oversight, vehicle_count
 from .queue import compute_queue
-from .scenario import REPO, load_dispatch, load_platforms, load_reference, places, scenario_dir
+from .scenario import REPO, dispatch_name, load_dispatch, load_platforms, load_reference, places, run_scenario_dir
 from .triage import compute_spend, compute_triage
 from .value import compute_value, value_at_stake
 
@@ -27,6 +27,11 @@ NOT_EVIDENCE = ("The vehicles, the conditions and the prices are simulated: a re
                 "and forecasts no real operation. A run decided by a script or a model is not evidence about people "
                 "(evaluation.md section 9).")
 ANCHOR_MAX_RATIO = 43.0
+
+
+def sites_of(run: dict[str, Any]) -> int:
+    s = run.get("sites")
+    return int(s) if isinstance(s, (int, float)) and not isinstance(s, bool) and s >= 1 else 1
 
 
 def header(rd: RunDir, m, n_vehicles: int | None, cost: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -48,6 +53,9 @@ def header(rd: RunDir, m, n_vehicles: int | None, cost: dict[str, Any] | None = 
         "scenario": run.get("scenario") or ev.get("scenario"),
         "seed": run.get("seed") if run.get("seed") is not None else ev.get("seed"),
         "scale": run.get("scale") if run.get("scale") is not None else ev.get("scale"),
+        # how many times the scenario's drone hubs were copied (eval/headless/sites.py); a run
+        # from before there were sites ran the scenario as written: 1
+        "sites": sites_of(run),
         "variant": run.get("variant"),
         "arm": run.get("arm"),
         "operator": {"kind": op.get("kind"), "id": op.get("id"), "backend": op.get("backend"), "model": op.get("model")},
@@ -99,7 +107,9 @@ def compute_dir(rd: RunDir, costs_path: Path | None = None) -> dict[str, Any]:
     n_veh = vehicle_count(m, rd.truth, rd.fleet)
     run = rd.run
     scen = run.get("scenario") or (((m.run_event or {}).get("data") or {}).get("scenario"))
-    disp = load_dispatch(scen)
+    # the scenario files the run ran with: its own copy with more sites, else sim/scenarios/<name>
+    sd = run_scenario_dir(rd.path, {**run, "scenario": scen})
+    disp = load_dispatch(sd)
     pl = places(disp)
     platforms = load_platforms()
     decisions = keyed_decisions(m, rd.decisions)
@@ -116,7 +126,7 @@ def compute_dir(rd: RunDir, costs_path: Path | None = None) -> dict[str, Any]:
     harm = compute_harm(m, value, outcomes, tr, n_veh, over["quality"]["decisions_by_operator"],
                         over["quality"].get("approvals_in_flagged_streaks"))
     impacts = decision_impacts(m, outcomes, decisions, harm.get("events") or {})
-    ref = score_reference(m, load_reference(scen), uid_names(rd.fleet, rd.truth))
+    ref = score_reference(m, load_reference(sd), uid_names(rd.fleet, rd.truth))
     act = vehicle_activity(m, rd.truth, platforms, rd.fleet)
     costs, sha, why = load_costs(costs_path)
     cost = compute_cost(m, run, value, outcomes, act, costs, sha, why)
@@ -158,19 +168,15 @@ def cache_key(run_dir: Path | str, costs_path: Path | None = None) -> dict[str, 
     dispatch, the platforms, the price and cost lists), each by its sha256. compare reuses a
     measures.json only when this matches."""
     run_dir = Path(run_dir)
-    scen = None
+    run: dict[str, Any] = {}
     try:
-        scen = json.loads((run_dir / "run.json").read_text()).get("scenario")
-    except (OSError, json.JSONDecodeError, AttributeError):
+        got = json.loads((run_dir / "run.json").read_text())
+        run = got if isinstance(got, dict) else {}
+    except (OSError, json.JSONDecodeError):
         pass
-    sd = scenario_dir(scen)
-    disp_name = "dispatch.toml"
-    if sd is not None:
-        try:
-            import tomllib
-            disp_name = tomllib.loads((sd / "scenario.toml").read_text()).get("dispatch") or disp_name
-        except (OSError, ValueError):
-            pass
+    # a run with more sites read its own copy of the scenario (run.json `scenario_dir`)
+    sd = run_scenario_dir(run_dir, run)
+    disp_name = dispatch_name(sd) if sd is not None else "dispatch.toml"
     files = {n: _sha256(find(run_dir, n)) for n in ("audit.jsonl", "truth.jsonl", "decisions.jsonl", "officer.jsonl",
                                                     "model_calls.jsonl")}
     files["run.json"] = _sha256(run_dir / "run.json")

@@ -31,3 +31,10 @@ bullets = [
   "24 min: GNSS degraded in the urban canyon near Fisherman's Wharf",
   "Real tide at the boat docks, real wind over the water",
 ]
+
+# the place's baked grids (eval/headless/bake_world.py), from the repository root: water depth
+# (the domain rule's land and water; no data outside the area the tidewater data covers) and the
+# surface's height. The site fitter places new hubs on them (eval/headless/sites.py).
+[terrain]
+land_water = "sim/terrain/golden-gate.water.grid.gz"
+surface = "sim/terrain/golden-gate.grid.gz"

@@ -138,3 +138,21 @@ def test_one_preflight_for_the_batchs_model_runs(tmp_path, monkeypatch):
     ai = [a for a in started if a[a.index("--arm") + 1] == "ai"]
     assert len(ai) == 2 and all(a[a.index("--preflight-from") + 1] == str(tmp_path / "preflight.json") for a in ai)
     assert all("--preflight-from" not in a for a in started if a[a.index("--arm") + 1] == "silent")
+
+
+def test_a_rerun_starts_from_a_clean_run_directory(tmp_path):
+    """A run that did not finish (stopped, or the machine went down) leaves the bridge's log in
+    work/; the rerun's bridge appended to it, so its audit log began with the stopped run's."""
+    from eval.headless.run import clear_run_dir
+    d = tmp_path / "run"
+    (d / "work").mkdir(parents=True)
+    (d / "work" / "headless.jsonl").write_text('{"seq":1}\n')
+    (d / "scenario").mkdir()
+    (d / "scenario" / "dispatch.toml").write_text("")
+    for name in ("audit.jsonl", "truth.jsonl", "measures.json", "spec.json", "policy.toml", "audit.fleet.json",
+                 "audit.jsonl.gz", "truth.jsonl.gz", "decisions.jsonl.gz",
+                 "sim.log"):
+        (d / name).write_text("x")
+    (d / "runner.log").write_text("the batch's, kept")
+    clear_run_dir(d)
+    assert sorted(p.name for p in d.iterdir()) == ["runner.log"]

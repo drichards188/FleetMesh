@@ -1,0 +1,23 @@
+# One desk over more sites: harbour-city with its drone hubs copied 1, 2, 4 and 8 times, each copy
+# with the scale-1 fleet, stands, pads, packs and demand of the hub it copies, at its own place in
+# the city, fitted by sim/sites.toml's constraints (eval/headless/sites.py), so vehicles per hub stay
+# at the scale-1 numbers as the fleet grows from 54 to 348 vehicles.
+#   .venv/bin/python -m eval.headless.batch --config eval/headless/batches/site-sweep.toml
+# The scale axis (more vehicles on the same hubs) from the same tree, into the same directory, so
+# one comparison charts both axes against vehicles (the run at scale 1 and one site is on both):
+#   .venv/bin/python -m eval.headless.batch --config eval/headless/batches/site-sweep.toml --sites 1 --scales 1,2,4
+# 8 sites is the most harbour-city's city side holds at the default 1,300 m between hubs (1,500 m
+# holds 6, 1,200 m holds 9: a variant's `set = { "sites.hub.spacing_m" = 1200 }`). An 8-site hour
+# runs in about half an hour of wall time and leaves about 0.45 GB of gzipped logs: run those two
+# at a time (`--sites 8 --parallel 2`).
+out = "logs/headless/batches/site-sweep"
+scenarios = ["harbour-city"]
+seeds = [11, 12, 13]
+scales = [1.0]
+sites = [1, 2, 4, 8]
+arms = ["silent", "approve-all"]
+parallel = 4
+baseline = "base/silent"
+
+[[variant]]
+name = "base"

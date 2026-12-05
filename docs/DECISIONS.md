@@ -938,3 +938,75 @@ What it does not do, each measured or seen in the runs:
   separation events (12 to 20 an hour). Its emergency failures also rose (2 to 3.7 an hour): a
   drop zone not clear, geofences and link failsafes for the most part, one among the hub's
   sequencing codes.
+
+## 2026-12-05: A fleet grows by sites as well as by scale
+
+The maintainer: let headless sweeps grow a scenario by adding sites, not only by putting more
+vehicles on the same hubs. The scale sweep's x4 on harbour-city (216 vehicles) stood about 96 drones
+on one hub, and capture fell from 0.88 to 0.34: a result about one overcrowded hub rather than about
+supervising a large fleet. Real operators grow by sites: Wing's nests hold up to 24 aircraft and 400
+deliveries a day each, and its Houston approval is for up to 75 nests; Manna peaks at about 50
+deliveries an hour per site. Holding vehicles per hub near the scale-1 numbers and multiplying the
+hubs is the realistic axis for the project's question, whether one person's judgment stays
+meaningful as the fleet grows.
+
+- **`--sites N` copies a scenario's drone hubs N times** (`eval/headless/sites.py`; `sites = [...]`
+  in a batch), and composes with `--scale`. Each copy has the fleet, stands, pads, packs, fixed
+  parcels and orders an hour of the hub it copies, and drop zones of the same kinds at the
+  original's distances, the original's pattern turned as a whole to fit the land. So each hub's
+  workload, prices and far zones' energy holds are the original's; only the number of hubs grows.
+- **Sites are fitted to a declared spec, not to constants in the code**, so the same spec fits
+  another place by pointing at another scenario (the maintainer: "offering constraints and desired
+  outcomes so the site can be fit to different locations"). sim/sites.toml holds the defaults, a
+  scenario's own sites.toml beside its scenario.toml changes any, and `--set sites.<key>=<value>`
+  one (in a batch variant's `set` too). *Constraints* a new hub must satisfy: on land with data
+  in the grids (the land/water grid covers exactly the area the run has terrain, tide, current and
+  wind for), level within 12 m, on the land the hub it copies stands on (harbour-city's copies stay
+  in the city, not on the Marin Headlands), 500 m inside the approved area, 300 m clear of no-go and
+  restricted areas, 1,300 m from every other hub, no drop zone in its landing zone; and each drop
+  zone where the original could stand. *Outcomes* the network should achieve: the number of sites,
+  the hubs a site has, each new site's fleet (its hubs' own units, another hub's, or stated
+  counts), its orders an hour, the share of the original's drop zones each copy places within its
+  fleet's reach, and the share of the approved land within reach of a hub. *Location* comes from
+  the scenario: its areas and its baked grids, which each scenario now names (scenario.toml
+  `[terrain]`; the runner gives the domain rule the same land/water grid); a scenario that names
+  none cannot be fitted, and says so.
+- **The fit is deterministic and says how well it fitted.** Each copy goes to the nearest lattice
+  point to the scenario's own hubs that meets every constraint, copy 2 of each hub, then copy 3,
+  ..., the same on every seed, so a sweep's seeds differ in their draws and not in their map, and
+  the hubs of 2 sites are those of 4. The fit report (the run's scenario/sites.json and run.json
+  `sites_fit`) gives sites asked and placed and at what spacing, the constraints that turned
+  candidate points away, most first, and each outcome asked against got. Short of an outcome it
+  writes the best fit (whole sites only) and says by how much: harbour-city at 9 sites places 8,
+  stopped by the land rule and the spacing ("9 sites asked, 8 placed at 1,300 m spacing; no place
+  for hub-marina-9"); with `strict = true` it fails. 1,300 m is the widest spacing at which
+  harbour-city holds 8 sites (1,500 m holds 6, 1,200 m holds 9); it keeps more than a kilometre
+  between the edges of any two hubs' landing zones. Restructuring the generator this way left every
+  placement of the sweep below byte for byte as it was.
+- **What is not copied.** The car kerb and the boat dock stay once, at scale 1, at their own
+  places (placing a kerb needs roads and a dock needs a shore this generator does not know), and
+  the scenario's events and other traffic stay where they are written, as `--scale` leaves them.
+- **Runs carry their size.** run.json says `sites` (those placed; `sites_asked` beside it), the run
+  reads (and is measured against) the copy of the scenario written into its run directory, and
+  compare pairs, groups and sweeps by it, charting a by-sites line beside the by-scale line against
+  the same vehicle counts. Old run directories read as one site.
+- **A rerun starts from a clean run directory.** An episode that did not finish (a stopped batch,
+  a machine restart) left the bridge's log in the run's `work/`, and the rerun's bridge appended
+  to it, so the audit log began with the stopped run's and counts read from the whole log were
+  inflated (eight runs of the first site sweep, found by their broken hash chains). The runner now
+  clears `work/` and the earlier episode's files first.
+
+Measured on harbour-city (batches/site-sweep.toml: 1, 2, 4 and 8 sites beside scale 1, 2 and 4,
+seeds 11 to 13, silent and approve-all; 36 runs under rules 16, before rules 17 was merged, measured
+under `measure-4`, every audit chain intact). Growing by sites keeps what each hub does, where scale
+breaks it: from 54 vehicles to 348 at 8 sites, approve-all's capture holds (0.88, 0.87, 0.81, 0.79)
+and its deliveries rise from 113 to 623 (value per run-hour $1,031 to $5,334), while four times
+the vehicles on the same hubs (216) drop capture to 0.35 and deliver no more (97). What grows with
+sites is the person's load: items reaching the person 154 to 892 an hour, held orders 55 to 259.
+The approve-all script (10 s a decision) leaves 0.28 of held items unanswered at their deadline at
+4 sites and 0.42 at 8; Poisson arrivals at the same rate predict none, because held items come in
+clumps (the index of dispersion over 300 s windows is 5.5 at one site and 63 at eight), and the
+queueing baseline from the run's own arrivals predicts 0.28 and 0.42. Tier 1 harms and failed
+parcels grow about with the fleet (approve-all 0 to 5.7 harms and 6 to 35 failed parcels a run;
+silent 1.3 to 7.0 and 8.7 to 41.7). An 8-site hour leaves about 0.45 GB of gzipped logs, a
+one-site hour 25 to 40 MB.

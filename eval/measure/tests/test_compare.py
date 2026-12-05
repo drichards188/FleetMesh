@@ -153,6 +153,66 @@ def test_sweep_cost_queue_and_frontier(tmp_path):
     assert "SWEEP harbour-city base/approve-all: value and cost" in t and "load and the queueing baseline" in t
 
 
+def test_sites_are_their_own_axis_and_old_runs_have_one_site(tmp_path):
+    """A run with more sites (eval/headless/sites.py) pairs only with the baseline at the same
+    sites, and the sweep charts both axes, the run at scale 1 and one site on both; a run.json from
+    before there were sites reads as one site."""
+    for seed in (1, 2):
+        old = _run(tmp_path, f"s{seed}-x1", "base", "silent", seed, 10.0, False)
+        rj = old / "run.json"
+        assert "sites" not in json.loads(rj.read_text())  # as a run from before
+        _run(tmp_path, f"s{seed}-x2", "base", "silent", seed, 10.0, False, scale=2.0)
+        for n in (2, 4):
+            d = _run(tmp_path, f"s{seed}-n{n}", "base", "silent", seed, 10.0, False)
+            rj = d / "run.json"
+            rj.write_text(json.dumps({**json.loads(rj.read_text()), "sites": n}))
+        d = _run(tmp_path, f"a{seed}-n4", "base", "approve-all", seed, 30.0, True)
+        rj = d / "run.json"
+        rj.write_text(json.dumps({**json.loads(rj.read_text()), "sites": 4}))
+    c = compare([tmp_path])
+    assert {r["sites"] for r in c["runs"]} == {1, 2, 4}
+    u = c["unpaired"]["harbour-city"]
+    assert set(u) == {"base/silent x1.0", "base/silent x2.0", "base/silent x1.0 2 sites", "base/silent x1.0 4 sites",
+                      "base/approve-all x1.0 4 sites"}
+    assert u["base/silent x1.0 4 sites"]["sites"] == 4 and u["base/silent x1.0"]["sites"] == 1
+    # approve-all at four sites pairs with silent at four sites only
+    p = c["paired"]["harbour-city"]["base/approve-all"]
+    assert p["pairs"] == 2
+    by_scale = c["sweep"]["harbour-city base/silent"]
+    assert [(x["scale"], x["sites"], x["axis"]) for x in by_scale] == [(1.0, 1, "scale"), (2.0, 1, "scale")]
+    by_sites = c["sweep"]["harbour-city base/silent by sites"]
+    assert [(x["scale"], x["sites"], x["axis"], x["runs"]) for x in by_sites] == [
+        (1.0, 1, "sites", 2), (1.0, 2, "sites", 2), (1.0, 4, "sites", 2)]
+    assert "harbour-city base/approve-all" not in c["sweep"]  # one size: no line
+    assert "harbour-city seed 1 scale 1.0 sites 4" in c["counterfactual"]
+    t = text_compare(c)
+    assert "SWEEP harbour-city base/silent by sites: value and cost" in t and "by sites: more hubs" in t
+    h = html_compare(c)
+    assert "Sweep: harbour-city base/silent by sites" in h and "more hubs, each with its scale-1 fleet" in h
+
+
+def test_a_run_with_sites_is_measured_against_its_own_scenario(tmp_path):
+    """Its hubs and drop zones (where a vehicle stood) and its reference come from the run
+    directory's own copy of the scenario, and the cache keys on that copy."""
+    from eval.measure.core import cache_key
+    from eval.measure.scenario import load_dispatch, run_scenario_dir
+    d = _run(tmp_path, "n2", "base", "silent", 1, 10.0, False)
+    own = d / "scenario"
+    own.mkdir()
+    (own / "scenario.toml").write_text('name = "harbour-city"\ndispatch = "dispatch.toml"\n')
+    (own / "dispatch.toml").write_text('[[hub]]\nid = "hub-x-2"\nlat = 37.79\nlon = -122.42\nradius_m = 80\n')
+    rj = d / "run.json"
+    assert run_scenario_dir(d, json.loads(rj.read_text())).name == "harbour-city"
+    rj.write_text(json.dumps({**json.loads(rj.read_text()), "sites": 2, "scenario_dir": "scenario"}))
+    run = json.loads(rj.read_text())
+    assert run_scenario_dir(d, run) == own
+    assert [h["id"] for h in load_dispatch(run_scenario_dir(d, run))["hub"]] == ["hub-x-2"]
+    import hashlib
+    assert cache_key(d)["dispatch"] == hashlib.sha256((own / "dispatch.toml").read_bytes()).hexdigest()
+    m = compute(d, write=False)
+    assert m["header"]["sites"] == 2
+
+
 def test_reference_counts_in_the_headline():
     from eval.measure.compare import _ref
     assert _ref({"reference": {"produced": 2, "agree": 3, "disagree": 1, "unanswered": 0}}, "agree") == 3

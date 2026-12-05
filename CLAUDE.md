@@ -35,7 +35,13 @@ has no transport meaning as scheduled for removal, not as design to extend.
   `make headless CONFIG=eval/headless/batches/first-measure.toml` runs a batch and compares it
   (`python -m eval.measure compare <batch> --html out.html`). `--set key.path=value` overrides a
   policy value for a variant; `--arm careful` is a rule-table script operator; `--officer ai|fake`
-  adds the watch officer to any arm; `--water off` runs in still water. The `ai` arm decides as the
+  adds the watch officer to any arm; `--water off` runs in still water. Two ways to grow the fleet,
+  which compose: `--scale K` puts K times the vehicles and demand on the same hubs; `--sites N`
+  copies the drone hubs N times, each with its scale-1 fleet and demand, fitted to the place by the
+  constraints and outcomes in `sim/sites.toml` (a scenario's own `sites.toml` and
+  `--set sites.<key>=<value>` change them; the grids come from scenario.toml `[terrain]`); the fit
+  report in run.json `sites_fit` says what bound and what fell short (harbour-city holds 8 at
+  1,300 m; `batches/site-sweep.toml` sweeps it, `sites = [...]` in any batch). The `ai` arm decides as the
   operator on your own `claude` login; it is for headless runs only and never evidence about
   people. Numbers: `eval/measure/METRICS.md`; costs: `sim/costs.toml`.
 - Live path is Rust: `crates/fleetmesh-bridge` (REST, MCP, tasks), `crates/fleetmesh-standins`
