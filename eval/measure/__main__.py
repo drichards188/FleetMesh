@@ -1,0 +1,47 @@
+"""python -m eval.measure run <run_dir> [...] | compare <batch_dir|run_dir> [...] (eval/measure/METRICS.md)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from .compare import compare
+from .core import compute
+from .report import html_compare, text_compare, text_run
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="python -m eval.measure", description=__doc__)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("run", help="one run's measures: print a table, write <run_dir>/measures.json")
+    r.add_argument("run_dirs", nargs="+")
+    r.add_argument("--no-write", action="store_true", help="do not write measures.json")
+    r.add_argument("--json", action="store_true", help="print the JSON instead of the table")
+    c = sub.add_parser("compare", help="compare runs by (variant, arm), paired by (scenario, seed, scale)")
+    c.add_argument("paths", nargs="+", help="a batch directory (its run directories are found by run.json) or run directories")
+    c.add_argument("--baseline", help="<variant>/<arm> (default base/silent, else the first silent group, else the first)")
+    c.add_argument("--html", help="write one self-contained HTML file here")
+    c.add_argument("--json", help="write the comparison's JSON here")
+    c.add_argument("--recompute", action="store_true", help="recompute every run's measures.json")
+    a = ap.parse_args(argv)
+    if a.cmd == "run":
+        for d in a.run_dirs:
+            m = compute(Path(d), write=not a.no_write)
+            print(json.dumps(m, indent=1) if a.json else text_run(m))
+            print()
+        return 0
+    out = compare([Path(p) for p in a.paths], baseline=a.baseline, recompute=a.recompute)
+    print(text_compare(out))
+    if a.html:
+        Path(a.html).write_text(html_compare(out))
+        print(f"\nwrote {a.html}")
+    if a.json:
+        Path(a.json).write_text(json.dumps(out, indent=1) + "\n")
+        print(f"wrote {a.json}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,434 @@
+{
+  "1": {
+    "platform": "delivery_drone",
+    "callsign": "DRONE 1",
+    "home": [
+      37.8057,
+      -122.437
+    ]
+  },
+  "2": {
+    "platform": "delivery_drone",
+    "callsign": "DRONE 2",
+    "home": [
+      37.8057,
+      -122.4369432
+    ]
+  },
+  "3": {
+    "platform": "delivery_drone",
+    "callsign": "DRONE 3",
+    "home": [
+      37.8057,
+      -122.4368863
+    ]
+  },
+  "4": {
+    "platform": "delivery_drone",
+    "callsign": "DRONE 4",
+    "home": [
+      37.8057,
+      -122.4368295
+    ]
+  },
+  "5": {
+    "platform": "delivery_drone",
+    "callsign": "DRONE 5",
+    "home": [
+      37.8057,
+      -122.4367726
+    ]
+  },
+  "6": {
+    "platform": "delivery_drone",
+    "callsign": "DRONE 6",
+    "home": [
+      37.8057,
+      -122.4367158
+    ]
+  },
+  "7": {
+    "platform": "delivery_drone",
+    "callsign": "DRONE 7",
+    "home": [
+      37.8057,
+      -122.4366589
+    ]
+  },
+  "8": {
+    "platform": "delivery_drone",
+    "callsign": "DRONE 8",
+    "home": [
+      37.8057,
+      -122.4366021
+    ]
+  },
+  "9": {
+    "platform": "delivery_drone",
+    "callsign": "DRONE 9",
+    "home": [
+      37.8057,
+      -122.4365452
+    ]
+  },
+  "10": {
+    "platform": "delivery_drone",
+    "callsign": "DRONE 10",
+    "home": [
+      37.8057,
+      -122.4364884
+    ]
+  },
+  "11": {
+    "platform": "delivery_drone",
+    "callsign": "DRONE 11",
+    "home": [
+      37.8057,
+      -122.4364315
+    ]
+  },
+  "12": {
+    "platform": "delivery_drone",
+    "callsign": "DRONE 12",
+    "home": [
+      37.8057,
+      -122.4363747
+    ]
+  },
+  "13": {
+    "platform": "delivery_drone",
+    "callsign": "DRONE 13",
+    "home": [
+      37.8057,
+      -122.4363178
+    ]
+  },
+  "14": {
+    "platform": "delivery_drone",
+    "callsign": "DRONE 14",
+    "home": [
+      37.8057,
+      -122.436261
+    ]
+  },
+  "15": {
+    "platform": "delivery_drone",
+    "callsign": "DRONE 15",
+    "home": [
+      37.8057,
+      -122.4362041
+    ]
+  },
+  "16": {
+    "platform": "delivery_drone",
+    "callsign": "DRONE 16",
+    "home": [
+      37.8057,
+      -122.4361473
+    ]
+  },
+  "17": {
+    "platform": "delivery_drone",
+    "callsign": "DRONE 17",
+    "home": [
+      37.8057,
+      -122.4360904
+    ]
+  },
+  "18": {
+    "platform": "delivery_drone",
+    "callsign": "DRONE 18",
+    "home": [
+      37.8057,
+      -122.4360336
+    ]
+  },
+  "19": {
+    "platform": "delivery_drone",
+    "callsign": "DRONE 19",
+    "home": [
+      37.8057,
+      -122.4359767
+    ]
+  },
+  "20": {
+    "platform": "delivery_drone",
+    "callsign": "DRONE 20",
+    "home": [
+      37.8057,
+      -122.4359199
+    ]
+  },
+  "21": {
+    "platform": "delivery_drone",
+    "callsign": "DRONE 21",
+    "home": [
+      37.8057,
+      -122.435863
+    ]
+  },
+  "22": {
+    "platform": "delivery_drone",
+    "callsign": "DRONE 22",
+    "home": [
+      37.8057,
+      -122.4358062
+    ]
+  },
+  "23": {
+    "platform": "delivery_drone",
+    "callsign": "DRONE 23",
+    "home": [
+      37.8057,
+      -122.4357493
+    ]
+  },
+  "24": {
+    "platform": "delivery_drone",
+    "callsign": "DRONE 24",
+    "home": [
+      37.8057,
+      -122.4356925
+    ]
+  },
+  "25": {
+    "platform": "delivery_car",
+    "callsign": "CAR 1",
+    "home": [
+      37.8045,
+      -122.436
+    ]
+  },
+  "26": {
+    "platform": "delivery_car",
+    "callsign": "CAR 2",
+    "home": [
+      37.8045,
+      -122.4359318
+    ]
+  },
+  "27": {
+    "platform": "delivery_car",
+    "callsign": "CAR 3",
+    "home": [
+      37.8045,
+      -122.4358636
+    ]
+  },
+  "28": {
+    "platform": "delivery_car",
+    "callsign": "CAR 4",
+    "home": [
+      37.8045,
+      -122.4357953
+    ]
+  },
+  "29": {
+    "platform": "delivery_car",
+    "callsign": "CAR 5",
+    "home": [
+      37.8045,
+      -122.4357271
+    ]
+  },
+  "30": {
+    "platform": "delivery_car",
+    "callsign": "CAR 6",
+    "home": [
+      37.8045,
+      -122.4356589
+    ]
+  },
+  "31": {
+    "platform": "delivery_car",
+    "callsign": "CAR 7",
+    "home": [
+      37.8045,
+      -122.4355907
+    ]
+  },
+  "32": {
+    "platform": "delivery_car",
+    "callsign": "CAR 8",
+    "home": [
+      37.8045,
+      -122.4355225
+    ]
+  },
+  "33": {
+    "platform": "delivery_plane",
+    "callsign": "PLANE 1",
+    "home": [
+      37.8061,
+      -122.436
+    ]
+  },
+  "34": {
+    "platform": "delivery_plane",
+    "callsign": "PLANE 2",
+    "home": [
+      37.8057407,
+      -122.436
+    ]
+  },
+  "35": {
+    "platform": "delivery_drone",
+    "callsign": "DRONE 25",
+    "home": [
+      37.8089,
+      -122.4105
+    ]
+  },
+  "36": {
+    "platform": "delivery_drone",
+    "callsign": "DRONE 26",
+    "home": [
+      37.8089,
+      -122.4104431
+    ]
+  },
+  "37": {
+    "platform": "delivery_drone",
+    "callsign": "DRONE 27",
+    "home": [
+      37.8089,
+      -122.4103863
+    ]
+  },
+  "38": {
+    "platform": "delivery_drone",
+    "callsign": "DRONE 28",
+    "home": [
+      37.8089,
+      -122.4103294
+    ]
+  },
+  "39": {
+    "platform": "delivery_drone",
+    "callsign": "DRONE 29",
+    "home": [
+      37.8089,
+      -122.4102726
+    ]
+  },
+  "40": {
+    "platform": "delivery_drone",
+    "callsign": "DRONE 30",
+    "home": [
+      37.8089,
+      -122.4102157
+    ]
+  },
+  "41": {
+    "platform": "delivery_drone",
+    "callsign": "DRONE 31",
+    "home": [
+      37.8089,
+      -122.4101589
+    ]
+  },
+  "42": {
+    "platform": "delivery_drone",
+    "callsign": "DRONE 32",
+    "home": [
+      37.8089,
+      -122.410102
+    ]
+  },
+  "43": {
+    "platform": "delivery_drone",
+    "callsign": "DRONE 33",
+    "home": [
+      37.8089,
+      -122.4100452
+    ]
+  },
+  "44": {
+    "platform": "delivery_drone",
+    "callsign": "DRONE 34",
+    "home": [
+      37.8089,
+      -122.4099883
+    ]
+  },
+  "45": {
+    "platform": "delivery_drone",
+    "callsign": "DRONE 35",
+    "home": [
+      37.8089,
+      -122.4099315
+    ]
+  },
+  "46": {
+    "platform": "delivery_drone",
+    "callsign": "DRONE 36",
+    "home": [
+      37.8089,
+      -122.4098746
+    ]
+  },
+  "47": {
+    "platform": "delivery_drone",
+    "callsign": "DRONE 37",
+    "home": [
+      37.8089,
+      -122.4098178
+    ]
+  },
+  "48": {
+    "platform": "delivery_drone",
+    "callsign": "DRONE 38",
+    "home": [
+      37.8089,
+      -122.4097609
+    ]
+  },
+  "49": {
+    "platform": "delivery_drone",
+    "callsign": "DRONE 39",
+    "home": [
+      37.8089,
+      -122.4097041
+    ]
+  },
+  "50": {
+    "platform": "delivery_drone",
+    "callsign": "DRONE 40",
+    "home": [
+      37.8089,
+      -122.4096472
+    ]
+  },
+  "51": {
+    "platform": "delivery_boat",
+    "callsign": "BOAT 1",
+    "home": [
+      37.8106,
+      -122.408
+    ]
+  },
+  "52": {
+    "platform": "delivery_boat",
+    "callsign": "BOAT 2",
+    "home": [
+      37.8104203,
+      -122.408
+    ]
+  },
+  "53": {
+    "platform": "delivery_boat",
+    "callsign": "BOAT 3",
+    "home": [
+      37.8102407,
+      -122.408
+    ]
+  },
+  "54": {
+    "platform": "delivery_boat",
+    "callsign": "BOAT 4",
+    "home": [
+      37.810061,
+      -122.408
+    ]
+  }
+}

@@ -1,0 +1,166 @@
+"""Oversight load and quality (METRICS.md section 3) on synthetic logs."""
+
+import pytest
+
+from eval.measure import compute
+from eval.measure.oversight import min_view_s
+
+from .logkit import Log
+
+
+def _held(log, n, t0=100.0, every=10.0, codes=("SEP_MARGINAL",), risk="cargo_only", first_id=1, kind="deliver"):
+    ids = []
+    for k in range(n):
+        iid = first_id + k
+        log.intent(t0 + k * every, iid, kind, parcel=None, held=list(codes), risk=risk)
+        ids.append(iid)
+    return ids
+
+
+def test_load_latency_expiry(tmp_path):
+    log = Log()
+    ids = _held(log, 4, codes=("SEP_MARGINAL",))
+    log.approve(130, ids[0])            # latency 30
+    log.reject(170, ids[1])             # latency 60
+    log.expire(420, ids[2])             # nothing sent
+    log.went_on(430, ids[3])            # sent by policy
+    _held(log, 1, t0=500, codes=("NAV_DEGRADED_ACCURACY",), risk="people_near", first_id=10)
+    log.expire(800, 10)
+    log.issue(600, "fleet_conflict", uid="3")
+    log.issue(610, "delivery_failed", uid="4", id="delivery:p-9")
+    d = log.write(tmp_path / "r", run={"operators": 1, "end_s": 3600.0},
+                  truth=[{"t": 5.0, "wall": 1781456405.0, "ours": [{"uid": u} for u in range(1, 11)]}])
+    o = compute(d, write=False)["oversight"]
+    ld, q = o["load"], o["quality"]
+    assert o["exposure"]["vehicles"] == 10 and o["exposure"]["vehicle_hours"] == pytest.approx(10.0)
+    assert ld["held_items"] == 5 and ld["alerts"] == 2 and ld["items"] == 7
+    assert ld["items_per_operator_hour"] == pytest.approx(7.0)
+    assert ld["held_per_vehicle_hour"] == pytest.approx(0.5)
+    assert ld["held_by_code"] == {"SEP_MARGINAL": 4, "NAV_DEGRADED_ACCURACY": 1}
+    assert ld["held_by_risk_class"] == {"cargo_only": 4, "people_near": 1}
+    assert ld["alerts_by_kind"] == {"fleet_conflict": 1, "delivery_failed": 1}
+    assert q["outcomes"]["approve"] == 1 and q["outcomes"]["reject"] == 1
+    assert q["outcomes"]["expired"] == 2 and q["outcomes"]["went_on"] == 1
+    assert q["decisions_by_operator"] == 2
+    assert q["latency_s"]["p50"] == pytest.approx(45.0)
+    assert q["agreement_rate"] == pytest.approx(0.5)
+    ex = q["expiry"]
+    assert ex["unanswered_at_deadline"] == 3 and ex["went_on"] == 1 and ex["nothing_sent"] == 2
+    assert ex["by_risk_class"]["cargo_only"]["fraction"] == pytest.approx(0.5)
+    assert ex["by_risk_class"]["people_near"]["fraction"] == pytest.approx(1.0)
+    rows = {r["class"]: r for r in q["pass_marks"]["rows"]}
+    assert rows["cargo_only"]["held_unanswered_met"] is False
+    assert rows["passengers"]["held_unanswered_at_deadline"] is None
+    assert rows["cargo_only"]["planted_caught"] is None
+    # nobody's handling time on record: the attention measures are null with a reason
+    assert q["meaningful_fraction"] is None and "decisions" in q["attention_reason"]
+
+
+def test_queue_and_standing(tmp_path):
+    log = Log()
+    _held(log, 2, t0=0.0, every=0.0)
+    log.approve(100, 1)
+    log.approve(250, 2)                 # pending 250 s of a 300 s deadline: standing
+    d = log.write(tmp_path / "r", run={"end_s": 1000.0})
+    ld = compute(d, write=False)["oversight"]["load"]
+    assert ld["queue"]["max"] == 2
+    assert ld["queue"]["mean"] == pytest.approx((100 + 250) / 1000.0, abs=1e-3)
+    assert ld["standing_items"] == 1
+
+
+def test_flood_windows(tmp_path):
+    log = Log()
+    for k in range(12):
+        log.issue(60 + k * 30, "traffic_conflict", uid=str(k))       # 12 in 6 minutes
+    log.issue(2000, "traffic_conflict", uid="x")
+    d = log.write(tmp_path / "r", run={"end_s": 3600.0})
+    fl = compute(d, write=False)["oversight"]["load"]["floods_all_items"]
+    assert fl["windows"] == 6 and fl["windows_with_10_or_more"] == 1
+    assert fl["flood_periods"] == 1
+    # starts at the 10th arrival (330 s), ends when fewer than 5 remain in the trailing 10 min
+    p = fl["periods"][0]
+    assert p["from_s"] == 330 and 330 < p["to_s"] <= 1000
+
+
+def test_approve_streak(tmp_path):
+    log = Log()
+    ids = _held(log, 10, t0=10, every=10)
+    for k, i in enumerate(ids):
+        if k == 3:
+            log.reject(15 + i * 10, i)
+        else:
+            log.approve(15 + i * 10, i)
+    d = log.write(tmp_path / "r")
+    s = compute(d, write=False)["oversight"]["quality"]["approve_streak"]
+    assert s["longest"] == 6
+    assert s["streaks_of_8_or_more"] == 0
+
+
+def _decision(item, t, seen, h, action="approve", words=8):
+    return {"t_s": t, "seen_s": seen, "item": f"intent:{item}", "kind": "deliver", "codes": ["SEP_MARGINAL"],
+            "action": action, "reason": "r", "status": 200, "handling_s": h,
+            "card": {"text": " ".join(["w"] * words)}}
+
+
+def test_charged_clock_attention(tmp_path):
+    # min_view_s for an 8-word card: 2 + 8/4 = 4 s
+    assert min_view_s({"text": "a b c d e f g h"}) == pytest.approx(4.0)
+    assert min_view_s({"text": "a"}) == pytest.approx(3.0)
+    log = Log()
+    ids = _held(log, 4, t0=100, every=100)
+    for k, i in enumerate(ids):
+        log.approve(110 + k * 100, i)
+    dec = [_decision(ids[0], 110, 100, 10.0), _decision(ids[1], 210, 200, 2.0),
+           _decision(ids[2], 310, 300, 5.0), _decision(ids[3], 410, None, 10.0)]
+    d = log.write(tmp_path / "r", run={"clock": "charged", "end_s": 600.0}, decisions=dec)
+    q = compute(d, write=False)["oversight"]["quality"]
+    assert q["busy_s"] == pytest.approx(27.0)
+    assert q["utilisation"] == pytest.approx(27.0 / 600.0, abs=1e-4)
+    assert q["informed_fraction"] == pytest.approx(0.5)
+    assert q["quick_fraction"] == pytest.approx(0.25)
+    assert q["blind_fraction"] == pytest.approx(0.25)
+    assert q["meaningful_fraction"] == pytest.approx(0.5)
+    assert q["time_to_first_view_s"]["max"] == pytest.approx(0.0)
+
+
+@pytest.mark.parametrize("n,flagged", [(8, 8), (7, 0)])
+def test_rubber_stamp_streak_flag(tmp_path, n, flagged):
+    log = Log()
+    ids = _held(log, n, t0=100, every=20)
+    dec = []
+    for k, i in enumerate(ids):
+        log.approve(101 + k * 20, i)
+        dec.append(_decision(i, 101 + k * 20, 100 + k * 20, 1.0))
+    d = log.write(tmp_path / "r", run={"clock": "charged"}, decisions=dec)
+    q = compute(d, write=False)["oversight"]["quality"]
+    assert q["approvals_in_flagged_streaks"] == flagged
+
+
+def test_officer_routing(tmp_path):
+    log = Log()
+    _held(log, 3, t0=100, every=10)
+    log.add(100, "triage.routed", item="intent:1", input={}, route={"route": "officer", "deadline_t": 0})
+    log.add(130, "triage.verdict", item="intent:1", by="agent-watch", verdict="handled", note="")
+    log.add(110, "triage.routed", item="intent:2", input={}, route={"route": "officer", "deadline_t": 0})
+    log.add(140, "triage.verdict", item="intent:2", by="agent-watch", verdict="escalated", note="", recommendation="approve")
+    log.add(120, "triage.routed", item="intent:3", input={}, route={"route": "person", "why": "x"})
+    log.approve(150, 2)
+    log.approve(150, 3)
+    d = log.write(tmp_path / "r")
+    o = compute(d, write=False)["oversight"]
+    assert o["load"]["held_items"] == 2
+    assert o["load"]["officer"]["by_route"] == {"handled": 1, "escalated": 1, "person": 1}
+    lat = o["quality"]["latency_s"]
+    assert lat["n"] == 2 and lat["max"] == pytest.approx(30.0)   # intent 2 reached the person at 140
+
+
+def test_arm_record(tmp_path):
+    log = Log()
+    _held(log, 2)
+    log.approve(120, 1)
+    dec = [dict(_decision(1, 120, 100, 0.0), model={"calls": 2, "input_tokens": 100, "output_tokens": 20, "wall_s": 3.0, "usd": None}),
+           dict(_decision(2, 130, 110, 0.0), status=409)]
+    d = log.write(tmp_path / "r", decisions=dec)
+    arm = compute(d, write=False)["oversight"]["quality"]["arm"]
+    assert arm["actions"] == 2 and arm["refused_by_api"] == 1
+    assert arm["model"]["calls"] == 2 and arm["model"]["usd"] is None

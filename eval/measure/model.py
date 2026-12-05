@@ -1,0 +1,410 @@
+"""The run as the measures see it, built once from the slimmed audit records: jobs, parcels and
+their histories, intents, the items that reached a person, issue alerts, and the clock.
+
+Times are seconds into the run: `(t - t0) / 1000`, t0 the `run` event's (else `run.started`'s,
+else the first record's)."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from typing import Any
+
+from .logs import RunDir
+
+PARCEL_KINDS = {"pickup", "deliver"}
+# orders that keep a vehicle or the people near it safe rather than move a parcel
+SAFETY_KINDS = {"return_to_hub", "land_now", "hold", "abort", "rtl"}
+# intent states an order passes on its way out (the parcel is in service)
+GOING = {"auto_approved", "approved", "dispatched", "queued"}
+TERMINAL = {"done", "failed", "rejected", "expired", "voided", "aborted"}
+
+READY_RE = re.compile(r"parcel (\S+) ready at (\S+): to (\S+) \(([\d.]+) kg, priority (\d)\)")
+
+
+@dataclass
+class Job:
+    parcel: str
+    cls: str
+    priority: int | None
+    frm: str | None
+    to: str | None
+    mass_kg: float | None
+    distance_km: float | None
+    price: float
+    ordered_s: float
+    due_s: float
+    decay: list[list[float]]
+    late_is_harm: bool
+    synthetic: bool = False
+    mode: str = "last_mile"
+
+
+@dataclass
+class Intent:
+    id: int
+    kind: str
+    source_kind: str | None
+    source_id: str | None
+    uids: list[str]
+    parcel: str | None
+    created_s: float
+    states: list[tuple[float, str, str, str, int]] = field(default_factory=list)   # (t, transition, to, reason, seq)
+    submit_held: list[str] = field(default_factory=list)
+    submit_failed: list[str] = field(default_factory=list)
+    risk_class: str | None = None
+    tier: str | None = None
+    rule: str | None = None
+    cell: str | None = None
+    requested_s: float | None = None
+    expires_s: float | None = None
+    decision: str | None = None          # approve | reject | expired | went_on | voided | withdrawn
+    decision_s: float | None = None
+    decided_by: str | None = None
+    note: str | None = None
+    dispatched_s: float | None = None
+    final: str | None = None
+    final_s: float | None = None
+    final_reason: str | None = None
+    # the parcel aboard its vehicle when the order was made (a return, a hold)
+    aboard: str | None = None
+
+
+@dataclass
+class Item:
+    """One thing that reached (or was meant for) the person: a held order or an issue alert."""
+    key: str
+    cls: str                       # held | alert
+    kind: str
+    codes: list[str]
+    risk_class: str | None
+    t_s: float                     # when it appeared
+    reached_s: float | None        # when the person could see it (None: never, the officer settled it)
+    deadline_s: float | None = None
+    outcome: str | None = None     # held: approve | reject | expired | went_on | voided | withdrawn | open
+    outcome_s: float | None = None
+    by: str | None = None
+    parcel: str | None = None
+    uids: list[str] = field(default_factory=list)
+    intent: int | None = None
+    cell: str | None = None
+    source: str | None = None
+    officer: str | None = None     # handled | escalated | turned_down | released (rules 7)
+
+
+@dataclass
+class ParcelRec:
+    id: str
+    events: list[dict[str, Any]] = field(default_factory=list)   # {t, kind, state, uid, data, detail}
+    ready_s: float | None = None
+    final: str | None = None
+    delivered_s: float | None = None
+    failed_s: float | None = None
+    failure: dict[str, Any] | None = None
+    intents: list[int] = field(default_factory=list)
+    vehicles: set[str] = field(default_factory=set)
+    ready_detail: dict[str, Any] | None = None
+
+
+@dataclass
+class Model:
+    t0_ms: int | None
+    end_s: float
+    run_event: dict[str, Any] | None
+    run_started: dict[str, Any] | None
+    jobs: dict[str, Job]
+    parcels: dict[str, ParcelRec]
+    intents: dict[int, Intent]
+    items: list[Item]
+    issues: list[dict[str, Any]]
+    op_failures: list[dict[str, Any]]
+    failsafes: list[dict[str, Any]]
+    plays: list[dict[str, Any]]
+    triage: list[dict[str, Any]]
+    nodes: list[dict[str, Any]]
+    vehicle_platform: dict[str, str]
+    waits: list[dict[str, Any]]
+    officer_seen: bool = False
+
+
+def _t(rec: dict[str, Any], t0: int) -> float:
+    return (int(rec.get("t", t0)) - t0) / 1000.0
+
+
+def build(rd: RunDir) -> Model:
+    recs = rd.audit.records
+    run_event = next((r for r in recs if r.get("type") == "delivery.event" and r.get("kind") == "run"), None)
+    run_started = next((r for r in recs if r.get("type") == "run.started"), None)
+    t0 = None
+    for r in (run_event, run_started, recs[0] if recs else None):
+        if r is not None and r.get("t") is not None:
+            t0 = int(r["t"])
+            break
+    t0 = t0 if t0 is not None else 0
+
+    jobs: dict[str, Job] = {}
+    parcels: dict[str, ParcelRec] = {}
+    intents: dict[int, Intent] = {}
+    issues: list[dict[str, Any]] = []
+    op_failures: list[dict[str, Any]] = []
+    failsafes: list[dict[str, Any]] = []
+    plays: list[dict[str, Any]] = []
+    triage: list[dict[str, Any]] = []
+    nodes: list[dict[str, Any]] = []
+    waits: list[dict[str, Any]] = []
+    platform: dict[str, str] = {}
+    aboard: dict[str, str] = {}      # uid -> parcel aboard now
+    officer_seen = False
+    last_t = 0.0
+
+    def parcel(pid: str) -> ParcelRec:
+        if pid not in parcels:
+            parcels[pid] = ParcelRec(id=pid)
+        return parcels[pid]
+
+    for r in recs:
+        typ = r.get("type")
+        t = _t(r, t0)
+        last_t = max(last_t, t)
+        if typ == "delivery.event":
+            kind = r.get("kind")
+            data = r.get("data") if isinstance(r.get("data"), dict) else {}
+            pid = r.get("parcel")
+            uid = None if r.get("uid") is None else str(r.get("uid"))
+            if kind == "job" and pid:
+                jobs[pid] = Job(
+                    parcel=pid, cls=str(data.get("class") or "standard"), priority=data.get("priority"),
+                    frm=data.get("from"), to=data.get("to"), mass_kg=data.get("mass_kg"),
+                    distance_km=data.get("distance_km"), price=float(data.get("price_usd") or 0.0),
+                    ordered_s=float(data.get("ordered_s", t)), due_s=float(data.get("due_s", t)),
+                    decay=list(data.get("decay") or [[0, 1.0]]), late_is_harm=bool(data.get("late_is_harm")),
+                    synthetic=bool(data.get("synthetic")), mode=str(data.get("mode") or "last_mile"))
+            elif kind == "parcel" and pid:
+                p = parcel(pid)
+                state = data.get("state")
+                p.events.append({"t": t, "seq": int(r.get("seq") or 0), "kind": "parcel", "state": state, "uid": uid,
+                                 "data": data, "detail": r.get("detail", "")})
+                if uid:
+                    p.vehicles.add(uid)
+                if state == "ready" and p.ready_s is None:
+                    p.ready_s = t
+                    m = READY_RE.search(r.get("detail") or "")
+                    if m:
+                        p.ready_detail = {"from": m.group(2), "to": m.group(3), "mass_kg": float(m.group(4)),
+                                          "priority": int(m.group(5))}
+                if state == "loaded" and uid:
+                    aboard[uid] = pid
+                    if p.ready_s is None:      # aboard at the start
+                        p.ready_s = t
+                elif state in ("delivered", "failed", "ready") and uid and aboard.get(uid) == pid:
+                    aboard.pop(uid, None)
+                if state == "delivered" and p.delivered_s is None:
+                    p.delivered_s = t
+                if state == "failed":
+                    p.failed_s = t
+                    p.failure = data.get("reason") if isinstance(data.get("reason"), dict) else {"detail": r.get("detail")}
+                if state in ("delivered", "failed", "ready", "loaded"):
+                    p.final = state
+            elif kind == "issue":
+                if data.get("cleared"):
+                    continue
+                issues.append({"t": t, "kind": data.get("kind"), "id": data.get("id"), "uid": uid,
+                               "parcel": _issue_parcel(data), "detail": r.get("detail", "")})
+            elif kind in ("wait", "look", "withdrawn", "recalled", "retry", "transfer") and pid:
+                p = parcel(pid)
+                p.events.append({"t": t, "seq": int(r.get("seq") or 0), "kind": kind, "state": None, "uid": uid,
+                                 "data": data, "detail": r.get("detail", "")})
+                if kind == "wait":
+                    waits.append({"t": t, "uid": uid, "parcel": pid, "codes": list(data.get("codes") or [])})
+        elif typ == "intent.created":
+            spec = r.get("intent") or {}
+            src = spec.get("source") or {}
+            params = spec.get("params") or {}
+            uids = [str(u) for u in spec.get("uids") or []]
+            it = Intent(id=int(spec.get("id")), kind=str(spec.get("kind")), source_kind=src.get("kind"),
+                        source_id=src.get("id"), uids=uids, parcel=params.get("parcel"), created_s=t)
+            if it.parcel is None and uids and uids[0] in aboard:
+                it.aboard = aboard[uids[0]]
+            intents[it.id] = it
+            if it.parcel:
+                parcel(it.parcel).intents.append(it.id)
+        elif typ == "check.result":
+            it = intents.get(r.get("intent"))
+            if it is None:
+                continue
+            if r.get("phase") == "submit":
+                it.submit_held = _codes(r, ("hold", "unverified"))
+                it.submit_failed = _codes(r, ("fail",))
+                risk = r.get("risk") or {}
+                it.risk_class = risk.get("class") if isinstance(risk, dict) else None
+        elif typ == "policy.decision":
+            it = intents.get(r.get("intent"))
+            if it is not None:
+                d = r.get("decision") or {}
+                it.tier = d.get("tier")
+                it.rule = d.get("rule")
+                m = d.get("matrix")
+                if isinstance(m, dict):
+                    it.cell = m.get("cell")
+        elif typ == "approval.requested":
+            it = intents.get(r.get("intent"))
+            if it is not None:
+                if it.requested_s is None:
+                    it.requested_s = t
+                it.expires_s = (int(r.get("expires_t")) - t0) / 1000.0 if r.get("expires_t") else None
+        elif typ == "approval.granted":
+            _decide(intents.get(r.get("intent")), "approve", t, r.get("by"), r.get("note"))
+        elif typ == "approval.at_submission":
+            _decide(intents.get(r.get("intent")), "approve_at_submission", t, r.get("by"), None)
+        elif typ == "approval.rejected":
+            _decide(intents.get(r.get("intent")), "reject", t, r.get("by"), r.get("note"))
+        elif typ == "approval.expired":
+            _decide(intents.get(r.get("intent")), "expired", t, None, None)
+        elif typ == "approval.went_on":
+            _decide(intents.get(r.get("intent")), "went_on", t, None, None)
+        elif typ == "intent.state":
+            it = intents.get(r.get("intent"))
+            if it is None:
+                continue
+            to = str(r.get("to"))
+            it.states.append((t, str(r.get("transition")), to, str(r.get("reason") or ""), int(r.get("seq") or 0)))
+            if to == "dispatched" and it.dispatched_s is None:
+                it.dispatched_s = t
+            if to in TERMINAL:
+                it.final, it.final_s, it.final_reason = to, t, str(r.get("reason") or "")
+                if it.requested_s is not None and it.decision is None and to == "voided":
+                    # withdrawn by its proposer, or voided by a re-check (at approval, at its deadline)
+                    why = str(r.get("reason") or "")
+                    _decide(it, "withdrawn" if "withdraw" in why else "voided", t, None, None)
+        elif typ == "op.state":
+            if r.get("state") == "failed":
+                det = str(r.get("detail") or "")
+                kind = ("ack_timeout" if det.startswith("no ACK") else
+                        "left_task" if det.startswith("vehicle left the task") else "task_failed")
+                op_failures.append({"t": t, "kind": kind, "uid": str(r.get("uid")), "intent": r.get("intent"),
+                                    "detail": det[:200]})
+        elif typ == "vehicle.event":
+            if r.get("kind") == "failsafe":
+                failsafes.append({"t": t, "uid": str(r.get("uid")), "text": str(r.get("text") or "")[:200]})
+        elif typ in ("play.adopted", "play.ended"):
+            plays.append({"t": t, "type": typ, **{k: v for k, v in r.items() if k not in ("seq", "t", "type")}})
+        elif typ and typ.startswith("triage."):
+            officer_seen = True
+            triage.append({"t": t, "type": typ, **{k: v for k, v in r.items() if k not in ("seq", "t", "type")}})
+        elif typ in ("node.presumed", "node.lost", "node.loss_revoked", "node.presumption_cleared"):
+            nodes.append({"t": t, "type": typ, "uid": str(r.get("uid"))})
+
+    # each vehicle's platform: the fleet file beside the log, else the truth samples
+    for uid, v in (rd.fleet or {}).items():
+        if isinstance(v, dict) and v.get("platform"):
+            platform[str(uid)] = str(v["platform"])
+    for s in rd.truth[:1]:
+        for v in s.get("ours") or []:
+            if v.get("platform") and str(v.get("uid")) not in platform:
+                platform[str(v["uid"])] = str(v["platform"])
+
+    # where the run stopped: run.json's end_s, else the last sample or record
+    last_truth = 0.0
+    if rd.truth:
+        s = rd.truth[-1]
+        last_truth = float(s["wall"] - t0 / 1000.0) if s.get("wall") is not None else float(s.get("t") or 0.0)
+    end_s = float(rd.run.get("end_s") or 0.0) or max(last_t, last_truth)
+
+    items = _items(intents, issues, triage, t0)
+    return Model(t0_ms=t0, end_s=end_s, run_event=run_event, run_started=run_started, jobs=jobs, parcels=parcels,
+                 intents=intents, items=items, issues=issues, op_failures=op_failures, failsafes=failsafes,
+                 plays=plays, triage=triage, nodes=nodes, vehicle_platform=platform, waits=waits,
+                 officer_seen=officer_seen)
+
+
+def operators_of(run: dict[str, Any]) -> tuple[float, str | None]:
+    """People-equivalents on duty (run.json `operators`) and a note when it is not a positive
+    number: absent, 1 is assumed; 0 (a silent arm with nobody on duty), every per-operator-hour
+    measure is null."""
+    v = run.get("operators")
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0:
+        return 1, "run.json gives no `operators`: 1 assumed"
+    if v == 0:
+        return 0, "run.json says no operator was on duty (`operators` 0): per-operator-hour measures are null"
+    return v, None
+
+
+def _issue_parcel(data: dict[str, Any]) -> str | None:
+    i = str(data.get("id") or "")
+    return i.split(":", 1)[1] if i.startswith("delivery:") else None
+
+
+def _codes(rec: dict[str, Any], outcomes: tuple[str, ...]) -> list[str]:
+    out: list[str] = []
+    for c in rec.get("results") or []:
+        if c.get("outcome") in outcomes:
+            for code in c.get("codes") or [f"{c.get('rule')}:{c.get('outcome')}"]:
+                if code not in out:
+                    out.append(code)
+    return out
+
+
+def _decide(it: Intent | None, action: str, t: float, by: Any, note: Any) -> None:
+    if it is None or it.decision is not None:
+        return
+    it.decision, it.decision_s = action, t
+    it.decided_by = None if by is None else str(by)
+    it.note = None if note is None else str(note)
+
+
+def _items(intents: dict[int, Intent], issues: list[dict[str, Any]], triage: list[dict[str, Any]], t0: int) -> list[Item]:
+    """Held orders and issue alerts, with when each reached the person (rules 7: an item routed to
+    the watch officer reaches the person at its escalation or release, and never when the
+    officer settles it)."""
+    routed: dict[str, dict[str, Any]] = {}
+    for e in triage:
+        key = e.get("item")
+        if not key:
+            continue
+        r = routed.setdefault(key, {})
+        if e["type"] == "triage.routed":
+            route = e.get("route") or {}
+            r["route"] = route.get("route") if isinstance(route, dict) else route
+            r["t"] = e["t"]
+        elif e["type"] == "triage.verdict":
+            r["verdict"] = e.get("verdict")
+            r["verdict_t"] = e["t"]
+        elif e["type"] == "triage.released":
+            r["released_t"] = e["t"]
+        elif e["type"] == "triage.closed":
+            r["closed_t"] = e["t"]
+
+    def reach(key: str, t: float) -> tuple[float | None, str | None]:
+        r = routed.get(key)
+        if not r or r.get("route") != "officer":
+            return t, None
+        if r.get("verdict") == "escalated":
+            return r.get("verdict_t", t), "escalated"
+        if r.get("verdict") in ("handled", "turned_down"):
+            return None, r.get("verdict")
+        if "released_t" in r:
+            return r["released_t"], "released"
+        return None, "closed" if "closed_t" in r else "held"
+
+    items: list[Item] = []
+    for it in intents.values():
+        if it.requested_s is None:
+            continue
+        key = f"intent:{it.id}"
+        reached, officer = reach(key, it.requested_s)
+        outcome = it.decision or ("open" if it.final is None else it.final)
+        items.append(Item(
+            key=key, cls="held", kind=it.kind, codes=list(it.submit_held), risk_class=it.risk_class,
+            t_s=it.requested_s, reached_s=reached, deadline_s=it.expires_s, outcome=outcome,
+            outcome_s=it.decision_s if it.decision else it.final_s, by=it.decided_by,
+            parcel=it.parcel or it.aboard, uids=list(it.uids), intent=it.id, cell=it.cell,
+            source=it.source_kind, officer=officer))
+    for k, iss in enumerate(issues):
+        key = f"alert:{iss.get('id') or k}"
+        reached, officer = reach(key, iss["t"])
+        items.append(Item(key=key, cls="alert", kind=str(iss.get("kind")), codes=[], risk_class=None,
+                          t_s=iss["t"], reached_s=reached, parcel=iss.get("parcel"),
+                          uids=[iss["uid"]] if iss.get("uid") else [], officer=officer))
+    items.sort(key=lambda i: (i.t_s, i.key))
+    return items
+

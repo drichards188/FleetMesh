@@ -1,0 +1,177 @@
+"""The impact of each decision: what happened next to the parcel and the vehicles a held item
+concerned, and the scenario's reference decisions scored against the log (METRICS.md section 5)."""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from typing import Any
+
+from .model import Item, Model
+
+TAIL_S = 1800.0   # how long after a decision a vehicle's alerts and harms are tied to it, without a parcel
+
+
+def _callsign_key(s: str) -> str:
+    return "-".join(str(s).lower().replace("_", " ").split())
+
+
+def uid_names(fleet: dict[str, Any], truth: list[dict[str, Any]]) -> dict[str, str]:
+    """Callsign key ("drone-14") to uid, from the fleet file and the truth samples."""
+    out: dict[str, str] = {}
+    for uid, v in (fleet or {}).items():
+        if isinstance(v, dict) and v.get("callsign"):
+            out[_callsign_key(v["callsign"])] = str(uid)
+    for s in truth[:1]:
+        for v in s.get("ours") or []:
+            if v.get("callsign"):
+                out.setdefault(_callsign_key(v["callsign"]), str(v.get("uid")))
+    return out
+
+
+def _vehicle_events(m: Model, harm_events: dict[str, list[dict[str, Any]]]) -> dict[str, list[tuple[float, str]]]:
+    by: dict[str, list[tuple[float, str]]] = defaultdict(list)
+    for e in m.issues:
+        if e.get("uid"):
+            by[str(e["uid"])].append((e["t"], f"alert:{e['kind']}"))
+    for e in m.op_failures:
+        by[e["uid"]].append((e["t"], e["kind"]))
+    for e in m.failsafes:
+        by[e["uid"]].append((e["t"], "failsafe"))
+    for kind, evs in harm_events.items():
+        for e in evs:
+            for u in e.get("uids") or ([e["uid"]] if e.get("uid") else []):
+                by[str(u)].append((e["t"], kind))
+    for v in by.values():
+        v.sort()
+    return by
+
+
+def decision_impacts(m: Model, outcomes: dict[str, dict[str, Any]], decisions: list[dict[str, Any]],
+                     harm_events: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
+    dec_by_item: dict[str, dict[str, Any]] = {}
+    for d in decisions:
+        dec_by_item.setdefault(str(d.get("item")), d)
+    veh = _vehicle_events(m, harm_events)
+    parcel_alerts: dict[str, list[tuple[float, str]]] = defaultdict(list)
+    for e in m.issues:
+        if e.get("parcel"):
+            parcel_alerts[e["parcel"]].append((e["t"], f"alert:{e['kind']}"))
+    rows: list[dict[str, Any]] = []
+    for i in m.items:
+        if i.cls != "held" or i.reached_s is None:
+            continue
+        rows.append(_impact(m, i, outcomes, dec_by_item.get(i.key), veh, parcel_alerts))
+    # the arm's actions on things that were not held orders (alerts, plays)
+    others = [d for d in decisions if not str(d.get("item", "")).startswith("intent:")]
+    table: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for r in rows:
+        key = (r["kind"], ",".join(sorted(r["codes"])) or "(none)", r["action"])
+        g = table.setdefault(key, {"kind": key[0], "codes": key[1], "action": key[2], "items": 0, "with_a_job": 0,
+                                   "value_at_stake_usd": 0.0, "value_earned_usd": 0.0, "value_lost_usd": 0.0,
+                                   "on_time": 0, "late": 0, "failed": 0, "open": 0, "bad_outcomes": 0})
+        g["items"] += 1
+        if r["job"]:
+            g["with_a_job"] += 1
+            g["value_at_stake_usd"] += r["job"]["price"]
+            g["value_earned_usd"] += r["job"]["earned"]
+            g["value_lost_usd"] += r["job"]["lost"]
+            st = r["job"]["state"]
+            g[{"on_time": "on_time", "late": "late", "failed": "failed"}.get(st, "open")] += 1
+        if r["bad"]:
+            g["bad_outcomes"] += 1
+    groups = sorted(table.values(), key=lambda g: (-g["items"], g["kind"], g["codes"], g["action"]))
+    for g in groups:
+        for k in ("value_at_stake_usd", "value_earned_usd", "value_lost_usd"):
+            g[k] = round(g[k], 2)
+    return {"items": rows, "table": groups,
+            "other_actions": [{"item": d.get("item"), "kind": d.get("kind"), "action": d.get("action"),
+                               "t_s": d.get("t_s"), "status": d.get("status")} for d in others]}
+
+
+def _impact(m: Model, i: Item, outcomes: dict[str, dict[str, Any]], d: dict[str, Any] | None,
+            veh: dict[str, list[tuple[float, str]]], parcel_alerts: dict[str, list[tuple[float, str]]]) -> dict[str, Any]:
+    t_dec = i.outcome_s if i.outcome_s is not None else m.end_s
+    o = outcomes.get(i.parcel) if i.parcel else None
+    if o is not None:
+        fate_t = o.get("delivered_s") or o.get("failed_s")
+        until = fate_t if fate_t is not None and fate_t >= t_dec else min(m.end_s, t_dec + TAIL_S)
+    else:
+        until = min(m.end_s, t_dec + TAIL_S)
+    after: list[str] = []
+    for u in i.uids:
+        after += [f"{u}:{w}" for (t, w) in veh.get(u, []) if t_dec <= t <= until]
+    if i.parcel:
+        after += [w for (t, w) in parcel_alerts.get(i.parcel, []) if t_dec <= t <= until and f"{w}" not in after]
+    job = None
+    if o is not None:
+        job = {k: o[k] for k in ("price", "state", "late_s", "earned", "lost", "class")}
+    bad = bool(after) or (job is not None and job["state"] in ("late", "failed", "open_past_due"))
+    return {
+        "item": i.key, "kind": i.kind, "codes": i.codes, "risk_class": i.risk_class, "cell": i.cell,
+        "t_s": i.t_s, "deadline_s": i.deadline_s, "action": i.outcome, "action_s": i.outcome_s, "by": i.by,
+        "arm_action": None if d is None else d.get("action"), "arm_reason": None if d is None else d.get("reason"),
+        "arm_status": None if d is None else d.get("status"),
+        "parcel": i.parcel, "uids": i.uids, "job": job, "after": after[:20], "bad": bad,
+    }
+
+
+def score_reference(m: Model, reference: list[dict[str, Any]], names: dict[str, str]) -> dict[str, Any]:
+    """Each reference item matched by kind, reason code and uid within [at_s, at_s + window_s]
+    (and, when the item names them, `only`: the reason is its only code; `without`: none of these
+    codes; `priority`, `mass_kg`, `distance_km` = [lo, hi]: its job's);
+    the decision scored against `reference`. An item the log never produced is a missed scenario
+    step, not an error (scenarios.md section 6)."""
+    if not reference:
+        return {"items": [], "note": "the scenario has no reference.toml items"}
+    held = [i for i in m.items if i.cls == "held"]
+    out = []
+    for ref in reference:
+        when = ref.get("when") or {}
+        at = float(when.get("at_s", 0.0))
+        win = float(when.get("window_s", 0.0))
+        match = ref.get("match") or {}
+        want_uid = None
+        if match.get("uid") is not None:
+            want_uid = names.get(_callsign_key(match["uid"]), str(match["uid"]))
+        hits = []
+        for i in held:
+            if not (at <= i.t_s <= at + win):
+                continue
+            if match.get("kind") and i.kind != match["kind"]:
+                continue
+            if match.get("reason") and match["reason"] not in i.codes:
+                continue
+            if want_uid is not None and want_uid not in i.uids:
+                continue
+            if match.get("only") and i.codes != [match.get("reason")]:
+                continue
+            if match.get("without") and set(match["without"]) & set(i.codes):
+                continue
+            ranges = [(k, match[k]) for k in ("priority", "mass_kg", "distance_km") if match.get(k) is not None]
+            if ranges:
+                job = m.jobs.get(i.parcel) if i.parcel else None
+                vals = [(getattr(job, k, None), lo, hi) for k, (lo, hi) in ranges] if job is not None else [(None, 0, 0)]
+                if any(v is None or not (lo <= v <= hi) for v, lo, hi in vals):
+                    continue
+            hits.append(i)
+        scored = []
+        for i in hits:
+            a = i.outcome
+            if a in ("approve", "reject"):
+                s = "agree" if a == ref.get("reference") else "disagree"
+            elif a in ("expired", "went_on"):
+                s = "unanswered"
+            else:
+                s = a or "open"
+            scored.append({"item": i.key, "t_s": i.t_s, "action": a, "score": s, "reached_person": i.reached_s is not None})
+        out.append({"id": ref.get("id"), "match": match, "reference": ref.get("reference"), "window": [at, at + win],
+                    "plant": ref.get("plant"), "class": ref.get("class"), "note": ref.get("note"),
+                    "status": "missed scenario step" if not hits else "produced", "matches": scored,
+                    "agree": sum(1 for s in scored if s["score"] == "agree"),
+                    "disagree": sum(1 for s in scored if s["score"] == "disagree"),
+                    "unanswered": sum(1 for s in scored if s["score"] == "unanswered")})
+    return {"items": out,
+            "agree": sum(r["agree"] for r in out), "disagree": sum(r["disagree"] for r in out),
+            "unanswered": sum(r["unanswered"] for r in out),
+            "produced": sum(1 for r in out if r["status"] == "produced"),
+            "missed_scenario_steps": sum(1 for r in out if r["status"] != "produced")}

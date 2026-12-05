@@ -1,0 +1,29 @@
+{
+ "ok": true,
+ "scenario": "harbour-city",
+ "seed": 11,
+ "scale": 1.0,
+ "arm": "silent",
+ "variant": "base",
+ "policy": "sim/policy.toml",
+ "policy_sha256": "4a91f592cecd7b8aa222b7724072aa468fb7acb498b4c5e82623a78e1f7e2776",
+ "policy_overrides": {},
+ "env_overrides": {},
+ "duration_s": 3600.0,
+ "end_s": 3600.0,
+ "step_s": 5.0,
+ "clock": "paused",
+ "operator": {
+  "id": null,
+  "kind": "none",
+  "backend": null,
+  "model": null,
+  "handling_s": null
+ },
+ "operators": 1,
+ "binary_sha256": "3c3c1d0dbb2460947502dbf913b780b2ddd089655997d30c461f2d1dc68f32ec",
+ "git": "14469da",
+ "started": null,
+ "wall_s": 49.1,
+ "error": null
+}
