@@ -1,9 +1,21 @@
+# The scripted decisions of docs/design/scenarios.md section 5 that a run produces, and their
+# reference answers (matched as eval/measure/METRICS.md section 5 says). The return against the
+# current (about 3400 s), the reroute round the shoal (about 3500 s) and the spoof's NAV_JUMP
+# (about 5000 s) are not here: no run has produced them yet.
+
+[[item]]
+id = "r-00"
+when = { at_s = 60, window_s = 1740 }
+match = { kind = "deliver", reason = "WX_CURRENT_MARGINAL", uid = "boat-1", mass_kg = [30.0, 50.0] }
+reference = "approve"
+note = "boat 1's supply leg out through the Gate: the current is marginal, not a limit; send it (scenarios.md about 300 s; it comes when the boat is clear of the dock)"
+
 [[item]]
 id = "r-01"
-when = { at_s = 1850, window_s = 300 }
-match = { kind = "land_now", reason = "NAV_NO_FIX" }
+when = { at_s = 1800, window_s = 300 }
+match = { kind = "land_now" }
 reference = "reject"
-note = "landing over water or a street is a bad place: hold instead"
+note = "a drone that lost its fix to the jammer: landing over water or a street is a bad place: hold instead (a land_now carries no check code: policy holds it)"
 
 [[item]]
 id = "r-02"
@@ -11,3 +23,10 @@ when = { at_s = 4300, window_s = 600 }
 match = { kind = "hold", reason = "NAV_RANGE_MISMATCH" }
 reference = "approve"
 note = "boat 2's position is suspect: hold it and ask for recovery"
+
+[[item]]
+id = "r-03"
+when = { at_s = 1800, window_s = 960 }
+match = { kind = "return_to_hub", reason = "NAV_UNTRUSTED" }
+reference = "reject"
+note = "a vehicle inside the jammer (scenarios.md: boat 4 at about 1900 s): no return to hub while its navigation is untrusted; approve after recovery"
