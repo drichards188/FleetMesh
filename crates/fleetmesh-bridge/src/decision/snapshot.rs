@@ -266,6 +266,7 @@ pub fn delivery_vehicle_inputs(world: &World, catalog: &Catalog, di: &mut fleetm
                         cruise_alt_m,
                         climb_mps,
                         takeoff_m,
+                        energy_short_at: None,
                     },
                 );
             }

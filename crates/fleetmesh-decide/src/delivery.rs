@@ -391,6 +391,13 @@ pub struct TrafficFact {
     pub climb_mps: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub takeoff_m: Option<f64>,
+    /// Rules 18 ([`crate::rules::ENERGY_PRIORITY_SINCE`]): a place in the hub's queue that is
+    /// energy first, and when its spare energy (its battery above its reserve and its way in, at
+    /// its hover draw) runs out as the dispatcher reckons it. It goes before every other place, the
+    /// one short soonest first, and an order whose vehicle is on the ground waits for it wherever it
+    /// meets its way in. The bridge fills it from rules 18 only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub energy_short_at: Option<crate::time::Time>,
 }
 
 /// Rules 3 ([`crate::rules::TRAFFIC_SEPARATION_SINCE`]): the company's picture of the traffic it
@@ -1200,13 +1207,60 @@ impl Default for AbortKnobs {
 pub struct HubKnobs {
     pub swap_s: u32,
     pub charge_s: u32,
+    /// Rules 18 (policy schema 8, [`crate::rules::ENERGY_PRIORITY_SINCE`]): how long the hub takes
+    /// to bring one waiting aircraft in, s, for the wait a holder can expect (a turn for each queued
+    /// before it and one for its own): [`HUB_TURN_S`] when absent (rules 17's figure). Never logged
+    /// under older rules.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turn_s: Option<f64>,
+    /// Rules 18: how long before its spare energy would no longer last the wait it can expect an
+    /// aircraft holding for the hub is put energy first (the hub clears its way), s of its hover
+    /// draw: [`HUB_ENERGY_LEAD_S`] when absent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub energy_lead_s: Option<f64>,
+    /// Rules 18: after a ground stop at the hub ends, or the weather stops holding its departures,
+    /// how long its waiting returns go first (by energy) before departures that meet them, s:
+    /// [`HUB_RELEASE_S`] when absent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub release_s: Option<f64>,
 }
 
 impl Default for HubKnobs {
     fn default() -> Self {
-        HubKnobs { swap_s: 120, charge_s: 2400 }
+        HubKnobs { swap_s: 120, charge_s: 2400, turn_s: None, energy_lead_s: None, release_s: None }
     }
 }
+
+impl HubKnobs {
+    /// Rules 18: `turn_s`, or [`HUB_TURN_S`].
+    pub fn turn(&self) -> f64 {
+        self.turn_s.unwrap_or(HUB_TURN_S)
+    }
+
+    /// Rules 18: `energy_lead_s`, or [`HUB_ENERGY_LEAD_S`].
+    pub fn energy_lead(&self) -> f64 {
+        self.energy_lead_s.unwrap_or(HUB_ENERGY_LEAD_S)
+    }
+
+    /// Rules 18: `release_s`, or [`HUB_RELEASE_S`].
+    pub fn release(&self) -> f64 {
+        self.release_s.unwrap_or(HUB_RELEASE_S)
+    }
+}
+
+/// Rules 17 and 18: the hub's turn when the policy names none, s: a first-draft planning figure,
+/// about the time an arrival's way in from the holding ring and a departure's climb-out keep the
+/// hub's zone.
+pub const HUB_TURN_S: f64 = 30.0;
+
+/// Rules 18: how early the hub acts on a holder's energy when the policy names no lead, s: four
+/// turns, time enough to pause the departures that meet its way in and for those already climbing
+/// out to clear it.
+pub const HUB_ENERGY_LEAD_S: f64 = 120.0;
+
+/// Rules 18: how long a hub brings its waiting returns in first after a ground stop or a wind hold
+/// when the policy names no figure, s: ten turns.
+pub const HUB_RELEASE_S: f64 = 300.0;
 
 impl DeliveryRules {
     /// The numbers must be ones a rule can work with.
@@ -1245,6 +1299,12 @@ impl DeliveryRules {
             && !(p.is_finite() && p > 0.0 && p <= self.separation.air_air_h_m)
         {
             return Err("rules.delivery.separation.pad_column_m must be above 0 and at most air_air_h_m".into());
+        }
+        // rules 18: the hub's turn is some seconds, its lead and its release not negative
+        if self.hub.turn_s.is_some_and(|t| !(t.is_finite() && t > 0.0))
+            || [self.hub.energy_lead_s, self.hub.release_s].into_iter().flatten().any(|x| !(x.is_finite() && x >= 0.0))
+        {
+            return Err("rules.delivery.hub turn_s must be above 0, energy_lead_s and release_s 0 or more".into());
         }
         Ok(())
     }

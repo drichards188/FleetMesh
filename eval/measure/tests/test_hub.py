@@ -82,3 +82,33 @@ def test_no_truth_or_no_hubs_is_said(tmp_path):
     log.run_event()
     hb = _run(tmp_path, [], log)
     assert not hb["available"] and "truth" in hb["reason"]
+
+
+def test_rules_18_says_where_those_put_first_came_down_their_diverts_and_batteries_emptied(tmp_path):
+    lat, lon = MARINA
+    pier = (37.8089, -122.41)
+    log = Log(rules_version=18)
+    log.run_event()
+    # 5 goes energy first and comes down at its hub; 6 is diverted to hub-pier and lands there; 7
+    # is put first, its return goes, and it comes down away from a hub with its battery empty
+    for uid in ("5", "6", "7"):
+        log.de(100, "hold", uid=uid, detail=f"{uid} holds", phase="start", hub="hub-marina", how="where it is", battery_pct=30.0)
+        log.de(110, "hold", uid=uid, detail=f"{uid} first", phase="priority", hub="hub-marina", energy_first=True)
+    log.de(150, "hold", uid="6", detail="6 diverts", phase="divert", hub="hub-marina", to="hub-pier")
+    log.de(150, "hold", uid="6", detail="6 ended", phase="end", hub="hub-marina", ended="it diverts to hub-pier")
+    log.de(190, "hold", uid="5", detail="5 ended", phase="end", hub="hub-marina", ended="its return goes")
+    log.de(200, "hold", uid="7", detail="7 ended", phase="end", hub="hub-marina", ended="its return goes")
+    log.de(120, "hold", uid="8", detail="no divert", phase="no_divert", hub="hub-marina")
+    log.de(300, "release", detail="released", phase="start", hub="hub-marina", why="its ground stop ended")
+    up = dict(alt=60, armed=True, platform="delivery_drone")
+    truth = [
+        sample(100, [vehicle(5, lat, lon, **up), vehicle(6, lat, lon, **up), vehicle(7, *FAR, **up)]),
+        sample(400, [vehicle(5, lat, lon, platform="delivery_drone"), vehicle(6, *pier, platform="delivery_drone"),
+                     vehicle(7, *FAR, used=10000.0, platform="delivery_drone")]),
+    ]
+    hb = _run(tmp_path, truth, log)
+    m = hb["by_hub"]["hub-marina"]
+    assert (m["holds_put_first"], m["energy_priority_landings"], m["diverts"], m["diverts_landed_at_a_hub"]) == (3, 1, 1, 1)
+    assert m["put_first_landed_away"] == 1
+    t = hb["total"]
+    assert (t["battery_empty_after_hold"], t["no_divert"], t["releases"]) == (1, 1, 1)

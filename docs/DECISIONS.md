@@ -1076,3 +1076,84 @@ by item (-$69, the officer turning down 22 holds a run). Two held pickups reache
 untriaged in one harbour-city run: a ten-item batch's turn read for 37 s before its first verdict,
 and their 60 s deadlines passed. The AI officer took 24 to 67 wakes an hour of its 90 and cost
 $1.30 to $4.70 a scenario hour (the CLI's estimate).
+
+## 2026-12-05: The hub looks after an aircraft short of energy (rules 18)
+
+Rules 17 put a holder whose battery would not last its wait first in the hub's queue, but cleared
+nothing: a departure's stand lies by every way in, so under rules 14 every departure was "in its
+way" and went first, and a drone put first in harbour-city held four minutes and landed short of its
+hub (bd fleetmesh-pv9). In wind-event the drones in the air with the previous watch's parcels, their
+deliveries held back by a person's ground stop, hovered the whole stop (about eighteen minutes, from
+about 90% to 18%), came home under their reserve when it lifted, held behind the released
+departures, and one ran empty in every run with the stop: the extra tier 2 harm the officer demo
+charged to the officer's play. From rules 18 (`ENERGY_PRIORITY_SINCE`, policy schema 8;
+delivery-rules.md section 8.2, dispatch.md "An aircraft short of energy"):
+
+- **Energy first clears the way.** A place in the hub's queue may be energy first (logged with the
+  decision: `energy_short_at`, when its spare runs out). The separation rule puts it before every
+  other place, the one short soonest first, and judges any order whose vehicle is on the ground (a
+  departure, a visitor leaving another hub) against it even beside its way in: the departure waits
+  on its stand while it would meet that way in. One already in the air in the way still goes first.
+- **Predicted early, by the engine's model.** The dispatcher reckons a holder's spare with the
+  energy rule's own costing of its way in (`delivery_rules::way_energy`: the wind, the parcel's mass,
+  the wind margin, the descent) and puts it energy first once that spare would not last its expected
+  wait (`turn_s`, 30 s, a turn for each place ahead and its own) and `energy_lead_s` more: 120 s, four
+  turns, time to pause the departures that meet its way in and for those already climbing out to
+  clear it.
+- **Divert when that is not enough.** A return energy first that would not last its turn among
+  those first and one more goes to the nearest other open hub our aircraft are based at whose
+  return to a free visitor pad would go at once (its energy check passing), of the three nearest;
+  logged with what each tried. None goes: it stays first, said once. A drop zone, even a surveyed
+  pad, is no divert: `land_now` lands where the vehicle is, and an order that flies to a site and
+  lands there does not exist yet.
+- **A play holding back a delivery in the air** is watched as one held for a person (bd
+  fleetmesh-7ad): once its battery no longer covers the delivery with margin it comes home with its
+  parcel for a pack, not a try, while the way home is still well covered.
+- **An orderly release.** When a ground stop ends, or a departure the weather held at the hub as a
+  whole (the platform wind, gust, visibility or rain limits) goes again, the hub brings its waiting
+  returns in first for `release_s` (300 s, ten turns): every holder there is energy first, the one
+  short soonest first, and the released departures wait where they meet them. Logged (`release`).
+
+The measures gain (measure-6, METRICS.md section 4.4) where each holder put first came down, the
+diverts and where they landed, the releases and the batteries emptied after a hold.
+
+Measured on seeds 11 to 13 before (e345788) and after, every after log and every before log (rules
+17, under the new replay) reproduced exactly. Means of three seeds, before and after:
+
+| | deliveries | value an hour | tier 1 | tier 2 (battery empty) | failed | holds an hour | hold energy, points | put first (came down at its hub) | diverts | launches an hour |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| wind-event silent | 21.0, 21.0 | $317, $317 | 0, 0 | 0, 0 | 0.7, 0.7 | 42, 42 | 46, 46 | 0 (0), 0.3 (0) | 0 | 34, 34 |
+| wind-event approve-all | 28.7, 28.7 | $419, $419 | 0.7, 0.7 | 0, 0 | 0.3, 0.3 | 61, 67 | 138, 153 | 0.3 (0.3), 4.0 (1.7) | 0 | 57, 57 |
+| wind-event careful, fake officer | 18.7, 21.7 | $320, $389 | 0, 0 | 1.0, 0 | 1.0, 1.0 | 39, 41 | 80, 57 | 6.7 (4.3), 3.7 (3.7) | 0 | 29, 41 |
+| harbour-city silent | 101.7, 102.3 | $900, $899 | 1.3, 0.7 | 0, 0 | 8.7, 10.0 | 68, 55 | 253, 187 | 6.7 (6.3), 11.7 (7.0) | 4.0 | 82, 82 |
+| harbour-city approve-all | 109.7, 106.0 | $986, $948 | 1.0, 0.7 | 0.7, 0.3 | 6.0, 7.7 | 65, 62 | 269, 328 | 10.7 (9.3), 18.0 (11.3) | 5.0 | 82, 80 |
+| harbour-city 4 sites silent | 333.0, 333.7 | $2,887, $2,920 | 2.0, 2.0 | 1.7, 0.3 | 19.7, 22.3 | 221, 207 | 1,747, 1,222 | 32.7 (24.7), 43.3 (19.0) | 20.7 | 286, 284 |
+| harbour-city 4 sites approve-all | 360.7, 364.7 | $3,143, $3,228 | 0.3, 0.3 | 1.7, 0 | 14.3, 11.7 | 209, 210 | 1,162, 991 | 27.0 (19.7), 41.7 (19.0) | 19.3 | 289, 290 |
+
+Batteries emptied: 15 in the 21 before runs, 2 in the 21 after. In wind-event with the stop the
+held-back drones came home through the stop, between 816 s and 962 s at 43% to 54%, the hub had none
+holding when it lifted, reserve breaches fell from 8.0 to 0.7 a run, landings away from a hub from
+2.0 to 0, and the hub launched 41 an hour where it launched 29. At four sites holds cost 15%
+(approve-all) and 30% (silent) less energy, and reserve breaches fell by 40% to 50%.
+
+What got worse or is not done:
+
+- **Failed parcels rose in silent's runs** (8.7 to 10.0 at one site, 19.7 to 22.3 at four):
+  departures that waited longer for returns energy first met a hold of a person's beside the hub's
+  sequencing (an energy margin gone thin, a street fair, visibility) and, with no one to answer,
+  expired. Harbour-city approve-all at one site delivered 3% less (110 to 106, value an hour -4%)
+  and its holds cost more energy (269 to 328 points); its failures rose in seed 13 alone (7 to
+  13), four of the six more a drop zone not clear or a leg near a no-go area.
+- **A return energy first can still be held en route**: the departures already flying its corridor
+  share its cruise layer (no inbound layer is built), so one far out waits for them; one in
+  harbour-city (seed 12, approve-all) held 120 s from 39%, its own low-battery failsafe then took it,
+  and it landed away at 6%.
+- **A divert interrupted** (the traffic watch holding it under way, a link failsafe at the other
+  hub) is proposed home again and may divert again (each counted); of the diverts at one site 16
+  of 27 came down at the other hub, at four sites 95 of 120.
+- **Planes have no holding scheme yet** (bd fleetmesh-2gt): it needs holding positions by platform
+  (a ring beyond the drones', spaced two loiter radii and the air minimum apart, at the plane's
+  cruise, since the drones' layer is already at the ceiling), the order rule to accept them, a
+  traffic fact for one of ours orbiting (its loiter radius) and the separation rule predicting it
+  there rather than flying straight on, and the dispatcher sending planes there. Not small, so not
+  done here.

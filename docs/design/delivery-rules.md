@@ -555,6 +555,32 @@ one whose battery runs short) is the dispatcher's (dispatch.md, "Arrival holds")
 policy key (a log made before rules 17) the rule is rules 16's; replay flags a log claiming rules
 16 or older that has a `pad_column_m` or a hold at a holding position.
 
+**From rules 18 (`ENERGY_PRIORITY_SINCE`, bd fleetmesh-pv9, 2026-12-05): the hub clears the way of
+an aircraft short of energy.** Rules 14 keeps a place in the hub's queue against every later order
+except one whose vehicle is in that place's way now (its start within the marginal band of the way
+to its stand). A departure from the hub's stands always is (its stand lies by every way in), so
+departures went before the returns waiting in the air, and rules 17's holder put first for its
+energy could still wait four minutes and land short of its hub. From rules 18 a place may be
+**energy first** (`TrafficFact::energy_short_at`, logged with the queue: when its spare energy runs
+out, as the dispatcher reckons it, dispatch.md "Arrival holds"):
+
+- a place energy first goes before every other place, and among those energy first the one short
+  soonest first (a place that is not keeps rules 14's order, since when it has waited);
+- an order whose own vehicle is on the ground (its traffic fact no higher than 2 m: a departure from
+  its stand, a visitor leaving another hub) is judged against a place energy first even where it
+  stands by that place's way in: it waits on its stand while it would meet the way in (`SEP_HUB_ZONE`
+  in the hub's zone, else `SEP_ROUTE_CONFLICT`, both waited out as the hub's sequencing); one already
+  in the air in the way still goes first, as it must move. The detail names the place
+  "(queued, energy first)".
+
+No minimum or threshold changed. The policy grows `[rules.delivery.hub] turn_s`, `energy_lead_s` and
+`release_s` (schema 8), which the dispatcher reads (the rule reads only the logged place). Without
+the field (a log made before rules 18) the rule is rules 17's; replay flags a log claiming rules 17
+or older that carries `energy_short_at` or the hub's energy figures. The place is predicted as rules
+14 predicts any (as if it flew to its stand now, at the order's vehicle's cruise, parked once
+there), so a holder already on the holding ring 150 m out is "in" within seconds and holds back
+little; one farther out holds back the departures whose ways out meet its way in.
+
 ## 9. Navigation integrity (`nav_integrity`)
 
 A vehicle whose position fix is wrong is a vehicle that does not know where it is. The rule keeps

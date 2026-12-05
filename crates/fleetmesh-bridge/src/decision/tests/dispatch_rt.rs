@@ -173,6 +173,49 @@ async fn a_delivery_held_for_a_person_is_withdrawn_once_its_vehicles_margin_goes
     r.replays();
 }
 
+/// Rules 18: vehicle 8 in the air with its parcel, its delivery held back by a ground stop at its
+/// hub, its battery no longer covering the delivery with margin (a 60% reserve): from rules 18 it
+/// comes home for a pack (not a try); under rules 17 it waited in the air for the play to end.
+#[tokio::test(start_paused = true)]
+async fn from_rules_18_one_a_ground_stop_holds_back_in_the_air_comes_home_once_its_margin_goes() {
+    for (version, home) in [(fleetmesh_decide::PAD_COLUMN_SINCE, false), (fleetmesh_decide::ENERGY_PRIORITY_SINCE, true)] {
+        let mut p = Policy::load(&root().join("sim/policy.toml")).expect("policy");
+        let mut d = p.rules.delivery.clone().unwrap_or_default();
+        d.energy.reserve_pct.copter = 60.0;
+        p.rules.delivery = Some(d);
+        p.rules.rules_version = version;
+        let r = rig_with(p);
+        r.vehicle(8, Firmware::Copter, "delivery_drone", (LAT, LON));
+        sleep(Duration::from_millis(500)).await;
+        r.d.test_parcel("p-2", "hub-presidio", "dz-harbour-17", 1.0, 1);
+        r.d.test_loaded("8", "p-2");
+        let stop = crate::decision::plays::PlayAsk {
+            kind: fleetmesh_decide::plays::PlayKind::GroundStop,
+            hub: "hub-presidio".into(),
+            codes: vec![],
+            limits: Default::default(),
+            except_priority: Some(3),
+            for_s: Some(600),
+            lift: None,
+            recall: false,
+        };
+        r.d.adopt_play(&op1(), stop).expect("adopted");
+        r.d.test_propose_deliver("8", "p-2").await;
+        assert_eq!(delivers(&r), 0, "rules {version}: nothing proposed under the stop");
+        let job = r.d.test_job_state("8").map(|(s, _)| s);
+        if home {
+            assert_eq!(job, Some("Return".to_string()), "rules {version}: 8 comes home with it");
+            assert!(r.d.test_pack("p-2", "8").0, "for a fresh pack");
+            assert!(delivery_events(&r, "wait").iter().any(|e| e["data"]["energy"] == true));
+        } else {
+            assert_eq!(job, Some("Deliver".to_string()), "rules {version}: 8 waits in the air for the play");
+        }
+        let opts = replay::ReplayOptions { rules: replay::RulesAccepted::AtLeast(version), ..replay::ReplayOptions::default() };
+        let report = replay::replay_str_with(&r.log.text(), &opts).expect("log parses");
+        assert!(report.ok(), "rules {version}: replay mismatches: {:?}", report.mismatches);
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn one_plan_offers_one_parcel_per_drop_zone_the_most_urgent_first() {
     let r = rig();

@@ -289,7 +289,7 @@ pub enum UnknownEndurance {
 /// with the rules it was produced under. `run.started` records it. FleetMesh starts at 1;
 /// new behaviour is gated on a named `*_SINCE` constant set to the version that adds it
 /// (never a literal), and replay is taught the same gate in the same change.
-pub const RULES_VERSION: u32 = PAD_COLUMN_SINCE;
+pub const RULES_VERSION: u32 = ENERGY_PRIORITY_SINCE;
 
 /// Rules 2: delivery points are approved ahead of time and a person is asked only about an
 /// exception (docs/DECISIONS.md, 2026-11-25, "Routine deliveries need no person"). A drop zone
@@ -567,6 +567,22 @@ pub const CLIMB_OUT_SINCE: u32 = 16;
 /// climb into the holding layer. The policy grows `pad_column_m` (schema 7).
 pub const PAD_COLUMN_SINCE: u32 = 17;
 
+/// Rules 18: the hub looks after an aircraft short of energy (bd fleetmesh-pv9). Under rules 17 a
+/// holder whose battery would not last its wait was put first in the hub's queue, but a departure
+/// from the hub's stands was always "in its way" (its stand lies by the holder's way in) and went
+/// before it, so a drone put first could hold for minutes and land short. From rules 18 a place in
+/// the hub's queue may be **energy first** (`TrafficFact::energy_short_at`: when its spare energy,
+/// the battery above its reserve and its way in, runs out): it goes before every other place, the
+/// one short soonest first, and an order whose vehicle is on the ground (a departure from its stand,
+/// a visitor leaving another hub) waits for it wherever it meets its way in; only one already in the
+/// air in its way goes first, since it must move. The dispatcher marks a holder energy first from
+/// the engine's own energy model, `[rules.delivery.hub] energy_lead_s` before its spare would no
+/// longer last its expected wait, diverts one that would not last even first to another hub, and
+/// after a ground stop or a wind hold at a hub brings that hub's waiting returns in first, by
+/// energy, for `release_s` (dispatch.md, "Arrival holds"). The policy grows `[rules.delivery.hub]
+/// turn_s`, `energy_lead_s` and `release_s` (schema 8).
+pub const ENERGY_PRIORITY_SINCE: u32 = 18;
+
 /// The fields each rules version added to what a log carries: (the version that added it, where
 /// it is). Replay flags a log whose `run.started` claims an older version but that carries one of
 /// them (an event that could not have existed then: a newer log given an older header).
@@ -598,6 +614,8 @@ pub const RULES_MARKERS: &[(u32, &str)] = &[
     (CLIMB_OUT_SINCE, "check.result.inputs.delivery.traffic.climb_mps"),
     (PAD_COLUMN_SINCE, "policy.rules.delivery.separation.pad_column_m"),
     (PAD_COLUMN_SINCE, "intent.created.intent.task.at a hold's holding position"),
+    (ENERGY_PRIORITY_SINCE, "policy.rules.delivery.hub.energy_lead_s"),
+    (ENERGY_PRIORITY_SINCE, "check.result.inputs.delivery.traffic.energy_short_at"),
 ];
 
 /// The newest decision rules this build can decide under and replay: [`RULES_VERSION`] itself,
@@ -620,7 +638,11 @@ pub const PREPARED_SPACE_MAX_AGE_MS: i64 = 5_000;
 /// keys it does not log). Schema 2 (rules 2, [`STANDING_APPROVALS_SINCE`]) adds
 /// `[rules.delivery.dropzone] standing_approvals`; schema 3 (rules 3,
 /// [`TRAFFIC_SEPARATION_SINCE`]) adds `[rules.delivery.separation.traffic]`.
-pub const POLICY_SCHEMA: u32 = PAD_COLUMN_SCHEMA;
+pub const POLICY_SCHEMA: u32 = ENERGY_PRIORITY_SCHEMA;
+
+/// The policy schema rules 18 logs: `[rules.delivery.hub] turn_s`, `energy_lead_s` and
+/// `release_s` ([`ENERGY_PRIORITY_SINCE`]).
+pub const ENERGY_PRIORITY_SCHEMA: u32 = 8;
 
 /// The policy schema rules 17 logs: `[rules.delivery.separation] pad_column_m`
 /// ([`PAD_COLUMN_SINCE`]).
@@ -718,12 +740,14 @@ impl RulesConfig {
         self.silent_rules().drift_mps
     }
 
-    /// The policy schema a run under these rules logs (`run.started`'s `policy_schema`): 7 from
-    /// rules 17 (`pad_column_m`), 6 from rules 12 (`[risk]`), 5 from rules 8 (`[plays]`), 4 from
-    /// rules 7 (`[officer]`), 3 from rules 3 (the traffic figures), 2 from rules 2
-    /// (`standing_approvals`), 1 before.
+    /// The policy schema a run under these rules logs (`run.started`'s `policy_schema`): 8 from
+    /// rules 18 (the hub's energy figures), 7 from rules 17 (`pad_column_m`), 6 from rules 12
+    /// (`[risk]`), 5 from rules 8 (`[plays]`), 4 from rules 7 (`[officer]`), 3 from rules 3 (the
+    /// traffic figures), 2 from rules 2 (`standing_approvals`), 1 before.
     pub fn policy_schema(&self) -> u32 {
-        if self.at_least(PAD_COLUMN_SINCE) {
+        if self.at_least(ENERGY_PRIORITY_SINCE) {
+            ENERGY_PRIORITY_SCHEMA
+        } else if self.at_least(PAD_COLUMN_SINCE) {
             PAD_COLUMN_SCHEMA
         } else if self.at_least(RISK_MATRIX_SINCE) {
             RISK_MATRIX_SCHEMA

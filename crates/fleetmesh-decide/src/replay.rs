@@ -1337,6 +1337,19 @@ fn replay_inner<S: AsRef<str>>(
                         format!("absent before rules {}", crate::rules::PAD_COLUMN_SINCE),
                     );
                 }
+                // rules 18: the hub's energy figures, keys rules 17 did not have
+                if !p.rules.at_least(crate::rules::ENERGY_PRIORITY_SINCE)
+                    && p.rules.delivery.as_ref().is_some_and(|d| d.hub.turn_s.is_some() || d.hub.energy_lead_s.is_some() || d.hub.release_s.is_some())
+                {
+                    bad(
+                        &mut r,
+                        e,
+                        None,
+                        "a field newer than the log's rules version (rules markers)",
+                        "policy.rules.delivery.hub.energy_lead_s".into(),
+                        format!("absent before rules {}", crate::rules::ENERGY_PRIORITY_SINCE),
+                    );
+                }
                 // rules 10: the relying party and the passkeys the run started with
                 if let Some(pk) = listed.as_ref().and_then(|ro| ro.passkeys.as_ref())
                 {
@@ -5833,6 +5846,26 @@ fn check_markers(r: &mut ReplayReport, e: &Event, id: IntentId, w: &WorldSnapsho
                 "a field newer than the log's rules version (rules markers)",
                 format!("check.result.inputs.delivery.traffic.climb_mps on {}", climbing.join(", ")),
                 format!("absent before rules {}", crate::rules::CLIMB_OUT_SINCE),
+            );
+        }
+    }
+    // rules 18: a place in the hub's queue that is energy first
+    if !rules.at_least(crate::rules::ENERGY_PRIORITY_SINCE) {
+        let first: Vec<String> = w
+            .delivery
+            .iter()
+            .flat_map(|d| d.traffic.iter())
+            .filter(|(_, t)| t.energy_short_at.is_some())
+            .map(|(u, _)| u.to_string())
+            .collect();
+        if !first.is_empty() {
+            bad(
+                r,
+                e,
+                Some(id),
+                "a field newer than the log's rules version (rules markers)",
+                format!("check.result.inputs.delivery.traffic.energy_short_at on {}", first.join(", ")),
+                format!("absent before rules {}", crate::rules::ENERGY_PRIORITY_SINCE),
             );
         }
     }

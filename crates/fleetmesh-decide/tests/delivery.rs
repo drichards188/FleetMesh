@@ -809,12 +809,15 @@ fn the_shipped_policy_routes_every_delivery_kind_as_the_design_says() {
     assert_eq!(q.expire_s(TaskKind::SwapBattery), 900);
     assert!(q.queues(TaskKind::Deliver));
     // the policy's delivery numbers are the code's defaults: one set, not two (it writes out
-    // rules 2's standing approvals, rules 3's traffic figures and rules 17's pad minimum, which the
-    // code's default leaves implied)
+    // rules 2's standing approvals, rules 3's traffic figures, rules 17's pad minimum and rules 18's
+    // hub energy figures, which the code's default leaves implied)
     let mut defaults = fleetmesh_decide::delivery::DeliveryRules::default();
     defaults.dropzone.standing_approvals = Some(true);
     defaults.separation.traffic = Some(fleetmesh_decide::delivery::TrafficKnobs::default());
     defaults.separation.pad_column_m = Some(fleetmesh_decide::delivery::PAD_COLUMN_M);
+    defaults.hub.turn_s = Some(fleetmesh_decide::delivery::HUB_TURN_S);
+    defaults.hub.energy_lead_s = Some(fleetmesh_decide::delivery::HUB_ENERGY_LEAD_S);
+    defaults.hub.release_s = Some(fleetmesh_decide::delivery::HUB_RELEASE_S);
     // the other modes' own weather limits are the policy's alone (the code's defaults go by
     // autopilot kind); no last-mile platform has any, so its limits are still the code's
     let own = p.rules.delivery_rules().weather.platform;
@@ -1237,6 +1240,7 @@ fn other(at: LonLat, t: Time, alt: Option<f64>, domain: Domain) -> TrafficFact {
         cruise_alt_m: None,
         climb_mps: None,
         takeoff_m: None,
+        energy_short_at: None,
     }
 }
 
@@ -3784,4 +3788,75 @@ fn a_rules_15_routed_way_home_replays_and_given_a_rules_14_header_is_found() {
     let opts = fleetmesh_decide::replay::ReplayOptions { rules: fleetmesh_decide::replay::RulesAccepted::AtLeast(1), ..Default::default() };
     let rep = fleetmesh_decide::replay::replay_with(&events, &opts);
     assert!(rep.mismatches.iter().any(|m| m.what.contains("rules markers") && m.logged.contains("route_plans.leg return leg")), "{:?}", rep.mismatches);
+}
+
+// ---- rules 18: the hub looks after an aircraft short of energy -------------------------------
+
+#[test]
+fn from_rules_18_a_departure_waits_on_its_stand_for_a_return_energy_first() {
+    // sky-1 on its stand for dz-harbour-17 (4.7 km east); sky-2 queued for a minute 300 m beyond
+    // the zone on the same line, its way in head on to sky-1's way out
+    let mut w = world();
+    on_its_stand(&mut w);
+    let mut place = queued(along_to_harbour(5000.0), 60);
+    di(&mut w).traffic.insert(Uid::new("sky-2"), place.clone());
+    // rules 17: the departure's stand lies by sky-2's way in, so it went first
+    expect_pass(&run_with(deliver(), &w, &under(PAD_COLUMN_SINCE)), RuleId::Separation);
+    expect_pass(&run_with(deliver(), &w, &under(ENERGY_PRIORITY_SINCE)), RuleId::Separation);
+    // energy first: the departure waits on its stand for it
+    place.energy_short_at = Some(Time(t0().0 + 90_000));
+    di(&mut w).traffic.insert(Uid::new("sky-2"), place);
+    let rs = run_with(deliver(), &w, &under(ENERGY_PRIORITY_SINCE));
+    let sep = result(&rs, RuleId::Separation);
+    assert_ne!(sep.outcome, Outcome::Pass, "{}", sep.detail);
+    assert!(sep.detail.contains("sky-2 (queued, energy first)"), "{}", sep.detail);
+    // under rules 17 the field is not read
+    expect_pass(&run_with(deliver(), &w, &under(PAD_COLUMN_SINCE)), RuleId::Separation);
+    // one already in the air over its stand is in its way: it must move first, as before
+    di(&mut w).traffic.insert(sky(), climbing(other(hub(), t0(), Some(10.0), Domain::Air), 10.0));
+    expect_pass(&run_with(deliver(), &w, &under(ENERGY_PRIORITY_SINCE)), RuleId::Separation);
+}
+
+#[test]
+fn from_rules_18_a_place_energy_first_goes_before_one_queued_earlier() {
+    let mut w = world();
+    let home = home_from_east(&mut w);
+    // sky-1 queued five minutes ago, sky-2 two minutes ago 400 m north of the hub
+    let mut mine = queued(east_north(400.0, 0.0), 300);
+    mine.queued_to = vec![hub()];
+    di(&mut w).traffic.insert(sky(), mine.clone());
+    let mut theirs = queued(east_north(0.0, 400.0), 120);
+    di(&mut w).traffic.insert(Uid::new("sky-2"), theirs.clone());
+    expect_pass(&run_with(home.clone(), &w, &under(ENERGY_PRIORITY_SINCE)), RuleId::Separation);
+    // sky-2 energy first: sky-1 waits for it
+    theirs.energy_short_at = Some(Time(t0().0 + 60_000));
+    di(&mut w).traffic.insert(Uid::new("sky-2"), theirs);
+    expect(&run_with(home.clone(), &w, &under(ENERGY_PRIORITY_SINCE)), RuleId::Separation, Outcome::Hold, Some("SEP_HUB_ZONE"));
+    // both energy first: the one short soonest goes first
+    mine.energy_short_at = Some(Time(t0().0 + 30_000));
+    di(&mut w).traffic.insert(sky(), mine);
+    expect_pass(&run_with(home, &w, &under(ENERGY_PRIORITY_SINCE)), RuleId::Separation);
+}
+
+#[test]
+fn a_rules_18_place_energy_first_replays_and_given_a_rules_17_header_is_found() {
+    let mut r = Rig::new();
+    let mut place = queued(along_to_harbour(5000.0), 60);
+    place.energy_short_at = Some(Time(t0().0 + 90_000));
+    di(&mut r.world).traffic.insert(Uid::new("sky-2"), place);
+    let id = r.agent(deliver());
+    let _ = r.codes(id);
+    let text = r.log.text();
+    assert!(text.contains("\"energy_short_at\""), "the place energy first is logged with the decision");
+    let report = r.replays();
+    assert!(report.rules_version >= ENERGY_PRIORITY_SINCE, "{}", report.rules_version);
+    let mut events = fleetmesh_decide::audit::parse_log(&text).expect("parses");
+    let Some(EventBody::RunStarted { rules_version, .. }) = events.first_mut().map(|e| &mut e.body) else {
+        panic!("a log starts with run.started");
+    };
+    *rules_version = Some(PAD_COLUMN_SINCE);
+    let opts = fleetmesh_decide::replay::ReplayOptions { rules: fleetmesh_decide::replay::RulesAccepted::AtLeast(1), ..Default::default() };
+    let rep = fleetmesh_decide::replay::replay_with(&events, &opts);
+    assert!(rep.mismatches.iter().any(|m| m.what.contains("rules markers") && m.logged.contains("traffic.energy_short_at")), "{:?}", rep.mismatches);
+    assert!(rep.mismatches.iter().any(|m| m.what.contains("rules markers") && m.logged.contains("hub.energy_lead_s")), "{:?}", rep.mismatches);
 }

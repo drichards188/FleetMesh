@@ -373,6 +373,15 @@ final_approach_s = 20.0
 [rules.delivery.hub]
 swap_s = 120
 charge_s = 2400
+# Rules 18 (policy schema 8): the hub looks after an aircraft short of energy. A holder whose spare
+# (its battery above its reserve and its way in, by the energy rule's model) would not last the
+# wait it can expect (turn_s for each queued before it and one for its own) plus energy_lead_s of
+# hover goes energy first: before every other arrival, and departures that meet its way in wait on
+# their stands. One that would not last even first is diverted to another hub. After a ground stop
+# or a wind hold the hub's waiting returns go first, by energy, for up to release_s. Draft figures.
+turn_s = 30.0
+energy_lead_s = 120.0
+release_s = 300.0
 
 [[tier]]
 name = "safe-stops"

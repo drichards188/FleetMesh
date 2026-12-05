@@ -1,6 +1,7 @@
 """The hubs' own traffic (METRICS.md section 4.4): launches and the gaps between them, and the
 arrival holds rules 17 logs (how many, how long, the energy they cost), with the waits in the air
-for a hub that any rules version shows, so runs before rules 17 compare."""
+for a hub that any rules version shows, so runs before rules 17 compare; rules 18's energy-first
+holders (where each came down), diverts and releases, and the batteries emptied after a hold."""
 
 from __future__ import annotations
 
@@ -36,7 +37,8 @@ def _stats(xs: list[float]) -> dict[str, Any]:
 
 
 def compute_hub(m: Model, truth: list[dict[str, Any]], places_: dict[str, list[dict[str, Any]]],
-                platforms: dict[str, dict[str, Any]], costs: dict[str, Any] | None) -> dict[str, Any]:
+                platforms: dict[str, dict[str, Any]], costs: dict[str, Any] | None,
+                tr: dict[str, Any] | None = None) -> dict[str, Any]:
     hubs = places_.get("hubs") or []
     if not truth or not hubs:
         return {"available": False, "reason": "no truth samples" if not truth else "the scenario has no hubs"}
@@ -92,6 +94,7 @@ def compute_hub(m: Model, truth: list[dict[str, Any]], places_: dict[str, list[d
         h["kwh"] = h["held_s"] / 3600.0 * kwh_h[plat] if plat in kwh_h else None
         holds.append(h)
 
+    no_divert: list[dict[str, Any]] = []
     for e in sorted(m.holds, key=lambda e: e["t"]):
         d, uid = e["data"], e["uid"]
         phase = d.get("phase")
@@ -102,11 +105,34 @@ def compute_hub(m: Model, truth: list[dict[str, Any]], places_: dict[str, list[d
                           "battery_start": d.get("battery_pct"), "priority": False}
         elif phase == "priority" and uid in open_:
             open_[uid]["priority"] = True
+        elif phase == "divert" and uid in open_:
+            open_[uid]["divert_to"] = d.get("to")
+        elif phase == "no_divert":
+            no_divert.append({"t": e["t"], "uid": uid, "hub": d.get("hub")})
         elif phase == "end" and uid in open_:
             close(uid, e["t"], d, str(d.get("ended") or "ended"))
     open_at_end = len(open_)
     for uid in list(open_):
         close(uid, m.end_s, None, "open at the run's end")
+
+    # where each holder came down after its hold: the first sample on the ground after the hold
+    # ended (at its hub, at another hub, away from any hub; none by the run's end)
+    def came_down(uid: str, after: float) -> tuple[str, float | None]:
+        for t, up, la, lo in track.get(uid, []):
+            if t >= after and not up:
+                return (_hub_of(la, lo, hubs) or "", t)
+        return ("", None)
+
+    for h in holds:
+        where, t_down = came_down(h["uid"], h["t"] + h["held_s"])
+        h["landed"] = None if t_down is None else ("at its hub" if where == h["hub"] else
+                                                   "at another hub" if where else "away from a hub")
+    # a battery emptied after a hold: the simulator's battery_empty for a vehicle that held earlier
+    empty = (tr or {}).get("battery_empty") or []
+    held_from: dict[str, float] = {}
+    for h in holds:
+        held_from[h["uid"]] = min(held_from.get(h["uid"], h["t"]), h["t"])
+    empty_after = [e for e in empty if str(e.get("uid")) in held_from and float(e.get("t") or 0.0) >= held_from[str(e.get("uid"))]]
 
     # waits in the air for the fleet's sequencing (any rules version): from the first such wait to
     # the vehicle's next order of that kind (its return or delivery going)
@@ -162,6 +188,12 @@ def compute_hub(m: Model, truth: list[dict[str, Any]], places_: dict[str, list[d
             "hold_s": _stats(held),
             "hold_how": dict(sorted(how.items())),
             "holds_put_first": sum(1 for h in hs if h["priority"]),
+            # rules 18: those put first (energy first) that came down at their hub after their hold
+            "energy_priority_landings": sum(1 for h in hs if h["priority"] and h["landed"] == "at its hub"
+                                            and not h.get("divert_to")),
+            "put_first_landed_away": sum(1 for h in hs if h["priority"] and h["landed"] == "away from a hub"),
+            "diverts": sum(1 for h in hs if h.get("divert_to")),
+            "diverts_landed_at_a_hub": sum(1 for h in hs if h.get("divert_to") and h["landed"] == "at another hub"),
             "hold_energy": {"battery_pct_points": _r(sum(used), 2) if used else (0.0 if not hs else None),
                             "kwh": _r(sum(kwh), 4) if kwh else (0.0 if not hs else None)},
         }
@@ -173,7 +205,10 @@ def compute_hub(m: Model, truth: list[dict[str, Any]], places_: dict[str, list[d
         "hold_energy_source": HOLD_ENERGY_SOURCE,
         "by_hub": {h: per_hub(h) for h in names},
         "total": {**per_hub(None), "holds_open_at_end": open_at_end,
-                  "hold_energy_issues": sum(1 for i in m.issues if i.get("kind") == "hold_energy")},
+                  "hold_energy_issues": sum(1 for i in m.issues if i.get("kind") == "hold_energy"),
+                  "no_divert": len(no_divert),
+                  "battery_empty_after_hold": len(empty_after) if tr is not None else None,
+                  "releases": sum(1 for r in m.releases if (r.get("data") or {}).get("phase") == "start")},
         "air_waits_for_hub": {**_stats(waits_s), "per_hour": _r(len(waits_s) / hours, 2) if hours else None,
                               "open_at_end": sum(1 for w in air_waits if w["open"])},
         "holds": [{k: (_r(v, 2) if isinstance(v, float) else v) for k, v in h.items()} for h in holds[:50]],

@@ -305,6 +305,25 @@ pub fn trip_legs(pts: &[LonLat], platform: &PlatformFacts, wx: &[&WxFact], min_f
     trip(pts, platform, wx, min_frac)
 }
 
+/// Rules 18 ([`crate::rules::ENERGY_PRIORITY_SINCE`]): what flying `pts` costs vehicle `v` by the
+/// energy rule's own model (its cruise through the flow the fresh weather gives, its draw grown by
+/// the mass aboard), percent of its battery, and its draw while it hovers, percent a second (a hover
+/// charged as cruise, as the rule charges the look over a drop zone). None: no platform, autopilot
+/// kind or endurance, or a leg it cannot make good against the flow.
+pub fn way_energy(pts: &[LonLat], v: &VehicleFacts, world: &WorldSnapshot, d: &DeliveryRules, mass_kg: f64) -> Option<(f64, f64)> {
+    let platform = platform_of(v)?;
+    let ap = kind_of(v)?;
+    let per_h = 100.0 / platform.endurance_h.filter(|e| *e > 0.0)?;
+    let mult = payload_mult(d, ap, platform, mass_kg);
+    let wx = fresh_wx(world, d);
+    let mut pct = 0.0;
+    for l in trip(pts, platform, &wx, d.energy.min_ground_speed_frac) {
+        l.gs_mps?;
+        pct += (l.t1 - l.t0) / 3600.0 * per_h * mult;
+    }
+    Some((pct, per_h * mult / 3600.0))
+}
+
 /// The legs of `pts` flown by `platform` through the flow the weather gives at each leg's middle
 /// (wind for air, the water's current for a boat, none for a car).
 fn trip(pts: &[LonLat], platform: &PlatformFacts, wx: &[&WxFact], min_frac: f64) -> Vec<TripLeg> {
@@ -1182,22 +1201,35 @@ pub fn separation(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -
         // rules 14: the place in the hub's queue of each of ours queued before this vehicle, as
         // if it flew to its stand now at this vehicle's cruise speed and height
         let queue = cfg.at_least(crate::rules::HUB_QUEUE_SINCE);
-        let mine = di.traffic.get(uid).and_then(|t| t.queued_since);
+        // rules 18: a place that is energy first goes before every other, the one short soonest
+        // first, and an order whose vehicle is on the ground waits for it even beside its way in
+        let energy_first = cfg.at_least(crate::rules::ENERGY_PRIORITY_SINCE);
+        let place = |tf: &crate::delivery::TrafficFact| -> Option<(bool, crate::time::Time)> {
+            match tf.energy_short_at.filter(|_| energy_first) {
+                Some(short) => Some((false, short)),
+                None => tf.queued_since.map(|s| (true, s)),
+            }
+        };
+        let mine = di.traffic.get(uid).and_then(place);
+        let on_ground = di.traffic.get(uid).is_some_and(|me| me.alt_m.is_none_or(|a| a <= LANDED_M));
         let queued: Vec<(Uid, crate::delivery::TrafficFact)> = if queue && platform.domain == Domain::Air {
             di.traffic
                 .iter()
                 .filter(|(other, tf)| !spec.uids.contains(other) && tf.domain == Domain::Air && tf.route.is_empty() && !tf.queued_to.is_empty())
                 .filter_map(|(other, tf)| {
-                    let since = tf.queued_since?;
+                    let since = place(tf)?;
                     // not against this vehicle when it is in that one's way now: it must move first
+                    // (from rules 18 not when that one is energy first and this one is on the
+                    // ground: a departure waits on its stand)
                     let to = *tf.queued_to.last()?;
-                    if pts.first().is_some_and(|here| to_segment_m(*here, tf.position.value, to) < k.marginal_factor * k.air_air_h_m) {
+                    let first = energy_first && tf.energy_short_at.is_some();
+                    if !(first && on_ground) && pts.first().is_some_and(|here| to_segment_m(*here, tf.position.value, to) < k.marginal_factor * k.air_air_h_m) {
                         return None;
                     }
                     let ahead = mine.is_none_or(|m| since < m || (since == m && other < uid));
                     ahead.then(|| {
                         (
-                            Uid::new(format!("{other} (queued)")),
+                            Uid::new(if first { format!("{other} (queued, energy first)") } else { format!("{other} (queued)") }),
                             crate::delivery::TrafficFact {
                                 position: tf.position.clone(),
                                 alt_m: Some(my_alt),
@@ -1211,6 +1243,7 @@ pub fn separation(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -
                                 cruise_alt_m: None,
                                 climb_mps: None,
                                 takeoff_m: None,
+                                energy_short_at: None,
                             },
                         )
                     })

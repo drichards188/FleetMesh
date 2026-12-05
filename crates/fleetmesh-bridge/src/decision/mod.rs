@@ -1699,10 +1699,14 @@ impl Decision {
         }
         // rules 14: the places in the hub's queue
         if self.rules.at_least(fleetmesh_decide::HUB_QUEUE_SINCE) {
-            for (uid, (since, to)) in &feed.queue {
+            for (uid, (since, to, short_at)) in &feed.queue {
                 if let Some(t) = di.traffic.get_mut(uid) {
                     t.queued_since = Some(Time(*since));
                     t.queued_to = to.clone();
+                    // rules 18: a place energy first, and when it runs short
+                    if self.rules.at_least(fleetmesh_decide::ENERGY_PRIORITY_SINCE) {
+                        t.energy_short_at = short_at.map(Time);
+                    }
                 }
             }
         }
@@ -2844,9 +2848,14 @@ pub struct DeliveryFeed {
     /// (the part still ahead of each is cut at each decision).
     pub routes: BTreeMap<DUid, Vec<LonLat>>,
     /// Rules 14: each of ours whose return waits only on the fleet's own sequencing: since when,
-    /// ms, and the stand it waits to fly to (its place in the hub's queue).
-    pub queue: BTreeMap<DUid, (i64, Vec<LonLat>)>,
+    /// ms, and the stand it waits to fly to (its place in the hub's queue); rules 18: when its
+    /// spare energy runs out, ms, when its place is energy first.
+    pub queue: BTreeMap<DUid, QueuePlace>,
 }
+
+/// Rules 14 and 18: a place in a hub's queue: since when it has waited (ms), the stand it waits to
+/// fly to, and when it is energy first, when its spare energy runs out (ms).
+pub type QueuePlace = (i64, Vec<LonLat>, Option<i64>);
 
 /// The world's hubs and drop zones: `FLEETMESH_HUBS`, else `sim/hubs.toml` under the root; none
 /// when the file does not exist (a world with no places refuses the orders that name one).

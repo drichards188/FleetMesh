@@ -422,6 +422,14 @@ impl Policy {
         {
             d.separation.pad_column_m = None;
         }
+        // rules 18: the hub's energy figures, keys older rules never had (they read none)
+        if !self.rules.at_least(crate::rules::ENERGY_PRIORITY_SINCE)
+            && let Some(d) = self.rules.delivery.as_mut()
+        {
+            d.hub.turn_s = None;
+            d.hub.energy_lead_s = None;
+            d.hub.release_s = None;
+        }
         self
     }
 

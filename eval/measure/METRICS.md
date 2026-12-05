@@ -1,10 +1,16 @@
 # eval.measure: what each number means
 
-Version `measure-5`. This file defines every number `eval.measure` computes; the code and this file
+Version `measure-6`. This file defines every number `eval.measure` computes; the code and this file
 change together, and a change of definition raises the version in `eval/measure/__init__.py`.
 The design the measures come from is docs/design/evaluation.md (value, harm, the report),
 docs/design/attention-cost.md (oversight) and docs/design/watch-officer.md (the officer). Nothing
 here is a finding.
+
+`measure-6` (2026-12-05) adds to the hub section (section 4.4) what rules 18 does for an aircraft
+short of energy: where each holder put first came down after its hold (at its hub, at another hub,
+away from any hub), the diverts and where they landed, the `no_divert` events, the releases after a
+ground stop or a wind hold, and the batteries that ran empty after a hold. No number of an earlier
+version changes; a run before rules 18 has no diverts or releases to count.
 
 `measure-5` (2026-12-05) adds the person's load beside throughput and risk (section 3.9, `flood`):
 alerts and holds raised, the share the watch officer settled, the cards that reached the person
@@ -563,8 +569,21 @@ hubs.
   its end (one with none lasts to the run's end and is counted in `total.holds_open_at_end`).
   `holds_per_hour`; `hold_s` mean, max and total; `hold_how` (at a holding position, where it is,
   orbiting where it is); `holds_put_first` (its battery would not last the wait, so it went first
-  in the hub's queue); `total.hold_energy_issues` the `hold_energy` issues raised (short of one
-  more turn: the person is told).
+  in the hub's queue; from rules 18, energy first: with `energy_lead_s` to spare, and departures
+  that meet its way in wait); `total.hold_energy_issues` the `hold_energy` issues raised (short of
+  one more turn: the person is told).
+- **Energy first and diverts** (measure-6; rules 18's `hold` events `priority`, `divert` and
+  `no_divert`, and its `release` events): where a holder came down after its hold is the first
+  truth sample with it not airborne after the hold ended, at the hub it held for, at another hub
+  (within a hub's radius + 30 m) or away from any hub (none by the run's end: not counted).
+  `energy_priority_landings`, the holders put first that came down at their hub (not diverted);
+  `put_first_landed_away`, those put first that came down away from any hub; `diverts`, the holds
+  that ended by a divert to another hub, and `diverts_landed_at_a_hub` those that came down at
+  another hub. In `total` only: `no_divert` (a holder that would not last even first and that no
+  other hub in reach took at once), `releases` (a hub bringing its waiting returns in first after a
+  ground stop or a wind hold), and `battery_empty_after_hold`, the simulator's `battery_empty`
+  events (section 4, tier 2) of a vehicle after the start of its first hold in the run (null
+  without truth).
 - **Hold energy** (`hold_energy`, its source in `hold_energy_source`): `battery_pct_points`, the
   battery used holding summed over the holds (the start and end events' `battery_pct`, the
   simulator's own battery model, which draws 0.85 of its cruise draw in a hover); `kwh`, the time

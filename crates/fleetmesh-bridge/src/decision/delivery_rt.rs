@@ -67,7 +67,7 @@ use fleetmesh_decide::Clock as _;
 use serde_json::{Value, json};
 
 use super::snapshot::{bridge_uid, duid};
-use super::{Decision, IntentRequest};
+use super::{Decision, IntentRequest, QueuePlace};
 use crate::tasks::{SiteParam, TaskParams};
 
 /// The dispatcher's and the navigation monitor's agent ids on the roster.
@@ -306,6 +306,11 @@ fn navigation_refusal(refused: &[String]) -> bool {
 /// The weather's refusals: limits the weather lifts as it changes (the wind, the gust at a drop
 /// zone, visibility, rain, a payload over the limit the gust derates it to), not facts of the order.
 const WEATHER_REFUSALS: &[&str] = &["DZ_GUST_AT_ZONE", "WX_GUST_LIMIT", "WX_WIND_LIMIT", "WX_VISIBILITY", "WX_PRECIP", "PAYLOAD_OVER_DERATED"];
+
+/// Rules 18: the weather refusals that hold a hub's departures as a whole (its platforms' limits on
+/// the way, not the gust at one drop zone or one parcel's derated payload): once a departure held
+/// for one of them goes again, the hub brings its waiting returns in first.
+const WIND_HOLD: &[&str] = &["WX_GUST_LIMIT", "WX_WIND_LIMIT", "WX_VISIBILITY", "WX_PRECIP"];
 
 /// Whether a refusal is the weather's for now: at least one of its codes is, and the rest are the
 /// fleet's sequencing or what automation waits out. A loaded vehicle at its hub waits there for it,
@@ -909,17 +914,33 @@ struct HoldState {
     since_ms: i64,
     /// The `hold` order that took it to its holding position.
     intent: Option<IntentId>,
-    /// Put first in the hub's queue: its battery would not last the wait expected.
+    /// Put first in the hub's queue: its battery would not last the wait expected (from rules 18:
+    /// with `[rules.delivery.hub] energy_lead_s` to spare, and the hub clears its way: energy
+    /// first).
     priority: bool,
     /// The person was told its battery would not last one more turn.
     told: bool,
+    /// Rules 18 ([`fleetmesh_decide::ENERGY_PRIORITY_SINCE`]): when its spare energy runs out, as
+    /// the dispatcher last reckoned it by the engine's energy model (ms on the decision clock).
+    short_at_ms: Option<i64>,
+    /// Rules 18: no other hub it could divert to would go at once (logged once).
+    no_divert_said: bool,
 }
 
 /// Rules 17: how long the hub takes to bring one waiting aircraft in, s, for the wait a holder can
 /// expect (one turn for each queued before it, and its own): a first-draft planning figure, about
 /// the time an arrival's way in from the holding ring and a departure's climb-out keep the hub's
-/// zone; the runs measure the holds as they were.
-const HOLD_TURN_S: f64 = 30.0;
+/// zone; the runs measure the holds as they were. From rules 18 the policy's
+/// `[rules.delivery.hub] turn_s` (this when absent).
+const HOLD_TURN_S: f64 = fleetmesh_decide::delivery::HUB_TURN_S;
+
+/// Rules 18 ([`fleetmesh_decide::ENERGY_PRIORITY_SINCE`]): when a holder's place is energy first,
+/// the time its spare energy runs out (its place's order among those first): one put first for
+/// its energy, and every holder at a hub that is bringing its returns in first after a ground stop
+/// or a wind hold (one whose energy is not known an hour on, after those known).
+fn energy_first_at(rt: &Runtime, h: &HoldState) -> Option<i64> {
+    (h.priority || rt.releases.contains_key(&h.hub)).then(|| h.short_at_ms.unwrap_or(h.since_ms + 3_600_000))
+}
 
 /// Rules 17: how far a holding position keeps from one of ours orbiting near the holding layer's
 /// height, m: the delivery plane's loiter radius (120 m, platforms.toml) and the air minimum's
@@ -1038,6 +1059,11 @@ pub struct Runtime {
     waits_said: BTreeMap<DUid, String>,
     /// Rules 17: the arrival holds, by vehicle: each waits for its hub to take it.
     holds: BTreeMap<DUid, HoldState>,
+    /// Rules 18: the hubs bringing their waiting returns in first after a ground stop or a wind
+    /// hold, each until when (ms) and why.
+    releases: BTreeMap<String, (i64, String)>,
+    /// Rules 18: the hubs a ground stop held at the last step.
+    stopped: BTreeSet<String>,
     /// Returns to a hub that ended short of it in a row, by vehicle (a failed upload is tried again).
     return_failures: BTreeMap<DUid, u32>,
     /// Rules 3: the vehicles automation is keeping clear of other traffic (on the ground, or held
@@ -1216,6 +1242,8 @@ impl Decision {
             self.aboard_at_start(now);
         }
         self.release_parcels(now);
+        // rules 18: a hub whose ground stop ended brings its returns in first
+        self.watch_releases(now);
         self.refresh_routes();
         self.refresh_feed(now).await;
         self.follow_jobs(now).await;
@@ -1374,20 +1402,32 @@ impl Decision {
         }
         let routes = dispatched_routes(&self.lock());
         self.feed().routes = routes;
-        // rules 14: each return waiting only on the fleet's own sequencing keeps its place
-        if self.rules.at_least(fleetmesh_decide::HUB_QUEUE_SINCE) {
-            let rt = self.rt();
-            let queue: BTreeMap<DUid, (i64, Vec<LonLat>)> = rt
-                .jobs
-                .iter()
-                .filter(|(_, j)| j.stage == Stage::Return && j.intent.is_none() && !j.wants.is_empty())
-                .filter(|(_, j)| !j.waiting_on.is_empty() && j.waiting_on.iter().all(|c| c == ROUTE_CONFLICT || SEQUENCE_CODES.contains(&c.as_str())))
-                // rules 17: a holder whose battery would not last its wait goes first
-                .filter_map(|(u, j)| Some((u.clone(), (if rt.holds.get(u).is_some_and(|h| h.priority) { 0 } else { j.waiting_since_ms? }, j.wants.clone()))))
-                .collect();
-            drop(rt);
-            self.feed().queue = queue;
+        self.refresh_queue();
+    }
+
+    /// Rules 14: each return waiting only on the fleet's own sequencing keeps its place in the
+    /// hub's queue (rules 17: a holder whose battery would not last its wait goes first; rules 18:
+    /// a place energy first carries when it runs short instead, [`energy_first_at`]).
+    fn refresh_queue(&self) {
+        if !self.rules.at_least(fleetmesh_decide::HUB_QUEUE_SINCE) {
+            return;
         }
+        let r18 = self.rules.at_least(fleetmesh_decide::ENERGY_PRIORITY_SINCE);
+        let rt = self.rt();
+        let queue: BTreeMap<DUid, QueuePlace> = rt
+            .jobs
+            .iter()
+            .filter(|(_, j)| j.stage == Stage::Return && j.intent.is_none() && !j.wants.is_empty())
+            .filter(|(_, j)| !j.waiting_on.is_empty() && j.waiting_on.iter().all(|c| c == ROUTE_CONFLICT || SEQUENCE_CODES.contains(&c.as_str())))
+            .filter_map(|(u, j)| {
+                let hold = rt.holds.get(u);
+                let first = if r18 { hold.and_then(|h| energy_first_at(&rt, h)) } else { None };
+                let since = if !r18 && hold.is_some_and(|h| h.priority) { 0 } else { j.waiting_since_ms? };
+                Some((u.clone(), (since, j.wants.clone(), first)))
+            })
+            .collect();
+        drop(rt);
+        self.feed().queue = queue;
     }
 
     /// Rules 5: an order the engine has just dispatched is among the fleet's routes the separation
@@ -3086,9 +3126,11 @@ impl Decision {
         if !self.rules.at_least(fleetmesh_decide::PAD_COLUMN_SINCE) || !codes.iter().all(|c| c == ROUTE_CONFLICT || SEQUENCE_CODES.contains(&c.as_str())) {
             return;
         }
-        // already holding: only its battery is looked at again
+        // already holding: only its battery is looked at again (from rules 18 it may divert)
         if self.rt().holds.contains_key(uid) {
-            self.hold_energy(uid, now);
+            if self.hold_energy(uid, now) {
+                self.divert(uid, stage, parcel, now).await;
+            }
             return;
         }
         let Some(b) = bridge_uid(uid) else { return };
@@ -3104,7 +3146,18 @@ impl Decision {
         let k = self.rules.delivery_rules().separation;
         let ring = fleetmesh_decide::delivery_rules::holding_ring_m(&h, &k);
         let from_hub = haversine_m(pos, h.at());
-        let mut hs = HoldState { hub: hub.to_string(), at: pos, alt_m: None, how: if fixed_wing { "orbiting where it is" } else { "where it is" }, since_ms: now.0, intent: None, priority: false, told: false };
+        let mut hs = HoldState {
+            hub: hub.to_string(),
+            at: pos,
+            alt_m: None,
+            how: if fixed_wing { "orbiting where it is" } else { "where it is" },
+            since_ms: now.0,
+            intent: None,
+            priority: false,
+            told: false,
+            short_at_ms: None,
+            no_divert_said: false,
+        };
         // what each holding position tried got instead of going at once (logged with the hold)
         let mut tried: Vec<String> = Vec::new();
         if !fixed_wing && from_hub > ring {
@@ -3184,18 +3237,30 @@ impl Decision {
             json!({
                 "phase": "start", "hub": hub, "how": hs.how, "at": [hs.at.lon, hs.at.lat], "alt_m": hs.alt_m,
                 "from_hub_m": haversine_m(pos, h.at()), "battery_pct": battery, "ahead": ahead,
-                "expected_s": (ahead as f64 + 1.0) * HOLD_TURN_S, "codes": codes, "why": why,
+                "expected_s": (ahead as f64 + 1.0) * self.turn_s(), "codes": codes, "why": why,
                 "order": if stage == Stage::Return { "return_to_hub" } else { "deliver" }, "intent": hs.intent.map(|i| i.0), "tried": tried,
             }),
         );
-        self.hold_energy(uid, now);
+        if self.hold_energy(uid, now) {
+            self.divert(uid, stage, parcel, now).await;
+        }
     }
 
     /// Rules 17: how many returns wait in `hub`'s queue before `uid`'s (rules 14's order: since
-    /// when each has waited, a holder put first ahead of all).
+    /// when each has waited, a holder put first ahead of all; from rules 18 those energy first
+    /// ahead of all, the one short soonest first, as the separation rule orders them).
     fn queued_ahead(&self, uid: &DUid, hub: &str) -> usize {
         let rt = self.rt();
-        let key = |u: &DUid, j: &Job| (if rt.holds.get(u).is_some_and(|h| h.priority) { 0 } else { j.waiting_since_ms.unwrap_or(i64::MAX) }, u.clone());
+        let r18 = self.rules.at_least(fleetmesh_decide::ENERGY_PRIORITY_SINCE);
+        let key = |u: &DUid, j: &Job| {
+            let since = j.waiting_since_ms.unwrap_or(i64::MAX);
+            let k = match rt.holds.get(u) {
+                Some(h) if r18 => energy_first_at(&rt, h).map_or((1, since), |s| (0, s)),
+                Some(h) if h.priority => (0, 0),
+                _ => (1, since),
+            };
+            (k, u.clone())
+        };
         let Some(me) = rt.jobs.get(uid).map(|j| key(uid, j)) else { return 0 };
         rt.jobs
             .iter()
@@ -3205,20 +3270,60 @@ impl Decision {
             .count()
     }
 
+    /// The hub's turn, s: from rules 18 the policy's `[rules.delivery.hub] turn_s`, before them
+    /// [`HOLD_TURN_S`].
+    fn turn_s(&self) -> f64 {
+        if self.rules.at_least(fleetmesh_decide::ENERGY_PRIORITY_SINCE) { self.rules.delivery_rules().hub.turn() } else { HOLD_TURN_S }
+    }
+
+    /// Rules 18 ([`fleetmesh_decide::ENERGY_PRIORITY_SINCE`]): how much of `uid`'s battery is spare
+    /// while it waits for `hub`, by the engine's own energy model
+    /// ([`fleetmesh_decide::delivery_rules::way_energy`]): its battery, less its reserve and its way
+    /// in (to the stand it waits for, at its cruise through the wind, its draw grown by the parcel
+    /// aboard, then down to it at [`DESCENT_MPS`]) grown by the energy rule's wind margin. Returns
+    /// (battery, reserve, spare, its hover draw a second), percent; none when the facts are not
+    /// there (its draw then unknown).
+    fn spare_energy(&self, uid: &DUid, hub: &str) -> Option<(f64, f64, f64, f64)> {
+        let world = self.snapshot();
+        let v = world.vehicles.get(uid)?;
+        let ap = v.platform.as_ref()?.autopilot?;
+        let battery = self.battery_now(uid)?;
+        let pos = v.position.as_ref()?.value;
+        let (stand, mass) = {
+            let rt = self.rt();
+            let j = rt.jobs.get(uid);
+            let stand = j.and_then(|j| j.wants.first().copied());
+            let mass = j.and_then(|j| j.parcel.as_ref()).and_then(|p| rt.parcels.get(p)).map_or(0.0, |r| r.spec.mass_kg);
+            (stand, mass)
+        };
+        let stand = stand.or_else(|| self.places.hubs.get(hub).map(|h| h.at()))?;
+        let d = self.rules.delivery_rules();
+        let (way, draw) = fleetmesh_decide::delivery_rules::way_energy(&[pos, stand], v, &world, &d, mass)?;
+        let alt = world.delivery.as_ref().and_then(|di| di.traffic.get(uid)).and_then(|t| t.alt_m).unwrap_or(0.0).max(0.0);
+        let reserve = d.energy.reserve_pct.get(ap);
+        let need = (way + alt / DESCENT_MPS * draw) * (1.0 + d.energy.wind_margin) + reserve;
+        (draw > 0.0).then_some((battery, reserve, battery - need, draw))
+    }
+
     /// Rules 17: whether a holder's battery lasts the wait it can expect. The wait: a turn
     /// ([`HOLD_TURN_S`]) for each return queued before it and one for its own; the battery's use:
     /// its platform's cruise draw (a pack lasts `endurance_h` at it; a hovering multirotor draws
     /// about as much, the stand-ins 0.85 of it), for the wait and for its way in (to its stand at
     /// its cruise speed, and down from where it is at [`DESCENT_MPS`]), above its reserve. Short of
     /// the wait it is put first in the hub's queue (logged once); short of one turn the person is
-    /// told as well (an issue), while it waits first. Nothing is silent.
-    fn hold_energy(&self, uid: &DUid, now: Time) {
-        let Some(hs) = self.rt().holds.get(uid).cloned() else { return };
+    /// told as well (an issue), while it waits first. Nothing is silent. From rules 18
+    /// ([`Self::hold_energy_18`]) by the engine's energy model, earlier, and with its way cleared;
+    /// `true`: it would not last even first, and is to be diverted.
+    fn hold_energy(&self, uid: &DUid, now: Time) -> bool {
+        if self.rules.at_least(fleetmesh_decide::ENERGY_PRIORITY_SINCE) {
+            return self.hold_energy_18(uid, now);
+        }
+        let Some(hs) = self.rt().holds.get(uid).cloned() else { return false };
         let world = self.snapshot();
-        let Some(v) = world.vehicles.get(uid) else { return };
-        let Some(p) = v.platform.as_ref() else { return };
-        let (Some(endurance_h), Some(ap), Some(battery)) = (p.endurance_h.filter(|e| *e > 0.0), p.autopilot, self.battery_now(uid)) else { return };
-        let Some(pos) = v.position.as_ref().map(|f| f.value) else { return };
+        let Some(v) = world.vehicles.get(uid) else { return false };
+        let Some(p) = v.platform.as_ref() else { return false };
+        let (Some(endurance_h), Some(ap), Some(battery)) = (p.endurance_h.filter(|e| *e > 0.0), p.autopilot, self.battery_now(uid)) else { return false };
+        let Some(pos) = v.position.as_ref().map(|f| f.value) else { return false };
         let d = self.rules.delivery_rules();
         let reserve = d.energy.reserve_pct.get(ap);
         let drain = 100.0 / (endurance_h * 3600.0);
@@ -3265,6 +3370,149 @@ impl Decision {
                 },
             );
         }
+        false
+    }
+
+    /// Rules 18 ([`fleetmesh_decide::ENERGY_PRIORITY_SINCE`]): a holder's energy by the engine's
+    /// model ([`Self::spare_energy`]): how long its spare lasts at its hover draw, and so when it
+    /// runs short (`short_at_ms`, the queue's `energy_short_at`). The wait it can expect is a turn
+    /// (`[rules.delivery.hub] turn_s`) for each place ahead of it and one for its own; once its
+    /// spare would not last that and `energy_lead_s` more, it is energy first (logged once): the
+    /// separation rule puts its place before every other, the one short soonest first, and a
+    /// departure that meets its way in waits on its stand. Short of one turn the person is told (an
+    /// issue). `true` when, energy first, it would not last even its turn among those first and one
+    /// more: it is to be diverted ([`Self::divert`]).
+    fn hold_energy_18(&self, uid: &DUid, now: Time) -> bool {
+        let Some(hs) = self.rt().holds.get(uid).cloned() else { return false };
+        let Some((battery, reserve, spare, draw)) = self.spare_energy(uid, &hs.hub) else { return false };
+        let k = self.rules.delivery_rules().hub;
+        let (turn, lead) = (k.turn(), k.energy_lead());
+        let short_in_s = spare / draw;
+        let ahead = self.queued_ahead(uid, &hs.hub);
+        let expected_s = (ahead as f64 + 1.0) * turn;
+        let first = hs.priority || short_in_s < expected_s + lead;
+        if let Some(h) = self.rt().holds.get_mut(uid) {
+            h.short_at_ms = Some(now.0 + (short_in_s * 1000.0) as i64);
+            h.priority = first;
+        }
+        if first && !hs.priority {
+            self.log_delivery(
+                "hold",
+                Some(uid),
+                None,
+                &format!(
+                    "{uid}'s spare energy ({spare:.1} points above its {reserve:.0}% reserve and its way in, about {short_in_s:.0} s of hover) would not last its wait for {} (about {expected_s:.0} s, {ahead} ahead) and {lead:.0} s more: it goes energy first, and departures that meet its way in wait",
+                    hs.hub
+                ),
+                json!({
+                    "phase": "priority", "hub": hs.hub, "battery_pct": battery, "reserve_pct": reserve, "spare_pct": spare,
+                    "short_in_s": short_in_s, "expected_s": expected_s, "lead_s": lead, "ahead": ahead, "energy_first": true,
+                }),
+            );
+        }
+        if short_in_s < turn && !hs.told {
+            if let Some(h) = self.rt().holds.get_mut(uid) {
+                h.told = true;
+            }
+            let a = self.auto();
+            self.raise(
+                format!("hold_energy:{uid}"),
+                Issue {
+                    kind: "hold_energy",
+                    uid: Some(uid.clone()),
+                    problem: format!("{uid} is holding for {} with {battery:.0}% battery: less than one more turn's wait above its {reserve:.0}% reserve and its way in", hs.hub),
+                    did: format!("automation put it energy first at {}: departures that meet its way in wait, and it is diverted to another hub if one it can reach takes it", hs.hub),
+                    recommend: "if it should not wait at all, order it a landing at a free pad yourself".into(),
+                    at_wall_s: crate::clock::wall(),
+                    until_ms: Some(now.0 + (a.issue_show_s * 1000.0) as i64),
+                    intent: None,
+                    track_ids: Vec::new(),
+                },
+            );
+        }
+        if !first {
+            return false;
+        }
+        // energy first: the wait among those first, a turn for each short sooner and its own
+        let firsts = self.queued_ahead(uid, &hs.hub);
+        short_in_s < (firsts as f64 + 2.0) * turn
+    }
+
+    /// Rules 18: a holder energy first that would not last even its turn among those first is
+    /// diverted to another hub: the nearest open hub other than its own whose return (to a free
+    /// visitor pad there) would go at once, its energy check passing, of the three nearest that
+    /// any aircraft of ours is based at. It is logged (a `hold` event, `divert`, with what each hub
+    /// tried got), its hold ends, and its return is the dispatcher's as any (a visitor goes home
+    /// once it has a fresh pack). None goes: it stays first, said once. Never an unplanned place:
+    /// a drop zone is no landing place for it (its order would land it where it is).
+    async fn divert(&self, uid: &DUid, stage: Stage, parcel: Option<&str>, now: Time) {
+        if stage != Stage::Return {
+            return;
+        }
+        let Some(hs) = self.rt().holds.get(uid).cloned() else { return };
+        let Some(b) = bridge_uid(uid) else { return };
+        let world = self.snapshot();
+        let Some(pos) = world.vehicles.get(uid).and_then(|v| v.position.as_ref()).map(|f| f.value) else { return };
+        // the hubs our aircraft are based at, other than its own
+        let based: BTreeSet<String> = world
+            .delivery
+            .as_ref()
+            .map(|di| di.traffic.iter().filter(|(_, tf)| tf.domain == fleetmesh_decide::Domain::Air).filter_map(|(u, _)| self.home_hub(u, None)).collect())
+            .unwrap_or_default();
+        let mut hubs: Vec<fleetmesh_decide::delivery::Hub> = self.places.hubs.values().filter(|h| h.open && h.id != hs.hub && based.contains(&h.id)).cloned().collect();
+        hubs.sort_by(|a, c| haversine_m(pos, a.at()).total_cmp(&haversine_m(pos, c.at())).then_with(|| a.id.cmp(&c.id)));
+        let mut tried: Vec<String> = Vec::new();
+        let battery = self.battery_now(uid);
+        for h in hubs.into_iter().take(3) {
+            let at = self.stand_at(uid, &h.id).map(|p| [p.lon, p.lat]);
+            let req = IntentRequest {
+                task: "return_to_hub".into(),
+                uids: vec![b],
+                params: TaskParams { hub: Some(h.id.clone()), at, ..TaskParams::default() },
+                constraints: Default::default(),
+                rationale: Some(format!(
+                    "dispatcher: {uid} is energy first at {} but would not last its turn there: diverted to a free pad at {}",
+                    hs.hub, h.id
+                )),
+                group: None,
+            };
+            match self.agent_dry_run(&AgentId::new(DISPATCHER), &req).await {
+                Ok(pv) if pv.would_reach == State::AutoApproved => {
+                    let from_m = haversine_m(pos, h.at());
+                    self.log_delivery(
+                        "hold",
+                        Some(uid),
+                        parcel,
+                        &format!("{uid} would not last its turn at {} even first ({}): it diverts to {} ({from_m:.0} m)", hs.hub, battery.map_or(String::new(), |b| format!("{b:.0}% battery")), h.id),
+                        json!({ "phase": "divert", "hub": hs.hub, "to": h.id, "to_m": from_m, "battery_pct": battery, "tried": tried }),
+                    );
+                    self.end_hold(uid, &format!("it diverts to {}", h.id), now);
+                    let id = self.propose(DISPATCHER, req, "return_to_hub").await;
+                    self.rt().waits_said.remove(uid);
+                    if let Some(id) = id {
+                        self.rt().jobs.insert(uid.clone(), Job::new(parcel.map(str::to_string), Stage::Return, Some(id), now.0));
+                    }
+                    return;
+                }
+                Ok(pv) => {
+                    let codes: Vec<String> = pv.checks.iter().filter(|c| c.outcome != fleetmesh_decide::Outcome::Pass).flat_map(|c| c.codes.clone()).collect();
+                    tried.push(format!("{}: {}", h.id, if codes.is_empty() { format!("{:?}", pv.would_reach).to_lowercase() } else { codes.join(",") }));
+                }
+                Err(e) => tried.push(format!("{}: {}", h.id, e.detail)),
+            }
+        }
+        if !hs.no_divert_said {
+            if let Some(x) = self.rt().holds.get_mut(uid) {
+                x.no_divert_said = true;
+            }
+            self.log_delivery(
+                "hold",
+                Some(uid),
+                parcel,
+                &format!("{uid} would not last its turn at {} even first, and no other hub it can reach takes it at once: it stays energy first there", hs.hub),
+                json!({ "phase": "no_divert", "hub": hs.hub, "battery_pct": battery, "tried": tried }),
+            );
+        }
     }
 
     /// Rules 17: a hold whose vehicle no longer waits for its hub (its job ended or moved on: a
@@ -3292,6 +3540,53 @@ impl Decision {
             &format!("{uid}'s hold for {} ended after {held_s:.0} s ({}): {how}", hs.hub, hs.how),
             json!({ "phase": "end", "hub": hs.hub, "how": hs.how, "held_s": held_s, "battery_pct": battery, "priority": hs.priority, "ended": how }),
         );
+    }
+
+    /// Rules 18 ([`fleetmesh_decide::ENERGY_PRIORITY_SINCE`]): a hub whose ground stop ended since
+    /// the last step opens its release ([`Self::open_release`]); a release past its time ends. Each
+    /// step, before the queue is read.
+    fn watch_releases(&self, now: Time) {
+        if !self.rules.at_least(fleetmesh_decide::ENERGY_PRIORITY_SINCE) {
+            return;
+        }
+        let stops: BTreeSet<String> = self.plays_in_force().into_iter().filter(|p| p.kind == fleetmesh_decide::plays::PlayKind::GroundStop).map(|p| p.hub).collect();
+        let ended: Vec<String> = {
+            let mut rt = self.rt();
+            let ended = rt.stopped.difference(&stops).cloned().collect();
+            rt.stopped = stops;
+            ended
+        };
+        for hub in ended {
+            self.open_release(&hub, "its ground stop ended", now);
+        }
+        let over: Vec<(String, String)> = self.rt().releases.iter().filter(|(_, (until, _))| now.0 >= *until).map(|(h, (_, why))| (h.clone(), why.clone())).collect();
+        for (hub, why) in over {
+            self.rt().releases.remove(&hub);
+            self.log_delivery("release", None, None, &format!("{hub}'s release ({why}) ends: its departures go as the hub sequences them"), json!({ "phase": "end", "hub": hub, "why": why }));
+        }
+    }
+
+    /// Rules 18: after a ground stop at `hub` ends, or the weather lets its departures go again,
+    /// the departures held back all try at once, and under rules 17 each went before the returns
+    /// waiting in the air (a departure's stand lies by every way in). For `[rules.delivery.hub]
+    /// release_s` the hub brings its waiting returns in first: each holder there is energy first,
+    /// the one short soonest first, so a departure that meets its way in waits on its stand.
+    /// Logged when it opens and when it ends.
+    fn open_release(&self, hub: &str, why: &str, now: Time) {
+        let release_s = self.rules.delivery_rules().hub.release();
+        if release_s <= 0.0 || self.rt().releases.contains_key(hub) {
+            return;
+        }
+        let waiting = self.rt().holds.values().filter(|h| h.hub == hub).count();
+        self.rt().releases.insert(hub.to_string(), (now.0 + (release_s * 1000.0) as i64, why.to_string()));
+        self.log_delivery(
+            "release",
+            None,
+            None,
+            &format!("{hub}: {why}: for {release_s:.0} s its returns come in first, by energy, and departures that meet their ways in wait ({waiting} holding now)"),
+            json!({ "phase": "start", "hub": hub, "why": why, "release_s": release_s, "holding": waiting }),
+        );
+        self.refresh_queue();
     }
 
     /// Whether an order of the dispatcher's would go at once (auto), dry run.
@@ -3810,6 +4105,26 @@ impl Decision {
         // rules 8: a person's play holds it back: it waits at the hub, loaded, until the play ends
         let held = self.rt().parcels.get(parcel).map(|p| p.spec.clone()).and_then(|p| self.play_holding(&self.plays_in_force(), &p.from, &p.to, p.mass_kg, p.priority));
         if held.is_some() {
+            // rules 18: one held back in the air (its delivery withdrawn for the play) is watched as
+            // one held for a person is: once its battery no longer covers the delivery with margin it
+            // comes home with its parcel for a fresh pack (not a try), while the way home is still
+            // well covered. Under rules 17 it hovered until the play ended (a stop of eighteen
+            // minutes took one from about 90% to 18%, under its reserve) and then waited as an arrival
+            if self.rules.at_least(fleetmesh_decide::ENERGY_PRIORITY_SINCE)
+                && self.on_ground_at_hub(uid).is_none()
+                && self.heard(uid)
+                && self.reported(uid)
+                && self.pack_would_help(uid, parcel)
+            {
+                let via = self.rt().jobs.get(uid).map(|j| j.via.clone()).unwrap_or_default();
+                self.publish_parcels();
+                if let Some(req) = self.deliver_request(uid, parcel, &via)
+                    && let Some((codes, why)) = self.energy_short_why(&req).await
+                {
+                    self.home_for_pack(uid, parcel, codes, &why, now).await;
+                    return;
+                }
+            }
             let mut rt = self.rt();
             let j = rt.jobs.entry(uid.clone()).or_insert_with(|| Job::new(Some(parcel.into()), Stage::Deliver, None, now.0));
             j.stage = Stage::Deliver;
@@ -3971,6 +4286,14 @@ impl Decision {
             }
             self.say_wait(uid, Some(parcel), format!("the weather refuses it now ({why}): {uid} waits at the hub with {parcel} and tries again"), json!({ "codes": codes, "order": "deliver", "weather": true }));
             return;
+        }
+        // rules 18: the wind (or the sky) held this hub's departures and lets them go again: the
+        // hub brings its waiting returns in first
+        if self.rules.at_least(fleetmesh_decide::ENERGY_PRIORITY_SINCE)
+            && job.as_ref().is_some_and(|j| j.waiting_on.iter().any(|c| WIND_HOLD.contains(&c.as_str())))
+            && let Some(hub) = self.on_ground_at_hub(uid)
+        {
+            self.open_release(&hub, "the weather lets its departures go again", now);
         }
         let held = self.wait_out_why(&req).await;
         // rules 3: other traffic is automation's to wait out, or to go round; the person hears of a

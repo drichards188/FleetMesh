@@ -153,7 +153,10 @@ older. Rules 16 marks an aircraft of ours' climb rate and takeoff height
 `CLIMB_OUT_SINCE`), flagged in a log that claims rules 15 or older. Rules 17 marks the pad minimum
 (`policy.rules.delivery.separation.pad_column_m`, policy schema 7) and a hold at a hub's holding
 position (`intent.created.intent.task.at`: `PAD_COLUMN_SINCE`), flagged in a log that claims rules
-16 or older.
+16 or older. Rules 18 marks the hub's energy figures (`policy.rules.delivery.hub` `turn_s`,
+`energy_lead_s`, `release_s`, policy schema 8) and a place in the hub's queue that is energy first
+(`check.result.inputs.delivery.traffic.energy_short_at`: `ENERGY_PRIORITY_SINCE`), flagged in a log
+that claims rules 17 or older.
 Replay
 flags a log whose version is older than a
 marker it contains (an event that

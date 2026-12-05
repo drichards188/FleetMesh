@@ -296,6 +296,43 @@ From rules 17 (`PAD_COLUMN_SINCE`) the dispatcher holds it explicitly (`arrival_
   or moves on otherwise (a person's order, a failsafe, the parcel given up: "it no longer waits
   for the hub").
 
+**An aircraft short of energy (rules 18, 2026-12-05, bd fleetmesh-pv9).** Under rules 17 a holder
+put first still waited behind every departure (each one's stand lies by its way in), and the
+measure of "would not last" was a straight line at cruise. In wind-event the drones in the air with
+the previous watch's parcels, their deliveries held back by a person's ground stop, hovered the
+whole stop (eighteen minutes, from about 90% to 18%), came home when it lifted under their reserve,
+held behind the released departures and one ran empty in every run with the stop. From rules 18
+(`ENERGY_PRIORITY_SINCE`), with three policy figures (`[rules.delivery.hub]`, schema 8):
+
+- *Energy by the engine's model.* A holder's spare is its battery less its reserve and its way in,
+  the way costed as the energy rule costs any leg (`delivery_rules::way_energy`: its cruise through
+  the wind, its draw grown by the parcel aboard, the descent at 1.5 m/s), grown by the rule's wind
+  margin; it lasts spare / hover draw (a hover charged as cruise). Its wait is `turn_s` (30 s) for
+  each place ahead and one for its own.
+- *Energy first, early.* Once the spare would not last the wait and `energy_lead_s` (120 s) more,
+  the holder is **energy first** (logged once, `priority` with `energy_first`): its place in the
+  queue carries when its spare runs out (`energy_short_at`), the separation rule puts it before
+  every other place, the one short soonest first, and a departure from the hub's stands that would
+  meet its way in waits on its stand (delivery-rules.md section 8.2). Short of one turn the person
+  is told, as before.
+- *Divert when first is not enough.* A return energy first whose spare would not last even its
+  turn among those first and one more is diverted: the nearest open hub other than its own, among
+  those our aircraft are based at, whose return to a free visitor pad there would go at once (a dry
+  run: its energy check passing), of the three nearest (logged `divert` with what each tried; its
+  hold ends "it diverts to ..."; at that hub it is a visitor, which gets a pack and goes home as any
+  does). None goes: it stays first, said once (`no_divert`). A drop zone is no divert: the task
+  layer's `land_now` lands where the vehicle is, not at a named site, so a pad zone would need an
+  order that flies there and lands, which does not exist yet.
+- *A play holding back a delivery in the air.* A delivery a play holds back whose vehicle is in the
+  air (the stop withdrew its held order) is watched as one held for a person is (bd
+  fleetmesh-7ad): once its battery no longer covers the delivery with margin it comes home with its
+  parcel for a fresh pack, not a try, while the way home is still well covered.
+- *Release after a stop.* When a ground stop at a hub ends, or a departure the weather held there
+  as a whole (`WX_GUST_LIMIT`, `WX_WIND_LIMIT`, `WX_VISIBILITY`, `WX_PRECIP`) goes again, the hub
+  brings its waiting returns in first for `release_s` (300 s): every holder there is energy first,
+  the one short soonest first, so the departures released at once wait where they meet those
+  returns' ways in. Logged (`release` delivery events, start and end).
+
 ## 5. What is deterministic and logged
 
 `assign` is deterministic: all sorting is stable, ties break by id, no randomness, no wall clock,
