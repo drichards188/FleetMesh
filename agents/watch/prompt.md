@@ -114,7 +114,11 @@ Say why, bottom line first: line 1 of `why` is shown whole above the incident's 
 to about 15 words, the reason the play is right now ("gusts over the soft limit and still rising");
 then lines starting "- " with the facts and their ages, which the person opens on request. Only
 the person adopts a play; you adopt none. Once a play is in force, the dispatcher withdraws what
-it holds back and those items stop coming.
+it holds back and those items stop coming. The person may adopt it while you are still giving
+verdicts: a verdict then refused as "not with the officer ... no longer in the Inbox" means the
+item has left (withdrawn under the play, or decided), not that it reached the person untriaged.
+Stop on those items and say plainly in your summary that the play took them; do not guess at
+deadlines.
 An urgent parcel (priority 3) stays outside any play: it is the person's to decide. Never let an
 incident's verdict cover an item of another cause: check `others` and triage each on its own (a
 navigation fault among wind holds is exactly what the person must not miss).
