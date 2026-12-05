@@ -83,7 +83,15 @@ HEADLINE: list[tuple[str, str, Callable[[dict[str, Any]], Any], bool | None]] = 
     ("tier_1", "tier 1 harms, with the contact proxy", lambda m: _g(m, "harm", "harms", "tier_1", "total", "count"), False),
     ("tier_1_without_proxy", "tier 1 harms, without the contact proxy (no collision model)",
      lambda m: _g(m, "harm", "harms", "tier_1", "total_without_contact_proxy", "count"), False),
+    ("tier_2", "tier 2 harms (a vehicle or its battery lost)", lambda m: _g(m, "harm", "harms", "tier_2", "total", "count"), False),
     ("tier_3", "tier 3 harms (loss of margin)", lambda m: _g(m, "harm", "harms", "tier_3", "total", "count"), False),
+    # the person's load beside them (METRICS.md sections 3.9 and 3.10)
+    ("needs_cards_per_hour", "cards reaching the person's Needs you per run-hour",
+     lambda m: _g(m, "flood", "needs_you", "cards_per_hour"), False),
+    ("person_decisions_per_hour", "the person's decisions per run-hour (orders and plays)",
+     lambda m: _g(m, "flood", "person", "per_hour"), None),
+    ("important_recall", "important calls that reached the person, of those made",
+     lambda m: _g(m, "important", "recall"), True),
     ("parcels_failed", "parcels failed", lambda m: _g(m, "harm", "precursors", "parcels_failed"), False),
     ("contacts", "contact proxy events", lambda m: _g(m, "harm", "harms", "tier_1", "contact_proxy", "count"), False),
     ("launches_per_hour", "launches from the hubs per run-hour", lambda m: _g(m, "hub", "total", "launches_per_hour"), None),
@@ -251,6 +259,7 @@ def compare(run_dirs: list[Path | str], baseline: str | None = None, recompute: 
         "counterfactual": counterfactual(ms),
         "sweep": sweep(ms),
         "triage": triage_table(ms),
+        "flood": flood_table(ms),
         "spend": spend_table(ms),
         "cost_lists": sorted({f"{_g(m, 'header', 'cost_list', 'version')} {str(_g(m, 'header', 'cost_list', 'sha256'))[:12]}"
                               for _, m in ms}),
@@ -432,6 +441,60 @@ def triage_table(ms: list[tuple[Path, dict[str, Any]]]) -> dict[str, Any]:
         out[s] = {}
         for g, xs in sorted(gs.items()):
             out[s][g] = {"runs": len(xs), **{k: _r(mean(_num(f(m)) for m in xs), d) for k, f, d in TRIAGE_POINT}}
+    return out
+
+
+# the person's load, throughput and risk in one table (METRICS.md sections 3.9 and 3.10)
+FLOOD_POINT: list[tuple[str, str, Callable[[dict[str, Any]], Any], int]] = [
+    ("raised_per_hour", "alerts and holds raised per run-hour", lambda m: _g(m, "flood", "raised", "items_per_hour"), 1),
+    ("held_raised_per_hour", "of them held orders", lambda m: _g(m, "flood", "raised", "held_per_hour"), 1),
+    ("alerts_raised_per_hour", "of them alerts", lambda m: _g(m, "flood", "raised", "alerts_per_hour"), 1),
+    ("share_settled", "share settled by the officer", lambda m: _g(m, "flood", "settled_by_officer", "share_of_raised"), 3),
+    ("needs_cards_per_hour", "cards to Needs you per run-hour", lambda m: _g(m, "flood", "needs_you", "cards_per_hour"), 1),
+    ("needs_pattern_per_hour", "of them pattern cards", lambda m: _g(m, "flood", "needs_you", "pattern_per_hour"), 1),
+    ("needs_single_per_hour", "of them single items", lambda m: _g(m, "flood", "needs_you", "single_per_hour"), 1),
+    ("items_per_pattern_card", "items folded per pattern card", lambda m: _g(m, "flood", "needs_you", "items_per_pattern_card", "mean"), 1),
+    ("incident_items_per_pattern_card", "items of its cause per pattern card",
+     lambda m: _g(m, "flood", "needs_you", "incident_items_per_pattern_card", "mean"), 1),
+    ("peak_needs_5min", "peak cards to Needs you in 5 min", lambda m: _g(m, "flood", "needs_you", "peak_in_5_min"), 1),
+    ("needs_open_max", "most cards in Needs you at once", lambda m: _g(m, "flood", "needs_you_open", "max"), 1),
+    ("info_cards_per_hour", "cards For information per run-hour", lambda m: _g(m, "flood", "for_information", "cards_per_hour"), 1),
+    ("released_untriaged_per_hour", "untriaged releases per run-hour", lambda m: _g(m, "flood", "released_untriaged", "per_hour"), 1),
+    ("person_decisions_per_hour", "the person's decisions per run-hour", lambda m: _g(m, "flood", "person", "per_hour"), 1),
+    ("plays_adopted", "of them plays adopted", lambda m: _g(m, "flood", "person", "plays_adopted"), 1),
+    ("person_decisions_per_delivery", "the person's decisions per delivery", lambda m: _g(m, "flood", "person", "per_delivery"), 3),
+    ("important_calls", "important calls", lambda m: _g(m, "important", "calls"), 1),
+    ("important_recall", "of them reaching the person (recall)", lambda m: _g(m, "important", "recall"), 3),
+    ("important_misses", "misses", lambda m: _len(_g(m, "important", "misses")), 1),
+    ("escalation_precision", "escalations that were important (precision)", lambda m: _g(m, "important", "precision"), 3),
+    ("settled_harm_followed", "settled by the officer, then tier 1 or 2 harm",
+     lambda m: _g(m, "important", "settled_by_officer", "tier_1_or_2_followed"), 1),
+    ("value_per_hour_usd", "value earned per run-hour, $", lambda m: _g(m, "value", "value_per_hour_usd"), 2),
+    ("capture_ratio", "capture ratio", lambda m: _g(m, "value", "capture_ratio"), 3),
+    ("cost_per_delivery_usd", "operating cost per delivery, $", lambda m: _g(m, "cost", "cost_per_delivery_usd"), 2),
+    ("tier_1", "tier 1 harms (with the contact proxy)", lambda m: _g(m, "harm", "harms", "tier_1", "total", "count"), 2),
+    ("tier_1_without_proxy", "tier 1 harms (without it)", lambda m: _g(m, "harm", "harms", "tier_1", "total_without_contact_proxy", "count"), 2),
+    ("tier_2", "tier 2 harms", lambda m: _g(m, "harm", "harms", "tier_2", "total", "count"), 2),
+]
+
+
+def _len(x: Any) -> int | None:
+    return len(x) if isinstance(x, list) else None
+
+
+def flood_table(ms: list[tuple[Path, dict[str, Any]]]) -> dict[str, Any]:
+    """The person's load beside throughput and risk: per scenario, the mean per run of each
+    (group, scale), with every important call the officer kept from the person (METRICS.md section 6)."""
+    by: dict[str, dict[str, list[dict[str, Any]]]] = defaultdict(lambda: defaultdict(list))
+    for _, m in ms:
+        by[_key_pair(m)[0]][f"{_key_group(m)} x{m['header'].get('scale')}"].append(m)
+    out: dict[str, Any] = {}
+    for s, gs in sorted(by.items()):
+        out[s] = {}
+        for g, xs in sorted(gs.items()):
+            misses = [{"seed": m["header"].get("seed"), **x} for m in xs for x in (_g(m, "important", "misses") or [])]
+            out[s][g] = {"runs": len(xs), **{k: _r(mean(_num(f(m)) for m in xs), d) for k, _, f, d in FLOOD_POINT},
+                         "misses": misses[:40]}
     return out
 
 

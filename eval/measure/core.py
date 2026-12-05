@@ -12,6 +12,7 @@ from . import VERSION
 from .activity import vehicle_activity
 from . import cost as cost_mod
 from .cost import compute_cost, load_costs
+from .flood import compute_flood, compute_important
 from .harm import compute_harm, truth_harms
 from .hub import compute_hub
 from .impact import decision_impacts, score_reference, uid_names
@@ -133,6 +134,8 @@ def compute_dir(rd: RunDir, costs_path: Path | None = None) -> dict[str, Any]:
     cost["activity"] = act
     hub = compute_hub(m, rd.truth, pl, platforms, costs)
     queue = compute_queue(m, decisions, over, run.get("clock"))
+    flood = compute_flood(m, run, rd.inbox, value, cost, harm)
+    important = compute_important(m, run, tr, outcomes, ref)
     return {
         "version": VERSION,
         "header": header(rd, m, n_veh, cost),
@@ -144,6 +147,8 @@ def compute_dir(rd: RunDir, costs_path: Path | None = None) -> dict[str, Any]:
         "queue": queue,
         "harm": harm,
         "hub": hub,
+        "flood": flood,
+        "important": important,
         "impact": impacts,
         "reference": ref,
         "parcels": {pid: {k: o[k] for k in ("class", "price", "state", "earned", "late_s", "reached_person")}
@@ -178,7 +183,7 @@ def cache_key(run_dir: Path | str, costs_path: Path | None = None) -> dict[str, 
     sd = run_scenario_dir(run_dir, run)
     disp_name = dispatch_name(sd) if sd is not None else "dispatch.toml"
     files = {n: _sha256(find(run_dir, n)) for n in ("audit.jsonl", "truth.jsonl", "decisions.jsonl", "officer.jsonl",
-                                                    "model_calls.jsonl")}
+                                                    "model_calls.jsonl", "inbox.jsonl")}
     files["run.json"] = _sha256(run_dir / "run.json")
     files["audit.fleet.json"] = _sha256(run_dir / "audit.fleet.json")
     return {

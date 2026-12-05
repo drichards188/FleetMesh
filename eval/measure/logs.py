@@ -180,6 +180,8 @@ class RunDir:
     # the officer's own record and every model call by actor, when the run had a model (optional)
     officer_log: list[dict[str, Any]] | None = None
     model_calls: list[dict[str, Any]] | None = None
+    # the person's Inbox at the operator's stops (the headless runner's, 2026-12-05; optional)
+    inbox: list[dict[str, Any]] | None = None
 
 
 def slim_model_call(rec: dict[str, Any]) -> dict[str, Any]:
@@ -255,5 +257,7 @@ def read_run_dir(path: Path | str) -> RunDir:
     officer_log = list(read_jsonl(p)) if p is not None else None
     p = find(path, "model_calls.jsonl")
     model_calls = [slim_model_call(r) for r in read_jsonl(p)] if p is not None else None
+    p = find(path, "inbox.jsonl")
+    inbox = list(read_jsonl(p)) if p is not None else None
     return RunDir(path=path, run=run, audit=audit, truth=truth, decisions=decisions, fleet=fleet, missing=missing,
-                  officer_log=officer_log, model_calls=model_calls)
+                  officer_log=officer_log, model_calls=model_calls, inbox=inbox)

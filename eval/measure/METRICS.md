@@ -1,10 +1,20 @@
 # eval.measure: what each number means
 
-Version `measure-4`. This file defines every number `eval.measure` computes; the code and this file
+Version `measure-5`. This file defines every number `eval.measure` computes; the code and this file
 change together, and a change of definition raises the version in `eval/measure/__init__.py`.
 The design the measures come from is docs/design/evaluation.md (value, harm, the report),
 docs/design/attention-cost.md (oversight) and docs/design/watch-officer.md (the officer). Nothing
 here is a finding.
+
+`measure-5` (2026-12-05) adds the person's load beside throughput and risk (section 3.9, `flood`):
+alerts and holds raised, the share the watch officer settled, the cards that reached the person
+(pattern cards and single items, read with the console's own rules from the runner's new record of
+the person's Inbox, `inbox.jsonl`), the peak in five minutes, untriaged releases and the person's
+decisions per hour and per delivery, beside value, capture, cost and tier 1 and 2 harm; and whether
+the important calls reached the person (section 3.10, `important`): recall and precision against
+the policy's reservations and simulator truth, every miss listed. Compare gains the table (section
+6) and three headline rows (cards to Needs you, the person's decisions, important-call recall) and
+tier 2.
 
 `measure-4` adds the hubs' own traffic (section 4.4): launches and the gaps between them, rules
 17's arrival holds (how many, how long, the energy they cost) and the waits in the air for the
@@ -49,7 +59,9 @@ A run directory holds `run.json`, `audit.jsonl`, `truth.jsonl`, `decisions.jsonl
 gzipped as `<name>.gz`) and, when the runner copies it, `audit.fleet.json` (the bridge's
 `<log stem>.fleet.json`: each uid's platform and callsign). A run with a model has
 `model_calls.jsonl` (one line per call, with its `actor`: `operator` or `officer`), and one with the
-watch officer `officer.jsonl` (its wakes, turns and budget events); both are optional. The scenario's own files are read from
+watch officer `officer.jsonl` (its wakes, turns and budget events); both are optional. A headless
+run from measure-5 on has `inbox.jsonl`, the person's Inbox at the operator's stops (section 3.9),
+also optional. The scenario's own files are read from
 `sim/scenarios/<scenario>/`: `dispatch.toml` (hubs and drop zones, for where a vehicle stood) and
 `reference.toml`; a run with more sites ran a copy of the scenario written into its run directory
 (run.json `scenario_dir`, normally `scenario/`, with its copied hubs and their drop zones), and
@@ -396,6 +408,90 @@ operator's) as a check on run.json. The dollars are the CLI's own estimate,
 which a subscription is not billed by, and neither actor's spend is ever added to operating cost
 (section 8).
 
+### 3.9 The person's load beside throughput and risk (`flood`)
+
+What reached the person, as the person's screen showed it, beside what the same run delivered and
+what harm it came to; the question the officer exists for (docs/design/watch-officer.md section 1)
+in one place. The headless runner records the person's Inbox (`GET /api/inbox`, as the console
+gets it) at each of the operator's stops, every 5 s and at each decision, and writes a line to
+`inbox.jsonl` whenever it changed: each held order with its triage stage, each alert (kind,
+severity, a swarm it is folded into, its stage), each incident (its family, hub, the person's items
+in it, its held, alert, officer's and settled counts), the incidents the officer recommends a play
+for, the plays in force, and the keys the officer holds (`GET /api/triage`, its `with_officer`
+items; null with no officer). A run without the file (a live run, one from before measure-5) has
+`available: false` and its reason; the audit-based counts below are still given. Each line holds
+until the next; anything shorter than a stop is not seen, as a person glancing every few seconds
+would not.
+
+- `raised`: item appearances (`intent:<id>`, `alert:<id>`) in the person's view or the officer's
+  queue: present at a line after being absent from the one before; held and alerts apart, each per
+  run-hour. An alert that goes and comes back is two appearances. Unlike section 3.1 this counts
+  the alerts the bridge derives from vehicle state (lost link, not moving) in every arm, since the
+  person's Inbox shows them with or without the officer.
+- `reached_person`: appearances the person's view showed at some line.
+- `settled_by_officer`: appearances the person never saw that the officer handled or turned down
+  (a `triage.verdict` for the key within the appearance, 10 s either side); `share_of_raised` over
+  `raised`.
+- **Cards**, by the console's rules (web/src/InboxPanel.tsx, needsYou.ts, inboxOrder.ts): an
+  incident is a **pattern card** that folds the person's items of it; every held order and alert not
+  folded is a **single** card (an alert folded into a swarm counts as the swarm's and is not counted
+  here). A card is in **Needs you** when it asks the person to decide now: a held order; a decision
+  alert (`return_failed` at medium or above, `may_be_running` and `silent_long` at high); a pattern
+  card with one of those among its items, or with none of the person's items and a play the officer
+  recommends. Anything else is **For information**. A card **reaches** a place when it appears there
+  (or moves there) at a line.
+  - `needs_you` and `for_information`: cards, pattern and single, each per run-hour;
+    `items_per_pattern_card` (the person's items folded into each pattern card over its stay: n,
+    mean, p50, ...), `incident_items_per_pattern_card` (the most items of its cause the incident
+    counted, the officer's and settled ones included), and `peak_in_5_min`, the most cards reaching
+    the place in any 300 s.
+  - `needs_you_open`: the time-weighted mean and the most cards in Needs you at once.
+- `released_untriaged`: `triage.released` rounds (section 3.7), per run-hour, held and alerts.
+- `person`: the operator's approvals and rejections (section 3.3) and the plays a person adopted
+  (`play.adopted` with a `by`); `per_hour` and `per_delivery` (over deliveries, section 8.4).
+- `beside`: value per run-hour and the capture ratio (section 2.3), operating cost per delivery
+  (section 8.4), tier 1 with and without the contact proxy and tier 2 (section 4).
+
+The review's items (presumed losses to confirm) are not cards here: a headless arm never confirms
+one, and the snapshot keeps only their count (`review`).
+
+### 3.10 Important calls (`important`)
+
+Whether the calls that matter reached the person, and what the officer settled that it should not
+have. An item (section 3.1's, and with the officer on the run the alerts it was routed with no issue
+record) is **important** when either:
+
+- **the policy reserves it for the person**: the logged policy's `[officer]` (run.started) does not
+  let the officer settle it. A held order is the person's unless it is the dispatcher's, of a kind
+  in `[officer.handle.turn_down] kinds`, held only for codes in its `codes` (the officer may turn it
+  down); a bypassed kind and a policy stop (risk matrix cell `stop`) always are. An alert is the
+  person's unless its kind is in `[officer.handle] alerts`; a bypassed kind always is. The same rule
+  applies to every arm, the officer's or not.
+- **truth shows tier 1 or tier 2 harm after it**: a contact proxy or an empty battery on one of its
+  vehicles, one of them confirmed lost (`node.lost`), or its parcel a failed emergency delivery,
+  from its appearance to its parcel's delivery or failure, else for 1,800 s (section 5's window). It
+  is not caused by the item: it says the item was the warning before harm.
+
+- `calls`: important items less those that left the Inbox before any verdict or deadline (the
+  officer's round `closed`: the alert's cause cleared, the order was withdrawn or decided
+  elsewhere), which were never a call to make, and those still with the officer when the run ended
+  (`with_officer_at_end`), which are not scored.
+- `recall`: calls that reached the person (escalated, released untriaged, bypassed, or with no
+  officer) over calls. With no officer on the run every item reached the person, so it is 1 by
+  construction (`note` says so). The bridge refuses the officer any verdict the policy reserves, so
+  a reserved held order can be missed only by never reaching the person; the truth half is what
+  tests the officer's own judgement.
+- `misses`: every call that did not reach the person (the first 50), with the officer's verdict,
+  why it was important and the officer's note.
+- `precision`: escalations that were important over escalations: the share of what the officer
+  passed on that was the person's to decide.
+- `settled_by_officer`: what it handled or turned down, and what truth says followed: tier 1 or 2
+  harm (`wrong_by_truth`, listed), only tier 3 (a loss of margin, section 4), or nothing.
+- `reference_items`: the scenario's reference items (section 5) the run produced, whether each
+  reached the person and what the officer did with it. These are the planted decisions with a known
+  answer that evaluation.md section 6 builds on; their kinds, blocks and signal detection scoring
+  are not built yet (bd fleetmesh-ivb.7).
+
 ## 4. Harm and precursors (`harm`; evaluation.md section 5)
 
 Counts, never dollars. Each count is also given **per 1,000 vehicle-hours**, **per 10,000 jobs
@@ -565,6 +661,15 @@ on), or its outcome. An item the log never produced is a **missed scenario step*
   followed and how many escalated held orders the operator decided (section 3.7). A group with no
   officer shows what appeared, all of which reached the person: that is the "without the officer"
   column.
+- **The person's load, throughput and risk** (`flood`): per scenario, for each group and scale,
+  the mean per run of section 3.9 and 3.10's figures in one table: raised per run-hour (held and
+  alerts), the share the officer settled, cards to Needs you per run-hour (pattern and single), items
+  folded and items of its cause per pattern card, the peak in 5 minutes, the most at once, cards For
+  information, untriaged releases, the person's decisions per run-hour (plays among them) and per
+  delivery, important calls, recall, misses, precision, what the officer settled that harm followed,
+  then value per run-hour, capture, cost per delivery, tier 1 both ways and tier 2; and every miss
+  with its seed and why. The headline also carries cards to Needs you, the person's decisions,
+  important-call recall and tier 2, so each has its paired difference against the baseline.
 - **Model spend by actor** (`spend`): per scenario, group and actor (the operator arm's model, the
   officer), the mean per run of run.json's `model_spend` and `officer_spend` (CLI calls, turns,
   wakes, model calls, tokens, output tokens, simulated seconds charged, wall seconds, the CLI's
@@ -574,7 +679,7 @@ on), or its outcome. An item the log never produced is a **missed scenario step*
   `cost_lists` names the cost lists the runs were measured with.
 
 **The cache.** A run's `measures.json` carries `cache_key`: the package version and the sha256 of
-every input (audit.jsonl, truth.jsonl, decisions.jsonl, officer.jsonl, model_calls.jsonl, each or
+every input (audit.jsonl, truth.jsonl, decisions.jsonl, officer.jsonl, model_calls.jsonl, inbox.jsonl, each or
 its `.gz`; run.json; audit.fleet.json) and of the files read beside it (the scenario's reference.toml and dispatch
 file, the run directory's own copy where the run has more sites, sim/platforms.toml, sim/prices.toml,
 sim/costs.toml). compare reuses the file only when the

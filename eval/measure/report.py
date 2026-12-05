@@ -536,6 +536,12 @@ def text_compare(c: dict[str, Any]) -> str:
         L.append(f"TRIAGE, {s_}: what reached the person with and without the watch officer (mean per run; per run-hour)")
         hd, rows = triage_compare_table(gs)
         L += table(hd, rows)
+    for s_, gs in (c.get("flood") or {}).items():
+        L.append("")
+        L.append(f"THE PERSON'S LOAD, THROUGHPUT AND RISK, {s_} (mean per run; METRICS.md sections 3.9 and 3.10)")
+        hd, rows = flood_compare_table(gs)
+        L += table(hd, rows)
+        L += [f"  miss: {x}" for x in flood_misses(gs)]
     for s_, gs in (c.get("spend") or {}).items():
         L.append("")
         L.append(f"MODEL SPEND BY ACTOR, {s_} (run.json model_spend and officer_spend, mean per run; the CLI's own dollar "
@@ -566,6 +572,25 @@ def triage_compare_table(gs: dict[str, Any]) -> tuple[list[str], list[list[Any]]
     rows = [[lab] + [_f(gs[g].get(k), d) for g in names] for k, lab, d in TRIAGE_COLS]
     rows.insert(0, ["officer on the run"] + [_f(gs[g].get("officer_on_run"), 2) for g in names])
     return ["measure"] + [f"{g} (n={gs[g]['runs']})" for g in names], rows
+
+
+def flood_compare_table(gs: dict[str, Any]) -> tuple[list[str], list[list[Any]]]:
+    from .compare import FLOOD_POINT
+
+    names = list(gs)
+    rows = [[lab] + [_f(gs[g].get(k), d) for g in names] for k, lab, _, d in FLOOD_POINT]
+    return ["measure"] + [f"{g} (n={gs[g]['runs']})" for g in names], rows
+
+
+def flood_misses(gs: dict[str, Any]) -> list[str]:
+    """Each important call that did not reach the person, with why."""
+    out = []
+    for g, x in gs.items():
+        for r in x.get("misses") or []:
+            why = r.get("reserved") or ", ".join(r.get("harm_followed") or []) or "-"
+            out.append(f"{g} seed {r.get('seed')}: {r.get('item')} {r.get('kind')} {','.join(r.get('codes') or [])} at "
+                       f"{r.get('t_s')} s, officer {r.get('officer')}; important because {why}; its note: {r.get('note') or '-'}")
+    return out
 
 
 def spend_compare_table(gs: dict[str, Any]) -> tuple[list[str], list[list[Any]]]:
@@ -786,6 +811,18 @@ def html_compare(c: dict[str, Any]) -> str:
                  "shows what appeared, all of which reached the person.</p>")
         hd, rows = triage_compare_table(gs)
         P.append(_tbl(hd, [[_e(x) for x in r] for r in rows]))
+    for s_, gs in (c.get("flood") or {}).items():
+        P.append(f"<h2>The person's load, throughput and risk: {_e(s_)}</h2><p class='muted'>Alerts and holds raised, "
+                 "what the watch officer settled, the cards that reached the person (an incident's pattern card folds its "
+                 "items; a single item is its own card), untriaged releases and the person's decisions, beside value, "
+                 "cost and harm in the same runs; and whether the important calls reached the person (METRICS.md sections "
+                 "3.9 and 3.10). The mean per run of each group and scale.</p>")
+        hd, rows = flood_compare_table(gs)
+        P.append(_tbl(hd, [[_e(x) for x in r] for r in rows]))
+        misses = flood_misses(gs)
+        if misses:
+            P.append("<h3>Important calls that did not reach the person</h3><ul>"
+                     + "".join(f"<li>{_e(x)}</li>" for x in misses) + "</ul>")
     for s_, gs in (c.get("spend") or {}).items():
         P.append(f"<h2>Model spend by actor: {_e(s_)}</h2><p class='muted'>run.json <code>model_spend</code> (the operator arm) "
                  "and <code>officer_spend</code> (the watch officer), the mean per run; dollars are the CLI's own estimate, "

@@ -196,8 +196,10 @@ class Log:
 
     def write(self, d: Path, run: dict[str, Any] | None = None, truth: list[dict[str, Any]] | None = None,
               decisions: list[dict[str, Any]] | None = None, officer: list[dict[str, Any]] | None = None,
-              model_calls: list[dict[str, Any]] | None = None) -> Path:
+              model_calls: list[dict[str, Any]] | None = None, inbox: list[dict[str, Any]] | None = None) -> Path:
         d = Path(d)
+        if inbox is not None:
+            (d.mkdir(parents=True, exist_ok=True), (d / "inbox.jsonl").write_text("".join(json.dumps(x) + "\n" for x in inbox)))
         d.mkdir(parents=True, exist_ok=True)
         (d / "audit.jsonl").write_bytes(b"\n".join(self.lines()) + b"\n")
         base = {"ok": True, "scenario": "harbour-city", "seed": 11, "scale": 1.0, "arm": "silent", "variant": "base",

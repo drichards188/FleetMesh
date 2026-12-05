@@ -23,6 +23,8 @@ The run directory (the measurement contract, section 3):
     audit.jsonl          the bridge's audit log
     truth.jsonl          one truth sample per line, every 10 simulated seconds
     decisions.jsonl      one line per action the arm took or tried
+    inbox.jsonl          the person's Inbox at the operator's stops, a line each time it changed
+                         (`inbox_snapshot`; eval/measure/flood.py reads it)
     sim.log              the episode's stdout and stderr
     measures.json        eval.measure's, when it is installed
 
@@ -618,6 +620,29 @@ def decision_record(a: Action, t: float, status: int | None, answer: Any, operat
     return rec
 
 
+def inbox_snapshot(inbox: dict, with_officer: list[str] | None) -> dict:
+    """What the person's Inbox shows at a stop, as `inbox.jsonl` keeps it (eval/measure/flood.py):
+    each held order (`[id, triage stage]`), each alert (`[id, kind, severity, folded_into, triage
+    stage]`), each incident (`[id, family, hub, the person's items, held, alerts, with the officer,
+    settled]`), the incidents the officer recommends a play for, the plays in force, the review's
+    count, and the keys the officer holds now (null with no officer on the run)."""
+    def stage(x: dict) -> str | None:
+        t = x.get("triage")
+        return t.get("stage") if isinstance(t, dict) else None
+    return {
+        "pending": [[c.get("id"), stage(c)] for c in inbox.get("pending") or [] if isinstance(c, dict)],
+        "alerts": [[a.get("id"), a.get("kind"), a.get("severity"), a.get("folded_into"), stage(a)]
+                   for a in inbox.get("alerts") or [] if isinstance(a, dict)],
+        "incidents": [[i.get("id"), i.get("family"), i.get("hub"), list(i.get("items") or []), int(i.get("held") or 0),
+                       int(i.get("alerts") or 0), int(i.get("with_officer") or 0), int(i.get("settled") or 0)]
+                      for i in inbox.get("incidents") or [] if isinstance(i, dict)],
+        "recs": sorted(str(r.get("incident")) for r in inbox.get("recommended_plays") or [] if isinstance(r, dict)),
+        "plays": [[p.get("id"), p.get("hub"), p.get("kind")] for p in inbox.get("plays") or [] if isinstance(p, dict)],
+        "review": int(((inbox.get("review") or {}).get("counts") or {}).get("node_losses") or 0),
+        "officer": with_officer,
+    }
+
+
 def log(cfg: RunConfig, msg: str) -> None:
     if not cfg.quiet:
         seed = "" if cfg.seed is None else f" s{cfg.seed}"
@@ -716,7 +741,7 @@ class Stepper:
 # what an earlier episode in the same run directory left behind
 STALE_FILES = ("decisions.jsonl", "truth.jsonl", "model_calls.jsonl", "model_prompts.jsonl", "error.txt",
                "measures.json", "measure_error.txt", "audit.jsonl", "audit.fleet.json", "officer.jsonl",
-               "officer_prompt.md", "policy.toml", "spec.json", "sim.log")
+               "officer_prompt.md", "policy.toml", "spec.json", "sim.log", "inbox.jsonl")
 STALE_DIRS = ("work", "scenario")
 
 
@@ -897,9 +922,23 @@ def run_episode(cfg: RunConfig) -> dict:
 
         decisions_f = open(run_dir / "decisions.jsonl", "a")
         truth_f = open(run_dir / "truth.jsonl", "a")
-        files += [decisions_f, truth_f]
+        inbox_f = open(run_dir / "inbox.jsonl", "a")
+        files += [decisions_f, truth_f, inbox_f]
         counts: dict[str, dict[str, int]] = {}
-        state = {"next_truth": 0.0, "next_note": 300.0}
+        state: dict[str, Any] = {"next_truth": 0.0, "next_note": 300.0, "inbox": None}
+
+        def record_inbox(t: float, inbox: dict) -> None:
+            """The person's Inbox at this stop, a line when it changed (eval/measure/flood.py)."""
+            held_by_officer = None
+            if officer is not None:
+                st_, tri = sim.api("GET", "/api/triage")
+                if st_ == 200 and isinstance(tri, dict):
+                    held_by_officer = sorted(str(r.get("item")) for r in tri.get("open") or []
+                                             if isinstance(r, dict) and r.get("stage") == "with_officer")
+            snap = inbox_snapshot(inbox, held_by_officer)
+            if snap != state["inbox"]:
+                state["inbox"] = snap
+                inbox_f.write(json.dumps({"t_s": round(t, 3), **snap}, separators=(",", ":")) + "\n")
         views: dict[str, Any] = {"posted": 0, "by_event": {}, "refused": {}, "examples": []}
         info["views"] = views if cfg.views and arm.operator else None
 
@@ -953,6 +992,7 @@ def run_episode(cfg: RunConfig) -> dict:
             st, inbox = sim.api("GET", "/api/inbox")
             if st != 200 or not isinstance(inbox, dict):
                 raise RuntimeError(f"GET /api/inbox answered {st}: {inbox}")
+            record_inbox(t, inbox)
             for _ in range(4):
                 acts = arm.step(inbox, t)
                 for o in arm.take_opened():
