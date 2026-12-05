@@ -3,7 +3,7 @@
 import pytest
 
 from eval.measure import compute
-from eval.measure.oversight import min_view_s
+from eval.measure.attention import min_view_s
 
 from .logkit import Log
 
@@ -103,9 +103,10 @@ def _decision(item, t, seen, h, action="approve", words=8):
 
 
 def test_charged_clock_attention(tmp_path):
-    # min_view_s for an 8-word card: 2 + 8/4 = 4 s
-    assert min_view_s({"text": "a b c d e f g h"}) == pytest.approx(4.0)
-    assert min_view_s({"text": "a"}) == pytest.approx(3.0)
+    # min_view_s for an 8-word card: 2 + 8/4 = 4 s; the floor is 3 s
+    assert min_view_s(8) == pytest.approx(4.0)
+    assert min_view_s(1) == pytest.approx(3.0)
+    # each card here: "deliver 1" (the ask), "SEP_MARGINAL" (the check), "held" (the policy): 4 words, 3 s
     log = Log()
     ids = _held(log, 4, t0=100, every=100)
     for k, i in enumerate(ids):
@@ -116,6 +117,8 @@ def test_charged_clock_attention(tmp_path):
     q = compute(d, write=False)["oversight"]["quality"]
     assert q["busy_s"] == pytest.approx(27.0)
     assert q["utilisation"] == pytest.approx(27.0 / 600.0, abs=1e-4)
+    assert q["card_face"]["words"]["max"] == 4 and q["card_face"]["min_view_s"]["max"] == pytest.approx(3.0)
+    assert q["viewing_source"].startswith("decisions.jsonl")       # no view events: the arm's handling time
     assert q["informed_fraction"] == pytest.approx(0.5)
     assert q["quick_fraction"] == pytest.approx(0.25)
     assert q["blind_fraction"] == pytest.approx(0.25)
@@ -140,16 +143,19 @@ def test_officer_routing(tmp_path):
     log = Log()
     _held(log, 3, t0=100, every=10)
     log.add(100, "triage.routed", item="intent:1", input={}, route={"route": "officer", "deadline_t": 0})
-    log.add(130, "triage.verdict", item="intent:1", by="agent-watch", verdict="handled", note="")
+    log.add(130, "triage.verdict", item="intent:1", by="agent-watch", verdict="turned_down", note="")
     log.add(110, "triage.routed", item="intent:2", input={}, route={"route": "officer", "deadline_t": 0})
     log.add(140, "triage.verdict", item="intent:2", by="agent-watch", verdict="escalated", note="", recommendation="approve")
     log.add(120, "triage.routed", item="intent:3", input={}, route={"route": "person", "why": "x"})
     log.approve(150, 2)
     log.approve(150, 3)
     d = log.write(tmp_path / "r")
-    o = compute(d, write=False)["oversight"]
+    m = compute(d, write=False)
+    o = m["oversight"]
     assert o["load"]["held_items"] == 2
-    assert o["load"]["officer"]["by_route"] == {"handled": 1, "escalated": 1, "person": 1}
+    t = m["triage"]
+    assert t["verdicts"]["turned_down"]["held"] == 1 and t["verdicts"]["escalated"]["held"] == 1
+    assert t["routed"]["to_person"]["held"] == 1 and t["routed"]["to_officer"]["held"] == 2
     lat = o["quality"]["latency_s"]
     assert lat["n"] == 2 and lat["max"] == pytest.approx(30.0)   # intent 2 reached the person at 140
 

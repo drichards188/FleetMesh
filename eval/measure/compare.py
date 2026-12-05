@@ -66,6 +66,14 @@ HEADLINE: list[tuple[str, str, Callable[[dict[str, Any]], Any], bool | None]] = 
     ("arrival_dispersion_300s", "index of dispersion of held arrivals, 300 s windows",
      lambda m: _dispersion(m, 300), None),
     ("latency_p50_s", "decision latency p50, s", lambda m: _g(m, "oversight", "quality", "latency_s", "p50"), False),
+    ("informed_fraction", "informed decisions, of decisions judged (a proxy; a script's or model's describes its parameters)",
+     lambda m: _g(m, "oversight", "quality", "informed_fraction"), True),
+    ("meaningful_fraction", "meaningful decision fraction, of held items reaching the person",
+     lambda m: _g(m, "oversight", "quality", "meaningful_fraction"), True),
+    ("meaningful_fraction_value_weighted", "meaningful decision fraction, weighted by value at stake",
+     lambda m: _g(m, "oversight", "quality", "meaningful_fraction_value_weighted"), True),
+    ("officer_settled_per_hour", "items the officer settled per run-hour (null: no officer)",
+     lambda m: _g(m, "triage", "settled_by_officer", "items_per_hour"), None),
     ("reference_agree", "reference decisions: agree", lambda m: _ref(m, "agree"), True),
     ("reference_disagree", "reference decisions: disagree", lambda m: _ref(m, "disagree"), False),
     ("reference_unanswered", "reference decisions: unanswered", lambda m: _ref(m, "unanswered"), False),
@@ -165,6 +173,7 @@ def compare(run_dirs: list[Path | str], baseline: str | None = None, recompute: 
                      "operator_kind": _g(h, "operator", "kind"), "log_sha256": h.get("log_sha256"),
                      "vehicles_per_operator": h.get("vehicles_per_operator"),
                      "model_usd": _g(m, "oversight", "quality", "arm", "model_spend", "usd"),
+                     "officer_usd": _g(m, "spend", "by_actor", "officer", "usd"),
                      **{k: f(m) for k, _, f, _ in HEADLINE}})
 
     # unpaired means by group and scale within a scenario (a scale changes the fleet and the demand)
@@ -210,7 +219,8 @@ def compare(run_dirs: list[Path | str], baseline: str | None = None, recompute: 
         "paired": paired,
         "counterfactual": counterfactual(ms),
         "sweep": sweep(ms),
-        "model_spend": model_spend(ms),
+        "triage": triage_table(ms),
+        "spend": spend_table(ms),
         "cost_lists": sorted({f"{_g(m, 'header', 'cost_list', 'version')} {str(_g(m, 'header', 'cost_list', 'sha256'))[:12]}"
                               for _, m in ms}),
         "flags": {
@@ -332,22 +342,68 @@ def sweep(ms: list[tuple[Path, dict[str, Any]]]) -> dict[str, Any]:
     return out
 
 
-def model_spend(ms: list[tuple[Path, dict[str, Any]]]) -> dict[str, Any]:
-    """What a model arm spent, from run.json's `model_spend` (authoritative): per scenario and
-    group, the mean per run of calls, tokens, simulated seconds charged, the CLI's dollar estimate
-    and that per run-hour."""
+TRIAGE_POINT: list[tuple[str, Callable[[dict[str, Any]], Any], int]] = [
+    ("officer_on_run", lambda m: 1.0 if _g(m, "triage", "officer_on_run") else 0.0, 2),
+    ("appeared_per_hour", lambda m: _g(m, "triage", "appeared", "items_per_hour"), 2),
+    ("held_appeared_per_hour", lambda m: _g(m, "triage", "appeared", "held_per_hour"), 2),
+    ("alerts_appeared_per_hour", lambda m: _g(m, "triage", "appeared", "alerts_per_hour"), 2),
+    ("reached_per_hour", lambda m: _g(m, "triage", "reached_person", "items_per_hour"), 2),
+    ("held_reached_per_hour", lambda m: _g(m, "triage", "reached_person", "held_per_hour"), 2),
+    ("alerts_reached_per_hour", lambda m: _g(m, "triage", "reached_person", "alerts_per_hour"), 2),
+    ("settled_per_hour", lambda m: _g(m, "triage", "settled_by_officer", "items_per_hour"), 2),
+    ("escalated", lambda m: _g(m, "triage", "verdicts", "escalated", "total"), 2),
+    ("released_untriaged", lambda m: _g(m, "triage", "released_untriaged", "total"), 2),
+    ("released_after_it_stopped_waking", lambda m: _g(m, "triage", "released_untriaged", "after_it_stopped_waking"), 2),
+    ("verdicts_refused", lambda m: _g(m, "triage", "verdicts_refused", "count"), 2),
+    ("on_watch_fraction", lambda m: _g(m, "triage", "on_watch", "fraction_of_run"), 4),
+    ("stopped_waking_s", lambda m: _g(m, "triage", "officer_log", "stopped_waking_s"), 1),
+    ("routing_to_verdict_p50_s", lambda m: _g(m, "triage", "delay", "routing_to_verdict_s", "p50"), 1),
+    ("routing_to_person_p50_s", lambda m: _g(m, "triage", "delay", "routing_to_person_s", "p50"), 1),
+    ("held_appearing_to_person_p50_s", lambda m: _g(m, "triage", "delay", "appearing_to_person_s_held", "p50"), 1),
+    ("agreement_with_officer", lambda m: _g(m, "triage", "agreement_with_officer", "fraction"), 4),
+    ("escalated_held_decided", lambda m: _g(m, "triage", "agreement_with_officer", "decided"), 2),
+]
+
+
+def triage_table(ms: list[tuple[Path, dict[str, Any]]]) -> dict[str, Any]:
+    """What reached the person with and without the watch officer, and what the officer did: per
+    scenario where some run had the officer, the mean per run of each (group, scale) (METRICS.md
+    section 6). A group with no officer shows what appeared, all of which reached the person."""
+    by: dict[str, dict[str, list[dict[str, Any]]]] = defaultdict(lambda: defaultdict(list))
+    for _, m in ms:
+        by[_key_pair(m)[0]][f"{_key_group(m)} x{m['header'].get('scale')}"].append(m)
+    out: dict[str, Any] = {}
+    for s, gs in sorted(by.items()):
+        # only where some run had the officer: without one, what appeared all reached the person
+        if not any(_g(m, "triage", "officer_on_run") for xs in gs.values() for m in xs):
+            continue
+        out[s] = {}
+        for g, xs in sorted(gs.items()):
+            out[s][g] = {"runs": len(xs), **{k: _r(mean(_num(f(m)) for m in xs), d) for k, f, d in TRIAGE_POINT}}
+    return out
+
+
+SPEND_MEANS = ("calls", "turns", "wakes", "model_calls", "tokens", "output_tokens", "charge_s", "wall_s", "usd", "usd_per_run_hour")
+
+
+def spend_table(ms: list[tuple[Path, dict[str, Any]]]) -> dict[str, Any]:
+    """What the models cost, by actor (the operator arm's model and the watch officer), from
+    run.json's `model_spend` and `officer_spend` (authoritative): per scenario and group, the mean
+    per run. Never added to operating cost."""
     by: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
     for _, m in ms:
-        sp = _g(m, "oversight", "quality", "arm", "model_spend")
-        if isinstance(sp, dict):
+        sp = _g(m, "spend", "by_actor") or {}
+        if any(isinstance(v, dict) for v in sp.values()):
             by[(_key_pair(m)[0], _key_group(m))].append(sp)
     out: dict[str, Any] = {}
     for (s, g), xs in sorted(by.items()):
-        out.setdefault(s, {})[g] = {
-            "runs": len(xs),
-            **{k: _r(mean(_num(x.get(k)) for x in xs), 4) for k in
-               ("calls", "failed_calls", "tokens", "input_tokens", "cache_write_tokens", "cache_read_tokens",
-                "output_tokens", "charge_s", "wall_s", "usd", "usd_per_run_hour")},
-            "usd_is": next((x.get("usd_is") for x in xs if x.get("usd_is")), None),
-        }
+        for actor in ("operator", "officer"):
+            ys = [x[actor] for x in xs if isinstance(x.get(actor), dict)]
+            if not ys:
+                continue
+            out.setdefault(s, {}).setdefault(g, {})[actor] = {
+                "runs": len(ys),
+                **{k: _r(mean(_num(y.get(k)) for y in ys), 4) for k in SPEND_MEANS},
+                "usd_is": next((y.get("usd_is") for y in ys if y.get("usd_is")), None),
+            }
     return out

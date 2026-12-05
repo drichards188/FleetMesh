@@ -167,12 +167,23 @@ def test_model_spend_by_group(tmp_path):
         rj = d / "run.json"
         spend = {"calls": 10 * seed, "tokens": 1000 * seed, "output_tokens": 100, "usd": usd, "charge_s": 60.0 * seed,
                  "wall_s": 30.0, "usd_is": "the CLI's own estimate"}
-        rj.write_text(json.dumps({**json.loads(rj.read_text()), "operator": {"kind": "model"}, "model_spend": spend}))
+        officer = {"wakes": 5, "turns": 5, "model_calls": 12, "tokens": 9000, "output_tokens": 300, "usd": 2.0 * seed,
+                   "charge_s": 40.0, "wall_s": 41.0, "usd_is": "the CLI's own estimate"}
+        rj.write_text(json.dumps({**json.loads(rj.read_text()), "operator": {"kind": "model"}, "model_spend": spend,
+                                  **({"officer_spend": officer, "officer": {"id": "agent-watch", "kind": "model"}}
+                                     if seed == 2 else {})}))
     c = compare([tmp_path])
-    sp = c["model_spend"]["harbour-city"]["base/ai"]
+    sp = c["spend"]["harbour-city"]["base/ai"]["operator"]
     assert sp["runs"] == 2 and sp["calls"] == 15 and sp["usd"] == pytest.approx(1.0)
     assert sp["charge_s"] == pytest.approx(90.0) and sp["usd_per_run_hour"] == pytest.approx(1.0)
-    assert "MODEL SPEND" in text_compare(c)
+    off = c["spend"]["harbour-city"]["base/ai"]["officer"]
+    assert off["runs"] == 1 and off["usd"] == pytest.approx(4.0) and off["turns"] == 5 and off["calls"] is None
+    # never added to operating cost
+    for p in (tmp_path / "m1", tmp_path / "m2"):
+        m = compute(p, write=False)
+        assert "model" not in str(m["cost"]["components_usd"]) and m["spend"]["by_actor"]["operator"]["usd"] in (0.5, 1.5)
+    t = text_compare(c)
+    assert "MODEL SPEND BY ACTOR" in t and "officer" in t
 
 
 def test_run_html(tmp_path, capsys):

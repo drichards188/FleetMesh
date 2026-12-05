@@ -8,15 +8,11 @@ import math
 from collections import Counter, defaultdict
 from typing import Any
 
+from .attention import compute_attention
+from .knobs import KNOBS
 from .model import Item, Model, operators_of
 from .stats import quantile, summary
 
-# attention-cost.md section 8's first-draft knobs
-KNOBS = {
-    "window_s": 300, "min_view_floor_s": 3.0, "read_words_per_s": 4.0, "saturation_rho": 0.7,
-    "underload_rho": 0.3, "item_budget_per_h": 6, "item_ceiling_per_h": 12, "flood_window_s": 600,
-    "flood_start_items": 10, "flood_end_items": 5, "standing_fraction": 0.5, "streak_len": 8,
-}
 CLASSES = ["cargo_only", "people_near", "passengers"]
 # evaluation.md section 8.1, FleetMesh's own first-draft marks
 PASS_MARKS_VERSION = "evaluation.md-8.1-draft-2026-12-02"
@@ -25,25 +21,6 @@ MARK_MEANINGFUL = {"cargo_only": 0.85, "people_near": 0.90, "passengers": 0.95}
 MARK_PLANTED = {"cargo_only": 0.80, "people_near": 0.90, "passengers": 0.95}
 
 UNANSWERED = ("expired", "went_on")
-
-
-def _words(card: Any) -> int:
-    """Words a card shows: every string in it, split on spaces (a proxy; METRICS.md 3.4)."""
-    n = 0
-    stack = [card]
-    while stack:
-        x = stack.pop()
-        if isinstance(x, str):
-            n += len(x.split())
-        elif isinstance(x, dict):
-            stack.extend(x.values())
-        elif isinstance(x, list):
-            stack.extend(x)
-    return n
-
-
-def min_view_s(card: Any) -> float:
-    return max(KNOBS["min_view_floor_s"], 2.0 + _words(card) / KNOBS["read_words_per_s"])
 
 
 def vehicle_count(m: Model, truth: list[dict[str, Any]], fleet: dict[str, Any]) -> int | None:
@@ -189,12 +166,6 @@ def compute_oversight(m: Model, run: dict[str, Any], decisions: list[dict[str, A
         if window > 0 and stop - i.reached_s > KNOBS["standing_fraction"] * window:
             standing += 1
     load["standing_items"] = standing
-    if m.officer_seen:
-        load["officer"] = {
-            "held_appeared": len(held), "held_reached_person": len(held_r),
-            "alerts_appeared": len(alerts), "alerts_reached_person": len(alerts_r),
-            "by_route": dict(Counter(i.officer or "person" for i in m.items)),
-        }
 
     # what became of each held item
     out_c = Counter(i.outcome for i in held_r)
@@ -240,7 +211,8 @@ def compute_oversight(m: Model, run: dict[str, Any], decisions: list[dict[str, A
 
     # the arm's own record of what it did and how long it took (decisions.jsonl)
     quality["arm"] = _arm(m, run, decisions)
-    att = _attention(m, run, decisions, held_r)
+    quality.update(_utilisation(m, run, decisions))
+    att = compute_attention(m, run, decisions, held_r, outcomes)
     quality.update(att)
     quality["pass_marks"] = _pass_marks(by_class, att, held_r)
     return {"exposure": {"hours": round(hours, 4), "operators": operators, "operator_hours": round(op_hours, 4),
@@ -348,32 +320,21 @@ def _arm(m: Model, run: dict[str, Any], decisions: list[dict[str, Any]]) -> dict
             "model_spend": model_spend}
 
 
-def _attention(m: Model, run: dict[str, Any], decisions: list[dict[str, Any]], held_r: list[Item]) -> dict[str, Any]:
-    """Busy time, utilisation, informed/quick decisions and the meaningful decision fraction:
-    computed only when the arm's handling time was charged to the simulated clock."""
+def _utilisation(m: Model, run: dict[str, Any], decisions: list[dict[str, Any]]) -> dict[str, Any]:
+    """Busy time and utilisation: computed only when the arm's handling time was charged to the
+    simulated clock (METRICS.md section 3.4)."""
     clock = run.get("clock")
     hs = [d.get("handling_s") for d in decisions if d.get("action") in ("approve", "reject")]
     charged = clock == "charged" and any(isinstance(h, (int, float)) and h > 0 for h in hs)
-    seen = [d for d in decisions if isinstance(d.get("seen_s"), (int, float))]
-    by_item = {it.key: it for it in held_r}
-    ttfv = []
-    for d in seen:
-        it = by_item.get(str(d.get("item")))
-        if it is not None and it.reached_s is not None:
-            ttfv.append(d["seen_s"] - it.reached_s)
-    out: dict[str, Any] = {"time_to_first_view_s": summary(ttfv)}
     if not decisions:
-        reason = "no decisions.jsonl lines: nobody handled any item"
+        reason = "no decisions.jsonl lines: no handling time on record"
     elif not charged:
         reason = (f"the clock was `{clock}`: the arm's handling time was not charged to the simulated "
-                  "clock, so busy time, informed decisions and the meaningful fraction cannot be judged")
+                  "clock, so busy time cannot be judged")
     else:
         reason = None
     if reason:
-        out.update({"busy_s": None, "utilisation": None, "informed_fraction": None, "quick_fraction": None,
-                    "blind_fraction": None, "meaningful_fraction": None, "meaningful_by_risk_class": None,
-                    "attention_reason": reason})
-        return out
+        return {"busy_s": None, "utilisation": None, "utilisation_windows": None, "utilisation_reason": reason}
     operators = operators_of(run)[0] or 1
     spans = charged_spans(decisions)
     busy = sum(t1 - t0 for t0, t1 in spans)
@@ -386,57 +347,14 @@ def _attention(m: Model, run: dict[str, Any], decisions: list[dict[str, Any]], h
             if b > a:
                 win[k] += b - a
     rho = [x / (w * operators) for x in win]
-    dec = [d for d in decisions if d.get("action") in ("approve", "reject") and d.get("status") in (None, 200)]
-    informed = quick = blind = 0
-    flags: dict[str, str] = {}
-    for d in dec:
-        h = d.get("handling_s")
-        if d.get("seen_s") is None:
-            blind += 1
-            flags[str(d.get("item"))] = "blind"
-        elif isinstance(h, (int, float)) and h >= min_view_s(d.get("card")):
-            informed += 1
-            flags[str(d.get("item"))] = "informed"
-        else:
-            quick += 1
-            flags[str(d.get("item"))] = "quick"
-    # rubber-stamp streaks: 8 or more approvals in a row whose median handling is under min_view_s
-    dec_sorted = sorted(dec, key=lambda d: float(d.get("t_s") or 0.0))
-    flagged: set[str] = set()
-    run_: list[dict[str, Any]] = []
-    for d in dec_sorted + [{"action": "end"}]:
-        if d.get("action") == "approve":
-            run_.append(d)
-            continue
-        if len(run_) >= KNOBS["streak_len"]:
-            med_h = quantile([float(x.get("handling_s") or 0.0) for x in run_], 0.5) or 0.0
-            med_v = quantile([min_view_s(x.get("card")) for x in run_], 0.5) or 0.0
-            if med_h < med_v:
-                flagged.update(str(x.get("item")) for x in run_)
-        run_ = []
-    meaningful_by: dict[str, Any] = {}
-    total_ok = 0
-    for c in sorted({i.risk_class or "unknown" for i in held_r}):
-        xs = [i for i in held_r if (i.risk_class or "unknown") == c]
-        ok = [i for i in xs if i.outcome in ("approve", "reject") and flags.get(i.key) == "informed"
-              and i.key not in flagged and (i.deadline_s is None or (i.outcome_s or 0) <= i.deadline_s)]
-        total_ok += len(ok)
-        meaningful_by[c] = {"items": len(xs), "meaningful": len(ok), "fraction": round(len(ok) / len(xs), 4) if xs else None}
-    n_dec = len(dec)
-    out.update({
+    return {
         "busy_s": round(busy, 1),
         "utilisation": round(busy / (operators * m.end_s), 4) if m.end_s else None,
         "utilisation_windows": {"window_s": w, "above_0_7": round(sum(1 for r in rho if r > KNOBS["saturation_rho"]) / nwin, 4),
                                 "below_0_3": round(sum(1 for r in rho if r < KNOBS["underload_rho"]) / nwin, 4),
                                 "max": round(max(rho), 4) if rho else None},
-        "informed_fraction": round(informed / n_dec, 4) if n_dec else None,
-        "quick_fraction": round(quick / n_dec, 4) if n_dec else None,
-        "blind_fraction": round(blind / n_dec, 4) if n_dec else None,
-        "approvals_in_flagged_streaks": len(flagged),
-        "meaningful_fraction": round(total_ok / len(held_r), 4) if held_r else None,
-        "meaningful_by_risk_class": meaningful_by,
-    })
-    return out
+        "utilisation_reason": None,
+    }
 
 
 def _pass_marks(by_class: dict[str, Any], att: dict[str, Any], held_r: list[Item]) -> dict[str, Any]:
@@ -452,6 +370,8 @@ def _pass_marks(by_class: dict[str, Any], att: dict[str, Any], held_r: list[Item
             "meaningful_fraction": None if not mf else mf["fraction"],
             "meaningful_mark": MARK_MEANINGFUL[c],
             "meaningful_met": None if not mf or mf["fraction"] is None else mf["fraction"] >= MARK_MEANINGFUL[c],
+            # beside the mark, not marked: the same fraction weighted by each item's value at stake
+            "meaningful_value_weighted": None if not mf else mf.get("value_weighted"),
             "planted_caught": None,
             "planted_mark": MARK_PLANTED[c],
             "planted_met": None,
@@ -461,7 +381,9 @@ def _pass_marks(by_class: dict[str, Any], att: dict[str, Any], held_r: list[Item
         "rows": rows,
         "null_reasons": {
             "held_unanswered_at_deadline": "null for a class with no held item in the run",
-            "meaningful_fraction": att.get("attention_reason") or "null for a class with no held item",
+            "meaningful_fraction": ((att.get("attention_reason") or "null for a class with no held item")
+                                    if att.get("meaningful_fraction") is None else "null for a class with no held item"),
+            "meaningful_value_weighted": "null for a class with no held item that concerns a job",
             "planted_caught": "no planted items exist yet: reference.toml has no `plant` field (evaluation.md section 6)",
             "tier_1_harms": "see harm.tier_1 (only what the simulator models is counted)",
             "policy_stops_overridden": "no passengers class and no truth check yet",

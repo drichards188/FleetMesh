@@ -56,15 +56,26 @@ class Log:
 
     def intent(self, t_s: float, iid: int, kind: str, parcel: str | None = None, uids: list[str] | None = None,
                held: list[str] | None = None, failed: list[str] | None = None, risk: str = "cargo_only",
-               human: bool = False, expire_in_s: float = 300.0, cell: str | None = None, source: str = "agent"):
+               human: bool = False, expire_in_s: float = 300.0, cell: str | None = None, source: str = "agent",
+               rationale: str | None = None, details: dict[str, str] | None = None,
+               facts: dict[str, list[dict[str, Any]]] | None = None, reason: str = "held",
+               params: dict[str, Any] | None = None):
+        """`details` and `facts` give a held code's check sentence and facts (default: the code alone,
+        no facts); `reason` the policy's reason; `rationale` the proposer's words."""
         uids = uids or ["1"]
-        params = {"parcel": parcel} if parcel else {}
-        self.add(t_s, "intent.created", intent={"id": iid, "created_t": self.t0 + int(t_s * 1000),
-                                                 "source": {"kind": source, "id": "dispatcher" if source == "agent" else "op-1"},
-                                                 "kind": kind, "params": params, "uids": uids, "constraints": {}})
+        params = {**({"parcel": parcel} if parcel else {}), **(params or {})}
+        spec = {"id": iid, "created_t": self.t0 + int(t_s * 1000),
+                "source": {"kind": source, "id": "dispatcher" if source == "agent" else "op-1"},
+                "kind": kind, "params": params, "uids": uids, "constraints": {}}
+        if rationale is not None:
+            spec["rationale"] = rationale
+        self.add(t_s, "intent.created", intent=spec)
         results = [{"rule": "capability", "uid": uids[0], "outcome": "pass", "detail": "ok"}]
         for c in held or []:
-            results.append({"rule": "r", "uid": uids[0], "outcome": "hold", "detail": c, "codes": [c]})
+            r = {"rule": "r", "uid": uids[0], "outcome": "hold", "detail": (details or {}).get(c, c), "codes": [c]}
+            if facts and c in facts:
+                r["facts"] = facts[c]
+            results.append(r)
         for c in failed or []:
             results.append({"rule": "r", "uid": uids[0], "outcome": "fail", "detail": c, "codes": [c]})
         self.add(t_s, "check.result", intent=iid, phase="submit", inputs={"big": "x"}, results=results,
@@ -74,7 +85,7 @@ class Log:
             self.state(t_s, iid, "checks_failed", "rejected", "checks failed")
             return
         if human or held:
-            dec: dict[str, Any] = {"tier": "human", "rule": "(hold)", "reason": "held"}
+            dec: dict[str, Any] = {"tier": "human", "rule": "(hold)", "reason": reason}
             if cell:
                 dec["matrix"] = {"class": risk, "band": "marginal", "cell": cell, "codes": held or []}
             self.add(t_s, "policy.decision", intent=iid, inputs={}, decision=dec)
@@ -135,6 +146,44 @@ class Log:
             f["uid"] = uid
         self.add(t_s, "delivery.event", **f)
 
+    # ---- the console's view events and the watch officer's triage (rules 7) ----
+
+    def view(self, t_s: float, iid: int, event: str, open_ms: int | None = None, action: str | None = None,
+             operator: str = "op-1"):
+        v: dict[str, Any] = {"event": event, "shown": {"checks": ["r:1"], "warnings": [], "rationale": False},
+                             "client_t": self.t0 + int(round(t_s * 1000))}
+        if open_ms is not None:
+            v["open_ms"] = open_ms
+        if action is not None:
+            v["action"] = action
+        return self.add(t_s, "operator.view", operator=operator, session=1, intent=iid, view=v)
+
+    def watch(self, t_s: float, on: bool = True):
+        return self.add(t_s, "triage.watch", agent="agent-watch", on=on)
+
+    def routed(self, t_s: float, item: str, cls: str = "held", kind: str = "deliver", route: str = "officer",
+               deadline_in_s: float = 60.0, why: str = "straight", uid: str | None = None):
+        r: dict[str, Any] = ({"route": "officer", "deadline_t": self.t0 + int(round((t_s + deadline_in_s) * 1000))}
+                             if route == "officer" else {"route": "person", "why": why})
+        about: dict[str, Any] = {"uid": int(uid)} if uid is not None else {}
+        return self.add(t_s, "triage.routed", item=item, input={"class": cls, "kind": kind, "source": "agent"},
+                        route=r, about=about)
+
+    def verdict(self, t_s: float, item: str, verdict: str, note: str = "a note", recommendation: str | None = None,
+                intents: list[int] | None = None):
+        f: dict[str, Any] = {"item": item, "by": "agent-watch", "verdict": verdict, "note": note}
+        if recommendation is not None:
+            f["recommendation"] = recommendation
+        if intents:
+            f["intents"] = intents
+        return self.add(t_s, "triage.verdict", **f)
+
+    def released(self, t_s: float, item: str, why: str = "deadline"):
+        return self.add(t_s, "triage.released", item=item, why=why)
+
+    def closed(self, t_s: float, item: str, why: str = "cleared"):
+        return self.add(t_s, "triage.closed", item=item, why=why)
+
     def lines(self) -> list[bytes]:
         out = []
         prev = GENESIS
@@ -146,7 +195,8 @@ class Log:
         return out
 
     def write(self, d: Path, run: dict[str, Any] | None = None, truth: list[dict[str, Any]] | None = None,
-              decisions: list[dict[str, Any]] | None = None) -> Path:
+              decisions: list[dict[str, Any]] | None = None, officer: list[dict[str, Any]] | None = None,
+              model_calls: list[dict[str, Any]] | None = None) -> Path:
         d = Path(d)
         d.mkdir(parents=True, exist_ok=True)
         (d / "audit.jsonl").write_bytes(b"\n".join(self.lines()) + b"\n")
@@ -155,6 +205,10 @@ class Log:
         (d / "run.json").write_text(json.dumps({**base, **(run or {})}))
         (d / "truth.jsonl").write_text("".join(json.dumps(s) + "\n" for s in truth or []))
         (d / "decisions.jsonl").write_text("".join(json.dumps(x) + "\n" for x in decisions or []))
+        if officer is not None:
+            (d / "officer.jsonl").write_text("".join(json.dumps(x) + "\n" for x in officer))
+        if model_calls is not None:
+            (d / "model_calls.jsonl").write_text("".join(json.dumps(x) + "\n" for x in model_calls))
         return d
 
 

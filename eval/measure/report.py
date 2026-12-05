@@ -29,12 +29,12 @@ def _usd(x: Any) -> str:
     return "-" if x is None else f"${x:,.2f}"
 
 
-def table(headers: list[str], rows: list[list[Any]], indent: str = "  ") -> list[str]:
+def table(headers: list[str], rows: list[list[Any]], indent: str = "  ", left: tuple[int, ...] = (0,)) -> list[str]:
     cells = [[str(h) for h in headers]] + [[_f(c) if not isinstance(c, str) else c for c in r] for r in rows]
     w = [max(len(r[i]) for r in cells) for i in range(len(headers))]
     out = []
     for k, r in enumerate(cells):
-        out.append(indent + "  ".join(c.ljust(w[i]) if i == 0 else c.rjust(w[i]) for i, c in enumerate(r)).rstrip())
+        out.append(indent + "  ".join(c.ljust(w[i]) if i in left else c.rjust(w[i]) for i, c in enumerate(r)).rstrip())
         if k == 0:
             out.append(indent + "  ".join("-" * x for x in w))
     return out
@@ -117,26 +117,21 @@ def text_run(m: dict[str, Any]) -> str:
     lat = q["latency_s"]
     L.append(f"  latency (reaching the person to decision) p50 {_f(lat['p50'], 1)} s, p90 {_f(lat['p90'], 1)} s, max {_f(lat['max'], 1)} s; "
              f"unanswered at deadline {q['expiry']['unanswered_at_deadline']} of {q['expiry']['held_reached']} ({_f(q['expiry']['rate'], 3)})")
-    if q.get("attention_reason"):
-        L.append(f"  utilisation, informed and meaningful fractions: not computed ({q['attention_reason']})")
+    if q.get("utilisation_reason"):
+        L.append(f"  busy time and utilisation: not computed ({q['utilisation_reason']})")
     else:
-        L.append(f"  busy {_f(q['busy_s'], 0)} s, utilisation {_f(q['utilisation'], 3)}; informed {_f(q['informed_fraction'], 3)}, "
-                 f"quick {_f(q['quick_fraction'], 3)}; meaningful {_f(q['meaningful_fraction'], 3)}")
+        L.append(f"  busy {_f(q['busy_s'], 0)} s, utilisation {_f(q['utilisation'], 3)}")
+    L += _text_attention(q)
     arm = q.get("arm") or {}
     if arm.get("actions"):
         mdl = arm.get("model") or {}
         L.append(f"  the arm's actions {arm['actions']} ({', '.join(f'{k} {n}' for k, n in arm['by_action'].items())}); refused by the API "
                  f"{arm['refused_by_api']}; model calls {mdl.get('calls')}, tokens {mdl.get('input_tokens')} in / {mdl.get('output_tokens')} out")
-    sp = arm.get("model_spend")
-    if sp:
-        L.append(f"  model spend (run.json, authoritative): {sp.get('calls')} calls, {_f(sp.get('tokens'))} tokens, "
-                 f"{_f(sp.get('charge_s'), 1)} simulated s charged, {_usd(sp.get('usd'))} ({sp.get('usd_is') or 'estimate'}); "
-                 f"{_usd(sp.get('usd_per_run_hour'))} per run-hour")
     pm = q["pass_marks"]
-    L.append(f"  pass marks ({pm['version']}; FleetMesh's own, no standard gives them):")
-    L += table(["class", "unanswered", "mark", "met", "meaningful", "mark", "met", "planted caught"],
-               [[r["class"], _f(r["held_unanswered_at_deadline"], 3), f"<= {r['held_unanswered_mark']}", _f(r["held_unanswered_met"]),
-                 _f(r["meaningful_fraction"], 3), f">= {r['meaningful_mark']}", _f(r["meaningful_met"]), "-"] for r in pm["rows"]], "    ")
+    L.append(f"  pass marks ({pm['version']}; FleetMesh's own, no standard gives them; the value-weighted fraction is shown, not marked):")
+    L += table(*pass_mark_table(pm), "    ")
+    L += _text_triage(m.get("triage") or {})
+    L += _text_spend(m.get("spend") or {})
     L += _text_queue(m.get("queue") or {})
     hm = m["harm"]
     L.append("")
@@ -203,6 +198,157 @@ def harm_rows(hm: dict[str, Any]) -> list[tuple[str, str, dict[str, Any]]]:
         for k, x in d.items():
             out.append((tier, k, x))
     return out
+
+
+def pass_mark_table(pm: dict[str, Any]) -> tuple[list[str], list[list[Any]]]:
+    return (["class", "unanswered", "mark", "met", "meaningful", "mark", "met", "meaningful, value-weighted", "planted caught"],
+            [[r["class"], _f(r["held_unanswered_at_deadline"], 3), f"<= {r['held_unanswered_mark']}", _f(r["held_unanswered_met"]),
+              _f(r["meaningful_fraction"], 3), f">= {r['meaningful_mark']}", _f(r["meaningful_met"]),
+              _f(r.get("meaningful_value_weighted"), 3), "-"] for r in pm["rows"]])
+
+
+def attention_lines(q: dict[str, Any]) -> list[str]:
+    """The reading proxy and the fractions built on it, as sentences (text and HTML)."""
+    out: list[str] = []
+    if q.get("attention_note"):
+        out.append(f"!! {q['attention_note']}.")
+    cf = q.get("card_face") or {}
+    w, mv = cf.get("words") or {}, cf.get("min_view_s") or {}
+    if cf.get("items"):
+        parts = ", ".join(f"{k} {_f(v, 1)}" for k, v in (cf.get("words_by_part_mean") or {}).items())
+        hist = ", ".join(f"{_f(b['from_s'], 0)}-{'' if b['to_s'] is None else _f(b['to_s'], 0)} s {b['n']}"
+                         for b in cf.get("min_view_s_histogram") or [] if b["n"])
+        out.append(f"card face ({cf.get('formula')}): {cf['items']} held items, words p50 {_f(w.get('p50'), 0)}, mean "
+                   f"{_f(w.get('mean'), 1)}, max {_f(w.get('max'), 0)} (mean by part: {parts}); min_view_s p50 "
+                   f"{_f(mv.get('p50'), 1)} s, p90 {_f(mv.get('p90'), 1)} s, max {_f(mv.get('max'), 1)} s ({hist})")
+    if q.get("informed_fraction") is None:
+        out.append(f"informed, quick and blind: not computed ({q.get('attention_reason')})")
+    else:
+        vs = q.get("viewing_s") or {}
+        out.append(f"viewing time from {q.get('viewing_source')}: p50 {_f(vs.get('p50'), 1)} s, max {_f(vs.get('max'), 1)} s; "
+                   f"of {q.get('decisions_judged')} decisions informed {_f(q['informed_fraction'], 3)}, quick "
+                   f"{_f(q['quick_fraction'], 3)}, blind {_f(q['blind_fraction'], 3)}; approvals in flagged streaks "
+                   f"{_f(q.get('approvals_in_flagged_streaks'))} ({_f(q.get('flagged_streaks'))} streaks)")
+    c = q.get("meaningful_components")
+    if q.get("meaningful_fraction") is not None and c:
+        out.append(f"meaningful {_f(q['meaningful_fraction'], 3)} (value-weighted {_f(q.get('meaningful_fraction_value_weighted'), 3)}): "
+                   f"of {c['reached']} held items reaching the person, {c['decided']} decided ({c['informed']} informed, "
+                   f"{c['quick']} quick, {c['blind']} blind), {c['after_deadline']} after the deadline, {c['in_flagged_streak']} in a "
+                   f"flagged streak, {c['not_decided']} not decided: {c['meaningful']} meaningful"
+                   + (f"; {q['meaningful_note']}" if q.get("meaningful_note") else ""))
+    elif q.get("meaningful_fraction") is None:
+        out.append(f"meaningful: not computed ({q.get('attention_reason')})")
+    return out
+
+
+def _text_attention(q: dict[str, Any]) -> list[str]:
+    return ["  attention (attention-cost.md sections 3 and 4.6; a proxy):"] + [f"    {x}" for x in attention_lines(q)]
+
+
+OUTCOME_ROWS = (("handled", "handled (settled)"), ("turned_down", "turned down (settled)"), ("escalated", "escalated"),
+                ("released", "released untriaged"), ("closed", "closed before a verdict"), ("held", "with it at the end"))
+
+
+def triage_rows(t: dict[str, Any]) -> list[list[Any]]:
+    get = {"handled": t["verdicts"]["handled"], "turned_down": t["verdicts"]["turned_down"],
+           "escalated": t["verdicts"]["escalated"], "released": t["released_untriaged"],
+           "closed": t["closed_before_verdict"], "held": t["with_officer_at_end"]}
+    to = t["routed"]["to_officer"]
+    rows = [["routed to the officer", to["held"], to["alerts"], to["total"]]]
+    rows += [[lab, get[k]["held"], get[k]["alerts"], get[k]["total"]] for k, lab in OUTCOME_ROWS]
+    tp = t["routed"]["to_person"]
+    rows.append(["routed straight to the person", tp["held"], tp["alerts"], tp["total"]])
+    return rows
+
+
+def triage_lines(t: dict[str, Any]) -> list[str]:
+    """The officer's section as sentences (text and HTML), beside the outcome table."""
+    out: list[str] = []
+    ow, ol = t.get("on_watch") or {}, t.get("officer_log") or {}
+    stop = ol.get("stopped_waking_s")
+    out.append(f"on watch {_f(ow.get('on_watch_s'), 0)} s ({_f(ow.get('fraction_of_run'), 3)} of the run, the bridge's triage.watch); "
+               + (f"stopped waking at {_f(stop, 0)} s ({ol.get('stopped_waking_why')})" if stop is not None else
+                  ("woke to the end" if ol.get("present") else f"its wakes are not known ({ol.get('reason')})"))
+               + (f"; {ol.get('wakes')} wakes, {ol.get('turns')} turns" if ol.get("present") else ""))
+    if ol.get("budget_and_trouble_counts"):
+        out.append("budget and trouble events (officer.jsonl): " + ", ".join(f"{k} {n}" for k, n in ol["budget_and_trouble_counts"].items()))
+    vr = t.get("verdicts_refused") or {}
+    by = ", ".join(f"{k} {n}" for k, n in (vr.get("by_verdict") or {}).items() if n)
+    out.append(f"verdicts the bridge refused: {_f(vr.get('count'))}" + (f" ({by})" if by else "")
+               + (f", from {vr.get('source')}" if vr.get("source") else f" ({vr.get('reason')})"))
+    a, r, st = t["appeared"], t["reached_person"], t["settled_by_officer"]
+    out.append(f"per run-hour: appeared {_f(a['items_per_hour'], 1)} (held {_f(a['held_per_hour'], 1)}, alerts "
+               f"{_f(a['alerts_per_hour'], 1)}), all of which would reach the person without the officer; reached the person "
+               f"{_f(r['items_per_hour'], 1)} (held {_f(r['held_per_hour'], 1)}, alerts {_f(r['alerts_per_hour'], 1)}); settled by "
+               f"the officer {_f(st['items_per_hour'], 1)} (held {_f(st['held_per_hour'], 1)}, alerts {_f(st['alerts_per_hour'], 1)})")
+    na = t.get("alerts_without_an_issue_record") or {}
+    if na.get("routed"):
+        out.append(f"alerts with no issue record (derived from vehicle state; not among the items): routed {na['routed']}, "
+                   f"reached the person {na['reached_person']} (" + ", ".join(f"{k} {n}" for k, n in na["by_kind"].items()) + ")")
+    d = t["delay"]
+    out.append(f"delay: routing to verdict p50 {_f(d['routing_to_verdict_s']['p50'], 1)} s (max {_f(d['routing_to_verdict_s']['max'], 1)}); "
+               f"routing to the person p50 {_f(d['routing_to_person_s']['p50'], 1)} s (escalated {_f(d['routing_to_person_s_escalated']['p50'], 1)}, "
+               f"released {_f(d['routing_to_person_s_released']['p50'], 1)}); appearing to the person, held p50 "
+               f"{_f(d['appearing_to_person_s_held']['p50'], 1)} s, alerts p50 {_f(d['appearing_to_person_s_alerts']['p50'], 1)} s")
+    rel = t["released_untriaged"]
+    out.append(f"released untriaged {rel['total']} (" + ", ".join(f"{k} {n}" for k, n in rel["by_why"].items()) + ")"
+               + (f": before it stopped waking {rel['before_it_stopped_waking']}, after {rel['after_it_stopped_waking']}; "
+                  f"with an officer turn while it held them {rel['with_an_officer_turn_while_held']}"
+                  if rel.get("before_it_stopped_waking") is not None else f" ({rel.get('split_reason')})"))
+    ag = t["agreement_with_officer"]
+    out.append(f"agreement with the officer: followed {ag['followed']} of {ag['decided']} escalated held orders the operator decided "
+               f"({_f(ag['fraction'], 3)}; followed send {ag['followed_send']}, don't send {ag['followed_dont_send']}; against send "
+               f"{ag['against_send']}, don't send {ag['against_dont_send']}); not decided {ag['not_decided']}, no send or don't-send "
+               f"line {ag['no_stance']}")
+    out.append(f"reliance: null ({t['reliance']['reason']})")
+    return out
+
+
+def escalation_rows(t: dict[str, Any]) -> list[list[Any]]:
+    return [[e["item"], e.get("kind") or "-", _f(e["escalated_s"], 0), e["line"][:90], e.get("stance") or "-",
+             e.get("decision") or "-", "-" if e.get("followed") is None else ("yes" if e["followed"] else "no")]
+            for e in (t.get("escalations") or {}).get("items") or []]
+
+
+ESCALATION_HEAD = ["item", "kind", "at, s", "the officer's bottom line", "stance", "operator", "followed"]
+
+
+def _text_triage(t: dict[str, Any]) -> list[str]:
+    L = ["", "TRIAGE BY THE AI WATCH OFFICER (rules 7; the audit log's triage records, one per round)"]
+    if not t.get("officer_on_run"):
+        a = t.get("appeared") or {}
+        L.append(f"  {t.get('note')}: {_f(a.get('items_per_hour'), 1)} per run-hour (held {_f(a.get('held_per_hour'), 1)}, "
+                 f"alerts {_f(a.get('alerts_per_hour'), 1)})")
+        return L
+    L += table(["", "held", "alerts", "total"], triage_rows(t), "    ")
+    L += [f"  {x}" for x in triage_lines(t)]
+    rows = escalation_rows(t)
+    if rows:
+        L.append("  escalations (the officer's bottom line, and what the operator did):")
+        L += table(ESCALATION_HEAD, rows, "    ", left=(0, 1, 3, 4, 5, 6))
+    return L
+
+
+SPEND_HEAD = ["actor", "CLI calls", "turns", "model calls", "tokens", "output tokens", "simulated s charged", "wall s", "$", "$/run-h"]
+
+
+def spend_rows(by: dict[str, Any]) -> list[list[Any]]:
+    return [[a, _f(x.get("calls")), _f(x.get("turns")), _f(x.get("model_calls")), _f(x.get("tokens"), 0),
+             _f(x.get("output_tokens"), 0), _f(x.get("charge_s"), 1), _f(x.get("wall_s"), 1), _usd(x.get("usd")),
+             _usd(x.get("usd_per_run_hour"))] for a, x in by.items() if isinstance(x, dict)]
+
+
+def _text_spend(sp: dict[str, Any]) -> list[str]:
+    by = sp.get("by_actor") or {}
+    if not any(isinstance(x, dict) for x in by.values()):
+        return []
+    L = ["", "MODEL SPEND BY ACTOR (run.json model_spend and officer_spend, authoritative; never added to operating cost)"]
+    L += table(SPEND_HEAD, spend_rows(by), "    ")
+    L.append(f"  all actors {_usd(sp.get('usd_all_actors'))}, {_usd(sp.get('usd_all_actors_per_run_hour'))} per run-hour; {sp.get('note')}")
+    mc = sp.get("model_calls_by_actor")
+    if mc:
+        L.append("  model_calls.jsonl, as a check: " + "; ".join(f"{a} {c['lines']} lines, {_usd(c['usd'])}" for a, c in mc.items()))
+    return L
 
 
 def _text_cost(c: dict[str, Any]) -> list[str]:
@@ -293,6 +439,10 @@ def text_compare(c: dict[str, Any]) -> str:
         L.append(f"!! {fl['synthetic_jobs']} run(s) with job events synthesised by the dev tool")
     L.append(f"groups: " + ", ".join(f"{g} ({n})" for g, n in c["groups"].items()))
     L.append(f"bootstrap: seed {c['bootstrap']['seed']}, {c['bootstrap']['n']} resamples of {c['bootstrap']['unit']}")
+    if fl.get("decided_by_script_or_model"):
+        L.append(f"!! {fl['decided_by_script_or_model']} run(s) decided by a script or a model: their informed and meaningful "
+                 "fractions describe the arm's parameters (a script's fixed handling time, a model's charged thinking time), "
+                 "not attention")
     for s in c["scenarios"]:
         L.append("")
         L.append(f"SCENARIO {s}: means by group (unpaired)")
@@ -338,18 +488,52 @@ def text_compare(c: dict[str, Any]) -> str:
                    [[p["scale"], p["vehicles"], p["items_per_operator_hour"], p["items_per_hour"], p["held_per_operator_hour"],
                      p["held_per_hour"], p["offered_load"], p["arrival_dispersion_300s"], p["unanswered_observed"],
                      p["unanswered_predicted_poisson"], p["unanswered_predicted_trace"], p["precursors_per_1000_vh"]] for p in pts])
-    for s_, gs in (c.get("model_spend") or {}).items():
+    for s_, gs in (c.get("triage") or {}).items():
         L.append("")
-        L.append(f"MODEL SPEND, {s_} (run.json model_spend, mean per run; dollars are the CLI's own estimate)")
-        L += table(["group", "runs", "calls", "tokens", "output tokens", "simulated s charged", "wall s", "$", "$/run-h"],
-                   [[g, x["runs"], x["calls"], x["tokens"], x["output_tokens"], x["charge_s"], x["wall_s"], _usd(x["usd"]),
-                     _usd(x["usd_per_run_hour"])] for g, x in gs.items()])
+        L.append(f"TRIAGE, {s_}: what reached the person with and without the watch officer (mean per run; per run-hour)")
+        hd, rows = triage_compare_table(gs)
+        L += table(hd, rows)
+    for s_, gs in (c.get("spend") or {}).items():
+        L.append("")
+        L.append(f"MODEL SPEND BY ACTOR, {s_} (run.json model_spend and officer_spend, mean per run; the CLI's own dollar "
+                 "estimate; never added to operating cost)")
+        hd, rows = spend_compare_table(gs)
+        L += table(hd, rows)
     if c.get("cost_lists"):
         L.append("")
         L.append("cost lists: " + ", ".join(c["cost_lists"]))
     L.append("")
     L.append(c["not_evidence"])
     return "\n".join(L)
+
+
+TRIAGE_COLS = (("appeared_per_hour", "appeared/h", 1), ("held_appeared_per_hour", "held appeared/h", 1),
+               ("alerts_appeared_per_hour", "alerts appeared/h", 1), ("reached_per_hour", "reached/h", 1),
+               ("held_reached_per_hour", "held reached/h", 1), ("alerts_reached_per_hour", "alerts reached/h", 1),
+               ("settled_per_hour", "settled by officer/h", 1), ("escalated", "escalated", 1),
+               ("released_untriaged", "released untriaged", 1), ("released_after_it_stopped_waking", "of them after it stopped waking", 1),
+               ("verdicts_refused", "verdicts refused", 1), ("stopped_waking_s", "stopped waking, s", 0),
+               ("routing_to_verdict_p50_s", "routing to verdict p50, s", 1), ("routing_to_person_p50_s", "routing to person p50, s", 1),
+               ("held_appearing_to_person_p50_s", "held: appearing to person p50, s", 1),
+               ("agreement_with_officer", "followed the officer", 3), ("escalated_held_decided", "of escalated held decided", 1))
+
+
+def triage_compare_table(gs: dict[str, Any]) -> tuple[list[str], list[list[Any]]]:
+    names = list(gs)
+    rows = [[lab] + [_f(gs[g].get(k), d) for g in names] for k, lab, d in TRIAGE_COLS]
+    rows.insert(0, ["officer on the run"] + [_f(gs[g].get("officer_on_run"), 2) for g in names])
+    return ["measure"] + [f"{g} (n={gs[g]['runs']})" for g in names], rows
+
+
+def spend_compare_table(gs: dict[str, Any]) -> tuple[list[str], list[list[Any]]]:
+    rows = []
+    for g, actors in gs.items():
+        for a, x in actors.items():
+            rows.append([g, a, x["runs"], _f(x.get("calls"), 1), _f(x.get("turns"), 1), _f(x.get("model_calls"), 1),
+                         _f(x.get("tokens"), 0), _f(x.get("output_tokens"), 0), _f(x.get("charge_s"), 1), _f(x.get("wall_s"), 1),
+                         _usd(x.get("usd")), _usd(x.get("usd_per_run_hour"))])
+    return ["group", "actor", "runs", "CLI calls", "turns", "model calls", "tokens", "output tokens", "simulated s charged",
+            "wall s", "$", "$/run-h"], rows
 
 
 def _outcome(x: dict[str, Any]) -> str:
@@ -472,15 +656,20 @@ def html_compare(c: dict[str, Any]) -> str:
     if fl["synthetic_jobs"]:
         P.append(f"<div class='warn'>{fl['synthetic_jobs']} run(s) carry job events synthesised by the dev tool, not logged by the run.</div>")
     if fl["decided_by_script_or_model"]:
-        P.append(f"<div class='warn'>{fl['decided_by_script_or_model']} run(s) were decided by a script or a model: not evidence about people.</div>")
+        P.append(f"<div class='warn'>{fl['decided_by_script_or_model']} run(s) were decided by a script or a model: not evidence "
+                 "about people, and their informed and meaningful fractions describe the arm's parameters (a script's fixed "
+                 "handling time, a model's charged thinking time), not attention.</div>")
     P.append("<h2>Runs</h2><p class='muted'>op-h: per operator-hour (null with nobody on duty); run-h: per run-hour, "
              "defined for every arm, so a silent baseline lines up.</p>")
     P.append(_tbl(["group", "scenario", "seed", "scale", "vehicles", "$/op-h", "$/run-h", "capture", "cost/deliv", "margin/run-h",
-                   "items/run-h", "unanswered", "predicted", "precursors/1000 vh", "log"],
+                   "items/run-h", "unanswered", "predicted", "informed", "meaningful", "officer settled/run-h", "model $",
+                   "officer $", "precursors/1000 vh", "log"],
                   [[_e(r["group"]), _e(r["scenario"]), _e(r["seed"]), _e(r["scale"]), _e(r["vehicles"]),
                     _e(_f(r["value_per_operator_hour_usd"])), _e(_f(r["value_per_hour_usd"])), _e(_f(r["capture_ratio"], 3)),
                     _e(_f(r["cost_per_delivery_usd"])), _e(_f(r["margin_per_run_hour_usd"])), _e(_f(r["items_per_hour"], 1)),
-                    _e(_f(r["unanswered_rate"], 3)), _e(_f(r["queue_poisson_unanswered"], 3)), _e(_f(r["precursors_per_1000_vh"], 1)),
+                    _e(_f(r["unanswered_rate"], 3)), _e(_f(r["queue_poisson_unanswered"], 3)), _e(_f(r["informed_fraction"], 3)),
+                    _e(_f(r["meaningful_fraction"], 3)), _e(_f(r["officer_settled_per_hour"], 1)), _e(_usd(r.get("model_usd"))),
+                    _e(_usd(r.get("officer_usd"))), _e(_f(r["precursors_per_1000_vh"], 1)),
                     f"<small>{_e(str(r['log_sha256'])[:12])}</small>"]
                    for r in c["runs"]]))
     for s in c["scenarios"]:
@@ -544,13 +733,18 @@ def html_compare(c: dict[str, Any]) -> str:
                         ("scale", "vehicles", "items_per_operator_hour", "items_per_hour", "held_per_operator_hour", "held_per_hour",
                          "offered_load", "arrival_dispersion_300s", "unanswered_observed", "unanswered_predicted_poisson",
                          "unanswered_predicted_trace", "precursors_per_1000_vh")] for p in pts]))
-    for s_, gs in (c.get("model_spend") or {}).items():
-        P.append(f"<h2>Model spend: {_e(s_)}</h2><p class='muted'>run.json <code>model_spend</code>, the mean per run; "
-                 "dollars are the CLI's own estimate, which a subscription is not billed by.</p>")
-        P.append(_tbl(["group", "runs", "calls", "tokens", "output tokens", "simulated s charged", "wall s", "$", "$/run-h"],
-                      [[_e(g), _e(x["runs"]), _e(_f(x["calls"], 1)), _e(_f(x["tokens"], 0)), _e(_f(x["output_tokens"], 0)),
-                        _e(_f(x["charge_s"], 1)), _e(_f(x["wall_s"], 1)), _e(_usd(x["usd"])), _e(_usd(x["usd_per_run_hour"]))]
-                       for g, x in gs.items()]))
+    for s_, gs in (c.get("triage") or {}).items():
+        P.append(f"<h2>Triage: {_e(s_)}</h2><p class='muted'>What reached the person with and without the AI watch officer, "
+                 "and what the officer did: the mean per run of each group and scale, per run-hour. A group with no officer "
+                 "shows what appeared, all of which reached the person.</p>")
+        hd, rows = triage_compare_table(gs)
+        P.append(_tbl(hd, [[_e(x) for x in r] for r in rows]))
+    for s_, gs in (c.get("spend") or {}).items():
+        P.append(f"<h2>Model spend by actor: {_e(s_)}</h2><p class='muted'>run.json <code>model_spend</code> (the operator arm) "
+                 "and <code>officer_spend</code> (the watch officer), the mean per run; dollars are the CLI's own estimate, "
+                 "which a subscription is not billed by; never added to operating cost.</p>")
+        hd, rows = spend_compare_table(gs)
+        P.append(_tbl(hd, [[_e(x) for x in r] for r in rows]))
     if c.get("cost_lists"):
         P.append(f"<p class='muted'>Cost lists: {_e(', '.join(c['cost_lists']))}</p>")
     P.append(f"<p class='muted'>{_e(c['not_evidence'])}</p>")
@@ -652,20 +846,43 @@ def html_run(m: dict[str, Any]) -> str:
         ("unanswered at the deadline", f"{q['expiry']['unanswered_at_deadline']} of {q['expiry']['held_reached']} "
                                        f"({_f(q['expiry']['rate'], 3)})"),
         ("queue of held orders: mean, p95, max", f"{_f(ld['queue']['mean'], 2)}, {_f(ld['queue']['p95'], 0)}, {ld['queue']['max']}"),
-        ("utilisation", _f(q.get("utilisation"), 3) if not q.get("attention_reason") else f"- ({q['attention_reason']})"),
-        ("meaningful fraction", _f(q.get("meaningful_fraction"), 3)),
+        ("utilisation", _f(q.get("utilisation"), 3) if not q.get("utilisation_reason") else f"- ({q['utilisation_reason']})"),
+        ("informed / quick / blind", f"{_f(q.get('informed_fraction'), 3)} / {_f(q.get('quick_fraction'), 3)} / "
+                                     f"{_f(q.get('blind_fraction'), 3)}"),
+        ("meaningful fraction (value-weighted)", f"{_f(q.get('meaningful_fraction'), 3)} "
+                                                 f"({_f(q.get('meaningful_fraction_value_weighted'), 3)})"),
     )]))
-    sp = (q.get("arm") or {}).get("model_spend")
-    if sp:
-        P.append(f"<p>Model spend (run.json, authoritative): {_e(sp.get('calls'))} calls, {_e(_f(sp.get('tokens')))} tokens, "
-                 f"{_e(_f(sp.get('charge_s'), 1))} simulated s charged, {_e(_usd(sp.get('usd')))} ({_e(sp.get('usd_is'))}), "
-                 f"{_e(_usd(sp.get('usd_per_run_hour')))} per run-hour.</p>")
+    P.append("<h3>Attention (a proxy)</h3>")
+    for x in attention_lines(q):
+        if x.startswith("!!"):
+            P.append(f"<div class='warn'>{_e(x[2:].strip())}</div>")
+    P.append("<ul>" + "".join(f"<li>{_e(x)}</li>" for x in attention_lines(q) if not x.startswith("!!")) + "</ul>")
     pm = q["pass_marks"]
     P.append(f"<h3>Pass marks ({_e(pm['version'])}; FleetMesh's own, no standard gives them)</h3>")
-    P.append(_tbl(["class", "unanswered", "mark", "met", "meaningful", "mark", "met", "planted caught"],
-                  [[_e(r["class"]), _e(_f(r["held_unanswered_at_deadline"], 3)), _e(f"<= {r['held_unanswered_mark']}"),
-                    _e(_f(r["held_unanswered_met"])), _e(_f(r["meaningful_fraction"], 3)), _e(f">= {r['meaningful_mark']}"),
-                    _e(_f(r["meaningful_met"])), "-"] for r in pm["rows"]]))
+    hd, rows = pass_mark_table(pm)
+    P.append(_tbl(hd, [[_e(x) for x in r] for r in rows]))
+    P.append("<p class='muted'>The value-weighted meaningful fraction is shown beside the mark, not marked.</p>")
+    t = m.get("triage") or {}
+    P.append("<h2>Triage by the AI watch officer</h2>")
+    if not t.get("officer_on_run"):
+        a = t.get("appeared") or {}
+        P.append(f"<p>{_e(t.get('note'))}: {_e(_f(a.get('items_per_hour'), 1))} per run-hour (held "
+                 f"{_e(_f(a.get('held_per_hour'), 1))}, alerts {_e(_f(a.get('alerts_per_hour'), 1))}).</p>")
+    else:
+        P.append("<p class='muted'>The audit log's triage records, one per round: an item routed again later is a new round.</p>")
+        P.append(_tbl(["", "held", "alerts", "total"], [[_e(x) for x in r] for r in triage_rows(t)]))
+        P.append("<ul>" + "".join(f"<li>{_e(x)}</li>" for x in triage_lines(t)) + "</ul>")
+        rows = escalation_rows(t)
+        if rows:
+            P.append("<h3>Escalations</h3>")
+            P.append(_tbl(ESCALATION_HEAD, [[_e(x) for x in r] for r in rows]))
+    sp = m.get("spend") or {}
+    by = sp.get("by_actor") or {}
+    if any(isinstance(x, dict) for x in by.values()):
+        P.append("<h2>Model spend by actor</h2><p class='muted'>run.json <code>model_spend</code> and <code>officer_spend</code>, "
+                 "authoritative; the CLI's own dollar estimate, which a subscription is not billed by; never added to operating "
+                 "cost.</p>")
+        P.append(_tbl(SPEND_HEAD, [[_e(x) for x in r] for r in spend_rows(by)]))
 
     qu = m.get("queue") or {}
     P.append("<h2>Queueing baseline</h2>")

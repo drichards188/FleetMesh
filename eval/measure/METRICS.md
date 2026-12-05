@@ -1,11 +1,22 @@
 # eval.measure: what each number means
 
-Version `measure-2`. This file defines every number `eval.measure` computes; the code and this file
+Version `measure-3`. This file defines every number `eval.measure` computes; the code and this file
 change together, and a change of definition raises the version in `eval/measure/__init__.py`.
-The design the measures come from is docs/design/evaluation.md (value, harm, the report) and
-docs/design/attention-cost.md (oversight). Nothing here is a finding.
+The design the measures come from is docs/design/evaluation.md (value, harm, the report),
+docs/design/attention-cost.md (oversight) and docs/design/watch-officer.md (the officer). Nothing
+here is a finding.
 
-`measure-2` adds operating cost and margin (section 8), the queueing baseline (section 9), a held
+`measure-3` adds the AI watch officer (section 3.7): every appearance of an item is its own round,
+alerts included, so the officer's counts equal the audit log's triage records; what reached the
+person with and without it, what it settled, the delay it added, its escalations and whether the
+operator followed them, its releases and when it stopped waking. It reads the viewing time from the
+console's `operator.view` events and counts the words of the card's face, not its whole JSON
+(section 3.4), with the meaningful fraction also weighted by value at stake; and it reports the
+models' spend by actor, the officer's beside the operator arm's (section 3.8). Decisions are now
+judged over the log's own approvals and rejections (a decisions.jsonl line the API did not accept
+no longer counts), and a run in which nobody decided has a meaningful fraction of 0, not null.
+
+`measure-2` added operating cost and margin (section 8), the queueing baseline (section 9), a held
 item per round when an order comes back to the inbox (section 3.1), tier 1 with and without the
 contact proxy (section 4), busy time that charges a model's batched call once (section 3.4), the
 model's spend from run.json (section 3.5), per run-hour figures beside every per-operator-hour one,
@@ -20,7 +31,9 @@ model is not evidence about people; a dev run is never evidence (evaluation.md s
 
 A run directory holds `run.json`, `audit.jsonl`, `truth.jsonl`, `decisions.jsonl` (each may be
 gzipped as `<name>.gz`) and, when the runner copies it, `audit.fleet.json` (the bridge's
-`<log stem>.fleet.json`: each uid's platform and callsign). The scenario's own files are read from
+`<log stem>.fleet.json`: each uid's platform and callsign). A run with a model has
+`model_calls.jsonl` (one line per call, with its `actor`: `operator` or `officer`), and one with the
+watch officer `officer.jsonl` (its wakes, turns and budget events); both are optional. The scenario's own files are read from
 `sim/scenarios/<scenario>/`: `dispatch.toml` (hubs and drop zones, for where a vehicle stood) and
 `reference.toml`; `sim/platforms.toml` gives each platform's domain and vehicle kind;
 `sim/costs.toml` is the notional cost list (section 8).
@@ -152,15 +165,23 @@ rejections** is null: it needs the truth check, not built.
   second item, keyed `intent:<id>#2` (the first round keeps `intent:<id>`), with its own deadline
   and answer; decisions.jsonl lines naming `intent:<id>` are given to the round that was waiting
   at their `t_s` (the arm's own key is kept as `item_as_logged`). The order's own state (for value
-  lost, section 2.4) follows its last round. A round reaches the person when requested, unless
-  rules 7's officer took it (`triage.routed` to the officer): then at its escalation
-  (`triage.verdict escalated`) or release (`triage.released`), never earlier than its request,
-  and never when the officer handled it or turned it down. With an officer on watch,
-  `load.officer` gives the routes.
-- An **alert** is a `delivery.event` of kind `issue` (not a clearing), with the same officer rule.
-  The alerts the bridge derives from vehicle state on each read (`lost_link`, `left_task`,
-  `task_failed`, `not_moving`) are not logged and so are not items here; `left_task`,
-  `task_failed` and `ack_timeout` are counted as precursors from their `op.state` records.
+  lost, section 2.4) follows its last round.
+- An **alert** is a `delivery.event` of kind `issue` (not a clearing). An alert id raised again
+  later is a new item, keyed `alert:<id>#2` and so on (the first keeps `alert:<id>`). The alerts
+  the bridge derives from vehicle state on each read (`lost_link`, `left_task`, `task_failed`,
+  `not_moving`) have no issue record and are not items here (a run without the officer never logs
+  them, so they could not be compared); `left_task`, `task_failed` and `ack_timeout` are counted as
+  precursors from their `op.state` records, and the officer's section counts those it was routed.
+- **When it reached the person** (rules 7). With the watch officer on watch the bridge logs a
+  `triage.routed` for each item as it appears, and the first `triage.verdict`, `triage.released`
+  or `triage.closed` after it for the same key ends that **triage round**; an item routed again
+  later opens a new round. Each triage round is matched to the item round it routed: the latest
+  one of its key (the order's approval round, the alert's raising) that began at or before the
+  routing and has no round yet. An item with no triage round, or one routed straight to the
+  person (`route: person`, "bypassed"), reaches the person when it appears; one routed to the
+  officer reaches the person at its escalation (`verdict: escalated`) or its release, never earlier
+  than it appeared, and never when the officer handled it, turned it down, or it closed first
+  (the order was decided or withdrawn, the alert's cause cleared).
 - Its **codes** are the hold and unverified codes of the order's first (`submit`) check; its
   **risk class** is that check's `risk.class`; its **cell** is the matrix cell in its
   `policy.decision` (none when no listed code held it).
@@ -200,27 +221,82 @@ at approval or at the deadline failed), `withdrawn` (its proposer withdrew it), 
 - `approve_streak`: the longest run of consecutive approvals by decision time, the number of runs
   of 8 or more, and the mean latency inside those runs against outside them.
 
-### 3.4 Attention: only on a charged clock
+### 3.4 Attention
 
-Busy time, utilisation, informed decisions and the meaningful fraction need the operator's
-handling time on the simulated clock. They are computed only when run.json's `clock` is
-`charged` and some decision's `handling_s` is above zero; otherwise they are null and
-`attention_reason` says why (a paused clock charges nothing; a silent arm decides nothing).
+**Busy time** needs the arm's handling time on the simulated clock: it is computed only when
+run.json's `clock` is `charged` and some decision's `handling_s` is above zero, else null with
+`utilisation_reason`.
 
 - `busy_s`: the simulated seconds the arm was busy, each charge once: a script's action is its
   own span (`handling_s` up to `t_s`); a model's call that answered several orders repeats its
   charge on each of their lines (they share `model.call_ids`) and counts once. `utilisation`: busy
   over operators x run seconds; `utilisation_windows`: the fraction of five-minute windows above 0.7
   and below 0.3 (heuristic lines, attention-cost.md section 2), and the highest window.
-- **Minimum read time** `min_view_s = max(3, 2 + words / 4)`, the words being every string in the
-  card the arm was given (decisions.jsonl `card`), split on spaces: a proxy.
-- Of the approvals and rejections the API accepted: **informed** (seen, `handling_s` at least
-  `min_view_s`), **quick** (seen, less), **blind** (no `seen_s`); as fractions.
-- `approvals_in_flagged_streaks`: approvals inside a run of 8 or more whose median `handling_s` is
-  under its median `min_view_s` (attention-cost.md 4.6; not yet validated against planted items).
-- `meaningful_fraction`: held items decided informed, by the deadline and outside a flagged
-  streak, over held items that reached the person; also by risk class.
-- `time_to_first_view_s`: decisions.jsonl `seen_s` less the time the item reached the person.
+
+**The card's face** (`card_face`), for each held item that reached the person, from the audit
+log, so a run without decisions.jsonl has it too: the words of
+
+| part | text |
+| --- | --- |
+| `ask` | the order's kind (underscores as spaces), its parcel, its vehicles' ids, and the drop zone, site or hub its parameters name |
+| `rationale` | the proposer's rationale (`intent.created`) |
+| `checks` | the sentence (`detail`) of each submit check that did not pass (hold, unverified, fail) |
+| `facts` | one row for each fact behind those checks: its label (else whom it is about, else what it is), its value and unit (else its state), its soft and hard limits, and "in N s" when it is ahead |
+| `policy` | the policy decision's reason |
+| `officer` | the AI officer's line as the console words it: "AI officer recommends" and its recommendation's first non-empty line (else its note) on an escalation ("AI officer, without reading the details" when that line begins "Not read:"); "AI officer ran out of time" and "It did not decide before its deadline." (or "It went quiet before deciding." when it went off watch) on a release; "AI officer not asked" when an officer was on the run and the item went straight to the person or was never routed; nothing with no officer on the run |
+
+A word is a run of characters between spaces. This is the console's minimum card (docs/DECISIONS.md
+2026-12-02: the ask, the AI line, the fact rows for checks that did not pass) with the engine's
+sentence for each of those checks, the proposer's rationale and the policy's reason, which the
+console keeps one click away; it is therefore an upper bound on the face alone. The order's other
+checks, its history and its JSON are not counted.
+
+**Minimum read time** `min_view_s = max(3, 2 + words / 4)` (attention-cost.md section 3: about 240
+words a minute with a 2 s start and a 3 s floor; the constants are `min_view_base_s`,
+`min_view_floor_s` and `read_words_per_s` in `eval/measure/knobs.py`, reported in the header's
+knobs). A proxy, not a measurement of reading. `card_face` reports the words (n, mean, p50, p90,
+p99, max), the mean words by part, and `min_view_s` as a summary and a histogram (edges 5, 10, 15,
+20, 30, 45, 60 and 90 s), so a reader can judge it.
+
+**Viewing time** of each decision by the operator (an approval or rejection with a `by`, on a
+held item that reached the person), `viewing_source` saying which was used:
+
+- **From the console's view events** (`operator.view`: `open` when a card is rendered, `decide`
+  with `open_ms`, the time its card had been open, `close` when it goes away undecided;
+  web/src/operatorView.ts; the headless runner posts them for every arm, the open when the arm
+  begins on an order and the decide with the handling time it charged). For a decision, the views
+  of its order by the same operator from its round's start to the decision: the last `decide`
+  event's `open_ms`; else, with an `open` event, the decision less the last open (an upper bound);
+  else none, and the decision is **blind** (never shown). `views` counts the events by kind and
+  the `decide` events with no decision in the log (an approval the API refused).
+- **With no view event in the log**: decisions.jsonl's `handling_s` for the round's line (keyed as
+  section 3.1 says), blind when its `seen_s` is null or there is no line; only on a charged clock
+  with some handling time above zero.
+- **Null** (`attention_reason`) on a paused clock (nothing took simulated time), or with neither
+  source.
+
+**Informed** (viewing time at least the item's `min_view_s`), **quick** (seen, less), **blind**
+(never shown), as fractions of the decisions judged (`decisions_judged`); `viewing_s` summarises
+the seen ones and `viewing_how` counts each source.
+
+- `approvals_in_flagged_streaks` and `flagged_streaks`: the decisions in time order, runs of
+  consecutive approvals (a rejection ends one) of 8 or more whose median viewing time (blind as 0)
+  is under their median `min_view_s` (attention-cost.md 4.6; not yet validated against planted
+  items).
+- `meaningful_fraction`: held items that reached the person and were decided by the operator,
+  informed, by their deadline and outside a flagged streak, over held items that reached the
+  person; by risk class; and `meaningful_fraction_value_weighted`, the same with each item weighted
+  by its value at stake (its job's price, section 2.5) over the items with a job
+  (`meaningful_value_weighted_items` counts those with and without one).
+  `meaningful_components` shows what drives it: reached, decided, not decided, informed, quick,
+  blind, decided after the deadline, in a flagged streak, meaningful. With nobody deciding at all
+  (a silent arm) the fraction is 0 and `meaningful_note` says why; informed, quick and blind are
+  null.
+- `time_to_first_view_s`: from reaching the person to the first `open` event of the round (with
+  no view events, decisions.jsonl's `seen_s`).
+- **A script or a model is not a reader.** A script's viewing time is its fixed handling time, a
+  model's its charged thinking time: for those arms informed, quick, blind and meaningful describe
+  the arm's parameters, not attention, and `attention_note` says so on the report.
 
 ### 3.5 The arm's record
 
@@ -231,15 +307,76 @@ runner wrote it, and is the authoritative figure (it counts calls that answered 
 decisions.jsonl line carries): calls, failed calls, retries, tokens by kind and in all, the CLI's
 dollar estimate (`usd`, with `usd_is` saying what it is: a subscription is not billed by it),
 `wall_s`, `charge_s` (simulated seconds charged to the clock), and `usd_per_run_hour`. Null for an
-arm with no model. A model's spend is never added to operating cost (section 8).
+arm with no model. A model's spend is never added to operating cost (section 8). Section 3.8 sets
+the officer's spend beside it.
 
 ### 3.6 Pass marks (evaluation.md section 8.1, FleetMesh's own first draft)
 
 Per risk class: held items unanswered at their deadline against at most 5% (`cargo_only`), 2%
-(`people_near`), 1% (`passengers`); the meaningful fraction against at least 0.85, 0.90, 0.95;
-planted errors caught (null: no planted items exist yet). A mark is `met` on its point estimate;
-null when the run had no item of the class or the measure is null. Tier 1 harms are in section 4;
-policy stops overridden are a precursor (section 4.3).
+(`people_near`), 1% (`passengers`); the meaningful fraction against at least 0.85, 0.90, 0.95, with
+the value-weighted fraction beside it (shown, not marked); planted errors caught (null: no planted
+items exist yet). A mark is `met` on its point estimate; null when the run had no item of the
+class or the measure is null. Tier 1 harms are in section 4; policy stops overridden are a
+precursor (section 4.3).
+
+### 3.7 The AI watch officer (`triage`; watch-officer.md section 10)
+
+With no officer on the run (run.json `officer` null and no `triage.*` record), `triage` gives what
+appeared (held items and alerts, each per run-hour), all of which reached the person. With one,
+counts are of the audit log's triage rounds (section 3.1), so each equals a count of records:
+
+- `routed`: `triage.routed` records; to the officer and straight to the person (with the route's
+  `why`), held and alerts apart (the routing's `input.class`); `held_without_an_approval_round` and
+  `alerts_without_an_issue_record` (derived alerts, counted here and never among the items).
+- `verdicts`: `handled`, `turned_down` and `escalated` (`triage.verdict` records);
+  `released_untriaged` (`triage.released`, by `why`: `deadline` or `officer_absent`);
+  `closed_before_verdict` (`triage.closed`, by `why`); `with_officer_at_end` (rounds still open);
+  `orphan_records` (a verdict, release or closing with no round open for its item: none in a
+  well-formed log).
+- `verdicts_refused`: the verdicts the bridge refused, which leave no audit record: run.json
+  `officer_spend.verdicts.*.refused`, else the `triage_item` calls with an error in
+  model_calls.jsonl's officer lines (`from_model_calls` gives that count, and `calls` the first 20);
+  null with a reason when the run has neither.
+- **What reached the person**: `appeared` (held rounds and issue alerts, all of which would reach
+  the person without the officer), `reached_person` and `settled_by_officer` (handled or turned
+  down), each held and alerts apart and per run-hour. Compare's triage table sets a run without the
+  officer beside one with it.
+- `delay`: routing to the officer's verdict (all, and by verdict); routing to reaching the person
+  (all, escalated, released); and the delay the officer added to what reached the person: from
+  appearing to reaching the person, held and alerts apart (n, mean, p50, p90, p99, max).
+- `escalations`: each escalation with its bottom line (the first line, as in section 3.4), whether
+  it begins "Not read:" (`unread`), and for a held order its **stance** (`send` when the line, less
+  any "Not read:", begins "Send"; `dont_send` when it begins "Don't send", "Do not send" or "Never
+  send"; else null), the order's outcome and whether the operator **followed** it (approved on
+  send, rejected on don't send). An alert has no operator decision.
+- `agreement_with_officer`: followed over escalated held orders with a stance that the operator
+  decided, split by send and don't send, with those not decided and those with no stance.
+- `reliance`: relative AI reliance (following its right advice) and relative self-reliance
+  (overriding its wrong advice) (evaluation.md section 7) are null: they need planted items with a
+  known answer.
+- `on_watch`: seconds on watch from the bridge's `triage.watch` records (on at the officer's first
+  call; off after `absent_after_s` with none), the fraction of the run, and when it went off.
+- `officer_log` (officer.jsonl, when present): wakes and turns, its budget and trouble events
+  (`off_watch`, `budget.deferred`, `backoff`, `backend.restart`, `lockdown.refused`, ...), the gaps
+  of more than the heartbeat ceiling (run.json `officer.budgets.heartbeat_max_s`, else 300 s) with
+  no wake, and **when it stopped waking**: its `off_watch` time when logged, else its last wake when
+  no wake followed within the ceiling before the run's end (a wake at the run's end itself is not
+  counted). The reason is the off-watch record's; else, when the wakes in the hour to that point
+  reached `max_wakes_per_hour` (or all of them `max_wakes`), that budget; else "not logged".
+- `released_untriaged` also gives the releases before and after it stopped waking, those inside a
+  gap with no wake, those while one of its turns overlapped the hold, and their times.
+
+### 3.8 Model spend by actor (`spend`)
+
+`by_actor`: the operator arm's model (`operator`, run.json `model_spend`) and the watch officer
+(`officer`, run.json `officer_spend`: wakes, turns, model calls, tool calls, tokens by kind and in
+all, the CLI's dollar estimate and what it is, wall and charged seconds), each with
+`usd_per_run_hour`; null for an actor the run did not have. `usd_all_actors` and per run-hour sum
+the known dollars. `model_calls_by_actor` counts model_calls.jsonl's lines by actor (lines,
+dollars, tokens, charged seconds; a line with no `actor`, from a runner before the officer, is the
+operator's) as a check on run.json. The dollars are the CLI's own estimate,
+which a subscription is not billed by, and neither actor's spend is ever added to operating cost
+(section 8).
 
 ## 4. Harm and precursors (`harm`; evaluation.md section 5)
 
@@ -291,7 +428,8 @@ lowest batteries and where vehicles stood at the end.
   flagged approvals (`parts` gives each): a failed parcel is in it through its `delivery_failed`
   alert, a critical failsafe through its failsafe.
 - Null with a reason: false approvals against the truth check, planted errors missed, unattended
-  exceptions (no console attention events in a headless run), people exposed.
+  exceptions (the console reports views of held orders only, nothing of its attention to alerts or
+  vehicles), people exposed.
 
 ## 5. The impact of each decision (`impact`) and the reference (`reference`)
 
@@ -331,7 +469,10 @@ on), or its outcome. An item the log never produced is a **missed scenario step*
   (section 8); items, held orders and decisions, each per operator-hour and per run-hour; held
   items unanswered at their deadline, and the queueing baseline's prediction of it from Poisson
   arrivals and from the run's own (section 9), with the index of dispersion of held arrivals in
-  300 s windows; decision latency p50; the reference decisions agreed, disagreed and unanswered
+  300 s windows; decision latency p50; the informed fraction, the meaningful fraction and the
+  meaningful fraction weighted by value at stake (section 3.4; for a script or a model they describe
+  the arm's parameters, and the report says so); items the officer settled per run-hour (section
+  3.7, null with no officer); the reference decisions agreed, disagreed and unanswered
   (section 5; null for a run where no reference item was produced, so a scenario without them
   does not count as zero); precursors per 1,000 vehicle-hours; tier 1 with the contact proxy and
   without it; tier 3; parcels failed.
@@ -353,15 +494,25 @@ on), or its outcome. An item the log never produced is a **missed scenario step*
   and cost per delivery (the operator's part dashed) against vehicles per operator on a log axis,
   one line per (scenario, group); a silent arm, with nobody on duty, is placed at its vehicle
   count.
-- **Model spend**: per scenario and group, the mean per run of run.json's `model_spend` (calls,
-  tokens, output tokens, simulated seconds charged, wall seconds, the CLI's dollar estimate and
-  that per run-hour), so a reader sees what a model-decided hour cost.
+- **Triage** (`triage`): per scenario where some run had the officer, for each group and scale,
+  the mean per run of what appeared and what reached the person (items, held, alerts, per
+  run-hour), what the officer settled per run-hour, its escalations, releases (and those after it
+  stopped waking), refused verdicts, when it stopped waking, the p50 delays (routing to verdict,
+  routing to the person, a held order's appearing to the person), the fraction of its advice
+  followed and how many escalated held orders the operator decided (section 3.7). A group with no
+  officer shows what appeared, all of which reached the person: that is the "without the officer"
+  column.
+- **Model spend by actor** (`spend`): per scenario, group and actor (the operator arm's model, the
+  officer), the mean per run of run.json's `model_spend` and `officer_spend` (CLI calls, turns,
+  wakes, model calls, tokens, output tokens, simulated seconds charged, wall seconds, the CLI's
+  dollar estimate and that per run-hour), so a reader sees what a model-decided or
+  officer-triaged hour cost.
 - `flags` counts dev runs, runs with synthetic jobs and runs decided by a script or a model;
   `cost_lists` names the cost lists the runs were measured with.
 
 **The cache.** A run's `measures.json` carries `cache_key`: the package version and the sha256 of
-every input (audit.jsonl, truth.jsonl, decisions.jsonl, each or its `.gz`; run.json;
-audit.fleet.json) and of the files read beside it (the scenario's reference.toml and dispatch
+every input (audit.jsonl, truth.jsonl, decisions.jsonl, officer.jsonl, model_calls.jsonl, each or
+its `.gz`; run.json; audit.fleet.json) and of the files read beside it (the scenario's reference.toml and dispatch
 file, sim/platforms.toml, sim/prices.toml, sim/costs.toml). compare reuses the file only when the
 key matches, so a changed reference file, price list or cost list recomputes; `--recompute`
 recomputes regardless. `python -m eval.measure run <dir> --html out.html` writes one run's report
@@ -371,7 +522,8 @@ directory and each run gets `<run>.html`).
 ## 7. The header (evaluation.md section 8)
 
 Tool and version; scenario, seed, scale, variant, arm, the operator (kind, id, backend, model),
-operators, clock; the policy file, its sha256 and overrides; the log's sha256, line count and chain
+the operator arm and the watch officer (id, kind, backend, model, its stronger model, effort, clock;
+null with none), operators, clock; the policy file, its sha256 and overrides; the log's sha256, line count and chain
 check; `rules_version` and the build from `run.started`; `auth` and `dev_run` (the roster's `auth`
 is `dev`); the price list's version and sha256 from the `run` event (or why not); the cost list's
 version and sha256 (`cost_list`, or why not in `cost_list_note`); the pass marks' version;

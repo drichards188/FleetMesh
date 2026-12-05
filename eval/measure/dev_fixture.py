@@ -161,10 +161,9 @@ def trim(run_dir: Path, out_dir: Path, truth_every_s: float = 30.0) -> Path:
             if t == "delivery.event" and rec.get("kind") not in KEEP_DELIVERY:
                 continue
             if t == "check.result":
-                rec["results"] = [{k: c[k] for k in ("rule", "uid", "outcome", "codes") if c.get(k)}
+                # what did not pass keeps its sentence and facts: the card face counts their words
+                rec["results"] = [{k: c[k] for k in ("rule", "uid", "outcome", "codes", "detail", "facts") if c.get(k)}
                                   for c in rec["results"] if c.get("outcome") != "pass"]
-            if t == "policy.decision":
-                rec["decision"].pop("reason", None)
             if t == "delivery.event" and rec.get("kind") == "wait":
                 (rec.get("data") or {}).pop("why", None)
             if t == "delivery.event" and rec.get("kind") not in ("parcel",):

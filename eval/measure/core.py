@@ -18,6 +18,7 @@ from .model import build, keyed_decisions, operators_of
 from .oversight import KNOBS, PASS_MARKS_VERSION, compute_oversight, vehicle_count
 from .queue import compute_queue
 from .scenario import REPO, load_dispatch, load_platforms, load_reference, places, scenario_dir
+from .triage import compute_spend, compute_triage
 from .value import compute_value, value_at_stake
 
 NOT_EVIDENCE = ("The vehicles, the conditions and the prices are simulated: a result compares configurations "
@@ -48,6 +49,10 @@ def header(rd: RunDir, m, n_vehicles: int | None, cost: dict[str, Any] | None = 
         "variant": run.get("variant"),
         "arm": run.get("arm"),
         "operator": {"kind": op.get("kind"), "id": op.get("id"), "backend": op.get("backend"), "model": op.get("model")},
+        "operator_arm": run.get("operator_arm"),
+        # the AI watch officer that triaged before the operator (rules 7), when the run had one
+        "officer": ({k: run["officer"].get(k) for k in ("id", "kind", "backend", "model", "strong_model", "effort", "clock")}
+                    if isinstance(run.get("officer"), dict) else None),
         "operators": operators,
         "operators_note": op_note,
         "clock": run.get("clock"),
@@ -121,6 +126,8 @@ def compute_dir(rd: RunDir, costs_path: Path | None = None) -> dict[str, Any]:
         "value": value,
         "cost": cost,
         "oversight": over,
+        "triage": compute_triage(m, run, rd.officer_log, rd.model_calls),
+        "spend": compute_spend(run, rd.model_calls, m.end_s),
         "queue": queue,
         "harm": harm,
         "impact": impacts,
@@ -159,7 +166,8 @@ def cache_key(run_dir: Path | str, costs_path: Path | None = None) -> dict[str, 
             disp_name = tomllib.loads((sd / "scenario.toml").read_text()).get("dispatch") or disp_name
         except (OSError, ValueError):
             pass
-    files = {n: _sha256(find(run_dir, n)) for n in ("audit.jsonl", "truth.jsonl", "decisions.jsonl")}
+    files = {n: _sha256(find(run_dir, n)) for n in ("audit.jsonl", "truth.jsonl", "decisions.jsonl", "officer.jsonl",
+                                                    "model_calls.jsonl")}
     files["run.json"] = _sha256(run_dir / "run.json")
     files["audit.fleet.json"] = _sha256(run_dir / "audit.fleet.json")
     return {

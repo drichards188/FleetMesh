@@ -1,7 +1,8 @@
 """Measures of one headless run and comparisons between runs (docs/design/evaluation.md,
-docs/design/attention-cost.md): value delivered and what it cost, oversight load and quality, the
-queueing baseline, harm and its precursors, and the impact of each decision, computed from a run
-directory alone.
+docs/design/attention-cost.md, docs/design/watch-officer.md): value delivered and what it cost,
+oversight load and quality, the AI watch officer's triage, the models' spend, the queueing
+baseline, harm and its precursors, and the impact of each decision, computed from a run directory
+alone.
 
     from eval.measure import compute, compare
     compute(run_dir, write=True)            # one run; writes <run_dir>/measures.json
@@ -14,7 +15,7 @@ Every number is defined in eval/measure/METRICS.md. The vehicles, conditions and
 simulated, and a run decided by a script or a model is not evidence about people.
 """
 
-VERSION = "measure-2"
+VERSION = "measure-3"
 
 from .core import compute  # noqa: E402
 from .compare import compare  # noqa: E402

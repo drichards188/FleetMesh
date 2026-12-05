@@ -1,4 +1,5 @@
-"""Reading a run directory (run.json, audit.jsonl, truth.jsonl, decisions.jsonl).
+"""Reading a run directory (run.json, audit.jsonl, truth.jsonl, decisions.jsonl, and when a model
+took part, officer.jsonl and model_calls.jsonl).
 
 The audit log is streamed: each line's type is read from its first bytes, the record types no
 measure reads (the dispatcher's plans, agents' notes) are never parsed, and the bulky decision
@@ -50,9 +51,13 @@ def slim(rec: dict[str, Any]) -> dict[str, Any]:
     rec.pop("inputs", None)
     typ = rec.get("type")
     if typ == "check.result":
+        # a check that did not pass keeps its whole sentence and its facts: the card shows them
+        # (the reading proxy counts their words, METRICS.md 3.4)
         rec["results"] = [
             {"rule": c.get("rule"), "uid": c.get("uid"), "outcome": c.get("outcome"),
-             "codes": c.get("codes") or [], "detail": _short(c.get("detail"))}
+             "codes": c.get("codes") or [],
+             **({"detail": _short(c.get("detail"))} if c.get("outcome") == "pass" else
+                {"detail": c.get("detail"), "facts": c.get("facts") or []})}
             for c in rec.get("results") or []
         ]
         rec.pop("layout", None)
@@ -82,7 +87,16 @@ def slim(rec: dict[str, Any]) -> dict[str, Any]:
     elif typ == "delivery.event" and rec.get("kind") in ("traffic_config", "traffic_picture"):
         rec.pop("data", None)
     elif typ == "triage.routed":
-        rec.pop("input", None)
+        inp = rec.get("input") if isinstance(rec.get("input"), dict) else {}
+        rec["input"] = {k: inp.get(k) for k in ("class", "kind", "severity", "source", "agent", "codes") if k in inp}
+        about = rec.get("about") if isinstance(rec.get("about"), dict) else {}
+        rec["about"] = {k: about.get(k) for k in ("uid", "intent", "alert") if k in about}
+    elif typ == "operator.view":
+        v = rec.get("view") if isinstance(rec.get("view"), dict) else {}
+        shown = v.get("shown") if isinstance(v.get("shown"), dict) else {}
+        rec["view"] = {"event": v.get("event"), "action": v.get("action"), "open_ms": v.get("open_ms"),
+                       "client_t": v.get("client_t"), "checks_shown": len(shown.get("checks") or []),
+                       "warnings_shown": len(shown.get("warnings") or [])}
     return rec
 
 
@@ -163,6 +177,32 @@ class RunDir:
     decisions: list[dict[str, Any]] = field(default_factory=list)
     fleet: dict[str, dict[str, Any]] = field(default_factory=dict)
     missing: list[str] = field(default_factory=list)
+    # the officer's own record and every model call by actor, when the run had a model (optional)
+    officer_log: list[dict[str, Any]] | None = None
+    model_calls: list[dict[str, Any]] | None = None
+
+
+def slim_model_call(rec: dict[str, Any]) -> dict[str, Any]:
+    """A model_calls.jsonl line as the measures read it: who, when, what it cost, and the
+    officer's verdict calls (with whether the bridge refused them)."""
+    out = {k: rec.get(k) for k in ("actor", "n", "t_s", "end_s", "usd", "charge_s", "wall_s", "error", "stop")
+           if k in rec}
+    # the runner's own token counts: an operator's call carries them as `usage`, an officer's turn
+    # as `tokens` (its `usage` is the CLI's raw report, in other names)
+    for key in ("tokens", "usage"):
+        u = rec.get(key)
+        if isinstance(u, dict) and any(k in u for k in ("input", "cache_write", "cache_read", "output")):
+            out["usage"] = {k: u.get(k) for k in ("input", "cache_write", "cache_read", "output") if k in u}
+            break
+    calls = []
+    for c in rec.get("calls") or []:
+        if isinstance(c, dict) and c.get("name") == "triage_item":
+            inp = c.get("input") if isinstance(c.get("input"), dict) else {}
+            calls.append({"t_s": c.get("t_s"), "item": inp.get("item"), "verdict": inp.get("verdict"),
+                          "is_error": bool(c.get("is_error")), "result": _short(c.get("result"), 200)})
+    if calls:
+        out["triage_calls"] = calls
+    return out
 
 
 def slim_truth(sample: dict[str, Any]) -> dict[str, Any]:
@@ -211,4 +251,9 @@ def read_run_dir(path: Path | str) -> RunDir:
             except (json.JSONDecodeError, AttributeError):
                 fleet = {}
             break
-    return RunDir(path=path, run=run, audit=audit, truth=truth, decisions=decisions, fleet=fleet, missing=missing)
+    p = find(path, "officer.jsonl")
+    officer_log = list(read_jsonl(p)) if p is not None else None
+    p = find(path, "model_calls.jsonl")
+    model_calls = [slim_model_call(r) for r in read_jsonl(p)] if p is not None else None
+    return RunDir(path=path, run=run, audit=audit, truth=truth, decisions=decisions, fleet=fleet, missing=missing,
+                  officer_log=officer_log, model_calls=model_calls)

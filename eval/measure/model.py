@@ -82,6 +82,37 @@ class Intent:
     # the parcel aboard its vehicle when the order was made (a return, a hold)
     aboard: str | None = None
     rounds: list[Round] = field(default_factory=list)
+    # what its card says (the reading proxy, METRICS.md 3.4): the proposer's words, the order's
+    # parameters, the submit checks that did not pass (sentence and facts), the policy's reason
+    rationale: str | None = None
+    params: dict[str, Any] = field(default_factory=dict)
+    held_results: list[dict[str, Any]] = field(default_factory=list)
+    policy_reason: str | None = None
+
+
+@dataclass
+class TriageRound:
+    """One time the bridge routed an Inbox item while the watch officer was on watch (rules 7):
+    from its `triage.routed` to the officer's verdict, its release untriaged, or its closing. The
+    bridge keys items `intent:<id>` and `alert:<id>`; an id that appears again later is a new
+    round, as a held order that comes back to the inbox is a new item."""
+    item: str
+    cls: str                       # held | alert (the routing's input class)
+    kind: str | None
+    routed_s: float
+    route: str                     # officer | person
+    why: str | None = None         # a straight-to-the-person route's reason
+    deadline_s: float | None = None
+    end: str | None = None         # handled | escalated | turned_down | released | closed | None (held at the end)
+    end_s: float | None = None
+    release_why: str | None = None     # deadline | officer_absent
+    closed_why: str | None = None
+    by: str | None = None
+    note: str | None = None
+    recommendation: str | None = None
+    intents: list[int] = field(default_factory=list)
+    uid: str | None = None
+    item_key: str | None = None    # the measures' item it was matched to (None: an alert with no issue record)
 
 
 @dataclass
@@ -103,8 +134,11 @@ class Item:
     intent: int | None = None
     cell: str | None = None
     source: str | None = None
-    officer: str | None = None     # handled | escalated | turned_down | released (rules 7)
-    round: int = 1                 # which time this order waited for the person
+    # rules 7: bypassed (routed straight to the person) | handled | escalated | turned_down |
+    # released | closed | held (with the officer at the end); None: not routed
+    officer: str | None = None
+    round: int = 1                 # which time this order (or alert) waited for the person
+    tri: TriageRound | None = None
 
 
 @dataclass
@@ -140,6 +174,15 @@ class Model:
     vehicle_platform: dict[str, str]
     waits: list[dict[str, Any]]
     officer_seen: bool = False
+    triage_rounds: list[TriageRound] = field(default_factory=list)
+    # triage records with no round open for their item (none in a well-formed log)
+    triage_orphans: list[dict[str, Any]] = field(default_factory=list)
+    # alerts the log knows only from their routing (derived from vehicle state, no issue record)
+    triage_alerts: list[Item] = field(default_factory=list)
+    # the officer coming on and going off watch: (t, on)
+    watch: list[tuple[float, bool]] = field(default_factory=list)
+    # the console's display events (`operator.view`): t, operator, intent, event, action, open_ms
+    views: list[dict[str, Any]] = field(default_factory=list)
 
 
 def _t(rec: dict[str, Any], t0: int) -> float:
@@ -167,6 +210,8 @@ def build(rd: RunDir) -> Model:
     triage: list[dict[str, Any]] = []
     nodes: list[dict[str, Any]] = []
     waits: list[dict[str, Any]] = []
+    views: list[dict[str, Any]] = []
+    watch: list[tuple[float, bool]] = []
     platform: dict[str, str] = {}
     aboard: dict[str, str] = {}      # uid -> parcel aboard now
     officer_seen = False
@@ -237,7 +282,9 @@ def build(rd: RunDir) -> Model:
             params = spec.get("params") or {}
             uids = [str(u) for u in spec.get("uids") or []]
             it = Intent(id=int(spec.get("id")), kind=str(spec.get("kind")), source_kind=src.get("kind"),
-                        source_id=src.get("id"), uids=uids, parcel=params.get("parcel"), created_s=t)
+                        source_id=src.get("id"), uids=uids, parcel=params.get("parcel"), created_s=t,
+                        rationale=spec.get("rationale") if isinstance(spec.get("rationale"), str) else None,
+                        params=params if isinstance(params, dict) else {})
             if it.parcel is None and uids and uids[0] in aboard:
                 it.aboard = aboard[uids[0]]
             intents[it.id] = it
@@ -250,6 +297,7 @@ def build(rd: RunDir) -> Model:
             if r.get("phase") == "submit":
                 it.submit_held = _codes(r, ("hold", "unverified"))
                 it.submit_failed = _codes(r, ("fail",))
+                it.held_results = [c for c in r.get("results") or [] if c.get("outcome") != "pass"]
                 risk = r.get("risk") or {}
                 it.risk_class = risk.get("class") if isinstance(risk, dict) else None
         elif typ == "policy.decision":
@@ -258,6 +306,7 @@ def build(rd: RunDir) -> Model:
                 d = r.get("decision") or {}
                 it.tier = d.get("tier")
                 it.rule = d.get("rule")
+                it.policy_reason = d.get("reason") if isinstance(d.get("reason"), str) else None
                 m = d.get("matrix")
                 if isinstance(m, dict):
                     it.cell = m.get("cell")
@@ -307,6 +356,14 @@ def build(rd: RunDir) -> Model:
         elif typ and typ.startswith("triage."):
             officer_seen = True
             triage.append({"t": t, "type": typ, **{k: v for k, v in r.items() if k not in ("seq", "t", "type")}})
+            if typ == "triage.watch":
+                watch.append((t, bool(r.get("on"))))
+        elif typ == "operator.view":
+            v = r.get("view") if isinstance(r.get("view"), dict) else {}
+            if isinstance(r.get("intent"), int):
+                views.append({"t": t, "operator": None if r.get("operator") is None else str(r.get("operator")),
+                              "intent": int(r["intent"]), "event": v.get("event"), "action": v.get("action"),
+                              "open_ms": v.get("open_ms")})
         elif typ in ("node.presumed", "node.lost", "node.loss_revoked", "node.presumption_cleared"):
             nodes.append({"t": t, "type": typ, "uid": str(r.get("uid"))})
 
@@ -326,11 +383,13 @@ def build(rd: RunDir) -> Model:
         last_truth = float(s["wall"] - t0 / 1000.0) if s.get("wall") is not None else float(s.get("t") or 0.0)
     end_s = float(rd.run.get("end_s") or 0.0) or max(last_t, last_truth)
 
-    items = _items(intents, issues, triage, t0)
+    rounds, orphans = triage_rounds(triage, t0)
+    items, triage_alerts = _items(intents, issues, rounds)
     return Model(t0_ms=t0, end_s=end_s, run_event=run_event, run_started=run_started, jobs=jobs, parcels=parcels,
                  intents=intents, items=items, issues=issues, op_failures=op_failures, failsafes=failsafes,
                  plays=plays, triage=triage, nodes=nodes, vehicle_platform=platform, waits=waits,
-                 officer_seen=officer_seen)
+                 officer_seen=officer_seen, triage_rounds=rounds, triage_orphans=orphans,
+                 triage_alerts=triage_alerts, watch=watch, views=views)
 
 
 def operators_of(run: dict[str, Any]) -> tuple[float, str | None]:
@@ -406,46 +465,106 @@ def keyed_decisions(m: "Model", decisions: list[dict[str, Any]]) -> list[dict[st
     return out
 
 
-def _items(intents: dict[int, Intent], issues: list[dict[str, Any]], triage: list[dict[str, Any]], t0: int) -> list[Item]:
-    """Held orders and issue alerts, with when each reached the person (rules 7: an item routed to
-    the watch officer reaches the person at its escalation or release, and never when the
-    officer settles it)."""
-    routed: dict[str, dict[str, Any]] = {}
+def triage_rounds(triage: list[dict[str, Any]], t0: int) -> tuple[list[TriageRound], list[dict[str, Any]]]:
+    """The triage records as rounds, in log order: each `triage.routed` opens one for its item,
+    and the first verdict, release or closing after it closes it. A record with no round open for
+    its item is an orphan (none in a well-formed log)."""
+    rounds: list[TriageRound] = []
+    open_: dict[str, TriageRound] = {}
+    orphans: list[dict[str, Any]] = []
     for e in triage:
         key = e.get("item")
-        if not key:
+        typ = e["type"]
+        if not key or typ == "triage.watch":
             continue
-        r = routed.setdefault(key, {})
-        if e["type"] == "triage.routed":
-            route = e.get("route") or {}
-            r["route"] = route.get("route") if isinstance(route, dict) else route
-            r["t"] = e["t"]
-        elif e["type"] == "triage.verdict":
-            r["verdict"] = e.get("verdict")
-            r["verdict_t"] = e["t"]
-        elif e["type"] == "triage.released":
-            r["released_t"] = e["t"]
-        elif e["type"] == "triage.closed":
-            r["closed_t"] = e["t"]
+        if typ == "triage.routed":
+            inp = e.get("input") if isinstance(e.get("input"), dict) else {}
+            route = e.get("route") if isinstance(e.get("route"), dict) else {"route": e.get("route")}
+            dl = route.get("deadline_t")
+            about = e.get("about") if isinstance(e.get("about"), dict) else {}
+            prev = open_.get(key)
+            if prev is not None and prev.route == "officer":
+                # routed again with the last round still open: that round ends unanswered here
+                orphans.append({"t_s": e["t"], "type": "triage.routed (round still open)", "item": key})
+            cls = str(inp.get("class") or ("held" if str(key).startswith("intent:") else "alert"))
+            r = TriageRound(item=str(key), cls=cls, kind=inp.get("kind"), routed_s=e["t"],
+                            route=str(route.get("route") or "officer"), why=route.get("why"),
+                            deadline_s=(int(dl) - t0) / 1000.0 if isinstance(dl, (int, float)) else None,
+                            uid=None if about.get("uid") is None else str(about.get("uid")))
+            rounds.append(r)
+            if r.route == "officer":
+                open_[key] = r
+            else:
+                open_.pop(key, None)
+            continue
+        r = open_.pop(key, None)
+        if r is None:
+            orphans.append({"t_s": e["t"], "type": typ, "item": key})
+            continue
+        r.end_s = e["t"]
+        if typ == "triage.verdict":
+            r.end = str(e.get("verdict"))
+            r.by = None if e.get("by") is None else str(e.get("by"))
+            r.note = e.get("note") if isinstance(e.get("note"), str) else None
+            r.recommendation = e.get("recommendation") if isinstance(e.get("recommendation"), str) else None
+            r.intents = [int(x) for x in e.get("intents") or [] if isinstance(x, int)]
+        elif typ == "triage.released":
+            r.end, r.release_why = "released", str(e.get("why"))
+        elif typ == "triage.closed":
+            r.end, r.closed_why = "closed", str(e.get("why"))
+    return rounds, orphans
 
-    def reach(key: str, t: float) -> tuple[float | None, str | None]:
-        r = routed.get(key)
-        if not r or r.get("route") != "officer":
-            return t, None
-        if r.get("verdict") == "escalated":
-            return max(r.get("verdict_t", t), t), "escalated"
-        if r.get("verdict") in ("handled", "turned_down"):
-            return None, r.get("verdict")
-        if "released_t" in r:
-            return max(r["released_t"], t), "released"
-        return None, "closed" if "closed_t" in r else "held"
 
+def _match(starts: list[float], rounds: list[TriageRound]) -> tuple[dict[int, TriageRound], list[TriageRound]]:
+    """Each triage round to the item round it routed: the latest one that started at or before the
+    routing and has no triage round yet. The rest are unmatched."""
+    got: dict[int, TriageRound] = {}
+    left: list[TriageRound] = []
+    for r in sorted(rounds, key=lambda x: x.routed_s):
+        k = None
+        for n, s in enumerate(starts):
+            if s <= r.routed_s + 1e-3:
+                k = n
+        if k is None or k in got:
+            left.append(r)
+        else:
+            got[k] = r
+    return got, left
+
+
+def reach(tri: TriageRound | None, t: float) -> tuple[float | None, str | None]:
+    """When an item that appeared at `t` reached the person, and what the officer did with it: an
+    item routed to the officer reaches the person at its escalation or its release, never when the
+    officer settles it (handled, turned down) or it closes first; one routed straight to the person
+    (bypassed), or never routed, reaches at once."""
+    if tri is None:
+        return t, None
+    if tri.route != "officer":
+        return t, "bypassed"
+    if tri.end in ("escalated", "released"):
+        return max(tri.end_s if tri.end_s is not None else t, t), tri.end
+    if tri.end in ("handled", "turned_down", "closed"):
+        return None, tri.end
+    return None, "held"
+
+
+def _items(intents: dict[int, Intent], issues: list[dict[str, Any]],
+           rounds: list[TriageRound]) -> tuple[list[Item], list[Item]]:
+    """Held orders and issue alerts, one item per round, with when each reached the person (rules
+    7, `reach`); and the alerts the log knows only from their routing."""
+    by_key: dict[str, list[TriageRound]] = {}
+    for r in rounds:
+        by_key.setdefault(r.item, []).append(r)
     items: list[Item] = []
     for it in intents.values():
         last = len(it.rounds)
+        tri, _ = _match([r.requested_s for r in it.rounds], by_key.pop(f"intent:{it.id}", []))
         for n, r in enumerate(it.rounds, start=1):
             key = round_key(it.id, n)
-            reached, officer = reach(f"intent:{it.id}", r.requested_s)
+            tr = tri.get(n - 1)
+            reached, officer = reach(tr, r.requested_s)
+            if tr is not None:
+                tr.item_key = key
             if r.decision:
                 outcome, outcome_s = r.decision, r.decision_s
             elif n < last:
@@ -458,13 +577,34 @@ def _items(intents: dict[int, Intent], issues: list[dict[str, Any]], triage: lis
                 key=key, cls="held", kind=it.kind, codes=list(it.submit_held), risk_class=it.risk_class,
                 t_s=r.requested_s, reached_s=reached, deadline_s=r.expires_s, outcome=outcome,
                 outcome_s=outcome_s, by=r.decided_by, parcel=it.parcel or it.aboard, uids=list(it.uids),
-                intent=it.id, cell=it.cell, source=it.source_kind, officer=officer, round=n))
+                intent=it.id, cell=it.cell, source=it.source_kind, officer=officer, round=n, tri=tr))
+    # an alert raised again later is a new round of its id
+    by_alert: dict[str, list[dict[str, Any]]] = {}
     for k, iss in enumerate(issues):
-        key = f"alert:{iss.get('id') or k}"
-        reached, officer = reach(key, iss["t"])
-        items.append(Item(key=key, cls="alert", kind=str(iss.get("kind")), codes=[], risk_class=None,
-                          t_s=iss["t"], reached_s=reached, parcel=iss.get("parcel"),
-                          uids=[iss["uid"]] if iss.get("uid") else [], officer=officer))
+        by_alert.setdefault(f"alert:{iss.get('id') or k}", []).append(iss)
+    for key, raised in by_alert.items():
+        tri, _ = _match([x["t"] for x in raised], by_key.pop(key, []))
+        for n, iss in enumerate(raised, start=1):
+            ikey = key if n == 1 else f"{key}#{n}"
+            tr = tri.get(n - 1)
+            reached, officer = reach(tr, iss["t"])
+            if tr is not None:
+                tr.item_key = ikey
+            items.append(Item(key=ikey, cls="alert", kind=str(iss.get("kind")), codes=[], risk_class=None,
+                              t_s=iss["t"], reached_s=reached, parcel=iss.get("parcel"),
+                              uids=[iss["uid"]] if iss.get("uid") else [], officer=officer, round=n, tri=tr))
     items.sort(key=lambda i: (i.t_s, i.key))
-    return items
-
+    # what is left: alerts routed with no issue record (derived from vehicle state on each read,
+    # which a run without the officer never logs), and held routings with no approval round
+    triage_only: list[Item] = []
+    for key, rs in sorted(by_key.items()):
+        for n, tr in enumerate(sorted(rs, key=lambda x: x.routed_s), start=1):
+            if tr.cls != "alert":
+                continue
+            ikey = f"{key}~{n}"
+            reached, officer = reach(tr, tr.routed_s)
+            tr.item_key = ikey
+            triage_only.append(Item(key=ikey, cls="alert", kind=str(tr.kind), codes=[], risk_class=None,
+                                    t_s=tr.routed_s, reached_s=reached, uids=[tr.uid] if tr.uid else [],
+                                    officer=officer, round=n, tri=tr))
+    return items, triage_only
