@@ -164,3 +164,47 @@ def test_arm_record(tmp_path):
     arm = compute(d, write=False)["oversight"]["quality"]["arm"]
     assert arm["actions"] == 2 and arm["refused_by_api"] == 1
     assert arm["model"]["calls"] == 2 and arm["model"]["usd"] is None
+
+
+def test_an_order_back_in_the_inbox_is_a_second_item(tmp_path):
+    # rules 5: an approved order whose queue deadline ran out goes back to the inbox for a new
+    # decision; each round is its own held item and keeps its own answer
+    log = Log()
+    log.intent(100, 1, "deliver", held=["SEP_MARGINAL"])
+    log.approve(110, 1, dispatch=False)
+    log.state(110, 1, "queue", "queued", "waiting for a link")
+    log.add(400, "queue.expired", intent=1, expires_t=log.t0 + 400_000, reason="no link", inbox=True)
+    log.add(400, "approval.requested", intent=1, expires_t=log.t0 + 700_000)
+    log.state(400, 1, "require_approval", "pending_approval", "back to the inbox")
+    log.reject(430, 1)
+    ds = [{"t_s": 110.0, "seen_s": 100.0, "item": "intent:1", "action": "approve", "status": 200, "handling_s": 10.0},
+          {"t_s": 430.0, "seen_s": 400.0, "item": "intent:1", "action": "reject", "status": 200, "handling_s": 10.0}]
+    m = compute(log.write(tmp_path / "r", run={"operators": 1, "clock": "charged"}, decisions=ds), write=False)
+    q = m["oversight"]["quality"]
+    assert m["oversight"]["load"]["held_items"] == 2
+    assert q["outcomes"]["approve"] == 1 and q["outcomes"]["reject"] == 1
+    assert q["decisions_by_operator"] == 2
+    assert q["latency_s"]["p50"] == pytest.approx(20.0)        # 10 s and 30 s
+    items = {i["item"]: i for i in m["impact"]["items"]}
+    assert items["intent:1"]["action"] == "approve" and items["intent:1"]["arm_action"] == "approve"
+    assert items["intent:1#2"]["action"] == "reject" and items["intent:1#2"]["arm_action"] == "reject"
+    assert items["intent:1#2"]["deadline_s"] == pytest.approx(700.0)
+
+
+def test_a_batched_model_call_is_charged_once(tmp_path):
+    log = Log()
+    _held(log, 2, t0=100, every=0)
+    log.approve(120, 1)
+    log.reject(120, 2)
+    call = {"calls": 1, "call_ids": [7], "input_tokens": 1000, "output_tokens": 50, "wall_s": 3.0, "usd": 0.02,
+            "charge_s": 20.0}
+    ds = [{"t_s": 120.0, "seen_s": 100.0, "item": f"intent:{i}", "action": a, "status": 200, "handling_s": 20.0,
+           "model": call, "card": {"x": "word " * 4}} for i, a in ((1, "approve"), (2, "reject"))]
+    spend = {"calls": 3, "tokens": 5000, "output_tokens": 70, "usd": 0.05, "usd_is": "estimate", "charge_s": 45.0,
+             "wall_s": 9.0}
+    run = {"operators": 1, "clock": "charged", "operator": {"kind": "model"}, "model_spend": spend}
+    q = compute(log.write(tmp_path / "r", run=run, decisions=ds), write=False)["oversight"]["quality"]
+    assert q["busy_s"] == pytest.approx(20.0)                    # one call, not two
+    assert q["arm"]["model"]["calls"] == 1 and q["arm"]["model"]["input_tokens"] == 1000
+    sp = q["arm"]["model_spend"]
+    assert sp["calls"] == 3 and sp["charge_s"] == 45.0 and sp["usd_per_run_hour"] == pytest.approx(0.05)

@@ -1,9 +1,16 @@
 # eval.measure: what each number means
 
-Version `measure-1`. This file defines every number `eval.measure` computes; the code and this file
+Version `measure-2`. This file defines every number `eval.measure` computes; the code and this file
 change together, and a change of definition raises the version in `eval/measure/__init__.py`.
 The design the measures come from is docs/design/evaluation.md (value, harm, the report) and
 docs/design/attention-cost.md (oversight). Nothing here is a finding.
+
+`measure-2` adds operating cost and margin (section 8), the queueing baseline (section 9), a held
+item per round when an order comes back to the inbox (section 3.1), tier 1 with and without the
+contact proxy (section 4), busy time that charges a model's batched call once (section 3.4), the
+model's spend from run.json (section 3.5), per run-hour figures beside every per-operator-hour one,
+the reference counts in compare's headline, a per-run HTML, the sweep's frontier as an inline
+chart, and a cache keyed on every input's sha256 (section 6).
 
 **Every report says on its face**: the vehicles, the conditions and the prices are simulated, so a
 result compares configurations and forecasts no real operation; a run decided by a script or a
@@ -15,7 +22,8 @@ A run directory holds `run.json`, `audit.jsonl`, `truth.jsonl`, `decisions.jsonl
 gzipped as `<name>.gz`) and, when the runner copies it, `audit.fleet.json` (the bridge's
 `<log stem>.fleet.json`: each uid's platform and callsign). The scenario's own files are read from
 `sim/scenarios/<scenario>/`: `dispatch.toml` (hubs and drop zones, for where a vehicle stood) and
-`reference.toml`; `sim/platforms.toml` gives each platform's domain and vehicle kind.
+`reference.toml`; `sim/platforms.toml` gives each platform's domain and vehicle kind;
+`sim/costs.toml` is the notional cost list (section 8).
 
 - **Time.** Seconds into the run: `(t - t0) / 1000`, `t0` the `run` delivery event's `t` (else
   `run.started`'s, else the first record's). A truth sample's time is its `wall` less `t0`, else
@@ -35,6 +43,9 @@ gzipped as `<name>.gz`) and, when the runner copies it, `audit.fleet.json` (the 
 - **The operator** is whoever acted as one: a person, or in a headless arm the script or model
   acting in their place. "Decisions by the operator" counts `approval.granted` and
   `approval.rejected` records with a `by`.
+- **Per run-hour.** Every figure given per operator-hour is also given per run-hour (run hours =
+  `end_s` / 3600), defined for every arm, and every table says which it shows ("op-h", "run-h"). A
+  silent baseline, with nobody on duty, lines up with the arms only per run-hour.
 
 ## 2. Value delivered (`value`; evaluation.md section 4.5)
 
@@ -134,10 +145,18 @@ rejections** is null: it needs the truth check, not built.
 
 ### 3.1 What reached the person
 
-- A **held item** is an order with an `approval.requested`. It reaches the person when requested,
-  unless rules 7's officer took it (`triage.routed` to the officer): then at its escalation
-  (`triage.verdict escalated`) or release (`triage.released`), and never when the officer
-  handled it or turned it down. With an officer on watch, `load.officer` gives the routes.
+- A **held item** is one round of an order waiting for the person: each `approval.requested`
+  opens a round, and the first answer after it (approved, rejected, expired, went on, voided,
+  withdrawn) closes it. An order that comes back to the inbox (rules 5: a queued approval whose
+  queue deadline ran out with `inbox`, or a dispatch whose link was lost to every vehicle) is a
+  second item, keyed `intent:<id>#2` (the first round keeps `intent:<id>`), with its own deadline
+  and answer; decisions.jsonl lines naming `intent:<id>` are given to the round that was waiting
+  at their `t_s` (the arm's own key is kept as `item_as_logged`). The order's own state (for value
+  lost, section 2.4) follows its last round. A round reaches the person when requested, unless
+  rules 7's officer took it (`triage.routed` to the officer): then at its escalation
+  (`triage.verdict escalated`) or release (`triage.released`), never earlier than its request,
+  and never when the officer handled it or turned it down. With an officer on watch,
+  `load.officer` gives the routes.
 - An **alert** is a `delivery.event` of kind `issue` (not a clearing), with the same officer rule.
   The alerts the bridge derives from vehicle state on each read (`lost_link`, `left_task`,
   `task_failed`, `not_moving`) are not logged and so are not items here; `left_task`,
@@ -148,7 +167,8 @@ rejections** is null: it needs the truth check, not built.
 
 ### 3.2 Load
 
-`held_items`, `alerts`, `items`; each per hour, per operator-hour and per vehicle-hour; held items
+`held_items`, `alerts`, `items`; each per run-hour (`*_per_hour`), per operator-hour and per
+vehicle-hour; held items
 by kind, by code (an item counts once for each of its codes), by risk class, by cell; alerts by
 kind. `against_budget` sets items per operator-hour beside ISA-18.2's 6 ("very likely
 acceptable") and 12 ("maximum manageable"), which count alarms, quicker to deal with than
@@ -168,7 +188,8 @@ decisions, so they are upper bounds.
 `went_on` (`approval.went_on`: rules 12's `ask_go` sent it at its deadline), `voided` (a re-check
 at approval or at the deadline failed), `withdrawn` (its proposer withdrew it), `open`.
 
-- `decisions_by_operator`, `decisions_per_operator_hour`, `approvals`, `rejections`.
+- `decisions_by_operator`, `decisions_per_operator_hour`, `decisions_per_hour` (per run-hour),
+  `approvals`, `rejections`.
 - `latency_s`: from reaching the person to the operator's decision, over decided items, overall
   and by kind (n, mean, p50, p90, p99, max).
 - `expiry.unanswered_at_deadline`: expired, went on, or voided at the deadline; `rate` over held
@@ -186,8 +207,10 @@ handling time on the simulated clock. They are computed only when run.json's `cl
 `charged` and some decision's `handling_s` is above zero; otherwise they are null and
 `attention_reason` says why (a paused clock charges nothing; a silent arm decides nothing).
 
-- `busy_s`: the sum of `handling_s` over the arm's actions; `utilisation`: busy over
-  operators x run seconds; `utilisation_windows`: the fraction of five-minute windows above 0.7
+- `busy_s`: the simulated seconds the arm was busy, each charge once: a script's action is its
+  own span (`handling_s` up to `t_s`); a model's call that answered several orders repeats its
+  charge on each of their lines (they share `model.call_ids`) and counts once. `utilisation`: busy
+  over operators x run seconds; `utilisation_windows`: the fraction of five-minute windows above 0.7
   and below 0.3 (heuristic lines, attention-cost.md section 2), and the highest window.
 - **Minimum read time** `min_view_s = max(3, 2 + words / 4)`, the words being every string in the
   card the arm was given (decisions.jsonl `card`), split on spaces: a proxy.
@@ -202,7 +225,13 @@ handling time on the simulated clock. They are computed only when run.json's `cl
 ### 3.5 The arm's record
 
 `arm`: decisions.jsonl's actions by kind, those the API refused (status not 200: the log has no
-decision for them), and the model's calls, tokens, wall seconds and dollars (null when not given).
+decision for them), and `model`: the calls, tokens, wall seconds and dollars on its lines, each
+call once (lines sharing `model.call_ids`). `model_spend` is run.json's `model_spend` as the
+runner wrote it, and is the authoritative figure (it counts calls that answered nothing, which no
+decisions.jsonl line carries): calls, failed calls, retries, tokens by kind and in all, the CLI's
+dollar estimate (`usd`, with `usd_is` saying what it is: a subscription is not billed by it),
+`wall_s`, `charge_s` (simulated seconds charged to the clock), and `usd_per_run_hour`. Null for an
+arm with no model. A model's spend is never added to operating cost (section 8).
 
 ### 3.6 Pass marks (evaluation.md section 8.1, FleetMesh's own first draft)
 
@@ -219,7 +248,8 @@ offered** and **per 100 operator decisions**, with an exact (Garwood) 95% Poisso
 whose exposure is zero is null. A simulated rate predicts no real one: it compares configurations.
 
 Truth-based counts read the truth samples (every 10 s from the runner, so anything shorter
-between two samples is missed). A vehicle is **airborne** when its sample says `in_air`; else,
+between two samples is missed). Harm and cost (section 8.2) share one judgement of each vehicle
+(`eval/measure/activity.py`). A vehicle is **airborne** when its sample says `in_air`; else,
 for an air platform, when it is armed and more than 2 m above its ground (its lowest altitude
 while disarmed in the run, else the fleet's median of those); ground and surface vehicles never
 are. Its platform comes from the fleet file or the sample's `platform`, else its callsign.
@@ -238,7 +268,10 @@ lasts several samples counts once.
 | 3 | `landed_away_from_hub` | an aircraft airborne at one sample and not at the next, farther than its radius + 30 m from every hub and not within a drop zone's radius + 30 m. Whether the place is populated is not known (no populated areas in the area set) |
 | 3 | `medical_emergency_late` | a `late_is_harm` job delivered late |
 
-Each tier's `total` sums its known counts. `events` lists the truth events (up to 50 of each),
+Each tier's `total` sums its known counts. Tier 1 is also given as
+`total_without_contact_proxy`: the contact proxy is not a collision (the simulator has none), so
+it is kept visible but never left alone beside a failed emergency delivery in one number; every
+table shows tier 1 both ways and names the proxy as one (`labels`). `events` lists the truth events (up to 50 of each),
 each with the nearest hub or drop zone; `truth` gives the samples, airborne vehicle-hours, the
 lowest batteries and where vehicles stood at the end.
 
@@ -292,36 +325,209 @@ on), or its outcome. An item the log never produced is a **missed scenario step*
   measure, the mean over pairs of (group less baseline), with a percentile bootstrap 95% interval
   over pairs (seed 1, 2,000 resamples, both recorded in the output). One pair has no interval.
 - **Unpaired means** per scenario, group and scale. Scenarios and scales are never pooled.
-- **The headline measures**: value per operator-hour, value per run-hour, capture ratio, on time of offered, value
-  lost, value lost waiting for a person, items and held orders per operator-hour, decisions per
-  operator-hour, held items unanswered at their deadline, decision latency p50, precursors per
-  1,000 vehicle-hours, tier 1 and tier 3 counts, parcels failed.
+- **The headline measures**: value per operator-hour and per run-hour, capture ratio, on time of
+  offered, value lost, value lost waiting for a person; operating cost per delivery, the
+  operator's cost per delivery and share of cost, margin per operator-hour and per run-hour
+  (section 8); items, held orders and decisions, each per operator-hour and per run-hour; held
+  items unanswered at their deadline, and the queueing baseline's prediction of it from Poisson
+  arrivals and from the run's own (section 9), with the index of dispersion of held arrivals in
+  300 s windows; decision latency p50; the reference decisions agreed, disagreed and unanswered
+  (section 5; null for a run where no reference item was produced, so a scenario without them
+  does not count as zero); precursors per 1,000 vehicle-hours; tier 1 with the contact proxy and
+  without it; tier 3; parcels failed.
 - **Per-parcel counterfactual**: demand is seeded, so a (scenario, seed, scale) has the same parcel
   ids in every run. For each parcel whose order reached the person in at least one run, its fate
   and earnings under each group and what became of its held orders there ("approve: on time
   $6.51" against "expired: failed"). **Runs diverge after their first differing decision** (a
   vehicle freed early takes another parcel, the next hold falls elsewhere), so this compares
   outcomes under policies, not one decision with everything else equal.
-- **Sweep**: where a (scenario, group) ran at several scales, value per operator-hour, capture,
-  items and held orders per operator-hour and precursors per 1,000 vehicle-hours against fleet
-  size, with the ratio label (evaluation.md section 8's frontier).
-- `flags` counts dev runs, runs with synthetic jobs and runs decided by a script or a model.
+- **Sweep**: where a (scenario, group) ran at several scales, the mean over its seeds at each
+  scale of: vehicles and vehicles per operator; value per operator-hour and per run-hour; capture;
+  deliveries and deliveries per vehicle-hour; cost per run-hour, cost per delivery and its
+  operator and vehicle parts (capital, maintenance and energy), the operator's share; margin per
+  operator-hour and per run-hour; items and held orders per operator-hour and per run-hour; the
+  offered load, the index of dispersion, the unanswered fraction observed and predicted (Poisson,
+  own arrivals); precursors per 1,000 vehicle-hours; the ratio label (evaluation.md section 8's
+  frontier). The HTML draws the frontier inline (SVG, no script): value per operator-hour,
+  capture, the unanswered fraction (observed solid, predicted from the run's own arrivals dashed)
+  and cost per delivery (the operator's part dashed) against vehicles per operator on a log axis,
+  one line per (scenario, group); a silent arm, with nobody on duty, is placed at its vehicle
+  count.
+- **Model spend**: per scenario and group, the mean per run of run.json's `model_spend` (calls,
+  tokens, output tokens, simulated seconds charged, wall seconds, the CLI's dollar estimate and
+  that per run-hour), so a reader sees what a model-decided hour cost.
+- `flags` counts dev runs, runs with synthetic jobs and runs decided by a script or a model;
+  `cost_lists` names the cost lists the runs were measured with.
 
-A run's `measures.json` is reused when its `version` matches; `--recompute` recomputes.
+**The cache.** A run's `measures.json` carries `cache_key`: the package version and the sha256 of
+every input (audit.jsonl, truth.jsonl, decisions.jsonl, each or its `.gz`; run.json;
+audit.fleet.json) and of the files read beside it (the scenario's reference.toml and dispatch
+file, sim/platforms.toml, sim/prices.toml, sim/costs.toml). compare reuses the file only when the
+key matches, so a changed reference file, price list or cost list recomputes; `--recompute`
+recomputes regardless. `python -m eval.measure run <dir> --html out.html` writes one run's report
+as a self-contained HTML file, in the compare HTML's style (with several runs, `--html` names a
+directory and each run gets `<run>.html`).
 
 ## 7. The header (evaluation.md section 8)
 
 Tool and version; scenario, seed, scale, variant, arm, the operator (kind, id, backend, model),
-operators, clock; the policy file, its sha256 and overrides; the log's sha256, line count and
-chain check; `rules_version` and the build from `run.started`; `auth` and `dev_run` (the roster's
-`auth` is `dev`); the price list's version and sha256 from the `run` event (or why not); the
-pass marks' version; vehicles, vehicles per operator and the ratio label (`anchored` at 43 or
-fewer per operator, the highest real ratio evaluation.md section 2 cites, else `exploratory`;
-surface craft are anchored only to 1:3, not yet applied); the knobs (attention-cost.md section 8);
-the files missing; the not-evidence sentence. The disruption regime and planted prevalence are
-null: not logged yet.
+operators, clock; the policy file, its sha256 and overrides; the log's sha256, line count and chain
+check; `rules_version` and the build from `run.started`; `auth` and `dev_run` (the roster's `auth`
+is `dev`); the price list's version and sha256 from the `run` event (or why not); the cost list's
+version and sha256 (`cost_list`, or why not in `cost_list_note`); the pass marks' version;
+vehicles, vehicles per operator and the ratio label (`anchored` at 43 or fewer per operator, the
+highest real ratio evaluation.md section 2 cites, else `exploratory`; surface craft are anchored
+only to 1:3, not yet applied); the knobs (attention-cost.md section 8); the files missing; the
+not-evidence sentence. The disruption regime and planted prevalence are null: not logged yet.
 
-## 8. Dev tools (never part of a measurement)
+## 8. Operating cost and margin (`cost`; evaluation.md section 1)
+
+Cost, like value, is notional and measurement only: a cost list fixed for the comparison, applied
+to what the run did. It sits beside value and never blends with harm (harms are never priced,
+evaluation.md section 5). evaluation.md quotes the lever: cost per delivery, about $13.50 a drone
+delivery with one pilot per drone and $1.50 to $2 at twenty.
+
+### 8.1 The cost list (`sim/costs.toml`)
+
+Versioned; its version and sha256 go into the header (`cost_list`) and into the cache key. Every
+figure's source is in the file, in the style of sim/prices.toml: P primary, S secondary, with a
+confidence, or "judgement" where no source gives one. Most vehicle figures are judgements: no
+maker publishes a delivery aircraft's price or upkeep.
+
+| item | figure | source |
+| --- | --- | --- |
+| operator on duty | $35.00 an hour x 1.427 loaded = $49.94 | Amazon Prime Air "Flight Monitor" $35.00 an hour, Zipline "Fleet Commander" $34 to $45 (RobotTraining.jobs, reported by The Drone Girl, 26 Oct 2026; S, medium); loading: BLS ECEC December 2025, wages 70.1% of employer cost (P, high) |
+| electricity | $0.1341 a kWh | EIA, US commercial average 2025 (P, high); charger losses not added (judgement) |
+| hub handling | 1 minute a load at $27.00 an hour, loaded: $0.64 a load | the minute a judgement; Amazon Prime Air ground handlers $27 an hour (same report, S, medium); BLS 53-7062 median $18.10 (P, high) as the floor |
+| delivery drone | $15,000 over 12,000 h on duty ($1.25 an hour); $4.00 an airborne hour; 1.0 kWh an airborne hour | judgements (Matternet's ONE was $5,000 in 2015, S, low); energy derived from Rodrigues and colleagues 2022, 0.08 MJ/km at 12 m/s (P, medium), hovering at the same rate (judgement) |
+| delivery plane | $30,000 over 12,000 h ($2.50 an hour); $6.00 an airborne hour; 1.5 kWh an airborne hour | judgements |
+| delivery car | $40,000 over 20,000 h ($2.00 an hour); $2.00 a moving hour; 0.10 kWh a km | judgements |
+| delivery boat | $60,000 over 20,000 h ($3.00 an hour); $5.00 a moving hour; 4.0 kWh a moving hour | judgements |
+
+Cross-check (derived, low): McKinsey's figures imply about $12.40 of labour a delivery at 1:1 and
+about $1.10 of everything else; at $49.94 an hour that is about four deliveries an hour per pilot.
+
+### 8.2 What the vehicles did (`cost.activity`)
+
+From the truth samples, per platform (`eval/measure/activity.py`, the same judgement harm uses):
+
+- `vehicles`: distinct uids in the samples (else the fleet file); `on_duty_h` = vehicles x run
+  hours, flying or not, as section 1's vehicle-hours.
+- `active_h`: the gaps between a vehicle's consecutive samples, counted when it is active at the
+  later one: an aircraft airborne (section 4's test), a ground or surface vehicle moving at
+  0.5 m/s or more (else not `at_rest`).
+- `distance_km`: the great-circle steps between a vehicle's consecutive samples. Samples come
+  every 10 s, so a turn or a loiter between two samples is cut short (a 120 m loiter circle at
+  22 m/s loses about 14% of its length) and climbs are not counted.
+
+### 8.3 Components (`cost.components_usd`)
+
+| component | how |
+| --- | --- |
+| `operator` | run.json `operators` x run hours x wage x loaded factor; 0 when nobody was on duty |
+| `vehicle_capital` | each platform's hours on duty x `capital_usd` / `service_life_h` |
+| `vehicle_maintenance` | each platform's active hours x `maintenance_usd_per_active_h` |
+| `energy` | (active hours x `energy_kwh_per_active_h` + km x `energy_kwh_per_km`) x the electricity price; `energy_kwh` gives the kWh |
+| `hub_handling` | loads x `handling_min_per_load` / 60 x the handler's wage x the loaded factor; loads are `parcel` events `loaded` (a parcel aboard at the start counts once, one loaded again after coming home counts again) |
+
+`total_usd` sums them and is null when any is (a platform the list does not name, no truth
+samples), with `null_reasons`; the components that are known are still given. `by_platform` gives
+each platform's hours, kilometres and parts. `cost_per_run_hour_usd` = total / run hours.
+
+### 8.4 Per delivery, the operator's share, margin
+
+- `deliveries`: jobs delivered in the run, on time or late (section 2.2); without `job` events,
+  parcels delivered, and the margin is null.
+- `cost_per_delivery_usd` = total / deliveries, and each component's
+  (`cost_per_delivery_by_component_usd`).
+- `operator_cost_per_delivery_usd` and `operator_share_of_cost` (operator / total): the lever.
+- `margin_usd` = value earned (section 2.3) less total cost; `margin_per_operator_hour_usd`
+  (null with nobody on duty, with the reason), `margin_per_run_hour_usd`, `margin_per_delivery_usd`.
+
+Reading them:
+
+- A run's cost includes work on jobs it carries at its end (loaded, in the air) and on jobs that
+  fail, while deliveries count what was delivered inside the run. Cost per delivery is biased up
+  in a short run, or one that carries or fails many jobs; equally for every arm of a (scenario,
+  seed, scale) pair.
+- With nobody on duty no operator is paid, so a silent baseline looks cheaper per delivery than an
+  arm with a person; a real operation pays for the person on duty whether or not they answer.
+- The operator's cost per delivery falls as vehicles per operator rise only while each vehicle
+  keeps delivering. The sweep sets deliveries per vehicle-hour and the vehicles' cost per delivery
+  beside it, so a reader sees where the fleet, not the person, sets cost per delivery.
+- Not counted: insurance, the hub's rent and chargers, software and its people, supervisors above
+  the operator, a model's spend (section 3.5), harms.
+
+## 9. The queueing baseline (`queue`; evaluation.md section 3.2)
+
+What queueing alone predicts the person's queue of held orders would do, beside what it did. It
+models one server, not a person or a model.
+
+### 9.1 The model
+
+- **Customers**: held items that reached the person (section 3.1), at the time they reached.
+- **Discipline**: one server, soonest deadline first (as the inbox lists them and the script arm
+  takes them).
+- **Deadlines**: each customer's window is its own (deadline less reaching the person); with none
+  logged, the policy's approval `expire_s`, else 300 s. A customer whose deadline passes while it
+  waits leaves unanswered; one whose deadline passes while in hand, or falls at the instant of its
+  answer (the bridge settles the deadline first), is unanswered too, the server having spent the
+  time up to the deadline on it (the script arm drops the order then and moves on); one still in
+  hand at the run's end is open.
+- **Service times**: per held item, the simulated seconds the arm charged to it (`handling_s`),
+  summed over every look (a model's `leave` and then its answer), a model's call shared evenly
+  among the orders it answered in that call; attempts dropped because the order left the inbox are
+  left out (cut short). With none (a silent arm, a paused clock): 10 s fixed, and
+  `inputs.service_s.source` says so.
+- **Two predictions**, each a seeded discrete-event simulation (seed 1, Python's `random`):
+  `poisson`, 200 replications of arrivals as a Poisson process at the measured rate (held items
+  reaching the person over run seconds) for the run's length, windows and service times resampled
+  from the run's (M/G/1 with deadlines); and `trace`, the run's own arrival times and windows,
+  service resampled (one replication when service is fixed). The same run gives the same numbers.
+- **Outputs**, pooled over replications: `utilisation` (busy over run seconds, the mean over
+  replications); `unanswered_fraction` (unanswered at the deadline over arrivals, the observed
+  rate's definition), with `unanswered_in_service_fraction` the part that ran out in hand;
+  `answered_fraction`; `wait_s` (reaching to the start of handling, mean and p90 over customers
+  taken up); `response_s` (reaching to the answer, mean and p90 over answered); `queue` (the
+  time-weighted mean of orders pending, the one in hand included, as the inbox shows them, and the
+  mean over replications of the largest).
+- `inputs`: the arrival rate an hour, the service times and windows (summary and source), the
+  offered load lambda E[S].
+- `analytic_no_deadline`: the Pollaczek-Khinchine mean wait of M/G/1 without deadlines,
+  lambda E[S^2] / (2 (1 - rho)), null when rho is 1 or more. Tests check the simulation against it
+  for M/D/1 and for exponential service over a long horizon, and against hand-worked traces.
+- `arrival_dispersion`: the index of dispersion of arrival counts in tumbling 60 s and 300 s
+  windows from the run's start (sample variance over mean): 1 for a Poisson process, above 1 when
+  arrivals come in bursts, below 1 when they are regular.
+- `observed`: held items reached, the unanswered fraction (section 3.3's `expiry.rate`),
+  utilisation (section 3.4, null off a charged clock), response mean and p90 (section 3.3's
+  latency), queue mean and largest (section 3.2), and orders withdrawn or voided while held.
+
+### 9.2 Reading a gap
+
+- **Poisson against the run's own arrivals** is what burstiness does. Held orders come in bursts (a
+  gust front holds many at once): the index of dispersion is far above 1 (wind-event under the base
+  policy, about 10 to 25 at 300 s; harbour-city, 0.6 to 7). A Poisson queue at the same rate and
+  service predicts almost no waiting and nothing unanswered; the same server fed the real arrivals
+  queues for minutes and loses some. A rate and a mean service time alone understate the load on
+  the person.
+- **The run's own arrivals against the observed** is what the model leaves out: orders withdrawn or
+  voided while waiting (they leave the observed queue early and are not unanswered), the arm seeing
+  the inbox only at its stops (`step_s`, 5 s by default: under a backlog the script takes an order
+  up a few seconds later than the model would, and an answer that then falls due at the order's
+  deadline loses to it), a model answering several orders in one call or looking again at an order
+  it left (its response is long by choice, not by queueing), the API refusing an answer to an order
+  that has just left. For a script arm on a charged clock the two should be close but for the stop
+  lag, and a larger gap is a bug worth chasing; for a person, the gap is the human effect
+  evaluation.md section 3.2 is after.
+- **Under overload**, soonest deadline first takes the order nearest its deadline, which often runs
+  out in hand, so more go unanswered than capacity alone would lose (at rho 2 with 60 s windows,
+  about 79% against a capacity bound of 50%).
+- **A silent arm** (nobody on duty): the prediction is for one person answering at the default
+  service time; the observed queue had no server. **A paused clock**: the arm's decisions took no
+  simulated time, so the observed queue is not what the prediction models. `note` says which.
+
+## 10. Dev tools (never part of a measurement)
 
 `python -m eval.measure.dev_fixture synth <run_dir> <out_dir>` copies a run whose binary predates
 the `run` and `job` events and adds synthetic ones (each marked `"synthetic": true`), priced from

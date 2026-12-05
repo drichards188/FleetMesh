@@ -2,17 +2,22 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 from typing import Any
 
 from . import VERSION
+from .activity import vehicle_activity
+from . import cost as cost_mod
+from .cost import compute_cost, load_costs
 from .harm import compute_harm, truth_harms
 from .impact import decision_impacts, score_reference, uid_names
-from .logs import RunDir, read_run_dir
-from .model import build, operators_of
+from .logs import RunDir, find, read_run_dir
+from .model import build, keyed_decisions, operators_of
 from .oversight import KNOBS, PASS_MARKS_VERSION, compute_oversight, vehicle_count
-from .scenario import load_dispatch, load_platforms, load_reference, places
+from .queue import compute_queue
+from .scenario import REPO, load_dispatch, load_platforms, load_reference, places, scenario_dir
 from .value import compute_value, value_at_stake
 
 NOT_EVIDENCE = ("The vehicles, the conditions and the prices are simulated: a result compares configurations "
@@ -21,7 +26,7 @@ NOT_EVIDENCE = ("The vehicles, the conditions and the prices are simulated: a re
 ANCHOR_MAX_RATIO = 43.0
 
 
-def header(rd: RunDir, m, n_vehicles: int | None) -> dict[str, Any]:
+def header(rd: RunDir, m, n_vehicles: int | None, cost: dict[str, Any] | None = None) -> dict[str, Any]:
     run = rd.run
     rs = m.run_started or {}
     roster = rs.get("roster") or {}
@@ -62,6 +67,8 @@ def header(rd: RunDir, m, n_vehicles: int | None) -> dict[str, Any]:
         "price_list_note": ("job events synthesised by eval/measure/dev_fixture.py from the scenario files: a dev "
                             "fixture, not what the run logged" if synthetic else
                             (None if prices else "the log has no `run` event naming the price list")),
+        "cost_list": (cost or {}).get("cost_list"),
+        "cost_list_note": None if (cost or {}).get("available") else (cost or {}).get("reason", "no cost computed"),
         "pass_marks_version": PASS_MARKS_VERSION,
         "disruption_regime": None,
         "planted_prevalence": None,
@@ -80,15 +87,17 @@ def header(rd: RunDir, m, n_vehicles: int | None) -> dict[str, Any]:
     }
 
 
-def compute_dir(rd: RunDir) -> dict[str, Any]:
+def compute_dir(rd: RunDir, costs_path: Path | None = None) -> dict[str, Any]:
     m = build(rd)
     n_veh = vehicle_count(m, rd.truth, rd.fleet)
     run = rd.run
     scen = run.get("scenario") or (((m.run_event or {}).get("data") or {}).get("scenario"))
     disp = load_dispatch(scen)
     pl = places(disp)
+    platforms = load_platforms()
+    decisions = keyed_decisions(m, rd.decisions)
     value, outcomes = compute_value(m, run)
-    over = compute_oversight(m, run, rd.decisions, n_veh, outcomes)
+    over = compute_oversight(m, run, decisions, n_veh, outcomes)
     if value.get("available"):
         value["value_at_stake_per_decision"] = value_at_stake(m, outcomes)
         dec = over["quality"]["decisions_by_operator"]
@@ -96,16 +105,23 @@ def compute_dir(rd: RunDir) -> dict[str, Any]:
         value["value_at_stake_decided_usd"] = round(sum(
             outcomes[i.parcel]["price"] for i in m.items
             if i.cls == "held" and i.outcome in ("approve", "reject") and i.by and i.parcel in outcomes), 2) if dec else 0.0
-    tr = truth_harms(m, rd.truth, pl, load_platforms())
+    tr = truth_harms(m, rd.truth, pl, platforms)
     harm = compute_harm(m, value, outcomes, tr, n_veh, over["quality"]["decisions_by_operator"],
                         over["quality"].get("approvals_in_flagged_streaks"))
-    impacts = decision_impacts(m, outcomes, rd.decisions, harm.get("events") or {})
+    impacts = decision_impacts(m, outcomes, decisions, harm.get("events") or {})
     ref = score_reference(m, load_reference(scen), uid_names(rd.fleet, rd.truth))
+    act = vehicle_activity(m, rd.truth, platforms, rd.fleet)
+    costs, sha, why = load_costs(costs_path)
+    cost = compute_cost(m, run, value, outcomes, act, costs, sha, why)
+    cost["activity"] = act
+    queue = compute_queue(m, decisions, over, run.get("clock"))
     return {
         "version": VERSION,
-        "header": header(rd, m, n_veh),
+        "header": header(rd, m, n_veh, cost),
         "value": value,
+        "cost": cost,
         "oversight": over,
+        "queue": queue,
         "harm": harm,
         "impact": impacts,
         "reference": ref,
@@ -114,10 +130,54 @@ def compute_dir(rd: RunDir) -> dict[str, Any]:
     }
 
 
-def compute(run_dir: Path | str, write: bool = True) -> dict[str, Any]:
+def _sha256(path: Path | None) -> str | None:
+    if path is None or not Path(path).exists():
+        return None
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def cache_key(run_dir: Path | str, costs_path: Path | None = None) -> dict[str, Any]:
+    """What a run's measures depend on (METRICS.md section 6): the package version, every input
+    file in the run directory, and the files read beside it (the scenario's reference and
+    dispatch, the platforms, the price and cost lists), each by its sha256. compare reuses a
+    measures.json only when this matches."""
+    run_dir = Path(run_dir)
+    scen = None
+    try:
+        scen = json.loads((run_dir / "run.json").read_text()).get("scenario")
+    except (OSError, json.JSONDecodeError, AttributeError):
+        pass
+    sd = scenario_dir(scen)
+    disp_name = "dispatch.toml"
+    if sd is not None:
+        try:
+            import tomllib
+            disp_name = tomllib.loads((sd / "scenario.toml").read_text()).get("dispatch") or disp_name
+        except (OSError, ValueError):
+            pass
+    files = {n: _sha256(find(run_dir, n)) for n in ("audit.jsonl", "truth.jsonl", "decisions.jsonl")}
+    files["run.json"] = _sha256(run_dir / "run.json")
+    files["audit.fleet.json"] = _sha256(run_dir / "audit.fleet.json")
+    return {
+        "version": VERSION,
+        "inputs": files,
+        "reference": _sha256(sd / "reference.toml") if sd else None,
+        "dispatch": _sha256(sd / disp_name) if sd else None,
+        "platforms": _sha256(REPO / "sim" / "platforms.toml"),
+        "prices": _sha256(REPO / "sim" / "prices.toml"),
+        "costs": _sha256(Path(costs_path) if costs_path is not None else cost_mod.COSTS_PATH),
+    }
+
+
+def compute(run_dir: Path | str, write: bool = True, costs_path: Path | None = None) -> dict[str, Any]:
     """One run's measures from its run directory; writes `measures.json` there when `write`."""
     run_dir = Path(run_dir)
-    out = compute_dir(read_run_dir(run_dir))
+    out = compute_dir(read_run_dir(run_dir), costs_path)
+    out["cache_key"] = cache_key(run_dir, costs_path)
     if write:
         (run_dir / "measures.json").write_text(json.dumps(out, indent=1, default=_jsonable) + "\n")
     return out

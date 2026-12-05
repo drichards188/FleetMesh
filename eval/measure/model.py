@@ -41,6 +41,19 @@ class Job:
 
 
 @dataclass
+class Round:
+    """One time an order waited for the person: from its `approval.requested` to its answer. An
+    order that comes back to the inbox (rules 5: a queued approval that ran out, a link lost to
+    every vehicle) has a round each time."""
+    requested_s: float
+    expires_s: float | None
+    decision: str | None = None          # approve | reject | expired | went_on | voided | withdrawn
+    decision_s: float | None = None
+    decided_by: str | None = None
+    note: str | None = None
+
+
+@dataclass
 class Intent:
     id: int
     kind: str
@@ -68,6 +81,7 @@ class Intent:
     final_reason: str | None = None
     # the parcel aboard its vehicle when the order was made (a return, a hold)
     aboard: str | None = None
+    rounds: list[Round] = field(default_factory=list)
 
 
 @dataclass
@@ -90,6 +104,7 @@ class Item:
     cell: str | None = None
     source: str | None = None
     officer: str | None = None     # handled | escalated | turned_down | released (rules 7)
+    round: int = 1                 # which time this order waited for the person
 
 
 @dataclass
@@ -252,6 +267,7 @@ def build(rd: RunDir) -> Model:
                 if it.requested_s is None:
                     it.requested_s = t
                 it.expires_s = (int(r.get("expires_t")) - t0) / 1000.0 if r.get("expires_t") else None
+                it.rounds.append(Round(requested_s=t, expires_s=it.expires_s))
         elif typ == "approval.granted":
             _decide(intents.get(r.get("intent")), "approve", t, r.get("by"), r.get("note"))
         elif typ == "approval.at_submission":
@@ -272,7 +288,7 @@ def build(rd: RunDir) -> Model:
                 it.dispatched_s = t
             if to in TERMINAL:
                 it.final, it.final_s, it.final_reason = to, t, str(r.get("reason") or "")
-                if it.requested_s is not None and it.decision is None and to == "voided":
+                if it.rounds and it.rounds[-1].decision is None and to == "voided":
                     # withdrawn by its proposer, or voided by a re-check (at approval, at its deadline)
                     why = str(r.get("reason") or "")
                     _decide(it, "withdrawn" if "withdraw" in why else "voided", t, None, None)
@@ -345,11 +361,49 @@ def _codes(rec: dict[str, Any], outcomes: tuple[str, ...]) -> list[str]:
 
 
 def _decide(it: Intent | None, action: str, t: float, by: Any, note: Any) -> None:
-    if it is None or it.decision is not None:
+    """The answer to the order's current round (the first answer of a round counts); the
+    intent's own `decision` is its latest round's, the one its final state followed."""
+    if it is None:
         return
-    it.decision, it.decision_s = action, t
-    it.decided_by = None if by is None else str(by)
-    it.note = None if note is None else str(note)
+    by_s = None if by is None else str(by)
+    note_s = None if note is None else str(note)
+    if it.rounds:
+        r = it.rounds[-1]
+        if r.decision is not None:
+            return
+        r.decision, r.decision_s, r.decided_by, r.note = action, t, by_s, note_s
+    elif it.decision is not None:
+        return
+    it.decision, it.decision_s, it.decided_by, it.note = action, t, by_s, note_s
+
+
+def round_key(intent_id: int, k: int) -> str:
+    """An item's key: `intent:<id>` for an order's first round, `intent:<id>#<n>` for its n-th."""
+    return f"intent:{intent_id}" if k <= 1 else f"intent:{intent_id}#{k}"
+
+
+def keyed_decisions(m: "Model", decisions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """decisions.jsonl with each action on an order's later round keyed to that round's item
+    (`intent:<id>#<n>`): the arm names the order, and the round is the one that was waiting when
+    the action was taken. The arm's own key is kept as `item_as_logged`."""
+    out = []
+    for d in decisions:
+        key = str(d.get("item") or "")
+        it = None
+        if key.startswith("intent:"):
+            try:
+                it = m.intents.get(int(key.split(":", 1)[1].split("#", 1)[0]))
+            except ValueError:
+                it = None
+        if it is None or len(it.rounds) < 2 or not isinstance(d.get("t_s"), (int, float)):
+            out.append(d)
+            continue
+        k = 1
+        for n, r in enumerate(it.rounds, start=1):
+            if float(d["t_s"]) + 1e-6 >= r.requested_s:
+                k = n
+        out.append({**d, "item": round_key(it.id, k), "item_as_logged": key})
+    return out
 
 
 def _items(intents: dict[int, Intent], issues: list[dict[str, Any]], triage: list[dict[str, Any]], t0: int) -> list[Item]:
@@ -379,26 +433,32 @@ def _items(intents: dict[int, Intent], issues: list[dict[str, Any]], triage: lis
         if not r or r.get("route") != "officer":
             return t, None
         if r.get("verdict") == "escalated":
-            return r.get("verdict_t", t), "escalated"
+            return max(r.get("verdict_t", t), t), "escalated"
         if r.get("verdict") in ("handled", "turned_down"):
             return None, r.get("verdict")
         if "released_t" in r:
-            return r["released_t"], "released"
+            return max(r["released_t"], t), "released"
         return None, "closed" if "closed_t" in r else "held"
 
     items: list[Item] = []
     for it in intents.values():
-        if it.requested_s is None:
-            continue
-        key = f"intent:{it.id}"
-        reached, officer = reach(key, it.requested_s)
-        outcome = it.decision or ("open" if it.final is None else it.final)
-        items.append(Item(
-            key=key, cls="held", kind=it.kind, codes=list(it.submit_held), risk_class=it.risk_class,
-            t_s=it.requested_s, reached_s=reached, deadline_s=it.expires_s, outcome=outcome,
-            outcome_s=it.decision_s if it.decision else it.final_s, by=it.decided_by,
-            parcel=it.parcel or it.aboard, uids=list(it.uids), intent=it.id, cell=it.cell,
-            source=it.source_kind, officer=officer))
+        last = len(it.rounds)
+        for n, r in enumerate(it.rounds, start=1):
+            key = round_key(it.id, n)
+            reached, officer = reach(f"intent:{it.id}", r.requested_s)
+            if r.decision:
+                outcome, outcome_s = r.decision, r.decision_s
+            elif n < last:
+                # it came back to the inbox with no answer logged for this round
+                outcome, outcome_s = "open", it.rounds[n].requested_s
+            else:
+                outcome = "open" if it.final is None else it.final
+                outcome_s = it.final_s
+            items.append(Item(
+                key=key, cls="held", kind=it.kind, codes=list(it.submit_held), risk_class=it.risk_class,
+                t_s=r.requested_s, reached_s=reached, deadline_s=r.expires_s, outcome=outcome,
+                outcome_s=outcome_s, by=r.decided_by, parcel=it.parcel or it.aboard, uids=list(it.uids),
+                intent=it.id, cell=it.cell, source=it.source_kind, officer=officer, round=n))
     for k, iss in enumerate(issues):
         key = f"alert:{iss.get('id') or k}"
         reached, officer = reach(key, iss["t"])

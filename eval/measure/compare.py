@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import VERSION
-from .core import NOT_EVIDENCE, compute
+from .core import NOT_EVIDENCE, cache_key, compute
 from .stats import bootstrap_mean_ci, mean
 
 BOOTSTRAP_SEED = 1
@@ -30,7 +30,9 @@ def _num(x: Any) -> float | None:
     return float(x) if isinstance(x, (int, float)) and not isinstance(x, bool) else None
 
 
-# the headline measures: (key, label, how to read it from a run's measures, higher is better?)
+# the headline measures: (key, label, how to read it from a run's measures, higher is better?).
+# "per run-hour" is said wherever that is what a figure compares, so a silent baseline (nobody on
+# duty, every per-operator-hour figure null) lines up with the arms.
 HEADLINE: list[tuple[str, str, Callable[[dict[str, Any]], Any], bool | None]] = [
     ("value_per_operator_hour_usd", "value per operator-hour, $", lambda m: _g(m, "value", "value_per_operator_hour_usd"), True),
     ("value_per_hour_usd", "value earned per run-hour, $", lambda m: _g(m, "value", "value_per_hour_usd"), True),
@@ -39,20 +41,55 @@ HEADLINE: list[tuple[str, str, Callable[[dict[str, Any]], Any], bool | None]] = 
     ("value_lost_usd", "value lost, $", lambda m: _g(m, "value", "value_lost_usd"), False),
     ("value_lost_waiting_for_person_usd", "value lost waiting for a person, $",
      lambda m: _g(m, "value", "value_lost_by_cause_usd", "person"), False),
+    ("cost_per_delivery_usd", "operating cost per delivery, $", lambda m: _g(m, "cost", "cost_per_delivery_usd"), False),
+    ("operator_cost_per_delivery_usd", "operator cost per delivery, $",
+     lambda m: _g(m, "cost", "operator_cost_per_delivery_usd"), False),
+    ("operator_share_of_cost", "operator's share of operating cost", lambda m: _g(m, "cost", "operator_share_of_cost"), None),
+    ("margin_per_operator_hour_usd", "margin (value less cost) per operator-hour, $",
+     lambda m: _g(m, "cost", "margin_per_operator_hour_usd"), True),
+    ("margin_per_run_hour_usd", "margin (value less cost) per run-hour, $",
+     lambda m: _g(m, "cost", "margin_per_run_hour_usd"), True),
     ("items_per_operator_hour", "items reaching the person per operator-hour",
      lambda m: _g(m, "oversight", "load", "items_per_operator_hour"), None),
+    ("items_per_hour", "items reaching the person per run-hour", lambda m: _g(m, "oversight", "load", "items_per_hour"), None),
     ("held_per_operator_hour", "held orders per operator-hour", lambda m: _g(m, "oversight", "load", "held_per_operator_hour"), None),
+    ("held_per_hour", "held orders per run-hour", lambda m: _g(m, "oversight", "load", "held_per_hour"), None),
     ("decisions_per_operator_hour", "decisions per operator-hour",
      lambda m: _g(m, "oversight", "quality", "decisions_per_operator_hour"), None),
+    ("decisions_per_hour", "decisions per run-hour", lambda m: _g(m, "oversight", "quality", "decisions_per_hour"), None),
     ("unanswered_rate", "held items unanswered at their deadline",
      lambda m: _g(m, "oversight", "quality", "expiry", "rate"), False),
+    ("queue_poisson_unanswered", "unanswered, predicted by queueing (Poisson arrivals)",
+     lambda m: _g(m, "queue", "poisson", "unanswered_fraction"), None),
+    ("queue_trace_unanswered", "unanswered, predicted by queueing (the run's own arrivals)",
+     lambda m: _g(m, "queue", "trace", "unanswered_fraction"), None),
+    ("arrival_dispersion_300s", "index of dispersion of held arrivals, 300 s windows",
+     lambda m: _dispersion(m, 300), None),
     ("latency_p50_s", "decision latency p50, s", lambda m: _g(m, "oversight", "quality", "latency_s", "p50"), False),
+    ("reference_agree", "reference decisions: agree", lambda m: _ref(m, "agree"), True),
+    ("reference_disagree", "reference decisions: disagree", lambda m: _ref(m, "disagree"), False),
+    ("reference_unanswered", "reference decisions: unanswered", lambda m: _ref(m, "unanswered"), False),
     ("precursors_per_1000_vh", "precursors per 1,000 vehicle-hours",
      lambda m: _g(m, "harm", "precursor_total", "rates", "per_1000_vehicle_hours", "rate"), False),
-    ("tier_1", "tier 1 harms", lambda m: _g(m, "harm", "harms", "tier_1", "total", "count"), False),
+    ("tier_1", "tier 1 harms, with the contact proxy", lambda m: _g(m, "harm", "harms", "tier_1", "total", "count"), False),
+    ("tier_1_without_proxy", "tier 1 harms, without the contact proxy (no collision model)",
+     lambda m: _g(m, "harm", "harms", "tier_1", "total_without_contact_proxy", "count"), False),
     ("tier_3", "tier 3 harms (loss of margin)", lambda m: _g(m, "harm", "harms", "tier_3", "total", "count"), False),
     ("parcels_failed", "parcels failed", lambda m: _g(m, "harm", "precursors", "parcels_failed"), False),
 ]
+
+
+def _dispersion(m: dict[str, Any], window: int) -> Any:
+    for d in _g(m, "queue", "arrival_dispersion") or []:
+        if d.get("window_s") == window:
+            return d.get("index")
+    return None
+
+
+def _ref(m: dict[str, Any], k: str) -> Any:
+    """A reference count, null when the scenario has no reference item the log produced."""
+    r = m.get("reference") or {}
+    return r.get(k) if r.get("produced") else None
 
 
 def find_runs(paths: list[Path | str]) -> list[Path]:
@@ -81,11 +118,13 @@ def find_runs(paths: list[Path | str]) -> list[Path]:
 
 
 def load_measures(run_dir: Path, recompute: bool = False) -> dict[str, Any]:
+    """A run's measures: its measures.json when its cache key (the package version and the sha256
+    of every input, METRICS.md section 6) matches, else computed afresh and written."""
     f = Path(run_dir) / "measures.json"
     if not recompute and f.exists():
         try:
             m = json.loads(f.read_text())
-            if m.get("version") == VERSION:
+            if m.get("version") == VERSION and m.get("cache_key") == cache_key(run_dir):
                 return m
         except json.JSONDecodeError:
             pass
@@ -124,6 +163,8 @@ def compare(run_dirs: list[Path | str], baseline: str | None = None, recompute: 
                      "scale": h.get("scale"), "vehicles": h.get("vehicles"), "dev_run": h.get("dev_run"),
                      "synthetic_jobs": bool(_g(m, "value", "synthetic_jobs")),
                      "operator_kind": _g(h, "operator", "kind"), "log_sha256": h.get("log_sha256"),
+                     "vehicles_per_operator": h.get("vehicles_per_operator"),
+                     "model_usd": _g(m, "oversight", "quality", "arm", "model_spend", "usd"),
                      **{k: f(m) for k, _, f, _ in HEADLINE}})
 
     # unpaired means by group and scale within a scenario (a scale changes the fleet and the demand)
@@ -169,6 +210,9 @@ def compare(run_dirs: list[Path | str], baseline: str | None = None, recompute: 
         "paired": paired,
         "counterfactual": counterfactual(ms),
         "sweep": sweep(ms),
+        "model_spend": model_spend(ms),
+        "cost_lists": sorted({f"{_g(m, 'header', 'cost_list', 'version')} {str(_g(m, 'header', 'cost_list', 'sha256'))[:12]}"
+                              for _, m in ms}),
         "flags": {
             "dev_runs": sum(1 for r in rows if r["dev_run"]),
             "synthetic_jobs": sum(1 for r in rows if r["synthetic_jobs"]),
@@ -185,7 +229,7 @@ def counterfactual(ms: list[tuple[Path, dict[str, Any]]]) -> dict[str, Any]:
     """For each (scenario, seed, scale): every parcel whose order reached a person in at least one
     run, its outcome and value under each (variant, arm), and what became of its held orders
     there. Runs diverge after their first differing decision: this compares outcomes under
-    policies, not one decision with all else equal (METRICS.md 6.3)."""
+    policies, not one decision with all else equal (METRICS.md section 6)."""
     by_pair: dict[tuple[str, Any, Any], list[dict[str, Any]]] = defaultdict(list)
     for _, m in ms:
         by_pair[_key_pair(m)].append(m)
@@ -226,9 +270,49 @@ def counterfactual(ms: list[tuple[Path, dict[str, Any]]]) -> dict[str, Any]:
     return out
 
 
+SWEEP_POINT: list[tuple[str, Callable[[dict[str, Any]], Any], int]] = [
+    ("vehicles", lambda m: _g(m, "header", "vehicles"), 1),
+    ("vehicles_per_operator", lambda m: _g(m, "header", "vehicles_per_operator"), 1),
+    ("value_per_operator_hour_usd", lambda m: _g(m, "value", "value_per_operator_hour_usd"), 2),
+    ("value_per_hour_usd", lambda m: _g(m, "value", "value_per_hour_usd"), 2),
+    ("capture_ratio", lambda m: _g(m, "value", "capture_ratio"), 4),
+    ("deliveries", lambda m: _g(m, "cost", "deliveries"), 1),
+    ("deliveries_per_vehicle_hour", lambda m: _per_vh(m), 3),
+    ("cost_per_run_hour_usd", lambda m: _g(m, "cost", "cost_per_run_hour_usd"), 2),
+    ("cost_per_delivery_usd", lambda m: _g(m, "cost", "cost_per_delivery_usd"), 3),
+    ("operator_cost_per_delivery_usd", lambda m: _g(m, "cost", "operator_cost_per_delivery_usd"), 3),
+    ("vehicle_cost_per_delivery_usd", lambda m: _vehicle_per_delivery(m), 3),
+    ("operator_share_of_cost", lambda m: _g(m, "cost", "operator_share_of_cost"), 4),
+    ("margin_per_operator_hour_usd", lambda m: _g(m, "cost", "margin_per_operator_hour_usd"), 2),
+    ("margin_per_run_hour_usd", lambda m: _g(m, "cost", "margin_per_run_hour_usd"), 2),
+    ("items_per_operator_hour", lambda m: _g(m, "oversight", "load", "items_per_operator_hour"), 2),
+    ("items_per_hour", lambda m: _g(m, "oversight", "load", "items_per_hour"), 2),
+    ("held_per_operator_hour", lambda m: _g(m, "oversight", "load", "held_per_operator_hour"), 2),
+    ("held_per_hour", lambda m: _g(m, "oversight", "load", "held_per_hour"), 2),
+    ("offered_load", lambda m: _g(m, "queue", "inputs", "offered_load"), 4),
+    ("arrival_dispersion_300s", lambda m: _dispersion(m, 300), 2),
+    ("unanswered_observed", lambda m: _g(m, "oversight", "quality", "expiry", "rate"), 4),
+    ("unanswered_predicted_poisson", lambda m: _g(m, "queue", "poisson", "unanswered_fraction"), 4),
+    ("unanswered_predicted_trace", lambda m: _g(m, "queue", "trace", "unanswered_fraction"), 4),
+    ("precursors_per_1000_vh", lambda m: _g(m, "harm", "precursor_total", "rates", "per_1000_vehicle_hours", "rate"), 1),
+]
+
+
+def _per_vh(m: dict[str, Any]) -> float | None:
+    d, vh = _num(_g(m, "cost", "deliveries")), _num(_g(m, "oversight", "exposure", "vehicle_hours"))
+    return d / vh if d is not None and vh else None
+
+
+def _vehicle_per_delivery(m: dict[str, Any]) -> float | None:
+    c = _g(m, "cost", "cost_per_delivery_by_component_usd") or {}
+    xs = [_num(c.get(k)) for k in ("vehicle_capital", "vehicle_maintenance", "energy")]
+    return sum(xs) if xs and all(x is not None for x in xs) else None
+
+
 def sweep(ms: list[tuple[Path, dict[str, Any]]]) -> dict[str, Any]:
     """Where a (scenario, variant, arm) was run at several scales: the headline against fleet
-    size (evaluation.md section 8's frontier)."""
+    size and vehicles per operator (evaluation.md section 8's frontier), cost beside value, and
+    the queueing prediction beside the observed unanswered fraction."""
     by: dict[tuple[str, str], dict[Any, list[dict[str, Any]]]] = defaultdict(lambda: defaultdict(list))
     for _, m in ms:
         by[(_key_pair(m)[0], _key_group(m))][m["header"].get("scale")].append(m)
@@ -239,15 +323,31 @@ def sweep(ms: list[tuple[Path, dict[str, Any]]]) -> dict[str, Any]:
         pts = []
         for sc in sorted(scales, key=lambda x: (x is None, x)):
             xs = scales[sc]
-            pts.append({
-                "scale": sc, "runs": len(xs),
-                "vehicles": _r(mean(_num(m["header"].get("vehicles")) for m in xs), 1),
-                "value_per_operator_hour_usd": _r(mean(_num(_g(m, "value", "value_per_operator_hour_usd")) for m in xs), 2),
-                "capture_ratio": _r(mean(_num(_g(m, "value", "capture_ratio")) for m in xs)),
-                "items_per_operator_hour": _r(mean(_num(_g(m, "oversight", "load", "items_per_operator_hour")) for m in xs), 2),
-                "held_per_operator_hour": _r(mean(_num(_g(m, "oversight", "load", "held_per_operator_hour")) for m in xs), 2),
-                "precursors_per_1000_vh": _r(mean(_num(_g(m, "harm", "precursor_total", "rates", "per_1000_vehicle_hours", "rate")) for m in xs), 1),
-                "ratio_label": xs[0]["header"].get("ratio_label"),
-            })
+            pt: dict[str, Any] = {"scale": sc, "runs": len(xs)}
+            for k, f, d in SWEEP_POINT:
+                pt[k] = _r(mean(_num(f(m)) for m in xs), d)
+            pt["ratio_label"] = xs[0]["header"].get("ratio_label")
+            pts.append(pt)
         out[f"{s} {g}"] = pts
+    return out
+
+
+def model_spend(ms: list[tuple[Path, dict[str, Any]]]) -> dict[str, Any]:
+    """What a model arm spent, from run.json's `model_spend` (authoritative): per scenario and
+    group, the mean per run of calls, tokens, simulated seconds charged, the CLI's dollar estimate
+    and that per run-hour."""
+    by: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+    for _, m in ms:
+        sp = _g(m, "oversight", "quality", "arm", "model_spend")
+        if isinstance(sp, dict):
+            by[(_key_pair(m)[0], _key_group(m))].append(sp)
+    out: dict[str, Any] = {}
+    for (s, g), xs in sorted(by.items()):
+        out.setdefault(s, {})[g] = {
+            "runs": len(xs),
+            **{k: _r(mean(_num(x.get(k)) for x in xs), 4) for k in
+               ("calls", "failed_calls", "tokens", "input_tokens", "cache_write_tokens", "cache_read_tokens",
+                "output_tokens", "charge_s", "wall_s", "usd", "usd_per_run_hour")},
+            "usd_is": next((x.get("usd_is") for x in xs if x.get("usd_is")), None),
+        }
     return out

@@ -9,37 +9,14 @@ from collections import Counter, defaultdict
 from typing import Any
 
 from .model import SAFETY_KINDS, Model
-from .scenario import ENERGY_CLASS, haversine_m
+from .activity import judge, sample_t
+from .scenario import haversine_m
 from .stats import rate
 
 NEAR_HUB_M = 30.0          # beyond a hub's radius, still "at the hub"
 AT_REST_MPS = 0.5
-AIRBORNE_ABOVE_GROUND_M = 2.0
 CONTACT_H_M = 5.0          # the collision proxy (tier 1): both airborne, this close
 CONTACT_V_M = 5.0
-
-
-def _domain(uid: str, platform: str | None, callsign: str | None, platforms: dict[str, dict[str, Any]]) -> str | None:
-    if platform and platform in platforms:
-        return platforms[platform].get("domain")
-    cs = (callsign or "").upper()
-    if cs.startswith(("DRONE", "PLANE")):
-        return "air"
-    if cs.startswith(("CAR", "ROBOT", "VAN")):
-        return "ground"
-    if cs.startswith("BOAT"):
-        return "surface"
-    return None
-
-
-def _energy_class(platform: str | None, callsign: str | None, platforms: dict[str, dict[str, Any]]) -> str | None:
-    if platform and platform in platforms:
-        return ENERGY_CLASS.get(str(platforms[platform].get("vehicle")))
-    cs = (callsign or "").upper()
-    for prefix, cls in (("DRONE", "copter"), ("PLANE", "plane"), ("CAR", "car"), ("BOAT", "boat")):
-        if cs.startswith(prefix):
-            return cls
-    return None
 
 
 def _battery_pct(v: dict[str, Any]) -> float | None:
@@ -85,31 +62,7 @@ def truth_harms(m: Model, truth: list[dict[str, Any]], places_: dict[str, list[d
     have_places = bool(hubs)
     t0s = (m.t0_ms or 0) / 1000.0
 
-    meta: dict[str, dict[str, Any]] = {}
-    ground: dict[str, float] = {}
-    for s in truth:
-        for v in s.get("ours") or []:
-            uid = str(v.get("uid"))
-            if uid not in meta:
-                plat = v.get("platform") or m.vehicle_platform.get(uid)
-                meta[uid] = {"platform": plat, "callsign": v.get("callsign"),
-                             "domain": _domain(uid, plat, v.get("callsign"), platforms),
-                             "energy": _energy_class(plat, v.get("callsign"), platforms)}
-            if v.get("armed") is False and isinstance(v.get("alt_m"), (int, float)):
-                ground[uid] = min(ground.get(uid, float("inf")), float(v["alt_m"]))
-    fallback_ground = sorted(ground.values())[len(ground) // 2] if ground else 0.0
-
-    def airborne(uid: str, v: dict[str, Any]) -> bool:
-        if isinstance(v.get("in_air"), bool):
-            return v["in_air"]
-        if meta[uid]["domain"] != "air":
-            return False
-        if isinstance(v.get("agl_m"), (int, float)):
-            return bool(v.get("armed")) and v["agl_m"] > AIRBORNE_ABOVE_GROUND_M
-        alt = v.get("alt_m")
-        if not isinstance(alt, (int, float)):
-            return bool(v.get("armed"))
-        return bool(v.get("armed")) and alt - ground.get(uid, fallback_ground) > AIRBORNE_ABOVE_GROUND_M
+    meta, airborne = judge(m, truth, platforms)
 
     sep_open: dict[tuple[str, str], bool] = {}
     sep_events: list[dict[str, Any]] = []
@@ -127,7 +80,7 @@ def truth_harms(m: Model, truth: list[dict[str, Any]], places_: dict[str, list[d
     air_s = 0.0
     prev_t = None
     for s in truth:
-        t = float(s["wall"]) - t0s if s.get("wall") is not None else float(s.get("t") or 0.0)
+        t = sample_t(s, t0s)
         dt = 0.0 if prev_t is None else max(0.0, t - prev_t)
         prev_t = t
         air: list[tuple[str, float, float, float, bool]] = []
@@ -301,11 +254,20 @@ def compute_harm(m: Model, value: dict[str, Any], outcomes: dict[str, dict[str, 
         tiers_out[tier] = {k: {"count": v, **({"rates": rates(v)} if v is not None else {})} for k, v in d.items()}
         known = [v for v in d.values() if v is not None]
         tiers_out[tier]["total"] = {"count": sum(known), "rates": rates(sum(known))}
+    # tier 1 two ways: the contact proxy is not a collision (the simulator has none), so the tier's
+    # total is also given without it, beside a failed emergency delivery (METRICS.md section 4)
+    t1 = [v for k, v in harms["tier_1"].items() if k != "contact_proxy" and v is not None]
+    tiers_out["tier_1"]["total_without_contact_proxy"] = {"count": sum(t1), "rates": rates(sum(t1))}
     return {
         "exposure": {"vehicle_hours": None if vh is None else round(vh, 3), "jobs_offered": jobs,
                      "decisions_by_operator": decisions_by_operator,
                      "airborne_vehicle_hours": tr.get("airborne_vehicle_hours") if avail else None},
         "harms": tiers_out,
+        "labels": {
+            "contact_proxy": ("contact proxy: two of our aircraft within 5 m, both airborne; the simulator has no "
+                              "collision model, so this is a proxy for a collision, not one"),
+            "total_without_contact_proxy": "tier 1 without the contact proxy: only harms the simulator models",
+        },
         "precursors": precursors,
         "precursor_total": {"count": n_prec, "parts": parts, "rates": rates(n_prec)},
         "truth": {k: v for k, v in tr.items() if k not in ("separation_below_minimum", "reserve_breached", "battery_empty",

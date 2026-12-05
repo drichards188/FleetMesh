@@ -28,7 +28,7 @@ UNANSWERED = ("expired", "went_on")
 
 
 def _words(card: Any) -> int:
-    """Words a card shows: every string in it, split on spaces (a proxy; METRICS.md 3.7)."""
+    """Words a card shows: every string in it, split on spaces (a proxy; METRICS.md 3.4)."""
     n = 0
     stack = [card]
     while stack:
@@ -219,6 +219,7 @@ def compute_oversight(m: Model, run: dict[str, Any], decisions: list[dict[str, A
         "outcomes": {k: out_c.get(k, 0) for k in ("approve", "reject", "expired", "went_on", "voided", "withdrawn", "open")},
         "decisions_by_operator": len(decided),
         "decisions_per_operator_hour": _per(len(decided), op_hours),
+        "decisions_per_hour": _per(len(decided), hours),
         "approvals": len(approvals),
         "rejections": len(rejects),
         "agreement_rate": round(sum(1 for i in agent_dec if i.outcome == "approve") / len(agent_dec), 4) if agent_dec else None,
@@ -277,19 +278,60 @@ def _streaks(decided: list[Item]) -> dict[str, Any]:
             "latency_inside_s": summary(lat_in)["mean"], "latency_outside_s": summary(lat_out)["mean"]}
 
 
+def charged_spans(decisions: list[dict[str, Any]]) -> list[tuple[float, float]]:
+    """The simulated spans the arm was busy, once each: a model's call that answered several orders
+    is one span (its lines share `model.call_ids` and repeat its charge), a script's action is its
+    own span (METRICS.md section 3.4)."""
+    spans: list[tuple[float, float]] = []
+    seen: set[tuple[Any, ...]] = set()
+    for d in decisions:
+        h = d.get("handling_s")
+        if not isinstance(h, (int, float)) or h <= 0:
+            continue
+        mdl = d.get("model") if isinstance(d.get("model"), dict) else None
+        if mdl and mdl.get("call_ids"):
+            key = tuple(mdl["call_ids"])
+            if key in seen:
+                continue
+            seen.add(key)
+        t1 = float(d.get("t_s") or 0.0)
+        spans.append((t1 - float(h), t1))
+    return spans
+
+
+MODEL_SPEND_KEYS = ("calls", "failed_calls", "retries", "input_tokens", "cache_write_tokens", "cache_read_tokens",
+                    "output_tokens", "tokens", "usd", "usd_is", "wall_s", "charge_s", "exhausted")
+
+
 def _arm(m: Model, run: dict[str, Any], decisions: list[dict[str, Any]]) -> dict[str, Any]:
+    spend = run.get("model_spend") if isinstance(run.get("model_spend"), dict) else None
+    model_spend = None
+    if spend is not None:
+        hours = m.end_s / 3600.0
+        model_spend = {k: spend.get(k) for k in MODEL_SPEND_KEYS if k in spend}
+        usd = spend.get("usd")
+        model_spend["usd_per_run_hour"] = (round(float(usd) / hours, 4)
+                                           if isinstance(usd, (int, float)) and hours > 0 else None)
+        model_spend["source"] = "run.json model_spend (authoritative)"
     if not decisions:
         kind = (run.get("operator") or {}).get("kind") if isinstance(run.get("operator"), dict) else None
-        return {"actions": 0, "note": "no decisions.jsonl lines" + (f" (operator kind {kind})" if kind else "")}
+        return {"actions": 0, "note": "no decisions.jsonl lines" + (f" (operator kind {kind})" if kind else ""),
+                "model_spend": model_spend}
     acts = Counter(str(d.get("action")) for d in decisions)
     bad = [d for d in decisions if d.get("status") not in (None, 200)]
     calls = tok_in = tok_out = 0
     usd = 0.0
     usd_known = False
     wall = 0.0
+    seen: set[tuple[Any, ...]] = set()
     for d in decisions:
         mdl = d.get("model") or {}
-        if isinstance(mdl, dict):
+        if isinstance(mdl, dict) and mdl:
+            # a call that answered several orders is repeated on each of their lines: count it once
+            key = tuple(mdl.get("call_ids") or ()) or ("line", id(d))
+            if key in seen:
+                continue
+            seen.add(key)
             calls += int(mdl.get("calls") or 0)
             tok_in += int(mdl.get("input_tokens") or 0)
             tok_out += int(mdl.get("output_tokens") or 0)
@@ -301,7 +343,9 @@ def _arm(m: Model, run: dict[str, Any], decisions: list[dict[str, Any]]) -> dict
     return {"actions": len(decisions), "by_action": dict(acts.most_common()), "refused_by_api": len(bad),
             "refused_examples": [{"item": d.get("item"), "action": d.get("action"), "status": d.get("status")} for d in bad[:5]],
             "model": {"calls": calls, "input_tokens": tok_in, "output_tokens": tok_out, "wall_s": round(wall, 1),
-                      "usd": round(usd, 4) if usd_known else None}}
+                      "usd": round(usd, 4) if usd_known else None,
+                      "from": "decisions.jsonl, each call once"},
+            "model_spend": model_spend}
 
 
 def _attention(m: Model, run: dict[str, Any], decisions: list[dict[str, Any]], held_r: list[Item]) -> dict[str, Any]:
@@ -331,14 +375,12 @@ def _attention(m: Model, run: dict[str, Any], decisions: list[dict[str, Any]], h
                     "attention_reason": reason})
         return out
     operators = operators_of(run)[0] or 1
-    busy = sum(float(d.get("handling_s") or 0.0) for d in decisions)
+    spans = charged_spans(decisions)
+    busy = sum(t1 - t0 for t0, t1 in spans)
     w = KNOBS["window_s"]
     nwin = max(1, int(math.ceil(m.end_s / w)))
     win = [0.0] * nwin
-    for d in decisions:
-        h = float(d.get("handling_s") or 0.0)
-        t1 = float(d.get("t_s") or 0.0)
-        t0 = t1 - h
+    for t0, t1 in spans:
         for k in range(max(0, int(t0 // w)), min(nwin, int(t1 // w) + 1)):
             a, b = max(t0, k * w), min(t1, (k + 1) * w)
             if b > a:

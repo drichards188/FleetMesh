@@ -1,4 +1,4 @@
-"""python -m eval.measure run <run_dir> [...] | compare <batch_dir|run_dir> [...] (eval/measure/METRICS.md)."""
+"""python -m eval.measure run <run_dir> [...] [--html out.html] | compare <batch_dir|run_dir> [...] (eval/measure/METRICS.md)."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from pathlib import Path
 
 from .compare import compare
 from .core import compute
-from .report import html_compare, text_compare, text_run
+from .report import html_compare, html_run, text_compare, text_run
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -19,6 +19,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("run_dirs", nargs="+")
     r.add_argument("--no-write", action="store_true", help="do not write measures.json")
     r.add_argument("--json", action="store_true", help="print the JSON instead of the table")
+    r.add_argument("--html", help="write one self-contained HTML file here (with several runs: a directory, one file per run)")
     c = sub.add_parser("compare", help="compare runs by (variant, arm), paired by (scenario, seed, scale)")
     c.add_argument("paths", nargs="+", help="a batch directory (its run directories are found by run.json) or run directories")
     c.add_argument("--baseline", help="<variant>/<arm> (default base/silent, else the first silent group, else the first)")
@@ -31,6 +32,13 @@ def main(argv: list[str] | None = None) -> int:
             m = compute(Path(d), write=not a.no_write)
             print(json.dumps(m, indent=1) if a.json else text_run(m))
             print()
+            if a.html:
+                out = Path(a.html)
+                if len(a.run_dirs) > 1:
+                    out.mkdir(parents=True, exist_ok=True)
+                    out = out / f"{Path(d).resolve().name}.html"
+                out.write_text(html_run(m))
+                print(f"wrote {out}")
         return 0
     out = compare([Path(p) for p in a.paths], baseline=a.baseline, recompute=a.recompute)
     print(text_compare(out))

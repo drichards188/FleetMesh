@@ -44,6 +44,10 @@ def test_separation_and_contact_away_from_hubs(tmp_path):
     assert [e["uids"] for e in ev["contact_proxy"]] == [["1", "2"]]
     assert h["harms"]["tier_3"]["separation_below_minimum"]["count"] == 1
     assert h["harms"]["tier_1"]["contact_proxy"]["count"] == 1
+    # tier 1 two ways: the proxy is not a collision, so the tier is also given without it
+    assert h["harms"]["tier_1"]["total"]["count"] == 1
+    assert h["harms"]["tier_1"]["total_without_contact_proxy"]["count"] == 0
+    assert "no collision model" in h["labels"]["contact_proxy"]
 
 
 def test_pairs_at_a_hub_are_counted_apart(tmp_path):

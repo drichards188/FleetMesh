@@ -50,6 +50,22 @@ def test_silent_run(runs):
     assert ref["r-01"]["status"] == "missed scenario step"     # a decision only under the strict policy
     t = text_run(m)
     assert "SIMULATED" in t and "JOBS SYNTHESISED" in t and "DEV RUN" in t
+    # cost from the repo's cost list and the truth samples (every 60 s here, so distances are short)
+    c = m["cost"]
+    assert c["available"] and not c.get("null_reasons")
+    assert {p: x["vehicles"] for p, x in c["activity"]["by_platform"].items()} == {
+        "delivery_boat": 4, "delivery_car": 8, "delivery_drone": 40, "delivery_plane": 2}
+    assert c["activity"]["by_platform"]["delivery_drone"]["active_h"] == pytest.approx(12.6014)
+    assert c["deliveries"] == 110 and c["loads"] == 181
+    assert c["total_usd"] > 0 and 0 < c["operator_share_of_cost"] < 1
+    # tier 1 with and without the contact proxy
+    t1 = m["harm"]["harms"]["tier_1"]
+    assert (t1["total"]["count"], t1["total_without_contact_proxy"]["count"]) == (6, 3)
+    # nobody answered: the queueing prediction is for a 10 s default, beside an all-unanswered queue
+    q = m["queue"]
+    assert q["inputs"]["arrival_rate_per_h"] == pytest.approx(19.0)
+    assert q["inputs"]["service_s"]["source"].startswith("default")
+    assert q["observed"]["unanswered_fraction"] == 1.0 and q["poisson"]["unanswered_fraction"] == 0.0
 
 
 def test_approve_all_run(runs):
@@ -67,6 +83,9 @@ def test_approve_all_run(runs):
     assert v["value_lost_by_cause_usd"]["person"] == 0.0
     rows = [g for g in m["impact"]["table"] if g["action"] == "approve" and g["kind"] == "deliver"]
     assert sum(g["items"] for g in rows) == 20
+    # a paused clock: the prediction uses the script's stated 10 s, and says the observed queue is not comparable
+    assert m["queue"]["inputs"]["service_s"]["mean"] == 10.0 and "paused" in m["queue"]["note"]
+    assert m["cost"]["deliveries"] == 125
 
 
 def test_compare_the_two(runs, tmp_path):

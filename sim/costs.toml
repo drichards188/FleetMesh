@@ -1,0 +1,99 @@
+# FleetMesh notional cost list (docs/design/evaluation.md section 1: cost per delivery is the
+# industry's lever). Read only by the measures (eval/measure/cost.py, METRICS.md section 8); its
+# version and sha256 go into every report's header, as the price list's do. No rule, dispatcher
+# or policy reads anything here: cost is measurement only, like value.
+#
+# A run's operating cost, by component, is computed from the run directory:
+#
+#     operator      operators on duty x run hours x wage_usd_per_h x loaded_factor
+#     capital       each vehicle's hours on duty x capital_usd / service_life_h
+#     maintenance   each vehicle's active hours x maintenance_usd_per_active_h
+#     energy        (active hours x energy_kwh_per_active_h + km x energy_kwh_per_km) x electricity
+#     hub handling  parcels loaded x handling_min_per_load / 60 x handler wage x loaded_factor
+#
+# "Active" is airborne for an aircraft and moving (0.5 m/s or more) for a ground or surface
+# vehicle, from the simulator's truth samples; km is the distance between those samples.
+# Not counted: insurance, the hub's rent and chargers, software and its people, supervisors
+# above the operator, a model's spend (reported apart), and anything a harm would cost (harms
+# are never priced: evaluation.md section 5).
+#
+# Sources: P primary, S secondary, with a confidence; "judgement" marks a figure no source
+# gives. Most vehicle figures are judgements: no maker publishes a delivery aircraft's price or
+# maintenance cost. A result is a comparison between configurations, never a forecast of a real
+# operation's cost (evaluation.md section 9).
+#
+# Cross-check (derived, low): McKinsey's widely quoted $13.50 a drone delivery at one pilot per
+# drone and $1.50 to $2 at twenty (evaluation.md section 1) imply about $12.40 of labour a
+# delivery at 1:1 and about $1.10 of everything else; at the loaded wage below that is about four
+# deliveries an hour per pilot at 1:1.
+
+version = "2026-12"
+
+[operator]
+# A remote pilot or flight coordinator on duty, paid for every hour on duty (evaluation.md 3.3).
+# wage: what drone delivery posts for the job. Amazon Prime Air "Flight Monitor", $35.00 an hour;
+# Zipline "Fleet Commander (Remote Pilot in Command)", South San Francisco, $34 to $45 an hour
+# (both as listed by RobotTraining.jobs, reported by The Drone Girl, 26 Oct 2026; S, medium).
+# Dispatchers (BLS OEWS 43-5032) median $22.53 an hour, May 2023 (P, high), is a floor for a
+# desk job of this kind.
+wage_usd_per_h = 35.00
+# loaded: BLS Employer Costs for Employee Compensation, December 2025: private industry wages and
+# salaries $32.36 of $46.15 an hour worked, 70.1% (P, high); 1 / 0.701 = 1.427. So $49.94 an hour.
+loaded_factor = 1.427
+
+[energy]
+# US commercial average retail price, 2025: 13.41 cents a kWh (EIA, Electric Power Monthly, P,
+# high). Charged on the energy the vehicle uses; charger losses are not added (judgement).
+electricity_usd_per_kwh = 0.1341
+
+[hub]
+# Putting a parcel aboard: one minute of a hub worker's time per load (judgement). Amazon Prime
+# Air's ground handlers, $27 an hour (the same report, S, medium); hand laborers and material
+# movers (BLS OEWS 53-7062) median $18.10 an hour, May 2023 (P, high), is the national floor.
+# Loaded by [operator] loaded_factor: $38.53 an hour, about $0.64 a load.
+handling_min_per_load = 1.0
+handler_wage_usd_per_h = 27.00
+
+# Per platform (sim/platforms.toml's keys). capital_usd / service_life_h is charged for every hour
+# on duty, flying or not; maintenance for every active hour. A platform not listed here makes the
+# run's vehicle cost null, with the reason.
+
+[platform.delivery_drone]
+# capital: a judgement. No maker publishes a price; Matternet offered its ONE for $5,000 in 2015
+# (Fortune, 1 May 2015, S, low), a smaller aircraft than a certified 2.5 kg carrier.
+capital_usd = 15000
+# life: a judgement, three years at about 4,000 hours on duty a year (eleven hours a day).
+service_life_h = 12000
+# maintenance: a judgement, batteries and parts per airborne hour.
+maintenance_usd_per_active_h = 4.00
+# energy: derived. Rodrigues and colleagues, Patterns 3:100569, 2022 (188 flights of a DJI Matrice
+# 100; P, medium): about 0.08 MJ/km (0.022 kWh/km) with a 0.5 kg parcel; at platforms.toml's
+# 12 m/s cruise that is 0.96 kWh an airborne hour. Hovering is charged at the same rate (a
+# judgement: payload and time aloft, not speed, drove its energy use).
+energy_kwh_per_active_h = 1.0
+
+[platform.delivery_plane]
+# capital, life, maintenance: judgements for a small electric fixed wing carrying 5 kg.
+capital_usd = 30000
+service_life_h = 12000
+maintenance_usd_per_active_h = 6.00
+# energy: a judgement, 1.5 kWh an airborne hour at 22 m/s cruise (about 0.019 kWh/km, near the
+# quadcopter's figure per km above).
+energy_kwh_per_active_h = 1.5
+
+[platform.delivery_car]
+# capital, life, maintenance: judgements for a small electric road vehicle carrying 40 kg; life
+# five years at 4,000 hours a year.
+capital_usd = 40000
+service_life_h = 20000
+maintenance_usd_per_active_h = 2.00
+# energy: a judgement, 0.10 kWh a km, below a passenger electric car's.
+energy_kwh_per_km = 0.10
+
+[platform.delivery_boat]
+# capital, life, maintenance: judgements for a small electric launch carrying 60 kg.
+capital_usd = 60000
+service_life_h = 20000
+maintenance_usd_per_active_h = 5.00
+# energy: a judgement, 4 kWh an hour under way at 3 m/s.
+energy_kwh_per_active_h = 4.0
