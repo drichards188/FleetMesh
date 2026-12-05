@@ -511,6 +511,24 @@ pub const DROP_ZONE_TURNS_SINCE: u32 = 15;
 /// No check, threshold or policy key changed; replay re-runs the assigner under the log's rules.
 pub const ASSIGN_MARGIN_SINCE: u32 = 15;
 
+/// Rules 15: a boat's, sub's or ground vehicle's whole route keeps to its surface (bd
+/// fleetmesh-3mq). Under rules 14 the planner ([`crate::plan`]) routed only the transit to a task
+/// (and a patrol's or transit's own legs) round land and no-go areas; a delivery's or a reroute's
+/// own legs (from the route points its proposer gave, such as a detour round other traffic, to the
+/// drop zone) and the return leg home were judged straight, and refused when they met land: in
+/// coastal-boat a delivery to the Sausalito mooring by way of a detour crossed Alcatraz, and every
+/// delivery out through the Golden Gate had a way home across the Presidio. Now those legs are
+/// planned the same way (the same grid, search, clearances and bounds), logged with the decision
+/// (`route_plans`) and replanned by replay from their own grids; a delivery or reroute is sent
+/// along its routed legs (`intent.dispatched.path`). The return leg's plan is the way home the
+/// rules judge (the domain rule, the geofence, the approved area): no order carries it, since the
+/// dispatcher sends each vehicle home with a return of its own (planned as any transit), and a
+/// firmware's lost-link RTL still runs straight home (rally points and SmartRTL, which would follow
+/// it, are not modelled; the domain rule's detail names the routed return). An aircraft's return is
+/// not planned (it keeps only to the no-go areas, as before). No minimum, threshold, outcome or
+/// policy key changed; the policy schema stays 6.
+pub const SURFACE_ROUTE_SINCE: u32 = 15;
+
 /// The fields each rules version added to what a log carries: (the version that added it, where
 /// it is). Replay flags a log whose `run.started` claims an older version but that carries one of
 /// them (an event that could not have existed then: a newer log given an older header).
@@ -537,6 +555,8 @@ pub const RULES_MARKERS: &[(u32, &str)] = &[
     (FLEET_DETOUR_SINCE, "check.result.inputs.route_plans.met fleet"),
     (HUB_QUEUE_SINCE, "check.result.inputs.delivery.traffic.queued_since"),
     (FLEET_CRUISE_SINCE, "check.result.inputs.delivery.traffic.cruise_mps"),
+    (SURFACE_ROUTE_SINCE, "check.result.inputs.route_plans.leg return leg"),
+    (SURFACE_ROUTE_SINCE, "check.result.inputs.route_plans.leg task path leg of a delivery or reroute"),
 ];
 
 /// The newest decision rules this build can decide under and replay: [`RULES_VERSION`] itself,

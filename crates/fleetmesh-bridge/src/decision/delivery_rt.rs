@@ -3573,6 +3573,8 @@ impl Decision {
             let p = rt.parcels.get(parcel)?;
             (p.spec.to.clone(), self.t0_ms(&rt) + (p.spec.due_s * 1000.0) as i64)
         };
+        // a route point the vehicle has already passed is not flown again (bd fleetmesh-3mq)
+        let via = self.via_ahead(b, &zone, via.to_vec());
         let release = self
             .world
             .vehicles()
@@ -4495,6 +4497,8 @@ impl Decision {
             if !hover_ok
                 && job.stage == Stage::Deliver
                 && let Some(wps) = fleetmesh_decide::traffic::detour(pos, dest, speed, alt, platform.domain, true, &b.picture, world.t, &k, d.separation.step_s, d.separation.surface_surface_m, d.reroute.auto_added_pct / 100.0, relevant)
+                // a boat's waypoint on the water, a car's on land (bd fleetmesh-3mq)
+                && self.keeps_surface(&uid, &wps).await
             {
                 {
                     let mut rt = self.rt();

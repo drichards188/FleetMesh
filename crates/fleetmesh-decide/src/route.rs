@@ -18,6 +18,10 @@
 //! [`LEG_STEP_M`] from the leg's far end back to its start, the ends themselves excluded (a
 //! waypoint is answered exactly, as before; the vehicle is where it is; home is where it came
 //! from).
+//!
+//! Rules 15 ([`crate::rules::SURFACE_ROUTE_SINCE`]): a plan in the world may also route a
+//! delivery's or a reroute's own legs ([`Route::path_via`], as a patrol's) and a surface vehicle's
+//! return leg ([`Route::ret_via`]); each routed leg is judged part by part.
 
 use std::collections::BTreeMap;
 
@@ -140,6 +144,9 @@ pub struct Route {
     /// Rules 22: the waypoints a plan routes each task path leg through, by the leg's index (the
     /// leg from point `i` to point `i + 1`, the last one back to the first).
     pub path_via: BTreeMap<usize, Vec<LonLat>>,
+    /// Rules 15 ([`crate::rules::SURFACE_ROUTE_SINCE`]): the waypoints a plan routes a surface
+    /// vehicle's return leg through (the way home the rules judge; no order carries it).
+    pub ret_via: Vec<LonLat>,
 }
 
 /// One leg split at a plan's waypoints: each part's ends.
@@ -155,24 +162,30 @@ impl Route {
         self.transit.is_none() && self.task.is_none() && self.ret.is_none()
     }
 
-    /// The single legs, transit (rules 22: each part a plan routes it through) then return.
+    /// The single legs, transit (rules 22: each part a plan routes it through) then return (rules
+    /// 15: each part a plan routes a surface vehicle's way home through).
     pub fn segments(&self) -> Vec<Segment> {
-        let mut out = Vec::new();
-        if let Some(t) = &self.transit {
-            let ps = parts(t.from, t.to, &self.transit_via);
+        let split = |s: &Segment, via: &[LonLat], out: &mut Vec<Segment>| {
+            let ps = parts(s.from, s.to, via);
             let n = ps.len();
             for (k, (a, b)) in ps.into_iter().enumerate() {
                 out.push(Segment {
-                    kind: t.kind,
+                    kind: s.kind,
                     from: a,
                     to: b,
-                    from_label: if k == 0 { t.from_label.clone() } else { format!("routed waypoint {k}") },
-                    to_label: if k + 1 == n { t.to_label.clone() } else { format!("routed waypoint {}", k + 1) },
-                    from_vehicle: k == 0 && t.from_vehicle,
+                    from_label: if k == 0 { s.from_label.clone() } else { format!("routed waypoint {k}") },
+                    to_label: if k + 1 == n { s.to_label.clone() } else { format!("routed waypoint {}", k + 1) },
+                    from_vehicle: k == 0 && s.from_vehicle,
                 });
             }
+        };
+        let mut out = Vec::new();
+        if let Some(t) = &self.transit {
+            split(t, &self.transit_via, &mut out);
         }
-        out.extend(self.ret.iter().cloned());
+        if let Some(r) = &self.ret {
+            split(r, &self.ret_via, &mut out);
+        }
         out
     }
 
@@ -249,7 +262,19 @@ impl Route {
                 out.extend(routed(name, path.points[1], path.points[0], via, false));
             }
         }
-        out.extend(self.ret.iter().map(seg));
+        // rules 15: a surface vehicle's way home routed as its transit is, judged part by part (the
+        // last arrives home)
+        match &self.ret {
+            Some(r) if !self.ret_via.is_empty() => {
+                let mut parts = routed(r.name(), r.from, r.to, &self.ret_via, r.from_vehicle);
+                if let Some(last) = parts.last_mut() {
+                    last.arrives_home = true;
+                }
+                out.extend(parts);
+            }
+            Some(r) => out.push(seg(r)),
+            None => {}
+        }
         out
     }
 
@@ -258,6 +283,7 @@ impl Route {
         Route {
             transit_via: Vec::new(),
             path_via: BTreeMap::new(),
+            ret_via: Vec::new(),
             ..self.clone()
         }
         .legs()
@@ -334,7 +360,16 @@ pub fn route_for(
         if let Some(p) = crate::plan::leg_plan(&world.route_plans, pos, first) {
             route.transit_via = p.via.clone();
         }
-        if matches!(spec.task, Task::Patrol { .. } | Task::Transit { .. })
+        // rules 15: a delivery's and a reroute's own legs, and a surface vehicle's way home
+        let surface = cfg.at_least(crate::rules::SURFACE_ROUTE_SINCE);
+        if surface
+            && let Some(p) = crate::plan::leg_plan(&world.route_plans, end, home).filter(|p| p.leg.starts_with(LegKind::Return.as_str()))
+        {
+            route.ret_via = p.via.clone();
+        }
+        let own_legs = matches!(spec.task, Task::Patrol { .. } | Task::Transit { .. })
+            || (surface && matches!(spec.task, Task::Deliver { .. } | Task::Reroute { .. }));
+        if own_legs
             && let Some(path) = &route.task
         {
             for (i, a, b) in path.legs() {
@@ -391,6 +426,32 @@ pub fn along_points(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig)
 
 #[cfg(test)]
 mod tests {
-    
+    use super::*;
 
+    fn leg(kind: LegKind, from: LonLat, to: LonLat) -> Segment {
+        Segment { kind, from, to, from_label: "a".into(), to_label: "b".into(), from_vehicle: kind == LegKind::Transit }
+    }
+
+    /// Rules 15: a routed return leg is judged part by part, only its last part arriving home, and
+    /// its segments carry the routed waypoints; with no plan it is the one straight leg as before.
+    #[test]
+    fn a_routed_return_leg_is_judged_part_by_part() {
+        let (a, b, c, d) = (LonLat::new(-122.50, 37.80), LonLat::new(-122.49, 37.80), LonLat::new(-122.48, 37.81), LonLat::new(-122.47, 37.81));
+        let mut r = Route { ret: Some(leg(LegKind::Return, a, d)), ..Route::default() };
+        let straight = r.legs();
+        assert_eq!(straight.len(), 1);
+        assert!(straight[0].arrives_home);
+        assert_eq!(r.segments().len(), 1);
+        r.ret_via = vec![b, c];
+        let legs = r.legs();
+        assert_eq!(legs.len(), 3, "{legs:?}");
+        assert_eq!((legs[0].from, legs[0].to, legs[2].to), (a, b, d));
+        assert_eq!(legs.iter().map(|l| l.arrives_home).collect::<Vec<_>>(), vec![false, false, true]);
+        assert!(legs[1].name.contains("routed part 2 of 3"), "{}", legs[1].name);
+        let segs = r.segments();
+        assert_eq!(segs.len(), 3);
+        assert_eq!(segs[1].from_label, "routed waypoint 1");
+        assert_eq!(segs[2].to_label, "b");
+        assert_eq!(r.straight_legs().len(), 1);
+    }
 }

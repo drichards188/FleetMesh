@@ -647,9 +647,10 @@ async fn the_rules_reject_land_waypoints_and_no_go_crossings() {
     r.replays();
 }
 
-/// Rules 17: a boat whose straight way home crosses the shore. A mission is refused for its
-/// return leg; an rtl, the safety command, goes as ordered with a warning on its domain check,
-/// and the inbox says where the way crosses land while it runs; another order clears it.
+/// Rules 17: a boat whose straight way home crosses the shore. Rules 15: a mission's way home is
+/// routed round it (before, the mission was refused for its return leg); an rtl, the safety
+/// command, goes straight as ordered with a warning on its domain check, and the inbox says where
+/// the way crosses land while it runs; another order clears it.
 #[tokio::test(start_paused = true)]
 async fn an_rtl_whose_way_home_crosses_land_goes_with_an_inbox_alert() {
     let r = rig();
@@ -665,8 +666,13 @@ async fn an_rtl_whose_way_home_crosses_land_goes_with_an_inbox_alert() {
         r.d.submit(&op1(), patrol(8, vec![[SEA.1, SEA.0], [-122.46, 37.826]]))
             .await
             .expect("submit");
-    assert_eq!(out.state, State::Rejected);
-    assert!(r.reason(out.id).contains("return leg (waypoint 1 to home) crosses land at"), "{}", r.reason(out.id));
+    assert_eq!(out.state, State::Dispatched, "{}", r.reason(out.id));
+    let domain = {
+        let core = r.d.lock();
+        let i = core.engine.intent(out.id).expect("intent");
+        i.checks().iter().find(|c| c.rule == rules::RuleId::Domain).expect("domain").detail.clone()
+    };
+    assert!(domain.contains("the return leg (waypoint 1 to home) routed around land at"), "{domain}");
     let rtl = r.d.submit(&op1(), simple("rtl", 8)).await.expect("rtl");
     assert_eq!(rtl.state, State::Dispatched, "{}", r.reason(rtl.id));
     let warning = {

@@ -3612,6 +3612,13 @@ pub(crate) fn order_for(
         task: match (path, &spec.task) {
             // rules 34: a transit's route routed as it is, open
             (Some(route), Task::Transit { .. }) => Task::Transit { route },
+            // rules 15: a delivery along its routed legs to its zone (the routed path ends there),
+            // a reroute along its routed route
+            (Some(mut route), Task::Deliver { parcel, drop_zone, at, release, window_end, .. }) => {
+                route.pop();
+                Task::Deliver { parcel: parcel.clone(), drop_zone: drop_zone.clone(), at: *at, route, release: *release, window_end: window_end.clone() }
+            }
+            (Some(route), Task::Reroute { cause, .. }) => Task::Reroute { route, cause: *cause },
             (Some(route), _) => Task::Patrol { route },
             (None, _) => spec.task.clone(),
         },
@@ -3631,6 +3638,11 @@ pub(crate) fn dispatched_event(spec: &IntentSpec, order: &Order) -> EventBody {
             match (&o.task, &spec.task) {
                 (Task::Patrol { route }, Task::Patrol { route: asked }) if route != asked => Some(route.clone()),
                 (Task::Transit { route }, Task::Transit { route: asked }) if route != asked => Some(route.clone()),
+                // rules 15: a delivery's routed path, its zone last
+                (Task::Deliver { route, at, .. }, Task::Deliver { route: asked, .. }) if route != asked => {
+                    Some(route.iter().copied().chain(std::iter::once(*at)).collect())
+                }
+                (Task::Reroute { route, .. }, Task::Reroute { route: asked, .. }) if route != asked => Some(route.clone()),
                 _ => None,
             },
         ),

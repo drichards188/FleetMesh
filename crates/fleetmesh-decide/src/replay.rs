@@ -1486,7 +1486,7 @@ fn replay_inner<S: AsRef<str>>(
                     }
                 };
                 check_terrain(&mut r, e, *intent, &inputs);
-                check_markers(&mut r, e, *intent, &inputs, &pol.rules);
+                check_markers(&mut r, e, *intent, &inputs, &pol.rules, tr.spec.kind());
                 // rules 10: the facts behind the codes, which older rules did not log
                 if !pol.rules.at_least(crate::rules::CHECK_FACTS_SINCE) && results.iter().any(|c| !c.facts.is_empty()) {
                     bad(
@@ -5682,8 +5682,37 @@ fn check_waiting(
 
 /// The fields a decision's inputs carry that its rules version did not have
 /// ([`crate::rules::RULES_MARKERS`]): from rules 2 a drop zone's standing `approval`, from rules
-/// 3 the traffic picture, from rules 5 the fleet's own vehicles' routes.
-fn check_markers(r: &mut ReplayReport, e: &Event, id: IntentId, w: &WorldSnapshot, rules: &crate::rules::RulesConfig) {
+/// 3 the traffic picture, from rules 5 the fleet's own vehicles' routes; from rules 15 a plan for
+/// a way home or for a delivery's or a reroute's own legs.
+fn check_markers(r: &mut ReplayReport, e: &Event, id: IntentId, w: &WorldSnapshot, rules: &crate::rules::RulesConfig, kind: crate::intent::TaskKind) {
+    // rules 15: a surface vehicle's way home, and a delivery's or a reroute's own legs, planned
+    if !rules.at_least(crate::rules::SURFACE_ROUTE_SINCE) {
+        let own = matches!(kind, crate::intent::TaskKind::Deliver | crate::intent::TaskKind::Reroute);
+        let planned: Vec<String> = w
+            .route_plans
+            .iter()
+            .flat_map(|(u, ps)| ps.iter().map(move |p| (u, p)))
+            .filter_map(|(u, p)| {
+                if p.leg.starts_with(crate::route::LegKind::Return.as_str()) {
+                    Some(format!("check.result.inputs.route_plans.leg return leg on {u}"))
+                } else if own && p.leg.starts_with(crate::route::LegKind::Task.as_str()) {
+                    Some(format!("check.result.inputs.route_plans.leg task path leg of a {} on {u}", kind.as_str()))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        if !planned.is_empty() {
+            bad(
+                r,
+                e,
+                Some(id),
+                "a field newer than the log's rules version (rules markers)",
+                planned.join(", "),
+                format!("absent before rules {}", crate::rules::SURFACE_ROUTE_SINCE),
+            );
+        }
+    }
     // rules 11: who is aboard (a vehicle's passengers, a platform's crew and seats)
     if !rules.at_least(crate::rules::RISK_CLASS_SINCE) {
         let mut aboard: Vec<String> = Vec::new();

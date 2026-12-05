@@ -3383,3 +3383,119 @@ fn a_rules_15_cruise_replays_and_given_a_rules_14_header_is_found() {
     let rep = fleetmesh_decide::replay::replay_with(&events, &opts);
     assert!(rep.mismatches.iter().any(|m| m.what.contains("rules markers") && m.logged.contains("traffic.cruise_mps")), "{:?}", rep.mismatches);
 }
+
+// ---- rules 15: a surface vehicle's whole route keeps to its surface ------------------------------
+
+/// Water 8 m deep around the Presidio hub (20 km each way), but for a square island `half_m` either
+/// side of `at`.
+fn island(at: LonLat, half_m: f64) -> PolygonTerrain {
+    let sq = |p: LonLat, h: f64| {
+        let c = |e: f64, n: f64| fleetmesh_decide::geo::offset(p, e, n);
+        Polygon::new(vec![c(-h, -h), c(h, -h), c(h, h), c(-h, h), c(-h, -h)])
+    };
+    PolygonTerrain { coverage: sq(hub(), 20_000.0), land: vec![sq(at, half_m)], water_depth_m: 8.0 }
+}
+
+/// [`world`] with `sky-1` a delivery boat at `at`, its home there.
+fn boat_at(at: LonLat) -> WorldSnapshot {
+    let mut w = world();
+    let mut v = vehicle("delivery_boat", t0());
+    v.position = Some(Fact::new(at, t0()));
+    v.home = Some(Fact::new(at, t0()));
+    w.vehicles.insert(sky(), v);
+    w
+}
+
+fn boat_deliver(route: Vec<LonLat>, at: LonLat) -> Task {
+    Task::Deliver { parcel: "p-1".into(), drop_zone: "dz-harbour-17".into(), at, route, release: Release::Dock, window_end: None }
+}
+
+/// The world `task` is decided on under `cfg` with `terrain`, as the engine builds it, and its checks.
+fn decided(task: Task, w: &WorldSnapshot, terrain: &PolygonTerrain, cfg: &RulesConfig) -> (WorldSnapshot, Vec<CheckResult>) {
+    let s = spec(task);
+    let pw = w.for_intent_with(&s, terrain, cfg);
+    let rs = rules::evaluate(&s, &pw, cfg);
+    (pw, rs)
+}
+
+fn planned_legs(w: &WorldSnapshot) -> Vec<String> {
+    w.route_plans.get(&sky()).map(|ps| ps.iter().map(|p| p.leg.clone()).collect()).unwrap_or_default()
+}
+
+#[test]
+fn from_rules_15_a_boats_way_home_goes_round_an_island_where_rules_14_refused_it() {
+    let land = island(east_north(0.0, 1800.0), 150.0);
+    let w = boat_at(east_north(0.0, 600.0));
+    let task = boat_deliver(Vec::new(), east_north(0.0, 3000.0));
+    // rules 14: the transit goes round it; the way home is judged straight, and refused
+    let (old, rs) = decided(task.clone(), &w, &land, &under(HUB_QUEUE_SINCE));
+    assert_eq!(planned_legs(&old), vec!["transit leg (position to waypoint 1)".to_string()]);
+    expect(&rs, RuleId::Domain, Outcome::Fail, None);
+    let detail = &result(&rs, RuleId::Domain).detail;
+    assert!(detail.starts_with("return leg (waypoint 1 to home) crosses land"), "{detail}");
+    // rules 15: the way home too, and every routed leg on water
+    let (now, rs) = decided(task, &w, &land, &under(SURFACE_ROUTE_SINCE));
+    let home = now.route_plans[&sky()].iter().find(|p| p.leg.starts_with("return leg")).expect("a plan for the way home");
+    assert!(home.no_route.is_none() && !home.via.is_empty() && home.added_m > 0.0, "{home:?}");
+    expect_pass(&rs, RuleId::Domain);
+    let detail = &result(&rs, RuleId::Domain).detail;
+    assert!(detail.contains("the return leg (waypoint 1 to home) routed around land"), "{detail}");
+    // the way home keeps its clearance from the island
+    let way: Vec<LonLat> = std::iter::once(home.from).chain(home.via.iter().copied()).chain(std::iter::once(home.to)).collect();
+    assert!(closest_m(&way, east_north(0.0, 1800.0)) > 150.0 + 40.0, "{} m", closest_m(&way, east_north(0.0, 1800.0)));
+    // what a dispatch carries: no path of its own for a delivery with no route points
+    let (via, path) = fleetmesh_decide::plan::dispatch_routes(&spec(boat_deliver(Vec::new(), east_north(0.0, 3000.0))), &now.route_plans);
+    assert!(via.contains_key(&sky()) && path.is_none(), "{via:?} {path:?}");
+    // an aircraft's way home is not planned (it keeps only to the no-go areas, as before)
+    let (air, _) = decided(boat_deliver(Vec::new(), east_north(0.0, 3000.0)), &world(), &land, &under(SURFACE_ROUTE_SINCE));
+    assert!(planned_legs(&air).is_empty(), "{:?}", planned_legs(&air));
+}
+
+#[test]
+fn from_rules_15_a_boats_delivery_by_a_detour_goes_round_an_island_and_is_sent_along_it() {
+    // its proposer's waypoint (a detour round other traffic) has the island between it and the zone
+    let land = island(east_north(500.0, 2000.0), 150.0);
+    let w = boat_at(east_north(0.0, 600.0));
+    let via = east_north(500.0, 1000.0);
+    let zone = east_north(500.0, 3000.0);
+    let task = boat_deliver(vec![via], zone);
+    let (old, rs) = decided(task.clone(), &w, &land, &under(HUB_QUEUE_SINCE));
+    assert!(planned_legs(&old).is_empty(), "{:?}", planned_legs(&old));
+    expect(&rs, RuleId::Domain, Outcome::Fail, None);
+    assert!(result(&rs, RuleId::Domain).detail.starts_with("task path leg 1-2 crosses land"), "{}", result(&rs, RuleId::Domain).detail);
+    let (now, rs) = decided(task.clone(), &w, &land, &under(SURFACE_ROUTE_SINCE));
+    expect_pass(&rs, RuleId::Domain);
+    let p = now.route_plans[&sky()].iter().find(|p| p.leg == "task path leg 1-2").expect("the delivery's own leg is planned");
+    assert!(p.no_route.is_none() && !p.via.is_empty(), "{p:?}");
+    // the order goes along the routed leg: its route point, the plan's waypoints, the zone
+    let (_, path) = fleetmesh_decide::plan::dispatch_routes(&spec(task), &now.route_plans);
+    let path = path.expect("a routed path");
+    assert_eq!(path.first(), Some(&via));
+    assert_eq!(path.last(), Some(&zone));
+    assert_eq!(path.len(), 2 + p.via.len());
+}
+
+#[test]
+fn a_rules_15_routed_way_home_replays_and_given_a_rules_14_header_is_found() {
+    let land = island(east_north(0.0, 1800.0), 150.0);
+    let mut r = Rig::new();
+    r.world = boat_at(east_north(0.0, 600.0));
+    let w = r.world.clone();
+    r.engine
+        .agent_port(AgentId::new("agent-planner"))
+        .propose(Proposal::new(boat_deliver(Vec::new(), east_north(0.0, 3000.0)), vec![sky()]), Rationale::new("a plain reason").expect("rationale"), &w, &land)
+        .expect("proposed");
+    let text = r.log.text();
+    assert!(text.contains("the return leg (waypoint 1 to home) routed around land"), "the routed way home is logged with the decision");
+    let report = r.replays();
+    assert!(report.rules_version >= SURFACE_ROUTE_SINCE, "{}", report.rules_version);
+    // the same log with a rules 14 header carries a plan rules 14 could not have made
+    let mut events = fleetmesh_decide::audit::parse_log(&text).expect("parses");
+    let Some(EventBody::RunStarted { rules_version, .. }) = events.first_mut().map(|e| &mut e.body) else {
+        panic!("a log starts with run.started");
+    };
+    *rules_version = Some(HUB_QUEUE_SINCE);
+    let opts = fleetmesh_decide::replay::ReplayOptions { rules: fleetmesh_decide::replay::RulesAccepted::AtLeast(1), ..Default::default() };
+    let rep = fleetmesh_decide::replay::replay_with(&events, &opts);
+    assert!(rep.mismatches.iter().any(|m| m.what.contains("rules markers") && m.logged.contains("route_plans.leg return leg")), "{:?}", rep.mismatches);
+}

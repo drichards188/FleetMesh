@@ -35,7 +35,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use fleetmesh_decide::{LonLat, NearSample, Surface, TerrainOracle, Time};
+use fleetmesh_decide::{Clock, LonLat, NearSample, Surface, TerrainOracle, Time};
 use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -359,6 +359,59 @@ impl TerrainOracle for CacheOracle<'_> {
         found.ok_or_else(|| t.not_answered("every point along the route"))
     }
 }
+
+impl super::Decision {
+    /// Whether each of `pts` is on the surface `uid`'s platform keeps to (water for a boat or a
+    /// sub, land for a ground vehicle; true for an aircraft): a detour's waypoints before
+    /// automation takes it (bd fleetmesh-3mq: a boat's detour round other traffic put its waypoint
+    /// ashore, and the delivery that carried it was refused). Fetched first where tidewater
+    /// answers; a point not answered is not on it.
+    pub(super) async fn keeps_surface(&self, uid: &fleetmesh_decide::Uid, pts: &[LonLat]) -> bool {
+        let Some(b) = super::snapshot::bridge_uid(uid) else { return true };
+        let platform = self
+            .fleet()
+            .get(&b)
+            .and_then(|c| c.read(|v| v.identity.as_ref().and_then(|i| i.str("platform")).map(str::to_string)))
+            .and_then(|p| self.catalog.get(&p).cloned());
+        let Some(need) = platform.and_then(|p| fleetmesh_decide::rules::required_surface(p.domain, p.autopilot)) else {
+            return true;
+        };
+        self.terrain.prefetch(pts).await;
+        let Ok(answers) = self.terrain.oracle().sample(self.clock.now(), pts) else { return false };
+        answers.iter().all(|s| match s {
+            Surface::Water { depth_m } => need == "water" && *depth_m > 0.0,
+            Surface::Land => need == "land",
+            Surface::OutsideCoverage => false,
+        })
+    }
+
+    /// The waypoints of a delivery's detour that are still ahead of vehicle `b` on its way to
+    /// `zone`: one it is already past (more than [`VIA_PASSED_M`] farther along from it toward the
+    /// zone, or within that of it) is dropped with every one before it. A boat held for other
+    /// traffic after its detour was sent back to the detour's waypoint behind it, and that leg was
+    /// refused (bd fleetmesh-3mq).
+    pub(super) fn via_ahead(&self, b: crate::vehicle::Uid, zone: &str, via: Vec<LonLat>) -> Vec<LonLat> {
+        let pos = self.world.vehicles().into_iter().find(|c| c.uid == b).and_then(|c| c.read(|v| v.pos));
+        let (Some((lat, lon)), Some(dest)) = (pos, self.places.drop_zones.get(zone).map(|z| z.at())) else {
+            return via;
+        };
+        let here = LonLat::new(lon, lat);
+        let passed = via.iter().rposition(|p| {
+            let (de, dn) = fleetmesh_decide::geo::enu(*p, dest);
+            let (he, hn) = fleetmesh_decide::geo::enu(*p, here);
+            let len = de.hypot(dn).max(1.0);
+            (he * de + hn * dn) / len > VIA_PASSED_M || he.hypot(hn) <= VIA_PASSED_M
+        });
+        match passed {
+            Some(i) => via[i + 1..].to_vec(),
+            None => via,
+        }
+    }
+}
+
+/// How far past a detour's waypoint toward its zone a vehicle counts as past it, and how near it
+/// counts as at it, m (a boat's waypoint radius, sim/params/boat.parm `WP_RADIUS`, with room).
+const VIA_PASSED_M: f64 = 30.0;
 
 /// The nearest cached sample within `within_m` of `p` (ties: the smaller key).
 fn nearest_cached(cache: &Cache, p: LonLat, within_m: f64) -> Option<NearSample> {

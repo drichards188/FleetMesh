@@ -5,7 +5,10 @@
 //! Which legs: the transit to a task and, for a patrol, each of its legs (the loop back
 //! circle around land is no circle). A boat's or sub's leg that crosses anything but water, a
 //! ground vehicle's that crosses anything but land, and any vehicle's that crosses a no-go area.
-//! autopilot flies on its own, the last is a frozen plan's.
+//! From rules 15 ([`crate::rules::SURFACE_ROUTE_SINCE`]) also a delivery's or a reroute's own legs
+//! (from the route points its proposer gave to the drop zone) and the return leg home of a vehicle
+//! that keeps to a surface: the way home the rules judge, which no order carries (the dispatcher's
+//! own return is a transit, planned as one; a firmware's lost-link RTL runs straight).
 //!
 //! How: a grid over the leg's box widened by [`MARGIN_M`], cells of [`CELL_M`] (coarser when the
 //! box would hold more than [`MAX_CELLS`]), each cell centre answered by the same land/water source
@@ -422,8 +425,14 @@ fn met(leg: &RouteLeg, need: Option<&str>, world: &WorldSnapshot, oracle: &dyn T
         let good = if need == "water" { 'w' } else { 'l' };
         let letters: Vec<char> = answers.iter().map(|a| a.surface.letter()).collect();
         let first_good = letters.iter().position(|c| *c == good).unwrap_or(letters.len());
+        let last_good = letters.iter().rposition(|c| *c == good);
+        let len = crate::geo::haversine_m(leg.from, leg.to);
         for (i, ((p, d), c)) in pts.iter().zip(&letters).enumerate() {
             if *c == good || *c == 'o' || (leg.departs && i < first_good && *d <= LEG_ENDS_M) {
+                continue;
+            }
+            // rules 15: a way home may reach the wrong surface at home, as the domain rule allows
+            if leg.arrives_home && last_good.is_none_or(|g| i > g) && len - d <= LEG_ENDS_M {
                 continue;
             }
             let what = if need == "water" { if *c == 'd' { "shallows" } else { "land" } } else { "water" };
@@ -467,9 +476,14 @@ fn needing(spec: &IntentSpec, world: &WorldSnapshot, oracle: &dyn TerrainOracle,
         let Ok(route) = route_for(spec, v, world, cfg) else { continue };
         // rules 34: a transit's route is planned leg by leg as a patrol's is
         let patrol = matches!(spec.task, Task::Patrol { .. } | Task::Transit { .. });
+        // rules 15: and a delivery's or a reroute's own legs, and a surface vehicle's way home
+        let surface = cfg.at_least(crate::rules::SURFACE_ROUTE_SINCE);
+        let own_legs = patrol || (surface && matches!(spec.task, Task::Deliver { .. } | Task::Reroute { .. }));
+        let way_home = surface && need.is_some();
         for leg in route.legs() {
             let plannable = leg.name.starts_with(crate::route::LegKind::Transit.as_str())
-                || (patrol && leg.name.starts_with(crate::route::LegKind::Task.as_str()));
+                || (own_legs && leg.name.starts_with(crate::route::LegKind::Task.as_str()))
+                || (way_home && leg.name.starts_with(crate::route::LegKind::Return.as_str()));
             if !plannable {
                 continue;
             }
@@ -592,20 +606,30 @@ pub fn dispatch_routes(spec: &IntentSpec, plans: &BTreeMap<Uid, Vec<PlannedLeg>>
             any.then_some(out)
         }
         // rules 34: a transit's route, open (no leg back to its first point)
-        Task::Transit { route } if route.len() >= 2 => {
-            let mut out = Vec::new();
-            let mut any = false;
-            for w in route.windows(2) {
-                out.push(w[0]);
-                if let Some(p) = leg_plan(plans, w[0], w[1]).filter(|p| p.no_route.is_none() && !p.via.is_empty()) {
-                    out.extend_from_slice(&p.via);
-                    any = true;
-                }
-            }
-            out.extend(route.last().copied());
-            any.then_some(out)
+        Task::Transit { route } if route.len() >= 2 => open_path(route, plans),
+        // rules 15: a delivery's route to its drop zone (the zone last) and a reroute's, open
+        Task::Deliver { route, at, .. } if !route.is_empty() => {
+            let mut pts = route.clone();
+            pts.push(*at);
+            open_path(&pts, plans)
         }
+        Task::Reroute { route, .. } if route.len() >= 2 => open_path(route, plans),
         _ => None,
     };
     (via, path)
+}
+
+/// An open route with the waypoints its plans route each leg through; none when no leg of it is.
+fn open_path(route: &[LonLat], plans: &BTreeMap<Uid, Vec<PlannedLeg>>) -> Option<Vec<LonLat>> {
+    let mut out = Vec::new();
+    let mut any = false;
+    for w in route.windows(2) {
+        out.push(w[0]);
+        if let Some(p) = leg_plan(plans, w[0], w[1]).filter(|p| p.no_route.is_none() && !p.via.is_empty()) {
+            out.extend_from_slice(&p.via);
+            any = true;
+        }
+    }
+    out.extend(route.last().copied());
+    any.then_some(out)
 }
