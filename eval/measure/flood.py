@@ -248,6 +248,20 @@ def compute_flood(m: Model, run: dict[str, Any], snaps: list[dict[str, Any]] | N
 
 # ---- important calls ------------------------------------------------------------------------------
 
+# our own spacing, which from rules 20 may stand beside a code the officer may turn an order down
+# for (crates/fleetmesh-decide officer.rs SPACING_CODES, rules.rs TURN_DOWN_SPACING_SINCE)
+SPACING_CODES = ("SEP_HUB_ZONE", "SEP_MARGINAL", "SEP_ROUTE_CONFLICT")
+TURN_DOWN_SPACING_SINCE = 20
+
+
+def turn_down_codes(held: list[str], listed: list[str], rules_version: int | None) -> bool:
+    """Whether an order held for `held` may be turned down by its codes, as the bridge and replay
+    judge it (crates/fleetmesh-decide officer.rs `TurnDown::allows_codes`) under the log's rules."""
+    spacing = isinstance(rules_version, int) and rules_version >= TURN_DOWN_SPACING_SINCE
+    return (any(c in listed for c in held)
+            and all(c in listed or (spacing and c in SPACING_CODES) for c in held))
+
+
 def reserved(i: Item, m: Model, off: dict[str, Any]) -> str | None:
     """Why the policy reserves an item for the person (the officer may only pass it on), or None
     when the policy lets the officer settle it (docs/design/watch-officer.md section 6)."""
@@ -258,8 +272,8 @@ def reserved(i: Item, m: Model, off: dict[str, Any]) -> str | None:
             return f"a {i.kind} goes straight to the person"
         it = m.intents.get(i.intent) if i.intent is not None else None
         td = handle.get("turn_down") or {}
-        if (it is not None and it.source_id == "dispatcher" and i.kind in (td.get("kinds") or []) and i.codes
-                and all(c in (td.get("codes") or []) for c in i.codes)):
+        if (it is not None and it.source_id == "dispatcher" and i.kind in (td.get("kinds") or [])
+                and turn_down_codes(i.codes, td.get("codes") or [], (m.run_started or {}).get("rules_version"))):
             return None
         if i.cell == "stop":
             return "a policy stop: only a person overrides it"

@@ -87,7 +87,8 @@ pub struct Handle {
     /// Alert kinds it may mark handled.
     pub alerts: Vec<String>,
     /// The dispatcher's held orders it may turn down: by kind, and only when every holding
-    /// check's code is one of `codes`. Never a safety kind ([`SAFETY_KINDS`]).
+    /// check's code is one of `codes` (from rules 20, our own spacing may stand beside them:
+    /// [`TurnDown::allows_codes`]). Never a safety kind ([`SAFETY_KINDS`]).
     pub turn_down: TurnDown,
 }
 
@@ -96,6 +97,23 @@ pub struct Handle {
 pub struct TurnDown {
     pub kinds: Vec<String>,
     pub codes: Vec<String>,
+}
+
+/// Our own fleet's spacing: the hub's sequencing and our own routes crossing or close, which
+/// automation keeps whatever the order (delivery-rules.md; the "separation" family of
+/// incidents.md section 2). Other traffic (`SEP_TRAFFIC_*`) is not ours to keep and is not here.
+pub const SPACING_CODES: [&str; 3] = ["SEP_HUB_ZONE", "SEP_MARGINAL", "SEP_ROUTE_CONFLICT"];
+
+impl TurnDown {
+    /// Whether an order held for `codes` may be turned down by its codes (its kind and proposer
+    /// are checked beside this): every code is one of `codes`, or, from rules 20
+    /// ([`crate::rules::TURN_DOWN_SPACING_SINCE`]), our own spacing ([`SPACING_CODES`]) beside at
+    /// least one that is. The bridge asks under its rules, replay under the log's.
+    pub fn allows_codes(&self, held: &[String], rules: &crate::rules::RulesConfig) -> bool {
+        let listed = |c: &String| self.codes.contains(c);
+        let spacing = |c: &String| rules.turn_down_spacing() && SPACING_CODES.contains(&c.as_str());
+        held.iter().any(listed) && held.iter().all(|c| listed(c) || spacing(c))
+    }
 }
 
 /// The dispatcher's agent id (the bridge's own automation): the only proposer whose held orders
@@ -309,6 +327,20 @@ mod tests {
         let mut p = policy();
         p.handle.turn_down.kinds.push("return_to_hub".into());
         assert!(p.validate().expect_err("a safety order").contains("safety order"));
+    }
+
+    #[test]
+    fn our_own_spacing_rides_along_in_a_turn_down_from_rules_20() {
+        let t = TurnDown { kinds: vec!["deliver".into()], codes: vec!["GEOFENCE_RESTRICTED".into()] };
+        let codes = |c: &[&str]| c.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let now = crate::rules::RulesConfig::default();
+        let before = crate::rules::RulesConfig { rules_version: crate::rules::TURN_DOWN_SPACING_SINCE - 1, ..now.clone() };
+        let with_hub = codes(&["GEOFENCE_RESTRICTED", "SEP_HUB_ZONE"]);
+        assert!(t.allows_codes(&with_hub, &now) && !t.allows_codes(&with_hub, &before));
+        assert!(t.allows_codes(&codes(&["GEOFENCE_RESTRICTED"]), &before), "a listed code alone, as before");
+        assert!(!t.allows_codes(&codes(&["SEP_HUB_ZONE"]), &now), "spacing alone is never turned down");
+        assert!(!t.allows_codes(&codes(&["GEOFENCE_RESTRICTED", "SEP_TRAFFIC_CONFLICT"]), &now), "other traffic is the person's");
+        assert!(!t.allows_codes(&[], &now));
     }
 
     #[test]

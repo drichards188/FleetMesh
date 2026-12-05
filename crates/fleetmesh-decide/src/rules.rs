@@ -610,9 +610,20 @@ pub const ENERGY_PRIORITY_SINCE: u32 = 18;
 /// The policy grows `[rules.delivery.nav.cross_check]` and the two traffic keys (schema 9).
 pub const VESSEL_WATCH_SINCE: u32 = 19;
 
+/// Rules 20: the watch officer may turn down a dispatcher's order
+/// held for one of `[officer.handle.turn_down] codes` with our own fleet's spacing beside it
+/// ([`crate::officer::SPACING_CODES`]: the hub's sequencing, our own routes crossing), as that
+/// spacing rides along in a pattern (incidents.md section 2): automation keeps it whatever the
+/// order, and an order not sent needs none. Under older rules every code had to be listed, so a
+/// route into an active restriction that also met the hub's sequencing was the person's (3 of the
+/// 22 held orders the AI officer escalated in a one-site harbour-city hour, 3 of 13 in the first
+/// half hour at four sites, 2026-12-05). Spacing alone is still never turned down. Logs nothing
+/// new: replay checks a turn-down under the log's rules ([`RulesConfig::turn_down_spacing`]).
+pub const TURN_DOWN_SPACING_SINCE: u32 = 20;
+
 /// Rules 22: the dispatcher knows each parcel's commitment (docs/design/decision-stakes.md steps 3
-/// and 5, docs/DECISIONS.md 2026-12-05, "Commitments with penalties"). Rules 20 and 21 are other
-/// changes built beside this one; this build has none of their behaviour.
+/// and 5, docs/DECISIONS.md 2026-12-05, "Commitments with penalties"). Rules 20
+/// ([`TURN_DOWN_SPACING_SINCE`]) and 21 are other changes built beside this one.
 ///
 /// - **The order parcels are placed in.** A parcel's job carries a commitment from the price list
 ///   (`sim/prices.toml`, measurement only until now): its cut-off (when the commitment is lost) and
@@ -843,6 +854,12 @@ impl RulesConfig {
     pub fn standing_approvals(&self) -> bool {
         self.at_least(STANDING_APPROVALS_SINCE)
             && self.delivery.as_ref().is_none_or(|d| d.dropzone.standing_approvals != Some(false))
+    }
+
+    /// Rules 20: whether our own spacing may stand beside the codes the officer may turn an order
+    /// down for ([`TURN_DOWN_SPACING_SINCE`], [`crate::officer::TurnDown::allows_codes`]).
+    pub fn turn_down_spacing(&self) -> bool {
+        self.at_least(TURN_DOWN_SPACING_SINCE)
     }
 }
 

@@ -558,8 +558,9 @@ record) is **important** when either:
 
 - **the policy reserves it for the person**: the logged policy's `[officer]` (run.started) does not
   let the officer settle it. A held order is the person's unless it is the dispatcher's, of a kind
-  in `[officer.handle.turn_down] kinds`, held only for codes in its `codes` (the officer may turn it
-  down); a bypassed kind and a policy stop (risk matrix cell `stop`) always are. An alert is the
+  in `[officer.handle.turn_down] kinds`, held only for codes in its `codes`, or from rules 20 for
+  one of them with our own spacing beside it (the officer may turn it down; `TurnDown::allows_codes`
+  in the decide crate); a bypassed kind and a policy stop (risk matrix cell `stop`) always are. An alert is the
   person's unless its kind is in `[officer.handle] alerts`; a bypassed kind always is. The same rule
   applies to every arm, the officer's or not.
 - **truth shows tier 1 or tier 2 harm after it**: a contact proxy or an empty battery on one of its

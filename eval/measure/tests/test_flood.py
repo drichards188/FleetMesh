@@ -111,6 +111,16 @@ def test_without_the_inbox_record_the_flood_says_why(tmp_path):
     assert m["flood"]["person"]["total"] == 2, "the audit-based counts are still given"
 
 
+def test_the_codes_an_order_may_be_turned_down_for_follow_the_logs_rules():
+    from eval import policy_file
+    from eval.measure import flood
+    assert flood.TURN_DOWN_SPACING_SINCE == policy_file._rules_const("TURN_DOWN_SPACING_SINCE")
+    listed, both = ["GEOFENCE_RESTRICTED"], ["GEOFENCE_RESTRICTED", "SEP_HUB_ZONE"]
+    assert flood.turn_down_codes(both, listed, 20) and not flood.turn_down_codes(both, listed, 17)
+    assert not flood.turn_down_codes(["SEP_HUB_ZONE"], listed, 20), "spacing alone is the person's"
+    assert not flood.turn_down_codes(["GEOFENCE_RESTRICTED", "SEP_TRAFFIC_CONFLICT"], listed, 20)
+
+
 def test_compare_carries_the_flood_table(tmp_path):
     officer_run(tmp_path)
     c = compare([tmp_path])

@@ -18,7 +18,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use fleetmesh_decide::officer::{ItemClass, OfficerPolicy, Release, Route, TriageInput, Verdict};
-use fleetmesh_decide::{AgentId, EventBody, Intent, IntentId, Outcome, Source, Time};
+use fleetmesh_decide::{AgentId, EventBody, Intent, IntentId, Outcome, RulesConfig, Source, Time};
 use serde_json::{Value, json};
 
 use super::alerts::Alert;
@@ -286,17 +286,17 @@ impl Triage {
 
     /// The officer's verdict on an item it holds, checked against the policy
     /// (docs/design/watch-officer.md section 4): the event to log, or why it is refused.
-    pub fn verdict(&mut self, p: &OfficerPolicy, by: &AgentId, item: &str, v: VerdictIn, now: Time) -> Result<EventBody, String> {
-        self.check(p, by, item, &v)?;
+    pub fn verdict(&mut self, p: &OfficerPolicy, rules: &RulesConfig, by: &AgentId, item: &str, v: VerdictIn, now: Time) -> Result<EventBody, String> {
+        self.check(p, rules, by, item, &v)?;
         let VerdictIn { verdict, note, recommendation, intents } = v;
         let r = self.active.get_mut(item).expect("checked");
         r.stage = Stage::Decided { verdict, note: note.clone(), recommendation: recommendation.clone(), intents: intents.clone(), at: now };
         Ok(EventBody::TriageVerdict { item: item.to_string(), by: by.clone(), verdict, note, recommendation, intents })
     }
 
-    /// Whether the officer may give this verdict on this item now (the policy's limits), without
-    /// giving it.
-    pub fn check(&self, p: &OfficerPolicy, by: &AgentId, item: &str, v: &VerdictIn) -> Result<(), String> {
+    /// Whether the officer may give this verdict on this item now (the policy's limits, under the
+    /// run's `rules`), without giving it.
+    pub fn check(&self, p: &OfficerPolicy, rules: &RulesConfig, by: &AgentId, item: &str, v: &VerdictIn) -> Result<(), String> {
         let (verdict, note, recommendation) = (v.verdict, &v.note, &v.recommendation);
         if by.as_str() != p.agent {
             return Err(format!("only the watch officer ({}) triages the Inbox", p.agent));
@@ -333,10 +333,9 @@ impl Triage {
                 let ok = r.input.class == ItemClass::Held
                     && r.input.agent.as_deref() == Some(fleetmesh_decide::officer::DISPATCHER)
                     && t.kinds.contains(&r.input.kind)
-                    && !r.input.codes.is_empty()
-                    && r.input.codes.iter().all(|c| t.codes.contains(c));
+                    && t.allows_codes(&r.input.codes, rules);
                 if !ok {
-                    return Err("the policy does not let the officer turn this order down ([officer.handle.turn_down]: the dispatcher's orders of those kinds, held only for those codes); escalate it".into());
+                    return Err("the policy does not let the officer turn this order down ([officer.handle.turn_down]: the dispatcher's orders of those kinds, held only for those codes, our own spacing beside them); escalate it".into());
                 }
             }
         }
@@ -506,7 +505,7 @@ mod tests {
         let now = Time::from_secs(1001);
         t.step(&p, now, 1001.0, items(vec![held("deliver", "dispatcher"), held("pickup", "dispatcher"), held("reroute", "agent-planner")], vec![alert("drop_not_clear"), alert("nav_monitor")]));
         let v = |t: &mut Triage, by: &AgentId, item: &str, verdict: Verdict, rec: Option<&str>| {
-            t.verdict(&p, by, item, VerdictIn { verdict, note: "because".into(), recommendation: rec.map(str::to_string), intents: vec![] }, now)
+            t.verdict(&p, &RulesConfig::default(), by, item, VerdictIn { verdict, note: "because".into(), recommendation: rec.map(str::to_string), intents: vec![] }, now)
         };
         assert!(v(&mut t, &AgentId::new("agent-planner"), "alert:drop_not_clear", Verdict::Handled, None).is_err(), "not the officer");
         assert!(v(&mut t, &officer, "alert:nav_monitor", Verdict::Handled, None).is_err(), "not an alert it may handle");

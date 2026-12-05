@@ -2528,6 +2528,29 @@ mod triage {
     }
 
     #[test]
+    fn a_turn_down_with_our_own_spacing_beside_its_code_is_the_officers_from_rules_20() {
+        // TURN_DOWN_SPACING_SINCE: a route into a restriction that also meets the hub's sequencing
+        let turned_down = |version: u32| {
+            let mut p = Policy::load(&root().join("sim/policy.toml")).expect("the shipped policy");
+            p.rules.rules_version = version;
+            let mut r = Rig::with_policy(p);
+            rec(&mut r, EventBody::TriageWatch { agent: officer(), on: true });
+            r.clock.advance_ms(1000);
+            let input = held("dispatcher", &["GEOFENCE_RESTRICTED", "SEP_HUB_ZONE"]);
+            assert!(matches!(routed(&mut r, "intent:8", input), Route::Officer { .. }));
+            r.clock.advance_ms(5_000);
+            rec(&mut r, EventBody::TriageVerdict { item: "intent:8".into(), by: officer(), verdict: Verdict::TurnedDown, note: "the street fair's restriction".into(), recommendation: None, intents: vec![] });
+            r
+        };
+        // a log at rules 20 replays under its own rules (the default replay takes the newest only)
+        let at = replay_any(&turned_down(fleetmesh_decide::TURN_DOWN_SPACING_SINCE).log.text());
+        assert!(at.ok(), "{:?}", at.mismatches);
+        turned_down(fleetmesh_decide::RULES_VERSION).replays();
+        let w = whats(&turned_down(fleetmesh_decide::TURN_DOWN_SPACING_SINCE - 1));
+        assert!(w.iter().any(|w| w.contains("outside what the policy lets the officer do")), "{w:?}");
+    }
+
+    #[test]
     fn a_verdict_outside_the_policy_or_by_another_agent_is_found() {
         let mut r = on_watch();
         // the officer may not handle a held order, only turn it down or escalate it

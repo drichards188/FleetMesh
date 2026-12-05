@@ -2417,13 +2417,17 @@ impl Decision {
     /// section 4): logged, or refused with why.
     pub fn triage_verdict(&self, by: &fleetmesh_decide::AgentId, item: &str, mut v: triage::VerdictIn) -> Result<Value, String> {
         let verdict = v.verdict;
-        let Some(officer) = self.lock().engine.policy().officer.clone() else {
+        let (officer, rules) = {
+            let core = self.lock();
+            (core.engine.policy().officer.clone(), core.engine.policy().rules.clone())
+        };
+        let Some(officer) = officer else {
             return Err("this run's policy has no [officer]: nothing is triaged".into());
         };
         // turning down a dispatcher's order: the policy's limits first, then the dispatcher
         // withdraws its own proposal, then the verdict is logged (docs/design/watch-officer.md 4)
         if verdict == fleetmesh_decide::officer::Verdict::TurnedDown {
-            self.triage.lock().unwrap_or_else(|e| e.into_inner()).check(&officer, by, item, &v)?;
+            self.triage.lock().unwrap_or_else(|e| e.into_inner()).check(&officer, &rules, by, item, &v)?;
             let id = item
                 .strip_prefix("intent:")
                 .and_then(|n| n.parse::<u64>().ok())
@@ -2438,7 +2442,7 @@ impl Decision {
         let now = self.clock.now();
         let ev = {
             let mut t = self.triage.lock().unwrap_or_else(|e| e.into_inner());
-            t.verdict(&officer, by, item, v, now)?
+            t.verdict(&officer, &rules, by, item, v, now)?
         };
         core.engine.record_triage(ev).map_err(|e| e.to_string())?;
         drop(core);

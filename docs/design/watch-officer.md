@@ -229,30 +229,39 @@ visibility in the hour's last ten minutes (alone, or beside other traffic, or be
 had formed), and 14 routes into the street fair's restriction, which the careful person rejects
 every time and the officer escalated with "Don't send". Its escalations the person did not need
 were notices: 22 `traffic_conflict` and 7 `traffic_noncooperative_near` alerts about a silent
-aircraft lingering at the Marina, each escalated with "Look at the silent aircraft". Four changes:
+aircraft lingering at the Marina, each escalated with "Look at the silent aircraft". Five changes:
 
 - **A pattern of several causes** (incidents.md section 2): items held for the same mix of
   families at one hub are a pattern of their own, so the boats are one card a time.
 - **The policy lets the officer turn down a route into an active restriction**
   (`GEOFENCE_RESTRICTED` in `[officer.handle.turn_down] codes`): not flying answers it, and a
-  turn-down counts as a try as the person's rejection does. A hold of it beside another code (other
-  traffic, our own spacing) is still the person's.
+  turn-down counts as a try as the person's rejection does. A hold of it beside other traffic is
+  still the person's.
+- **Our own spacing rides along in a turn-down** (rules 20, `TURN_DOWN_SPACING_SINCE`): an order
+  held for a code the officer may turn down and for the hub's sequencing or our own routes
+  (`SEP_HUB_ZONE`, `SEP_MARGINAL`, `SEP_ROUTE_CONFLICT`) is the officer's to turn down, as that
+  spacing rides along in a pattern; spacing alone never is. In the first AI runs with the changes
+  above it was 3 of the 22 held orders escalated in a one-site hour and 3 of 13 in half an hour at
+  four sites. Replay checks a turn-down under the log's rules.
 - **The prompt** settles other traffic automation keeps clear of even when it lingers (said once
   in the summary), turns down what the policy lets it turn down when not sending is plainly right,
   escalates a pattern of several causes with one line, and names an order offered again for the
   same reasons ("Don't send again: the same current and ship as at 12:04").
 - **Due first** (bd fleetmesh-enc): the update names the items within 45 s of their deadline
   (`Due first`, agents/watch/picture.py `due_first`), and the prompt has the officer give them their
-  verdicts from the update before it reads anything, several at once.
+  verdicts from the update before it reads anything, several at once. A held order whose codes
+  alone say it should not go is turned down there too, after one look at its parcel: in the first
+  runs the officer escalated such routes "Not read" when they were due first and turned them down
+  when it had time to read them.
 
 **With more sites** (2026-12-05) the headless officer's hourly wake budget is the live driver's 90
 at one site and, from two sites, the most its batching can use: one wake per held order's batch
 wait, 180 an hour at 20 s (eval/headless/run.py `officer_wakes_per_hour`). A budget spent before
 the hour is out leaves the rest of the hour's items to reach the person untriaged; a larger one is
 never used, since an item waits its batch before it wakes the officer. With no budget the scripted
-officer took 82 wakes in a four-site harbour-city hour (18 in its busiest ten minutes) and up to 23
-in ten minutes of an eight-site one. The update lists up to 60 waiting items; the busiest wake of
-those runs had 18.
+officer took 82 wakes in a four-site harbour-city hour (18 in its busiest ten minutes) and 117 in an
+eight-site one (25), so 90 would have run out at four sites in a busy hour and at eight within the
+hour. The update lists up to 60 waiting items; the busiest wake of those runs had 35.
 
 ## 10. Measurement (phase 8)
 

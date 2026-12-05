@@ -5572,8 +5572,7 @@ impl TriageCheck {
                                     && input.agent.as_deref() == Some(crate::officer::DISPATCHER)
                                     && t.kinds.contains(&input.kind)
                                     && !crate::officer::SAFETY_KINDS.contains(&input.kind.as_str())
-                                    && !input.codes.is_empty()
-                                    && input.codes.iter().all(|c| t.codes.contains(c));
+                                    && t.allows_codes(&input.codes, &pol.rules);
                                 if ok { Ok(()) } else { Err(format!("[officer.handle.turn_down] {t:?}, the dispatcher's orders only")) }
                             }
                         };
