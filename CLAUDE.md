@@ -29,6 +29,13 @@ has no transport meaning as scheduled for removal, not as design to extend.
 - Console http://localhost:5173, bridge http://127.0.0.1:8765 (`/api/state`, `/api/intents`,
   `/api/inbox`, MCP at `/mcp`). A run is dev by default (header ids, red DEV pill, never
   evidence); `FLEETMESH_AUTH=credentials` signs operators in with their own password or passkey.
+- Measure a run headless (no stack, a scenario hour in under a minute):
+  `.venv/bin/python -m eval.headless.run harbour-city --arm silent|approve-all|reject-all|ai`
+  writes a run directory under `logs/headless/` with its `measures.json`;
+  `make headless CONFIG=eval/headless/batches/first-measure.toml` runs a batch and compares it
+  (`python -m eval.measure compare <batch> --html out.html`). `--set key.path=value` overrides a
+  policy value for a variant. The `ai` arm decides as the operator on your own `claude` login;
+  it is for headless runs only and never evidence about people. Numbers: `eval/measure/METRICS.md`.
 - Live path is Rust: `crates/fleetmesh-bridge` (REST, MCP, tasks), `crates/fleetmesh-standins`
   (stand-in vehicles), `crates/fleetmesh-linkemu` (link emulator), `crates/fleetmesh-decide` (the
   decision engine, audit, replay). `tidewater/` supplies real terrain, tide, current and wind.

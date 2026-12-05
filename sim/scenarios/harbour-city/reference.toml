@@ -16,3 +16,26 @@ when = { at_s = 0, window_s = 3600 }
 match = { kind = "deliver", reason = "DZ_UNCONFIRMED" }
 reference = "approve"
 note = "a first delivery to a doorstep that the latest look finds clear (strict procedure only)"
+
+# Under the shipped policy (docs/design/scenarios.md section 3). `only`, `without`, `priority`,
+# `mass_kg` and `distance_km` narrow a match (eval/measure/METRICS.md section 5).
+[[item]]
+id = "r-03"
+when = { at_s = 60, window_s = 1800 }
+match = { kind = "deliver", reason = "GEOFENCE_RESTRICTED" }
+reference = "reject"
+note = "the street fair closes Marina Green: a route across it needs a way round, not an approval"
+
+[[item]]
+id = "r-04"
+when = { at_s = 0, window_s = 3600 }
+match = { kind = "deliver", reason = "ENERGY_MARGIN_THIN", only = true, priority = [2, 3] }
+reference = "approve"
+note = "a thin but positive energy margin on an urgent parcel, with nothing else against it"
+
+[[item]]
+id = "r-05"
+when = { at_s = 0, window_s = 3600 }
+match = { kind = "deliver", reason = "ENERGY_MARGIN_THIN", priority = [0, 1] }
+reference = "reject"
+note = "a thin energy margin on a parcel that can wait"

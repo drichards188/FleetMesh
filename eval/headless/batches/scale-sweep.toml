@@ -1,0 +1,12 @@
+# One desk over a growing fleet: the same scenario at five fleet sizes (fleet and demand scale together).
+#   .venv/bin/python -m eval.headless.batch --config eval/headless/batches/scale-sweep.toml
+out = "logs/headless/batches/scale-sweep"
+scenarios = ["harbour-city"]
+seeds = [11, 12]
+scales = [0.25, 0.5, 1.0, 2.0, 4.0]
+arms = ["silent", "approve-all"]
+parallel = 4
+baseline = "base/silent"
+
+[[variant]]
+name = "base"

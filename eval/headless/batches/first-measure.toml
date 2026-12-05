@@ -1,0 +1,32 @@
+# The first measurement batch: what the person's decisions are worth, and what two policy changes do.
+#   .venv/bin/python -m eval.headless.batch --config eval/headless/batches/first-measure.toml
+# Arms: nobody answers (policy's default on silence), a script that approves or rejects everything
+# ten seconds an item, and a model that makes every operator decision (on your own claude login).
+# The model arm is run apart, on the base policy:  ... --arms ai --only-variants base --seeds 11,12
+out = "logs/headless/batches/first-measure"
+scenarios = ["harbour-city", "wind-event"]
+seeds = [11, 12, 13]
+scales = [1.0]
+arms = ["silent", "approve-all", "reject-all"]
+parallel = 6
+parallel_ai = 2
+baseline = "base/silent"
+
+[ai]
+backend = "claude"
+model = "sonnet"
+effort = "medium"
+max_calls = 200
+
+[[variant]]
+name = "base"
+
+# a thin energy margin no longer waits for a person: margins above zero go on their own
+[[variant]]
+name = "energy-band-0"
+set = { "rules.delivery.energy.hold_band_pct" = 0.0 }
+
+# cargo in the marginal band is no longer asked about: the matrix cell goes from ask_go to go
+[[variant]]
+name = "cargo-marginal-go"
+set = { "risk.class.cargo_only.marginal" = "go" }

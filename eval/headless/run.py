@@ -1,0 +1,856 @@
+"""One headless episode of a delivery scenario under an operator arm, written to a run directory.
+
+    python -m eval.headless.run harbour-city --arm approve-all --scale 0.25 --end-s 900
+    python -m eval.headless.run harbour-city --arm ai --scale 0.25 --end-s 600 --model sonnet
+    python -m eval.headless.run harbour-city --arm silent --set risk.marginal_from=0.85 --variant m85
+
+The episode is crates/fleetmesh-headless (eval/headless/sim.py drives it): the bridge's own code,
+stand-in vehicles, the link emulator and traffic in one process on a paused clock. The runner
+steps it every `--step-s` simulated seconds (and at the instants the arm asks for), reads the
+Inbox at each stop and hands it to the arm (eval/headless/arms.py; the model's arm is
+eval/headless/operator_ai.py), applies what the arm returns through the bridge's operator API
+under the arm's operator id (`op-script`, `op-ai`), samples the simulator's truth every 10
+simulated seconds, and at the end calls `eval.measure.compute(run_dir)` when that package is
+there.
+
+The run directory (the measurement contract, section 3):
+
+    run.json             what ran and how (written at the start, rewritten at the end; a failed
+                         run has `ok: false` and its `error`)
+    audit.jsonl          the bridge's audit log
+    truth.jsonl          one truth sample per line, every 10 simulated seconds
+    decisions.jsonl      one line per action the arm took or tried
+    sim.log              the episode's stdout and stderr
+    measures.json        eval.measure's, when it is installed
+
+and beside them `spec.json` (the episode spec), `policy.toml` (the modified policy, only with
+`--set`), `model_calls.jsonl` and `model_prompts.jsonl` (the ai arm), `error.txt` (a failed
+run's traceback) and `work/` (the episode's working directory).
+
+`--set key.path=value` runs under a modified copy of the policy: the value is read as TOML (a
+bare word that is not TOML is a string), the key must exist unless `--set-new`, the new value
+must be of the old one's type, and the copy is checked to parse to exactly the original with
+the overrides applied. The copy keeps the original's text and comments where the key can be
+edited in place; otherwise it is the policy written out again from its parsed form.
+
+Seeds: `--seed N` goes to `FLEETMESH_SCENARIO_SEED` (the bridge: demand, observations) and to
+`scripts/scenario_spec.py --seed` (the stand-ins and the link emulator); without it, the
+scenario's own seed. A binary older than the seed override ignores the variable (run.json says
+which seed was asked for; the audit log's run header, where the binary writes one, says which
+one ran).
+"""
+
+from __future__ import annotations
+
+import argparse
+import copy
+import datetime as dt
+import hashlib
+import json
+import math
+import os
+import shutil
+import re
+import subprocess
+import sys
+import time
+import tomllib
+import traceback
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from . import REPO
+from .arms import ARMS, Action, Arm, hold_codes, matrix_cell, parcel_of, request_of, risk_class, make_arm
+from .sim import BINARY, Sim
+
+TRUTH_EVERY_S = 10.0
+PY = REPO / ".venv" / "bin" / "python"
+SCENARIOS = REPO / "sim" / "scenarios"
+LAND_WATER_GRID = REPO / "sim" / "terrain" / "golden-gate.water.grid.gz"
+# port blocks: one per concurrent episode, below the ephemeral range (CLAUDE.md)
+PORT_SLOTS = 9
+
+
+# ---- policy overrides -------------------------------------------------------------------------
+
+class PolicyOverrideError(ValueError):
+    pass
+
+
+_BARE = re.compile(r"^[A-Za-z0-9_-]+$")
+
+
+def parse_value(text: str) -> Any:
+    """A `--set` value: TOML (`0.85`, `true`, `"x"`, `["A", "B"]`, `{ a = 1 }`), or else the bare
+    text as a string (`ask_safe`)."""
+    try:
+        return tomllib.loads(f"v = {text}")["v"]
+    except tomllib.TOMLDecodeError:
+        return text
+
+
+def parse_overrides(pairs: list[str]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for p in pairs or []:
+        if "=" not in p:
+            raise PolicyOverrideError(f"--set {p!r}: key.path=value")
+        k, v = p.split("=", 1)
+        k = k.strip()
+        if not k or any(not part for part in k.split(".")):
+            raise PolicyOverrideError(f"--set {p!r}: an empty key")
+        out[k] = parse_value(v.strip())
+    return out
+
+
+def toml_key(k: str) -> str:
+    return k if _BARE.match(k) else json.dumps(k)
+
+
+def dump_value(v: Any) -> str:
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, int):
+        return str(v)
+    if isinstance(v, float):
+        if math.isnan(v):
+            return "nan"
+        if math.isinf(v):
+            return "inf" if v > 0 else "-inf"
+        return repr(v)
+    if isinstance(v, str):
+        return json.dumps(v, ensure_ascii=False)
+    if isinstance(v, (dt.datetime, dt.date, dt.time)):
+        return v.isoformat()
+    if isinstance(v, list):
+        return "[" + ", ".join(dump_value(x) for x in v) + "]"
+    if isinstance(v, dict):
+        return "{ " + ", ".join(f"{toml_key(k)} = {dump_value(x)}" for k, x in v.items()) + " }" if v else "{}"
+    raise PolicyOverrideError(f"cannot write {v!r} as TOML")
+
+
+def _is_aot(v: Any) -> bool:
+    return isinstance(v, list) and bool(v) and all(isinstance(x, dict) for x in v)
+
+
+def dumps_toml(data: dict) -> str:
+    """A parsed TOML document written out again (comments are lost; the meaning is kept)."""
+    lines: list[str] = []
+
+    def table(d: dict, path: list[str]) -> None:
+        for k, v in d.items():
+            if not isinstance(v, dict) and not _is_aot(v):
+                lines.append(f"{toml_key(k)} = {dump_value(v)}")
+        for k, v in d.items():
+            p = path + [k]
+            name = ".".join(toml_key(x) for x in p)
+            if isinstance(v, dict):
+                lines.extend(["", f"[{name}]"])
+                table(v, p)
+            elif _is_aot(v):
+                for el in v:
+                    lines.extend(["", f"[[{name}]]"])
+                    table(el, p)
+
+    table(data, [])
+    return "\n".join(lines).lstrip("\n") + "\n"
+
+
+def _kind(v: Any) -> str:
+    if isinstance(v, bool):
+        return "a boolean"
+    if isinstance(v, (int, float)):
+        return "a number"
+    if isinstance(v, str):
+        return "a string"
+    if isinstance(v, list):
+        return "an array"
+    if isinstance(v, dict):
+        return "a table"
+    return type(v).__name__
+
+
+def _coerce(key: str, old: Any, new: Any) -> Any:
+    if _kind(old) != _kind(new):
+        raise PolicyOverrideError(f"{key} is {_kind(old)} ({old!r}); {new!r} is {_kind(new)}")
+    if isinstance(old, float) and isinstance(new, int) and not isinstance(new, bool):
+        return float(new)
+    if isinstance(old, int) and not isinstance(old, bool) and isinstance(new, float):
+        if not new.is_integer():
+            raise PolicyOverrideError(f"{key} is a whole number ({old!r}); {new!r} is not")
+        return int(new)
+    return new
+
+
+def set_path(data: dict, key: str, value: Any, allow_new: bool = False) -> None:
+    """Set `key` (dotted; a number indexes an array) in `data`, in place."""
+    parts = key.split(".")
+    cur: Any = data
+    for i, p in enumerate(parts):
+        last = i == len(parts) - 1
+        where = ".".join(parts[: i + 1])
+        if isinstance(cur, list):
+            try:
+                idx = int(p)
+                cur[idx]
+            except (ValueError, IndexError):
+                raise PolicyOverrideError(f"{where}: {p!r} is not an index of the array at "
+                                          f"{'.'.join(parts[:i]) or 'the top'}") from None
+            if last:
+                cur[idx] = _coerce(key, cur[idx], value)
+                return
+            cur = cur[idx]
+        elif isinstance(cur, dict):
+            if p not in cur:
+                if not allow_new:
+                    raise PolicyOverrideError(f"the policy has no {where} (to add a key, use --set-new)")
+                if last:
+                    cur[p] = value
+                    return
+                cur[p] = {}
+            elif last:
+                cur[p] = _coerce(key, cur[p], value)
+                return
+            cur = cur[p]
+        else:
+            raise PolicyOverrideError(f"{'.'.join(parts[:i])} is a value, not a table")
+
+
+_HEADER = re.compile(r"^\s*(\[\[|\[)\s*([A-Za-z0-9_.\- ]+?)\s*(\]\]|\])\s*(?:#.*)?$")
+
+
+def _escaped(text: str, k: int) -> bool:
+    n = 0
+    while k - 1 - n >= 0 and text[k - 1 - n] == "\\":
+        n += 1
+    return n % 2 == 1
+
+
+def _skip_string(text: str, i: int) -> tuple[int, int]:
+    """At a string's opening quote: (the index after it closes, the newlines inside)."""
+    n = len(text)
+    for q in ('"""', "'''"):
+        if text.startswith(q, i):
+            j = i + 3
+            while True:
+                k = text.find(q, j)
+                if k < 0:
+                    return n, text.count("\n", i)
+                if q == '"""' and _escaped(text, k):
+                    j = k + 1
+                    continue
+                while text.startswith(q[0], k + 3):  # up to two quotes may close the content
+                    k += 1
+                return k + 3, text.count("\n", i, k)
+    q = text[i]
+    j = i + 1
+    while j < n and text[j] != "\n":
+        if q == '"' and text[j] == "\\":
+            j += 2
+            continue
+        if text[j] == q:
+            return j + 1, 0
+        j += 1
+    return j, 0
+
+
+def _toplevel_lines(text: str) -> list[bool]:
+    """For each line, whether it starts outside any array, inline table or multi-line string."""
+    top = [True]
+    depth = 0
+    i, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        if c in "\"'":
+            j, nl = _skip_string(text, i)
+            top.extend([False] * nl)
+            i = j
+            continue
+        if c == "#":
+            j = text.find("\n", i)
+            i = n if j < 0 else j
+            continue
+        if c == "\n":
+            top.append(depth == 0)
+        elif c in "[{":
+            depth += 1
+        elif c in "]}":
+            depth = max(0, depth - 1)
+        i += 1
+    return top
+
+
+def _value_end(text: str, i: int) -> int:
+    """From a value's first character: the index just after it (comments and trailing space
+    excluded)."""
+    depth = 0
+    n = len(text)
+    end = i
+    while i < n:
+        c = text[i]
+        if c in "\"'":
+            i, _ = _skip_string(text, i)
+            end = i
+            continue
+        if c == "#":
+            if depth == 0:
+                break
+            j = text.find("\n", i)
+            i = n if j < 0 else j
+            continue
+        if c == "\n" and depth == 0:
+            break
+        if c in "[{":
+            depth += 1
+        elif c in "]}":
+            depth -= 1
+        i += 1
+        if not c.isspace():
+            end = i
+    return end
+
+
+def _text_set(text: str, key: str, value: Any, allow_new: bool) -> str | None:
+    """`key` set to `value` in the TOML text itself, comments kept; None where this simple editor
+    cannot place it (the caller writes the document out again instead)."""
+    parts = key.split(".")
+    lines = text.split("\n")
+    top = _toplevel_lines(text)
+    offsets = [0]
+    for line in lines[:-1]:
+        offsets.append(offsets[-1] + len(line) + 1)
+    headers: list[tuple[int, tuple[str, ...]]] = []  # (line, canonical path)
+    aot_count: dict[tuple[str, ...], int] = {}
+    aot_names: set[tuple[str, ...]] = set()
+    for li, line in enumerate(lines):
+        if li < len(top) and top[li]:
+            m = _HEADER.match(line)
+            if not m or (m.group(1) == "[[") != (m.group(3) == "]]"):
+                continue
+            path = tuple(p.strip() for p in m.group(2).split("."))
+            if m.group(1) == "[[":
+                idx = aot_count.get(path, 0)
+                aot_count[path] = idx + 1
+                aot_names.add(path)
+                headers.append((li, path + (str(idx),)))
+            else:
+                if any(path[:j] in aot_names for j in range(1, len(path))):
+                    return None  # a sub-table of an array of tables: not placed here
+                headers.append((li, path))
+    sections = [(-1, ())] + headers
+    best = None
+    for si, (li, path) in enumerate(sections):
+        if len(path) < len(parts) and tuple(parts[: len(path)]) == path:
+            if best is None or len(path) > len(sections[best][1]):
+                best = si
+    if best is None:
+        return None
+    hline, hpath = sections[best]
+    end_line = sections[best + 1][0] if best + 1 < len(sections) else len(lines)
+    rest = parts[len(hpath):]
+    pat = re.compile(r"^\s*" + r"\s*\.\s*".join(re.escape(p) for p in rest) + r"\s*=")
+    for li in range(hline + 1, end_line):
+        if li < len(top) and top[li]:
+            m = pat.match(lines[li])
+            if m:
+                start = offsets[li] + m.end()
+                while start < len(text) and text[start] in " \t":
+                    start += 1
+                stop = _value_end(text, start)
+                return text[:start] + dump_value(value) + text[stop:]
+    if not allow_new:
+        return None
+    new_line = f"{'.'.join(toml_key(p) for p in rest)} = {dump_value(value)}"
+    if best == 0:
+        at = headers[0][0] if headers else len(lines)
+        return "\n".join(lines[:at] + [new_line] + lines[at:])
+    return "\n".join(lines[: hline + 1] + [new_line] + lines[hline + 1:])
+
+
+def apply_overrides(text: str, overrides: dict[str, Any], allow_new: bool = False) -> tuple[str, dict, str]:
+    """The policy text with `overrides` set, checked to parse to the original with them applied.
+    Returns (text, the parsed result, how: "edited" or "rewritten")."""
+    data = tomllib.loads(text)
+    expected = copy.deepcopy(data)
+    for k, v in overrides.items():
+        set_path(expected, k, v, allow_new)
+    out: str | None = text
+    for k in overrides:
+        # the value as coerced (an integer given for a float is written as a float)
+        cur: Any = expected
+        for p in k.split("."):
+            cur = cur[int(p)] if isinstance(cur, list) else cur[p]
+        out = _text_set(out, k, cur, allow_new) if out is not None else None
+    how = "edited"
+    if out is not None:
+        try:
+            if tomllib.loads(out) != expected:
+                out = None
+        except tomllib.TOMLDecodeError:
+            out = None
+    if out is None:
+        how = "rewritten"
+        out = dumps_toml(expected)
+        if tomllib.loads(out) != expected:
+            raise PolicyOverrideError("the modified policy does not read back as written (a TOML writer gap)")
+    return out, expected, how
+
+
+# ---- the scenario, the episode's spec and environment ------------------------------------------
+
+def scenario_info(name: str) -> dict:
+    d = SCENARIOS / name
+    path = d / "scenario.toml"
+    if not path.exists():
+        known = ", ".join(sorted(p.name for p in SCENARIOS.iterdir() if (p / "scenario.toml").exists()))
+        raise ValueError(f"no scenario {name!r} (sim/scenarios: {known})")
+    sc = tomllib.loads(path.read_text())
+    at = dt.datetime.fromisoformat(sc["at"].replace("Z", "+00:00"))
+    return {"name": name, "dir": d, "title": sc.get("title"), "brief": sc.get("brief"),
+            "seed": int(sc.get("seed", 1)), "duration_s": float(sc.get("duration_s", 3600)),
+            "areas": sc.get("areas", "areas"), "policy": sc.get("policy", "sim/policy.toml"),
+            "epoch": at.timestamp(), "at": sc["at"]}
+
+
+def port_block(slot: int) -> dict:
+    slot = int(slot) % PORT_SLOTS
+    vehicle = 20000 + 2000 * slot
+    return {"slot": slot, "http_port": 18000 + slot, "vehicle_base": vehicle, "bridge_base": vehicle + 1000}
+
+
+def sha256_file(path: Path) -> str | None:
+    try:
+        h = hashlib.sha256()
+        with open(path, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+        return h.hexdigest()
+    except OSError:
+        return None
+
+
+def git_state() -> str | None:
+    try:
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=REPO, capture_output=True, text=True,
+                              timeout=10).stdout.strip()
+        dirty = subprocess.run(["git", "status", "--porcelain"], cwd=REPO, capture_output=True, text=True,
+                               timeout=20).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return (head + ("+dirty" if dirty else "")) or None
+
+
+def rel(p: Path) -> str:
+    try:
+        return str(Path(p).resolve().relative_to(REPO))
+    except ValueError:
+        return str(p)
+
+
+def resolve_binary(given: str | None) -> Path:
+    return Path(given or os.environ.get("FLEETMESH_HEADLESS_BIN") or BINARY)
+
+
+# ---- the run ----------------------------------------------------------------------------------
+
+@dataclass
+class RunConfig:
+    scenario: str
+    arm: str
+    out: Path
+    seed: int | None = None
+    scale: float = 1.0
+    policy: str | None = None
+    sets: dict[str, Any] = field(default_factory=dict)
+    set_new: bool = False
+    env: dict[str, str] = field(default_factory=dict)
+    end_s: float | None = None
+    step_s: float = 5.0
+    handling_s: float = 10.0
+    clock: str = "charged"
+    variant: str = "base"
+    port_slot: int | None = None
+    binary: str | None = None
+    measure: bool = True
+    # the ai arm
+    backend: str = "claude"
+    model: str = "sonnet"
+    effort: str | None = "medium"
+    max_calls: int = 300
+    max_tokens: int = 4_000_000
+    max_usd: float | None = None
+    batch_max: int = 20
+    call_timeout_s: float = 240.0
+    allow_other_auth: bool = False
+    keep_prompts: bool = True
+    quiet: bool = False
+
+
+def _now_rfc3339() -> str:
+    return dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+
+
+def _next_grid(t: float, step: float) -> float:
+    return (math.floor(t / step + 1e-9) + 1) * step
+
+
+def _write_json(path: Path, obj: Any) -> None:
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(obj, indent=1, default=str) + "\n")
+    os.replace(tmp, path)
+
+
+def decision_record(a: Action, t: float, status: int | None, answer: Any, operator: str | None,
+                    retried_with_note: bool = False) -> dict:
+    card = a.card or {}
+    rec: dict[str, Any] = {
+        "t_s": round(t, 3), "seen_s": None if a.seen_s is None else round(a.seen_s, 3),
+        "item": a.item, "kind": card.get("kind"), "codes": hold_codes(card), "parcel": parcel_of(card),
+        "uids": card.get("uids"), "risk_class": risk_class(card), "cell": matrix_cell(card),
+        "action": a.action, "reason": a.reason, "status": status,
+        "handling_s": round(a.handling_s, 3), "model": a.model, "operator": operator,
+    }
+    if a.relook_s is not None:
+        rec["relook_s"] = a.relook_s
+    if a.body is not None and a.action in ("adopt_play", "lift_play", "approve", "reject"):
+        rec["request"] = a.body
+    if a.dropped:
+        rec["dropped"] = a.dropped
+    if a.error:
+        rec["error"] = a.error
+    if retried_with_note:
+        rec["retried_with_note"] = True
+    if status is not None:
+        if 200 <= status < 300:
+            if isinstance(answer, dict) and isinstance(answer.get("intent"), dict):
+                rec["answer"] = {"dispatched": answer.get("dispatched"), "state": answer["intent"].get("state")}
+            elif a.action in ("adopt_play", "lift_play"):
+                rec["answer"] = answer
+        else:
+            # the refusal's words; the intent it may carry is the card again, as it ended
+            rec["answer"] = ({k: v for k, v in answer.items() if k != "intent"} if isinstance(answer, dict)
+                             else answer)
+            if isinstance(answer, dict) and isinstance(answer.get("intent"), dict):
+                rec["answer"]["state"] = answer["intent"].get("state")
+    rec.update(a.extra)
+    rec["card"] = a.card
+    return rec
+
+
+def log(cfg: RunConfig, msg: str) -> None:
+    if not cfg.quiet:
+        seed = "" if cfg.seed is None else f" s{cfg.seed}"
+        print(f"[{cfg.scenario} {cfg.variant} {cfg.arm}{seed}] {msg}", file=sys.stderr, flush=True)
+
+
+def build_arm(cfg: RunConfig) -> Arm:
+    def ai() -> Arm:
+        from .operator_ai import ModelArm, make_backend
+        backend = make_backend(cfg.backend, model=cfg.model, effort=cfg.effort, timeout_s=cfg.call_timeout_s,
+                               allow_other_auth=cfg.allow_other_auth)
+        return ModelArm(backend, clock=cfg.clock, max_calls=cfg.max_calls, max_tokens=cfg.max_tokens,
+                        max_usd=cfg.max_usd, batch_max=cfg.batch_max, keep_prompts=cfg.keep_prompts)
+    return make_arm(cfg.arm, handling_s=cfg.handling_s, clock=cfg.clock, ai_factory=ai)
+
+
+def run_episode(cfg: RunConfig) -> dict:
+    """Run one episode and write its run directory; returns run.json's content."""
+    t_wall = time.monotonic()
+    run_dir = Path(cfg.out).resolve()
+    run_dir.mkdir(parents=True, exist_ok=True)
+    for name in ("decisions.jsonl", "truth.jsonl", "model_calls.jsonl", "model_prompts.jsonl", "error.txt",
+                 "measures.json", "audit.jsonl"):
+        (run_dir / name).unlink(missing_ok=True)
+    binary = resolve_binary(cfg.binary)
+    info: dict[str, Any] = {
+        "ok": False, "scenario": cfg.scenario, "seed": cfg.seed, "scale": cfg.scale, "arm": cfg.arm,
+        "variant": cfg.variant, "policy": None, "policy_sha256": None, "policy_overrides": dict(cfg.sets),
+        "env_overrides": dict(cfg.env), "duration_s": None, "end_s": cfg.end_s, "step_s": cfg.step_s,
+        "clock": cfg.clock, "operator": None, "operators": 0 if cfg.arm == "silent" else 1,
+        "binary": str(binary), "binary_sha256": sha256_file(binary), "git": git_state(),
+        "started": _now_rfc3339(), "wall_s": None, "error": "running",
+    }
+    _write_json(run_dir / "run.json", info)
+    sim: Sim | None = None
+    arm: Arm | None = None
+    files: list[Any] = []
+    work = run_dir / "work"
+    audit_src: Path | None = None
+    try:
+        if cfg.arm not in ARMS:
+            raise ValueError(f"unknown arm {cfg.arm!r} (one of {', '.join(ARMS)})")
+        if cfg.clock not in ("charged", "paused"):
+            raise ValueError(f"--clock is charged or paused, not {cfg.clock!r}")
+        if cfg.step_s <= 0:
+            raise ValueError("--step-s must be above 0")
+        sc = scenario_info(cfg.scenario)
+        seed = sc["seed"] if cfg.seed is None else int(cfg.seed)
+        info["seed"] = seed
+        info["scenario_seed"] = sc["seed"]
+        info["duration_s"] = sc["duration_s"]
+        end_s = sc["duration_s"] if cfg.end_s is None else float(cfg.end_s)
+        info["end_s"] = end_s
+
+        # the policy, modified where asked
+        base = Path(cfg.policy) if cfg.policy else REPO / sc["policy"]
+        if not base.is_absolute():
+            base = (REPO / base) if (REPO / base).exists() else base.resolve()
+        if not base.exists():
+            raise FileNotFoundError(f"no policy file {base}")
+        info["policy"] = rel(base)
+        info["policy_base_sha256"] = sha256_file(base)
+        policy_used = base
+        if cfg.sets:
+            text, _, how = apply_overrides(base.read_text(), cfg.sets, cfg.set_new)
+            head = (f"# eval/headless/run.py: {rel(base)} with "
+                    + ", ".join(f"{k} = {dump_value(v)}" for k, v in cfg.sets.items())
+                    + f" ({'edited in place' if how == 'edited' else 'written out again'})\n")
+            policy_used = run_dir / "policy.toml"
+            policy_used.write_text(head + text)
+            info["policy_file"] = "policy.toml"
+            info["policy_written"] = how
+            info["policy_overrides"] = {k: v for k, v in cfg.sets.items()}
+        info["policy_sha256"] = sha256_file(policy_used)
+
+        # the arm (a model's preflight comes before the episode starts: fail fast)
+        arm = build_arm(cfg)
+        info["operator"] = arm.describe()
+        if hasattr(arm, "preflight"):
+            log(cfg, "checking the model CLI")
+            arm.preflight()  # type: ignore[attr-defined]
+            info["operator"] = arm.describe()
+
+        # the episode
+        ports = port_block(cfg.port_slot if cfg.port_slot is not None else os.getpid() % PORT_SLOTS)
+        info["ports"] = ports
+        work.mkdir(exist_ok=True)
+        spec_cmd = [str(PY), "scripts/scenario_spec.py", cfg.scenario, "--scale", str(cfg.scale),
+                    "--workdir", str(work), "--http-port", str(ports["http_port"]),
+                    "--vehicle-base", str(ports["vehicle_base"]), "--bridge-base", str(ports["bridge_base"]),
+                    "--seed", str(seed)]
+        p = subprocess.run(spec_cmd, cwd=REPO, capture_output=True, text=True, timeout=300)
+        if p.returncode != 0:
+            raise RuntimeError(f"scenario_spec.py failed: {p.stderr.strip()[-2000:]}")
+        spec = json.loads(p.stdout)
+        (run_dir / "spec.json").write_text(json.dumps(spec) + "\n")
+        info["vehicles"] = len(spec.get("fleet") or [])
+        run_id = "headless"
+        env = {k: v for k, v in os.environ.items() if not k.startswith("FLEETMESH_")}
+        env.update({
+            "FLEETMESH_ROOT": str(REPO),
+            "FLEETMESH_SCENARIO_DIR": f"sim/scenarios/{cfg.scenario}",
+            "FLEETMESH_SCENARIO_SCALE": str(cfg.scale),
+            "FLEETMESH_SCENARIO_SEED": str(seed),
+            "FLEETMESH_AREAS": f"sim/scenarios/{cfg.scenario}/{sc['areas']}",
+            "FLEETMESH_WEATHER_ARCHIVE": "on",
+            "FLEETMESH_LAND_WATER_GRID": str(LAND_WATER_GRID),
+            "FLEETMESH_ANCHORS": "0",
+            "FLEETMESH_RESUME": "0",
+            "FLEETMESH_RUN_ID": run_id,
+            "FLEETMESH_POLICY": str(policy_used),
+            "FLEETMESH_OPERATORS": arm.operator or "op-script",
+        })
+        env.update(cfg.env)
+        info["env"] = {k: v for k, v in env.items() if k.startswith("FLEETMESH_")}
+        if "FLEETMESH_RULES" in os.environ and "FLEETMESH_RULES" not in env:
+            info["env"]["FLEETMESH_RULES"] = os.environ["FLEETMESH_RULES"]
+        audit_src = work / f"{run_id}.jsonl"
+        _write_json(run_dir / "run.json", info)
+        log(cfg, f"starting: scale {cfg.scale}, to {end_s:.0f} s, {info['vehicles']} vehicles, {binary.name}")
+        sim = Sim(spec, env, binary=binary, log=run_dir / "sim.log")
+        get = lambda path: sim.api("GET", path)  # noqa: E731
+        arm.begin({"epoch": float(spec["epoch"]), "scenario": {k: sc[k] for k in ("name", "title", "brief", "duration_s")},
+                   "run_dir": run_dir, "step_s": cfg.step_s, "end_s": end_s, "get": get})
+
+        decisions_f = open(run_dir / "decisions.jsonl", "a")
+        truth_f = open(run_dir / "truth.jsonl", "a")
+        files += [decisions_f, truth_f]
+        counts: dict[str, dict[str, int]] = {}
+        t = 0.0
+        next_truth = 0.0
+        next_note = 300.0
+
+        def apply(a: Action, at: float) -> None:
+            req = request_of(a)
+            status = answer = None
+            retried = False
+            if req is not None:
+                method, path, body = req
+                status, answer = sim.api(method, path, body, operator=arm.operator)
+                if (a.action == "approve" and status == 422 and not (body or {}).get("note") and a.reason):
+                    # a stop wants its reason typed: the script operator types it
+                    status, answer = sim.api(method, path, {"note": a.reason}, operator=arm.operator)
+                    retried = True
+            arm.applied(a, status, answer, at)
+            rec = decision_record(a, at, status, answer, arm.operator, retried)
+            decisions_f.write(json.dumps(rec, default=str) + "\n")
+            decisions_f.flush()
+            outcome = "dropped" if a.dropped else ("error" if a.error else str(status) if status is not None else "-")
+            c = counts.setdefault(a.action, {})
+            c[outcome] = c.get(outcome, 0) + 1
+
+        while True:
+            if t + 1e-9 >= next_truth:
+                tr = sim.rpc({"op": "truth"})
+                tr.pop("ok", None)
+                truth_f.write(json.dumps(tr, separators=(",", ":")) + "\n")
+                next_truth += TRUTH_EVERY_S
+            st, inbox = sim.api("GET", "/api/inbox")
+            if st != 200 or not isinstance(inbox, dict):
+                raise RuntimeError(f"GET /api/inbox answered {st}: {inbox}")
+            for _ in range(4):
+                acts = arm.step(inbox, t)
+                if not acts:
+                    break
+                for a in acts:
+                    apply(a, t)
+                st, inbox = sim.api("GET", "/api/inbox")
+            if t >= next_note:
+                n_pending = len(inbox.get("pending") or [])
+                log(cfg, f"t {t:.0f} s, {n_pending} pending, {sum(sum(c.values()) for c in counts.values())} "
+                         f"actions, wall {time.monotonic() - t_wall:.0f} s")
+                next_note += 300.0
+            if t + 1e-9 >= end_s:
+                break
+            nxt = min(_next_grid(t, cfg.step_s), next_truth, end_s)
+            w = arm.wake_at()
+            if w is not None and w > t + 1e-9:
+                nxt = min(nxt, w)
+            sim.step(nxt)
+            t = nxt
+        info["counts"] = counts
+        end = sim.end()
+        info["sim"] = {"rpc_calls": sim.calls, "rpc_wait_s": round(sim.wait_s, 2), "t_end": end.get("t")}
+        audit_src = Path(end.get("audit") or audit_src)
+        info["ok"] = True
+        info["error"] = None
+    except KeyboardInterrupt:
+        info["error"] = "interrupted"
+        raise
+    except BaseException as e:  # noqa: BLE001 (every failure is written down)
+        fix = getattr(e, "fix", None)
+        info["error"] = f"{type(e).__name__}: {e}" + (f" ({fix})" if fix else "")
+        (run_dir / "error.txt").write_text(traceback.format_exc())
+    finally:
+        for f in files:
+            try:
+                f.close()
+            except OSError:
+                pass
+        if sim is not None and not sim.ended:
+            sim.kill()
+        if arm is not None:
+            info.update(arm.summary())
+            close = getattr(arm, "close", None)
+            if close:
+                close()
+        if audit_src is not None and audit_src.exists():
+            # the bridge's fleet file beside its log (platform and callsign per uid), for the measures
+            fleet_src = audit_src.with_name(audit_src.stem + ".fleet.json")
+            if fleet_src.exists():
+                shutil.copyfile(fleet_src, run_dir / "audit.fleet.json")
+            os.replace(audit_src, run_dir / "audit.jsonl")
+            if not info["ok"]:
+                info["audit_partial"] = True
+        info["wall_s"] = round(time.monotonic() - t_wall, 2)
+        _write_json(run_dir / "run.json", info)
+    if info["ok"] and cfg.measure:
+        info["measures"] = measure(run_dir)
+        _write_json(run_dir / "run.json", info)
+    log(cfg, f"{'done' if info['ok'] else 'FAILED: ' + str(info['error'])} in {info['wall_s']} s: {run_dir}")
+    return info
+
+
+def measure(run_dir: Path) -> str:
+    """eval.measure.compute on the run directory, if that package is there."""
+    try:
+        from eval.measure import compute  # type: ignore[import-not-found]
+    except ImportError as e:
+        print(f"warning: eval.measure is not available ({e}): no measures.json", file=sys.stderr)
+        return f"not computed: eval.measure is not available ({e})"
+    try:
+        compute(run_dir)
+    except Exception as e:  # noqa: BLE001 (the run stands; its measures failed)
+        print(f"warning: eval.measure.compute failed on {run_dir}: {e}", file=sys.stderr)
+        (run_dir / "measure_error.txt").write_text(traceback.format_exc())
+        return f"failed: {type(e).__name__}: {e}"
+    return "measures.json"
+
+
+def parse_env(pairs: list[str]) -> dict[str, str]:
+    out = {}
+    for p in pairs or []:
+        if "=" not in p:
+            raise ValueError(f"--env {p!r}: K=V")
+        k, v = p.split("=", 1)
+        out[k.strip()] = v
+    return out
+
+
+def default_out(scenario: str, arm: str, seed: int | None, scale: float, variant: str) -> Path:
+    stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+    return REPO / "logs" / "headless" / "runs" / f"{stamp}-{scenario}-{variant}-{arm}-s{seed if seed is not None else 'd'}-x{scale:g}"
+
+
+def add_run_args(ap: argparse.ArgumentParser) -> None:
+    """The options a run and a batch share."""
+    ap.add_argument("--end-s", type=float, default=None, help="simulated seconds to run (default: the scenario's)")
+    ap.add_argument("--step-s", type=float, default=5.0, help="the stepping grid, simulated seconds (default 5)")
+    ap.add_argument("--handling-s", type=float, default=10.0,
+                    help="script arms: simulated seconds per decision (default 10)")
+    ap.add_argument("--clock", choices=("charged", "paused"), default="charged",
+                    help="charged: deciding costs simulated time (default); paused: the world waits")
+    ap.add_argument("--binary", default=None, help="fleetmesh-headless (default: $FLEETMESH_HEADLESS_BIN, "
+                                                   "else target/release/fleetmesh-headless)")
+    ap.add_argument("--no-measure", action="store_true", help="do not call eval.measure.compute at the end")
+    ap.add_argument("--backend", choices=("claude", "codex", "fake"), default="claude", help="the ai arm's backend")
+    ap.add_argument("--model", default="sonnet", help="the ai arm's model (default sonnet)")
+    ap.add_argument("--effort", default="medium", help="the ai arm's effort (claude: low, medium, high, ...)")
+    ap.add_argument("--max-calls", type=int, default=300, help="the ai arm's model calls per run at most")
+    ap.add_argument("--max-tokens", type=int, default=4_000_000, help="the ai arm's tokens per run at most")
+    ap.add_argument("--max-usd", type=float, default=None, help="the ai arm's spend per run at most (the CLI's estimate)")
+    ap.add_argument("--batch-max", type=int, default=20, help="the ai arm's items per call at most")
+    ap.add_argument("--call-timeout-s", type=float, default=240.0, help="the ai arm's wall seconds per call at most")
+    ap.add_argument("--allow-other-auth", action="store_true",
+                    help="the ai arm: accept a Claude Code login other than a subscription (may bill an API account)")
+    ap.add_argument("--no-keep-prompts", action="store_true", help="the ai arm: do not keep each prompt's text")
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="python -m eval.headless.run", description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("scenario")
+    ap.add_argument("--arm", choices=ARMS, required=True)
+    ap.add_argument("--seed", type=int, default=None)
+    ap.add_argument("--scale", type=float, default=1.0)
+    ap.add_argument("--policy", default=None, help="the policy file (default: the scenario's)")
+    ap.add_argument("--set", dest="sets", action="append", default=[], metavar="KEY.PATH=VALUE",
+                    help="a policy override (repeatable)")
+    ap.add_argument("--set-new", action="store_true", help="let --set add a key the policy does not have")
+    ap.add_argument("--env", dest="envs", action="append", default=[], metavar="K=V",
+                    help="an environment override for the episode (repeatable)")
+    ap.add_argument("--variant", default="base", help="this configuration's name (default base)")
+    ap.add_argument("--out", default=None, help="the run directory (default: logs/headless/runs/<...>)")
+    ap.add_argument("--port-slot", type=int, default=None, help=f"the port block, 0 to {PORT_SLOTS - 1}")
+    ap.add_argument("--quiet", action="store_true")
+    add_run_args(ap)
+    a = ap.parse_args(argv)
+    try:
+        sets = parse_overrides(a.sets)
+        envs = parse_env(a.envs)
+    except ValueError as e:
+        ap.error(str(e))
+    out = Path(a.out) if a.out else default_out(a.scenario, a.arm, a.seed, a.scale, a.variant)
+    cfg = RunConfig(scenario=a.scenario, arm=a.arm, out=out, seed=a.seed, scale=a.scale, policy=a.policy,
+                    sets=sets, set_new=a.set_new, env=envs, end_s=a.end_s, step_s=a.step_s,
+                    handling_s=a.handling_s, clock=a.clock, variant=a.variant, port_slot=a.port_slot,
+                    binary=a.binary, measure=not a.no_measure, backend=a.backend, model=a.model,
+                    effort=a.effort or None, max_calls=a.max_calls, max_tokens=a.max_tokens, max_usd=a.max_usd,
+                    batch_max=a.batch_max, call_timeout_s=a.call_timeout_s, allow_other_auth=a.allow_other_auth,
+                    keep_prompts=not a.no_keep_prompts, quiet=a.quiet)
+    info = run_episode(cfg)
+    return 0 if info.get("ok") else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

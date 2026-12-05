@@ -1,6 +1,6 @@
 # Delivery plan
 
-Status as of 2026-12-02. FleetMesh is a working draft assembled from a pruned copy of an earlier
+Status as of 2026-12-04. FleetMesh is a working draft assembled from a pruned copy of an earlier
 project (commit f7b1874). Decisions made on the way are in [DECISIONS.md](DECISIONS.md). Work items are tracked in
 bd (`bd ready`); this file says what the phases are and how they depend on each other.
 
@@ -26,7 +26,7 @@ person and what happens if nobody answers ([risk-matrix.md](design/risk-matrix.m
 | 5 | Keep-out prediction | next | [keep-out.md](design/keep-out.md) |
 | 6 | Link and GNSS delivery models | next | [link-and-gnss.md](design/link-and-gnss.md) |
 | 7 | Scenarios and console delivery UI | done (harbour-city, wind-event, coastal-boat) | [scenarios.md](design/scenarios.md) |
-| 8 | Evaluation: value, oversight quality, harm | next | [evaluation.md](design/evaluation.md), [attention-cost.md](design/attention-cost.md) |
+| 8 | Evaluation: value, oversight quality, harm | started: jobs priced in the log, the measures from a run directory (`eval/measure`), headless arms (nobody, a script, a model) and paired comparison; planted items, the scaling study's scripted operator, the queueing baseline and the pilot protocol next | [evaluation.md](design/evaluation.md), [attention-cost.md](design/attention-cost.md) |
 | 9 | Fast forward | optional, after 8 | [FASTFORWARD.md](FASTFORWARD.md) |
 | 10 | Rename and first commit | done (first commit 5c1003c) | [DECISIONS.md](DECISIONS.md) |
 | 11 | Other traffic and the company's picture of it | phases 1 to 3 done (rules 3: separation from other traffic, automation first); console layer by the console | [traffic.md](design/traffic.md) |
@@ -153,6 +153,15 @@ The new log events, the replay tool that computes the report, the scripted opera
 baseline, the scaling sweep over fleet size and arrival rate, the four arms (person alone or with
 the officer, item by item or with plays), the harness for sessions with people. The `eval/`
 directory holds the harness; the headless simulator produces golden episodes.
+
+Built (DECISIONS.md, 2026-12-04): each job's price, class, due time and decay in the log
+(`sim/prices.toml`); `eval/measure`, which computes value, the load on the person, harms and
+precursors and the fate of each decision from a run directory and compares runs paired by seed
+(its METRICS.md defines every number and says which are still null); `eval/headless/run.py` and
+`batch.py`, which run a scenario in the headless simulator under an arm (nobody answers, a script
+approves or rejects everything, a model makes every operator decision) with policy overrides,
+scales and seeds as variants. `make headless CONFIG=eval/headless/batches/first-measure.toml` runs
+the first batch.
 
 Design: [evaluation.md](design/evaluation.md), [attention-cost.md](design/attention-cost.md).
 

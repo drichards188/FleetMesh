@@ -5,6 +5,10 @@ and GNSS events. Printed as one JSON line for the headless driver (the end-to-en
 crates/fleetmesh-headless/tests/delivery_e2e.rs).
 
     scenario_spec.py harbour-city --scale 0.15 --workdir /tmp/ep --http-port 18765
+
+`--seed N` sets the episode's own seed (the stand-ins and the link emulator); without it the
+scenario's `seed`. The bridge's seed (demand, observations) is `FLEETMESH_SCENARIO_SEED`, set by
+whoever starts the episode (eval/headless/run.py sets both to the same value).
 """
 import argparse
 import json
@@ -27,6 +31,7 @@ def main():
     ap.add_argument("--http-port", type=int, default=18765)
     ap.add_argument("--vehicle-base", type=int, default=24000)
     ap.add_argument("--bridge-base", type=int, default=25000)
+    ap.add_argument("--seed", type=int, default=None, help="the episode's seed (default: the scenario's)")
     args = ap.parse_args()
     d = REPO / "sim" / "scenarios" / args.scenario
     sc = tomllib.loads((d / "scenario.toml").read_text())
@@ -46,7 +51,7 @@ def main():
     events = tomllib.loads((d / sc.get("events", "events.toml")).read_text()).get("event", [])
     epoch = datetime.fromisoformat(sc["at"].replace("Z", "+00:00")).timestamp()
     spec = {
-        "seed": sc.get("seed", 1),
+        "seed": args.seed if args.seed is not None else sc.get("seed", 1),
         "epoch": epoch,
         "root": str(REPO),
         "workdir": args.workdir,

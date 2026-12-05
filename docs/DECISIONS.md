@@ -750,3 +750,46 @@ threat level.
 Consequences: PLAN.md gains phase 21 and reorders 16 to 20; evaluation.md gains the class factor,
 hypothesis 6, the pairs and the pass marks; modes.md settles its first open question. Nothing built
 changes, so no rules version; phase 21 will gate its behaviour on `RISK_CLASS_SINCE`.
+
+## 2026-12-04: Runs are measured, and headless runs can be decided by a script or a model
+
+The maintainer, after a review found that no scenario measured anything at its end: set up the
+scenarios and whatever else is needed to begin measuring against the stated goal, through headless
+runs where the AI drives entirely, so the impact of decisions and of other modifications can be
+measured.
+
+- **Every job is priced when it is created** (evaluation.md section 4, bd fleetmesh-ivb.5). The
+  bridge logs a `run` event at the scenario's start (name, seed, scale, duration, the price list's
+  version and hash) and a `job` event per parcel (class from its priority, price from
+  `sim/prices.toml`, due time and decay by value). Value is measurement only: no rule, policy or
+  dispatcher reads it, replay ignores delivery events, and the rules version does not change.
+  `FLEETMESH_SCENARIO_SEED` replaces a scenario's seed, so a batch can run several.
+- **The measures come from a run directory alone** (`eval/measure`, defined in its METRICS.md):
+  value per operator-hour, capture ratio and value lost by cause; the load on the person, latency,
+  expiries and the pass marks that can be computed; harms by tier and precursors per exposure,
+  from the log and from the simulator's truth; the fate of the parcel and vehicle after each
+  decision; the scenario's reference decisions. Runs are compared by variant and arm, paired by
+  scenario, seed and scale, with a bootstrap interval. What cannot be computed yet (planted items,
+  false approvals against a truth check, the informed fraction) is reported as null with its
+  reason, never estimated.
+- **Headless runs have arms** (`eval/headless/run.py`, `batch.py`): nobody answers (policy's
+  default on silence), a script that approves or rejects every held order one at a time at a fixed
+  handling time, and a model that makes every operator decision. A modification (a policy
+  override, a scale, a seed) is a variant of a batch.
+- **The AI operator is an evaluation arm, for headless runs only.** It decides as operator `op-ai`
+  on the user's own CLI login, sees what the console would show and none of the scenario's script
+  or reference answers, and its thinking is charged to the scenario clock so a slow decider costs
+  the fleet time. The principle is unchanged everywhere a person can be: in a live run agents
+  propose and explain and never approve, and no MCP tool approves anything. A run decided by a
+  script or a model is a comparison between configurations and never evidence about people; every
+  report says so on its face.
+- **All three scenarios run headless.** wind-event did not start there: a GNSS degrade event that
+  names vehicles and no circle was refused by both the live and the headless stand-ins (the live
+  ones dropped every GNSS event in the file). Both now take it, so drone 3 really loses its fix at
+  seven minutes in a live run too.
+
+What the first runs showed is in bd: two of our drones hover at one drop zone metres apart
+(fleetmesh-fzi), a person's reject fails the parcel outright (fleetmesh-n15.9), coastal-boat's
+supply leg, mooring run and spoof never happen (fleetmesh-3mq), headless runs have no tide or
+current (fleetmesh-ivb.15), and without the officer about a hundred alerts an hour reach the
+person in a normal hour (fleetmesh-ivb.16).

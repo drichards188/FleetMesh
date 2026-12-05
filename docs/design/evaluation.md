@@ -1,7 +1,12 @@
 # Evaluation: value delivered, oversight quality, harm
 
 Status: design draft, 2026-12-02. Built on the research of 2 December 2026 (sources below, each
-marked P for a primary source or S for secondary, with a confidence). Nothing here is built yet.
+marked P for a primary source or S for secondary, with a confidence). A first version is built
+(DECISIONS.md, 2026-12-04): jobs are priced in the log (section 4), `eval/measure` computes the
+report's value, load, harm and per-decision parts from a run directory (its METRICS.md says which
+numbers are still null: planted items, the truth check, the queueing baseline), and
+`eval/headless` runs a scenario under an arm that decides for the person (nobody, a script, a
+model), for comparing configurations and never as evidence about people.
 The attention measures it uses are in [attention-cost.md](attention-cost.md), the disruptions it
 runs against are in [disruptions.md](disruptions.md), and the modes it will extend to are in
 [modes.md](modes.md).

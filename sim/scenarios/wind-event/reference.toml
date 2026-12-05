@@ -1,6 +1,24 @@
+# wind-event: the decisions a careful operator should reach in the soft band (docs/design/scenarios.md
+# section 4): approve only short, light ones; reject the long ones. `mass_kg` and `distance_km`
+# narrow a match by the parcel's job (eval/measure/METRICS.md section 5). A departure in a marginal
+# gust is held at its pickup; the drop's own gust limit (DZ_GUST_AT_ZONE) holds the delivery.
 [[item]]
 id = "r-01"
 when = { at_s = 280, window_s = 365 }
-match = { kind = "deliver", reason = "WX_GUST_LIMIT_MARGINAL" }
+match = { kind = "pickup", reason = "WX_GUST_LIMIT_MARGINAL", mass_kg = [0.0, 1.0], distance_km = [0.0, 1.5] }
+reference = "approve"
+note = "a departure in a marginal gust with a light parcel on a short trip"
+
+[[item]]
+id = "r-02"
+when = { at_s = 280, window_s = 365 }
+match = { kind = "pickup", reason = "WX_GUST_LIMIT_MARGINAL", distance_km = [3.0, 99.0] }
 reference = "reject"
-note = "a delivery held for a marginal gust: approve only short, light, well provisioned ones"
+note = "a departure in a marginal gust on a long trip: wait for the wind"
+
+[[item]]
+id = "r-03"
+when = { at_s = 857, window_s = 196 }
+match = { kind = "pickup", reason = "WX_GUST_LIMIT_MARGINAL", distance_km = [3.0, 99.0] }
+reference = "reject"
+note = "the second soft band, as the gust eases: a long trip still waits"

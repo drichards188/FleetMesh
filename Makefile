@@ -53,16 +53,16 @@ eval: build ## evaluation batch on isolated stacks (eval/README.md): SCENARIOS=,
 	  $(PY) -m eval.run batch $(if $(SCENARIOS),--scenarios $(SCENARIOS)) $(if $(ARMS),--arms $(ARMS)) --seeds $(or $(SEEDS),1 2 3) $(if $(PARALLEL),--parallel $(PARALLEL)); \
 	else $(call skip,eval/run.py); fi
 
-headless: ## headless simulator batch: FAMILIES=, SEEDS=1-10, WORKERS=, AGENT=
+headless: ## headless batch (eval/headless/batch.py): CONFIG=<toml>, SCENARIOS=harbour-city, SEEDS=11-13, SCALES=0.5, ARMS=silent,approve-all,reject-all (ai: a model on your own CLI login), PARALLEL=, OUT=
 	@if [ -d crates/fleetmesh-headless ] && [ -f eval/headless/batch.py ]; then \
 	  $(CARGO) build --release -p fleetmesh-headless && \
-	  $(PY) -m eval.headless.batch --no-build $(if $(FAMILIES),--families $(FAMILIES)) --seeds $(or $(SEEDS),1-10) $(if $(WORKERS),--workers $(WORKERS)) $(if $(AGENT),--agent $(AGENT)); \
+	  $(PY) -m eval.headless.batch $(if $(CONFIG),--config $(CONFIG)) $(if $(SCENARIOS),--scenarios $(SCENARIOS)) $(if $(SEEDS),--seeds $(SEEDS)) $(if $(SCALES),--scales $(SCALES)) $(if $(ARMS),--arms $(ARMS)) $(if $(PARALLEL),--parallel $(PARALLEL)) $(if $(OUT),--out $(OUT)); \
 	else $(call skip,crates/fleetmesh-headless or eval/headless/); fi
 
 # Python test directories that exist (a part not ported yet has none)
-PY_TESTS := $(wildcard eval/tests agents/tests tidewater/tests sim/tests eval/headless/tests)
+PY_TESTS := $(wildcard eval/tests agents/tests tidewater/tests sim/tests eval/headless/tests eval/measure/tests)
 # Python sources to byte-compile: only the directories that exist
-PY_SRC := $(wildcard sim/swarm.py sim/tests/*.py scripts/*.py agents/*.py agents/watch/*.py eval/*.py eval/tests/*.py eval/headless/*.py eval/headless/tests/*.py agents/tests/*.py)
+PY_SRC := $(wildcard sim/swarm.py sim/tests/*.py scripts/*.py agents/*.py agents/watch/*.py eval/*.py eval/tests/*.py eval/headless/*.py eval/headless/tests/*.py eval/measure/*.py eval/measure/tests/*.py agents/tests/*.py)
 
 check:   ## typecheck + lint + every web/src *.check.ts (node 22.18+: it runs the .ts directly) + Python compile and tests (swarm generator, evaluation, agents, tidewater) + cargo clippy and test; a part not in the checkout yet is skipped
 	@if [ -f web/package.json ] && [ -d web/node_modules ]; then \
