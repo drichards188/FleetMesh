@@ -291,6 +291,17 @@ fn sequencing_refusal(refused: &[String]) -> bool {
     !refused.is_empty() && refused.iter().all(|c| c == ROUTE_CONFLICT || WAIT_OUT.contains(&c.as_str()))
 }
 
+/// What automation waits for in a vehicle itself before it sends it an order of its own (the
+/// `wait` events' codes): its navigation trusted again, or its keel off the bottom.
+const VEHICLE_WAITS: &[&str] = &["NAV_RECOVERING", "NAV_UNTRUSTED", "TIDE_AGROUND"];
+
+/// Whether a refused order's refusal is only the vehicle's navigation now (`NAV_*`: no fix, a
+/// jump when the fix came back, its trust still recovering): it passes by itself, and automation
+/// waits for the navigation to be trusted and proposes again (not a try). Runtime only.
+fn navigation_refusal(refused: &[String]) -> bool {
+    !refused.is_empty() && refused.iter().all(|c| c.starts_with("NAV_"))
+}
+
 /// The weather's refusals: limits the weather lifts as it changes (the wind, the gust at a drop
 /// zone, visibility, rain, a payload over the limit the gust derates it to), not facts of the order.
 const WEATHER_REFUSALS: &[&str] = &["DZ_GUST_AT_ZONE", "WX_GUST_LIMIT", "WX_WIND_LIMIT", "WX_VISIBILITY", "WX_PRECIP", "PAYLOAD_OVER_DERATED"];
@@ -978,6 +989,8 @@ pub struct Runtime {
     pub nav: BTreeMap<DUid, NavSeen>,
     /// What the navigation monitor did for a vehicle that fell to untrusted (an alert while it stays so).
     nav_proposed: BTreeMap<DUid, NavAction>,
+    /// When the navigation monitor last put a boat left drifting in HOLD back on station (ms).
+    station_asked: BTreeMap<DUid, i64>,
     pub delivered: u32,
     /// A vehicle whose pickup was refused or failed waits before it is offered another parcel.
     cooldown: BTreeMap<DUid, i64>,
@@ -1640,6 +1653,10 @@ impl Decision {
             if matches!(trust, Some(NavTrust::Untrusted | NavTrust::Degraded)) {
                 continue;
             }
+            // nor a boat aground (its pickup would be refused TIDE_AGROUND, again and again)
+            if self.aground_depth(uid, world).is_some() {
+                continue;
+            }
             let Some((hub, d)) = self.places.nearest_hub(pos) else { continue };
             if d > hub_catchment(hub.radius_m) {
                 continue;
@@ -2153,10 +2170,16 @@ impl Decision {
                 // one for a predicted conflict with moving traffic, whose fix is a short delay
                 // (delivery-rules.md section 8: the dispatcher re-proposes with the fix)
                 let end = self.order_end("deliver", uid, id, state, now);
-                let sequencing = state == State::Rejected && sequencing_refusal(&self.refusal_codes(id));
+                let refused = self.refusal_codes(id);
+                let sequencing = state == State::Rejected && sequencing_refusal(&refused);
+                // a refusal only for the vehicle's navigation now (a jump, a fix that is back but
+                // not yet trusted) is not a try either: the next proposal waits for the navigation
+                // to be trusted (runtime only)
+                let navigation = state == State::Rejected && navigation_refusal(&refused);
+                let sequencing = sequencing || navigation;
                 // rules 5: a refusal only for another of the fleet's vehicles' route is sequencing,
                 // not a try: the next proposal waits it out (its dry run)
-                let counts = !(sequencing && self.rules.at_least(fleetmesh_decide::HUB_SEQUENCING_SINCE)) && !job.by_play;
+                let counts = !(sequencing && (navigation || self.rules.at_least(fleetmesh_decide::HUB_SEQUENCING_SINCE))) && !job.by_play;
                 let tries = {
                     let mut rt = self.rt();
                     let r = rt.parcels.get_mut(&p);
@@ -2419,6 +2442,150 @@ impl Decision {
                         && v.nav_ready_fact(crate::clock::mono()).is_some_and(|(ready, _)| ready)
                 })
             })
+    }
+
+    /// Why automation waits before it sends `uid` an order of its own for its navigation, if it
+    /// does: its position is not trusted now (no fix under a jammer, a jump, a range mismatch), or
+    /// was not and its trust is coming back (the rules keep the worse state for `nav.recover_s`
+    /// after the conditions clear: `NAV_RECOVERING`). A delivery proposed then is refused
+    /// (`NAV_UNTRUSTED`), and a refusal used to fail its parcel at once, the moment a jammer
+    /// ended; waiting costs at most the recovery. Degraded accuracy is a person's to judge (the
+    /// order goes and is held for it) unless it is only recovering. `recovering_only`: wait only
+    /// while it recovers (a return, which a person judges while the position is still bad,
+    /// scenarios.md section 5). Runtime only: no decision changes.
+    fn nav_wait(&self, uid: &DUid, recovering_only: bool) -> Option<String> {
+        let seen = self.rt().nav.get(uid).cloned()?;
+        let recover_s = self.rules.delivery_rules().nav.recover_s;
+        let now = self.clock.now();
+        match (seen.state, seen.good_since_ms) {
+            (NavTrust::Untrusted | NavTrust::Degraded, Some(since)) => {
+                let left = (recover_s - now.ms_since(Time(since)) as f64 / 1000.0).max(0.0);
+                Some(format!("its navigation is trusted again: its fix is good, and is trusted after {recover_s:.0} s of it ({left:.0} s to go)"))
+            }
+            (NavTrust::Untrusted, None) if !recovering_only => Some("its navigation is trusted again: it is untrusted now (its position cannot be relied on)".into()),
+            _ => None,
+        }
+    }
+
+    /// Whether `uid` is a boat its own EKF failsafe left in HOLD with a good fix again: ArduRover's
+    /// EKF failsafe (FS_EKF_ACTION 1) puts a boat that loses its position in HOLD, which stops the
+    /// motors (the current then carries it), and nothing takes it out of HOLD when the fix comes
+    /// back. Nor does its lost-link failsafe act in HOLD (FS_OPTIONS bit 0 clear). Armed, in HOLD,
+    /// its navigation has a position again, and no order of its own running.
+    fn drifting_in_hold(&self, uid: &DUid) -> bool {
+        let Some(b) = bridge_uid(uid) else { return false };
+        let Some(cell) = self.world.vehicles().into_iter().find(|c| c.uid == b) else { return false };
+        let mono = crate::clock::mono();
+        let held = cell.read(|v| {
+            v.kind == Some(crate::mav::Kind::Boat)
+                && v.armed
+                && v.mode.as_deref() == Some("HOLD")
+                && v.nav_ready_fact(mono).is_some_and(|(ready, _)| ready)
+        });
+        if !held {
+            return false;
+        }
+        let core = self.lock();
+        !core.engine.intents().any(|i| i.state() == State::Dispatched && i.spec().uids.contains(uid))
+    }
+
+    /// The depth of the water at `uid`'s position when it is a boat aground there: the fresh tide
+    /// and depth samples within `FLOOD_NEAR_M` of where it is (those the weather rule reads for
+    /// it) give less than its draft plus the hard keel clearance (the rule's `TIDE_AGROUND`).
+    fn aground_depth(&self, uid: &DUid, world: &fleetmesh_decide::WorldSnapshot) -> Option<(f64, f64)> {
+        let v = world.vehicles.get(uid)?;
+        let platform = v.platform.as_ref()?;
+        if platform.domain != fleetmesh_decide::Domain::Surface {
+            return None;
+        }
+        let pos = v.position.as_ref()?.value;
+        let d = self.rules.delivery_rules();
+        let draft = platform.draft_m.unwrap_or(0.0);
+        let depth = self
+            .feed()
+            .weather
+            .iter()
+            .filter(|w| world.t.ms_since(w.t) as f64 / 1000.0 <= d.weather.max_age_s)
+            .filter(|w| fleetmesh_decide::geo::haversine_m(w.at, pos) <= fleetmesh_decide::rules::FLOOD_NEAR_M)
+            .filter_map(|w| w.depth_m)
+            .fold(f64::INFINITY, f64::min);
+        (depth.is_finite() && depth < draft + d.weather.keel_hard_m).then_some((depth, draft))
+    }
+
+    /// A boat aground: automation offers it no parcel and sends it no order of its own while it
+    /// is (an order would be refused `TIDE_AGROUND`, or a return dispatched that it cannot sail),
+    /// and the person hears of it once, while it lasts. Whether it floats again is the tide's.
+    fn keep_aground_issue(&self, uid: &DUid, depth: f64, draft: f64, now: Time) {
+        let a = self.auto();
+        let parcel = self.rt().jobs.get(uid).and_then(|j| j.parcel.clone());
+        let keel = self.rules.delivery_rules().weather.keel_hard_m;
+        self.keep_issue(
+            format!("aground:{uid}"),
+            Issue {
+                kind: "aground",
+                uid: Some(uid.clone()),
+                problem: format!("{uid} is aground: the water where it is is {depth:.2} m deep, under its draft of {draft:.2} m and {keel:.2} m of keel clearance"),
+                did: format!(
+                    "automation offers it no parcel and sends it no order while it is aground{}",
+                    parcel.map_or(String::new(), |p| format!("; {p} stays aboard and goes on once it floats"))
+                ),
+                recommend: "it may float again as the tide rises; if it does not, have it recovered, and take any parcel aboard off it".into(),
+                at_wall_s: crate::clock::wall(),
+                until_ms: None,
+                intent: None,
+                track_ids: Vec::new(),
+            },
+            (a.hold_retry_s * 4.0 * 1000.0) as i64,
+            now,
+        );
+    }
+
+    /// One of the dispatcher's orders for `uid` waits for something of the vehicle's own that
+    /// passes by itself (its navigation's trust, its keel off the bottom; runtime only): the vehicle
+    /// stays where it is and the order is tried again after `hold_retry_s` (or when the recovery is
+    /// done), never refused for it and never sent to a person for it. A navigation wait that lasts
+    /// over `hold_retry_max_s` is an issue (`nav_wait`); automation goes on waiting.
+    fn wait_for_vehicle(&self, uid: &DUid, parcel: Option<&str>, stage: Stage, code: &str, why: &str, now: Time) {
+        let a = self.auto();
+        let since = {
+            let mut rt = self.rt();
+            let j = rt.jobs.entry(uid.clone()).or_insert_with(|| Job::new(parcel.map(str::to_string), stage, None, now.0));
+            j.stage = stage;
+            j.intent = None;
+            // its own start: a wait for something else before it (other traffic) is not this one
+            if !j.waiting_on.iter().any(|c| VEHICLE_WAITS.contains(&c.as_str())) {
+                j.waiting_since_ms = Some(now.0);
+            }
+            let since = *j.waiting_since_ms.get_or_insert(now.0);
+            j.waiting_on = vec![code.to_string()];
+            j.not_before_ms = now.0 + (a.hold_retry_s.min(5.0) * 1000.0) as i64;
+            since
+        };
+        let what = match stage {
+            Stage::Return => "its return",
+            Stage::Pickup => "its pickup",
+            _ => "its delivery",
+        };
+        self.say_wait(uid, parcel, format!("{uid} holds where it is: {what} waits until {why}"), json!({ "codes": [code], "order": match stage { Stage::Return => "return_to_hub", Stage::Pickup => "pickup", _ => "deliver" }, "vehicle": true }));
+        let waited_s = (now.0 - since) as f64 / 1000.0;
+        if code.starts_with("NAV_") && waited_s >= a.hold_retry_max_s {
+            self.keep_issue(
+                format!("nav_wait:{uid}"),
+                Issue {
+                    kind: "nav_wait",
+                    uid: Some(uid.clone()),
+                    problem: format!("{uid}'s {} has waited {:.0} min for its navigation: {why}", what.trim_start_matches("its "), waited_s / 60.0),
+                    did: format!("{uid} holds where it is (a boat in HOLD drifts with the current) and {what} is tried again once its position is trusted; it is never failed for this"),
+                    recommend: "if it should not wait, order it a return or a landing yourself".into(),
+                    at_wall_s: crate::clock::wall(),
+                    until_ms: None,
+                    intent: None,
+                    track_ids: Vec::new(),
+                },
+                30_000,
+                now,
+            );
+        }
     }
 
     /// The hub a vehicle is at, if it is at one.
@@ -3399,10 +3566,36 @@ impl Decision {
             j.not_before_ms = now.0 + 15_000;
             return;
         }
+        // the vehicle's own state for now, passing by itself: a boat left drifting in HOLD by its
+        // EKF failsafe is put back on station first; one aground waits to float; one whose
+        // navigation is not trusted (or is trusted again only after recover_s) waits for it. Each
+        // waits where it is rather than have its delivery refused, which fails the parcel
+        if self.drifting_in_hold(uid) {
+            self.station_keep(uid, now).await;
+            self.wait_for_vehicle(uid, Some(parcel), Stage::Deliver, "NAV_RECOVERING", "it is back on station", now);
+            return;
+        }
+        let world = self.snapshot();
+        if let Some((depth, draft)) = self.aground_depth(uid, &world) {
+            self.keep_aground_issue(uid, depth, draft, now);
+            self.wait_for_vehicle(uid, Some(parcel), Stage::Deliver, "TIDE_AGROUND", "it floats again", now);
+            return;
+        }
+        if let Some(why) = self.nav_wait(uid, false) {
+            let code = if why.contains("its fix is good") { "NAV_RECOVERING" } else { "NAV_UNTRUSTED" };
+            self.wait_for_vehicle(uid, Some(parcel), Stage::Deliver, code, &why, now);
+            return;
+        }
         let Some(zone) = self.rt().parcels.get(parcel).map(|p| p.spec.to.clone()) else { return };
         {
             let mut rt = self.rt();
-            rt.jobs.entry(uid.clone()).or_insert_with(|| Job::new(Some(parcel.into()), Stage::Deliver, None, now.0)).stage = Stage::Deliver;
+            let j = rt.jobs.entry(uid.clone()).or_insert_with(|| Job::new(Some(parcel.into()), Stage::Deliver, None, now.0));
+            j.stage = Stage::Deliver;
+            // a wait for the vehicle itself is over (a wait for anything else keeps its start)
+            if j.waiting_on.iter().any(|c| VEHICLE_WAITS.contains(&c.as_str())) {
+                j.waiting_since_ms = None;
+                j.waiting_on.clear();
+            }
         }
         let a = self.auto();
         let job = self.rt().jobs.get(uid).cloned();
@@ -3838,6 +4031,27 @@ impl Decision {
         }
         let (pos, ap_home) = self.world.vehicles().into_iter().find(|c| c.uid == b).map(|c| c.read(|v| (v.pos, v.home)))?;
         let pos = LonLat::new(pos?.1, pos?.0);
+        // a boat aground cannot sail home: it waits to float (the person is told once); one whose
+        // navigation is trusted again only after recover_s waits for that rather than have a
+        // person asked about NAV_RECOVERING (while its position is still bad a person judges the
+        // return: scenarios.md section 5). Runtime only
+        let world = self.snapshot();
+        if let Some((depth, draft)) = self.aground_depth(uid, &world) {
+            self.keep_aground_issue(uid, depth, draft, now);
+            self.wait_for_vehicle(uid, parcel, Stage::Return, "TIDE_AGROUND", "it floats again", now);
+            return self.places.nearest_hub(pos).map(|(h, _)| h.id.clone());
+        }
+        if let Some(why) = self.nav_wait(uid, true) {
+            self.wait_for_vehicle(uid, parcel, Stage::Return, "NAV_RECOVERING", &why, now);
+            return self.places.nearest_hub(pos).map(|(h, _)| h.id.clone());
+        }
+        // a wait for the vehicle itself is over: it holds no place in the hub's queue
+        if let Some(j) = self.rt().jobs.get_mut(uid)
+            && j.waiting_on.iter().any(|c| VEHICLE_WAITS.contains(&c.as_str()))
+        {
+            j.waiting_since_ms = None;
+            j.waiting_on.clear();
+        }
         let (hub, home) = self.return_target(uid, pos, ap_home.map(|h| LonLat::new(h.1, h.0))).await?;
         // rules 5: its own stand at its base, else a free pad
         let at = self.stand_at(uid, &hub).map(|p| [p.lon, p.lat]);
@@ -4273,11 +4487,62 @@ impl Decision {
         }
         // what the rules read of each vehicle's trust (the hysteresis)
         let seen: BTreeMap<DUid, NavSeen> = self.rt().nav.clone();
-        let mut feed = self.feed();
-        feed.nav_hysteresis = seen
-            .into_iter()
-            .map(|(u, s)| (u, (s.state, s.good_since_ms.map_or(0.0, |t| (now.0 - t) as f64 / 1000.0))))
-            .collect();
+        {
+            let mut feed = self.feed();
+            feed.nav_hysteresis = seen
+                .iter()
+                .map(|(u, s)| (u.clone(), (s.state, s.good_since_ms.map_or(0.0, |t| (now.0 - t) as f64 / 1000.0))))
+                .collect();
+        }
+        // a boat its EKF failsafe left drifting in HOLD once its fix is back: back on station,
+        // whatever it was doing (one with a job gets its order once its navigation is trusted)
+        for uid in seen.keys() {
+            if self.drifting_in_hold(uid) {
+                self.station_keep(uid, now).await;
+            }
+        }
+        // a boat aground: offered nothing, sent nothing, the person told once while it lasts
+        for uid in world.vehicles.keys() {
+            if let Some((depth, draft)) = self.aground_depth(uid, &world) {
+                self.keep_aground_issue(uid, depth, draft, now);
+            }
+        }
+    }
+
+    /// Put a boat its EKF failsafe left drifting in HOLD ([`Self::drifting_in_hold`]) back on
+    /// station: a `hold`, which for a boat is LOITER (it keeps within LOIT_RADIUS of where it is,
+    /// as the stand-in and ArduRover do), proposed by the navigation monitor at most every 30 s.
+    /// Its lost-link failsafe acts again (it does not in HOLD), and a delivery's check reads its
+    /// failsafe as policy wants it (in HOLD it read `Continue`: `LINK_FAILSAFE_MISMATCH`). Runtime
+    /// only: the hold is decided as any hold.
+    async fn station_keep(&self, uid: &DUid, now: Time) {
+        {
+            let mut rt = self.rt();
+            if rt.station_asked.get(uid).is_some_and(|t| now.0 - t < 30_000) {
+                return;
+            }
+            rt.station_asked.insert(uid.clone(), now.0);
+        }
+        let Some(b) = bridge_uid(uid) else { return };
+        let req = IntentRequest {
+            task: "hold".into(),
+            uids: vec![b],
+            params: TaskParams::default(),
+            constraints: Default::default(),
+            rationale: Some(format!(
+                "nav-monitor: {uid}'s fix is good again, but its EKF failsafe left it in HOLD with its motors stopped, drifting with the current: back on station where it is"
+            )),
+            group: None,
+        };
+        if let Some(id) = self.propose(NAV_MONITOR, req, "hold").await {
+            self.log_delivery(
+                "nav",
+                Some(uid),
+                None,
+                &format!("{uid}'s fix is back and its EKF failsafe left it in HOLD, drifting: it is put back on station (i{})", id.0),
+                json!({ "state": "station", "hold": id.0 }),
+            );
+        }
     }
 
     // ---- other traffic (rules 3) -------------------------------------------------------------
@@ -5106,6 +5371,17 @@ mod sequencing_tests {
         assert!(sequencing_refusal(&codes(&["SEP_ROUTE_CONFLICT", "SEP_TRAFFIC_CONFLICT"])), "other traffic is waited out too");
         assert!(!sequencing_refusal(&codes(&["GEO_RESTRICTED"])), "a refusal of another kind is final");
         assert!(!sequencing_refusal(&[]), "no refusing code: not sequencing");
+    }
+
+    #[test]
+    fn a_refusal_only_for_the_vehicles_navigation_now_is_not_a_try() {
+        // coastal-boat: when the jammer ended, deliveries proposed as the fix came back were
+        // refused NAV_RECOVERING or NAV_JUMP and their parcels failed at once
+        assert!(navigation_refusal(&codes(&["NAV_RECOVERING"])));
+        assert!(navigation_refusal(&codes(&["NAV_JUMP", "NAV_UNTRUSTED"])));
+        assert!(!navigation_refusal(&codes(&["NAV_JUMP", "LINK_FAILSAFE_MISMATCH"])), "another refusal is final");
+        assert!(!navigation_refusal(&codes(&["TIDE_AGROUND"])), "aground is not the navigation");
+        assert!(!navigation_refusal(&[]), "no refusing code: not navigation");
     }
 
     #[test]

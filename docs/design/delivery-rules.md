@@ -532,6 +532,18 @@ deterministic agent with a fixed id) propose a `hold` for ground and surface veh
 operator is told in the console. The vehicle's own failsafe (EKF failsafe LAND for copters, Hold
 for rovers) may act first and that is logged as a vehicle event.
 
+**After the fix returns (dispatcher, runtime only).** ArduRover's HOLD stops the motors, so a boat
+its EKF failsafe put in HOLD drifts with the current for as long as the jammer lasts (2.5 km/h in
+the Gate's current is about 600 m in a 15 min jam), and nothing takes it out of HOLD when the fix
+comes back; nor does its lost-link failsafe act in HOLD. The navigation monitor proposes a `hold`
+for such a boat once its position is good again (LOITER: it keeps station where it is, as LOITER
+needs the position HOLD did without). The dispatcher sends no order of its own to a vehicle whose
+navigation is untrusted, or trusted again only after `recover_s` (`NAV_RECOVERING`): it waits where
+it is and proposes again, and a delivery refused only for `NAV_*` codes is not counted as a try. A
+boat drifted aground (the water within `FLOOD_NEAR_M` of it shallower than its draft and the hard
+keel clearance) is offered no parcel and sent no order while it is, and the person is told once
+(`aground` issue). A boat may still go aground while it drifts: that is what the firmware does.
+
 **Knobs.** The numbers in the table and the lists above, under `[nav]` in `sim/rules.toml`.
 
 **Gap to close.** The standins' GNSS sky is currently fixed (14 satellites, HDOP 1.0) until a
