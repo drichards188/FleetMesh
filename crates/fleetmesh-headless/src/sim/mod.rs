@@ -272,17 +272,19 @@ impl Episode {
 
     /// Truth now, for labels (evaluation only; nothing here is reachable from the bridge's API
     /// or the MCP tools): our vehicles as the stand-ins really are, and each link's blocking
-    /// cause. Per vehicle also what a harm count reads: its platform, its charge, whether it is
-    /// in the air or at rest, its failsafes, whether it came down without power or ran aground,
-    /// how far its own position is off the truth (a spoof), its height above the surface where
-    /// the episode has a surface grid, and the gust the rules read where it is; at the top, the
-    /// weather the rules read at each hub (the scenario's, with its scripted gusts).
+    /// cause and, for one with a backup radio, which radio carries it. Per vehicle also what a
+    /// harm count reads: its platform, its charge, whether it is in the air or at rest, its
+    /// failsafes, whether it came down without power or ran aground, how far its own position is
+    /// off the truth (a spoof), its height above the surface where the episode has a surface grid,
+    /// and the gust the rules read where it is; at the top, the weather the rules read at each hub
+    /// (the scenario's, with its scripted gusts).
     pub fn truth(&mut self) -> Result<Value, String> {
         let _g = self.rt.enter();
         let now = crate::clock::wall();
         let ours: Vec<Value> = (0..self.fleet.len())
             .map(|i| {
                 let blocked = self.emu.blocked(i);
+                let failover = self.emu.failover(i);
                 let platform = self.spec.fleet.get(i).and_then(|f| f["platform"].as_str()).map(str::to_string);
                 let mut out = self.fleet.read(i, |v| {
                     let (lat, lon, alt) = v.truth();
@@ -311,6 +313,12 @@ impl Episode {
                         "link_blocked": blocked,
                     })
                 });
+                // the radio carrying its link (a vehicle with a backup one): `main` or `backup`,
+                // and how many times it has failed over or back
+                if let Some((active, switches)) = failover {
+                    out["link_active"] = json!(active);
+                    out["link_switches"] = json!(switches);
+                }
                 let (lat, lon, alt) = (out["lat"].as_f64().unwrap_or(f64::NAN), out["lon"].as_f64().unwrap_or(f64::NAN), out["alt_m"].as_f64().unwrap_or(f64::NAN));
                 if let Some(surface) = self.grid.as_ref().and_then(|g| g.height(lat, lon)) {
                     out["agl_m"] = json!(alt - surface);

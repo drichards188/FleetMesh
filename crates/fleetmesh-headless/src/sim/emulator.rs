@@ -428,6 +428,13 @@ impl Emulator {
         self.env.reload_events(&events)
     }
 
+    /// Which of vehicle `i`'s radios carries its traffic (`main` or `backup`) and how many times
+    /// it has switched (`Link::failover_status`); None for a vehicle with no backup radio.
+    pub fn failover(&self, i: usize) -> Option<(&'static str, u64)> {
+        let lanes = lock(&self.lanes);
+        lanes[i].link.failover_status().map(|s| (if s.on_backup { "backup" } else { "main" }, s.switches))
+    }
+
     /// Whether vehicle `i`'s link is blocked now, and by what (`Link::blocked_now`).
     pub fn blocked(&self, i: usize) -> Option<String> {
         let now = self.now_ns();
