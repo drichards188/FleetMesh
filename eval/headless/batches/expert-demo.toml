@@ -1,0 +1,48 @@
+# The expert demo (2026-12-05): what one person faces, and what the fleet earns and risks, as a
+# delivery fleet grows by sites, the person alone beside the person with the watch officer. One
+# command runs it and writes its one-page report (logs/headless/batches/expert-demo/expert.html):
+#   make expert-demo
+# which is
+#   cargo build --release -p fleetmesh-headless
+#   .venv/bin/python -m eval.headless.batch --config eval/headless/batches/expert-demo.toml
+#   .venv/bin/python -m eval.measure expert logs/headless/batches/expert-demo --html logs/headless/batches/expert-demo/expert.html
+# Two scenarios: harbour-city (a mixed hour of drones, planes, boats and cars on the north San
+# Francisco waterfront, with a street fair's restriction, a GNSS degrade, a tower out, low
+# visibility late in the hour) and wind-event (half an hour of ordinary traffic under a gust front),
+# each at 1, 2, 4 and 8 sites (its drone hubs copied, each copy with the scale-1 fleet and demand of
+# the hub it copies: eval/headless/sites.py), three ways:
+#   careful                 the person alone: every alert and held order reaches them
+#   careful+fake-officer    with the scripted officer, pattern first: settles the notices the policy
+#                           lets it settle, escalates every held order, a pattern of one cause as one
+#                           card, and recommends a ground stop for a weather pattern; reads nothing
+#   careful+officer         with the AI watch officer, pattern first: a model on your own claude
+#                           login (eval/headless/officer.py), at 1, 4 and 8 sites, seeds 11 and 12
+# The person is the careful script (eval/headless/careful.toml): it reads each card's facts and
+# decides by fixed rules after 10 s, and adopts a play the officer recommends at once. It does not
+# tire, skim or miss a card, so the demo shows the load that reaches a person and what the decisions
+# are worth, not how a person bears that load: no run here is evidence about people.
+# Size: 60 runs. The script arms take seconds to minutes each; the model officer's twelve runs
+# (9 simulated hours) take most of the wall time and its spend. An 8-site hour leaves about 0.5 GB
+# of gzipped logs: `parallel_sites` keeps two of them running at once at most.
+out = "logs/headless/batches/expert-demo"
+scenarios = ["harbour-city", "wind-event"]
+seeds = [11, 12, 13]
+scales = [1.0]
+sites = [1, 2, 4, 8]
+arms = ["careful"]
+officers = ["none", "fake", "ai"]
+parallel = 4
+parallel_ai = 2
+parallel_sites = 16
+baseline = "base/careful"
+
+[officer]
+model = "sonnet"
+effort = "medium"
+max_usd = 40
+# the model officer only at these sizes and seeds (the script arms at every one): bounds model spend
+sites = [1, 4, 8]
+seeds = [11, 12]
+
+[[variant]]
+name = "base"

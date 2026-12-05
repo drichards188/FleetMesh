@@ -540,8 +540,10 @@ class RunConfig:
     officer_escalation: bool = True
     officer_poll_s: float = 2.0
     officer_max_wakes: int = Budgets.max_wakes
-    officer_max_wakes_per_hour: int = Budgets.max_wakes_per_hour
-    officer_max_tokens: int = 40_000_000
+    # None: by the run's sites (`officer_wakes_per_hour`)
+    officer_max_wakes_per_hour: int | None = None
+    # None: by the run's sites (`officer_max_tokens`)
+    officer_max_tokens: int | None = None
     officer_max_usd: float | None = None
     officer_turn_timeout_s: float = 900.0
     # its triage batches and its standing verdict on an alert that comes back (2026-12-05)
@@ -557,16 +559,47 @@ class RunConfig:
         return label(self.arm, self.officer)
 
     def officer_config(self) -> OfficerConfig:
+        per_hour = (self.officer_max_wakes_per_hour if self.officer_max_wakes_per_hour is not None
+                    else officer_wakes_per_hour(self.sites, self.officer_triage_batch_s))
         return OfficerConfig(kind=self.officer, backend="claude", model=self.officer_model, effort=self.officer_effort,
                              strong_model=self.officer_strong_model, escalation=self.officer_escalation,
                              poll_s=self.officer_poll_s, max_wakes=self.officer_max_wakes,
-                             max_wakes_per_hour=self.officer_max_wakes_per_hour,
-                             max_tokens=self.officer_max_tokens, max_usd=self.officer_max_usd,
+                             max_wakes_per_hour=per_hour,
+                             max_tokens=(self.officer_max_tokens if self.officer_max_tokens is not None
+                                         else officer_max_tokens(self.sites)),
+                             max_usd=self.officer_max_usd,
                              turn_timeout_s=self.officer_turn_timeout_s, allow_other_auth=self.allow_other_auth,
                              triage_batch_s=self.officer_triage_batch_s,
                              triage_batch_alert_s=self.officer_triage_batch_alert_s,
                              triage_lead_s=self.officer_triage_lead_s, repeat_window_s=self.officer_repeat_window_s,
                              heartbeat_s=self.officer_heartbeat_s)
+
+
+def officer_wakes_per_hour(sites: int, triage_batch_s: float) -> int:
+    """The officer's hourly wake budget for a run of `sites` (2026-12-05). At one site the live
+    driver's (agents/watch/wake.py `Budgets`, 90: the busiest one-site hour took 65 batched wakes).
+    With more sites more items arrive than one wake per 40 s can take in time, and a budget spent
+    early leaves the rest of the hour's items to reach the person untriaged; but batching never
+    wakes the officer more often than once per held order's batch wait, 3600 / `triage_batch_s` an
+    hour (180 at 20 s), which is the budget from two sites up. With no budget the scripted officer
+    took 82 wakes in a four-site harbour-city hour and 117 in an eight-site one (docs/design/
+    watch-officer.md section 9)."""
+    if sites <= 1:
+        return Budgets.max_wakes_per_hour
+    return max(Budgets.max_wakes_per_hour, int(3600.0 / max(1.0, triage_batch_s)))
+
+
+# the officer's token budget for a one-site run (the CLI's count, cache reads included)
+OFFICER_TOKENS_PER_SITE = 40_000_000
+
+
+def officer_max_tokens(sites: int) -> int:
+    """The officer's token budget for a run of `sites` (2026-12-05): 40 million a site. Each wake
+    reads an update and the items it lists, both of which grow with the sites; a one-site
+    harbour-city hour used about 25 million, and both four-site AI runs of the expert demo ran out
+    of a flat 40 million before their hour was out (at 3,317 s and 3,547 s), after which every item
+    reached the person untriaged. A run's spend is still capped by `--officer-max-usd`."""
+    return OFFICER_TOKENS_PER_SITE * max(1, sites)
 
 
 def _now_rfc3339() -> str:
@@ -1142,12 +1175,14 @@ def add_run_args(ap: argparse.ArgumentParser) -> None:
     g.add_argument("--officer-no-escalation", action="store_true", help="the officer never consults a stronger model")
     g.add_argument("--officer-poll-s", type=float, default=2.0, help="simulated seconds between its polls (default 2)")
     g.add_argument("--officer-max-wakes", type=int, default=400, help="its wakes per run at most (default 400)")
-    g.add_argument("--officer-max-wakes-per-hour", type=int, default=Budgets.max_wakes_per_hour,
-                   help="its wakes per simulated hour at most (default 90, the live driver's): past it the officer "
-                        "stays on watch unwoken and what it holds reaches the person at each item's deadline")
-    g.add_argument("--officer-max-tokens", type=int, default=40_000_000,
-                   help="its tokens per run at most, cache reads included (default 40,000,000: its one "
-                        "long session rereads its context at every model call)")
+    g.add_argument("--officer-max-wakes-per-hour", type=int, default=None,
+                   help="its wakes per simulated hour at most (default: 90, the live driver's, at one site; with more "
+                        "sites, the most its batching can use, one wake per held order's batch wait, 180 at 20 s): "
+                        "past it the officer stays on watch unwoken and what it holds reaches the person at each "
+                        "item's deadline")
+    g.add_argument("--officer-max-tokens", type=int, default=None,
+                   help="its tokens per run at most, cache reads included (default 40,000,000 a site: its one "
+                        "long session rereads its context at every model call, and the update grows with the sites)")
     g.add_argument("--officer-max-usd", type=float, default=None, help="its spend per run at most (the CLI's estimate)")
     g.add_argument("--officer-turn-timeout-s", type=float, default=900.0, help="wall seconds a turn may take at most")
     g.add_argument("--officer-triage-batch-s", type=float, default=Budgets.triage_batch_s,

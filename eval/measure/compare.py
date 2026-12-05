@@ -476,6 +476,8 @@ FLOOD_POINT: list[tuple[str, str, Callable[[dict[str, Any]], Any], int]] = [
     ("person_decisions_per_hour", "the person's decisions per run-hour", lambda m: _g(m, "flood", "person", "per_hour"), 1),
     ("plays_adopted", "of them plays adopted", lambda m: _g(m, "flood", "person", "plays_adopted"), 1),
     ("person_decisions_per_delivery", "the person's decisions per delivery", lambda m: _g(m, "flood", "person", "per_delivery"), 3),
+    ("unread_at_deadline", "held items never looked at before their deadline (share)",
+     lambda m: _g(m, "flood", "person", "unread_at_deadline", "share"), 3),
     ("important_calls", "important calls", lambda m: _g(m, "important", "calls"), 1),
     ("important_recall", "of them reaching the person (recall)", lambda m: _g(m, "important", "recall"), 3),
     ("important_misses", "misses", lambda m: _len(_g(m, "important", "misses")), 1),
@@ -497,10 +499,13 @@ def _len(x: Any) -> int | None:
 
 def flood_table(ms: list[tuple[Path, dict[str, Any]]]) -> dict[str, Any]:
     """The person's load beside throughput and risk: per scenario, the mean per run of each
-    (group, scale), with every important call the officer kept from the person (METRICS.md section 6)."""
+    (group, scale, sites), with every important call the officer kept from the person (METRICS.md
+    section 6)."""
     by: dict[str, dict[str, list[dict[str, Any]]]] = defaultdict(lambda: defaultdict(list))
     for _, m in ms:
-        by[_key_pair(m)[0]][f"{_key_group(m)} x{m['header'].get('scale')}"].append(m)
+        k = _key_pair(m)
+        # by sites too (2026-12-05): before, an 8-site run was pooled with a one-site run of its group
+        by[k[0]][f"{_key_group(m)} {size_label(k[2], k[3])}"].append(m)
     out: dict[str, Any] = {}
     for s, gs in sorted(by.items()):
         out[s] = {}
@@ -516,13 +521,14 @@ SPEND_MEANS = ("calls", "turns", "wakes", "model_calls", "tokens", "output_token
 
 def spend_table(ms: list[tuple[Path, dict[str, Any]]]) -> dict[str, Any]:
     """What the models cost, by actor (the operator arm's model and the watch officer), from
-    run.json's `model_spend` and `officer_spend` (authoritative): per scenario and group, the mean
-    per run. Never added to operating cost."""
+    run.json's `model_spend` and `officer_spend` (authoritative): per scenario and group (with its
+    scale and sites), the mean per run. Never added to operating cost."""
     by: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
     for _, m in ms:
         sp = _g(m, "spend", "by_actor") or {}
         if any(isinstance(v, dict) for v in sp.values()):
-            by[(_key_pair(m)[0], _key_group(m))].append(sp)
+            k = _key_pair(m)
+            by[(k[0], f"{_key_group(m)} {size_label(k[2], k[3])}")].append(sp)
     out: dict[str, Any] = {}
     for (s, g), xs in sorted(by.items()):
         for actor in ("operator", "officer"):

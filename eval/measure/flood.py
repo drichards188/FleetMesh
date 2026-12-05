@@ -170,8 +170,34 @@ def inbox_flood(snaps: list[dict[str, Any]], m: Model) -> dict[str, Any]:
     }
 
 
+def unread_at_deadline(m: Model, decisions: list[dict[str, Any]] | None) -> dict[str, Any]:
+    """Held items that reached the person and stayed to their deadline (decided, expired or gone on
+    by policy) that the person never looked at: no record of the arm's (decisions.jsonl, keyed to
+    the item's round) finishing a look at it, a decision or a "leave", from its reaching them to its
+    end. A script that reads a card and leaves it to the policy's default has looked; one that never
+    got to it has not. So this is the person's capacity apart from their choice to let an item run
+    out, which `oversight.quality.expiry` counts as unanswered either way (2026-12-05: the careful
+    script leaves about half the items it reads). Null for a run with no arm records (a live run)."""
+    if not decisions:
+        return {"items": None, "of": None, "share": None, "reason": "no decisions.jsonl: the arm's looks are not recorded"}
+    looks: dict[str, list[float]] = {}
+    for d in decisions:
+        if (d.get("action") in ("approve", "reject", "leave") and not d.get("dropped")
+                and isinstance(d.get("t_s"), (int, float))):
+            looks.setdefault(str(d.get("item")), []).append(float(d["t_s"]))
+    stayed = [i for i in m.items if i.cls == "held" and i.reached_s is not None
+              and i.outcome in ("approve", "reject", "expired", "went_on")]
+    unread = 0
+    for i in stayed:
+        end = i.outcome_s if i.outcome_s is not None else (i.deadline_s if i.deadline_s is not None else m.end_s)
+        if not any(i.reached_s - 1.0 <= t <= end + 1.0 for t in looks.get(i.key, [])):
+            unread += 1
+    return {"items": unread, "of": len(stayed), "share": round(unread / len(stayed), 4) if stayed else None}
+
+
 def compute_flood(m: Model, run: dict[str, Any], snaps: list[dict[str, Any]] | None, value: dict[str, Any],
-                  cost: dict[str, Any], harm: dict[str, Any]) -> dict[str, Any]:
+                  cost: dict[str, Any], harm: dict[str, Any],
+                  decisions: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     hours = m.end_s / 3600.0
     out: dict[str, Any] = {}
     if snaps is None:
@@ -205,7 +231,8 @@ def compute_flood(m: Model, run: dict[str, Any], snaps: list[dict[str, Any]] | N
     out["person"] = {"decisions": len(decided), "plays_adopted": len(plays), "total": n,
                      "per_hour": _per(n, hours),
                      "per_delivery": round(n / deliveries, 4) if isinstance(deliveries, (int, float)) and deliveries else None,
-                     "deliveries": deliveries}
+                     "deliveries": deliveries,
+                     "unread_at_deadline": unread_at_deadline(m, decisions)}
     # beside them, the same run's throughput and risk (sections 2, 4 and 8)
     t = (harm or {}).get("harms") or {}
     out["beside"] = {

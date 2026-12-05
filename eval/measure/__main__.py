@@ -1,4 +1,4 @@
-"""python -m eval.measure run <run_dir> [...] [--html out.html] | compare <batch_dir|run_dir> [...] (eval/measure/METRICS.md)."""
+"""python -m eval.measure run <run_dir> [...] [--html out.html] | compare <batch_dir|run_dir> [...] | expert <batch_dir> --html out.html (eval/measure/METRICS.md)."""
 
 from __future__ import annotations
 
@@ -26,7 +26,33 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--html", help="write one self-contained HTML file here")
     c.add_argument("--json", help="write the comparison's JSON here")
     c.add_argument("--recompute", action="store_true", help="recompute every run's measures.json")
+    e = sub.add_parser("expert", help="one page for people who have not seen the project: throughput, risk and the "
+                                      "person's load as the fleet grows, the person alone beside each officer")
+    e.add_argument("paths", nargs="+", help="a batch directory (its batch.json, when there, says how to run it again) "
+                                            "or run directories")
+    e.add_argument("--html", help="write the self-contained page here")
+    e.add_argument("--json", help="write its data here")
+    e.add_argument("--recompute", action="store_true", help="recompute every run's measures.json")
     a = ap.parse_args(argv)
+    if a.cmd == "expert":
+        from .expert import collect, html_expert, text_expert
+
+        data = collect([Path(p) for p in a.paths], recompute=a.recompute)
+        batch = None
+        bj = Path(a.paths[0]) / "batch.json"
+        if bj.exists():
+            try:
+                batch = json.loads(bj.read_text())
+            except ValueError:
+                batch = None
+        print(text_expert(data))
+        if a.html:
+            Path(a.html).write_text(html_expert(data, batch))
+            print(f"\nwrote {a.html}")
+        if a.json:
+            Path(a.json).write_text(json.dumps(data, indent=1, default=str) + "\n")
+            print(f"wrote {a.json}")
+        return 0
     if a.cmd == "run":
         for d in a.run_dirs:
             m = compute(Path(d), write=not a.no_write)

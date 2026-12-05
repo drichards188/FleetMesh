@@ -233,10 +233,10 @@ def test_model_spend_by_group(tmp_path):
                                   **({"officer_spend": officer, "officer": {"id": "agent-watch", "kind": "model"}}
                                      if seed == 2 else {})}))
     c = compare([tmp_path])
-    sp = c["spend"]["harbour-city"]["base/ai"]["operator"]
+    sp = c["spend"]["harbour-city"]["base/ai x1.0"]["operator"]
     assert sp["runs"] == 2 and sp["calls"] == 15 and sp["usd"] == pytest.approx(1.0)
     assert sp["charge_s"] == pytest.approx(90.0) and sp["usd_per_run_hour"] == pytest.approx(1.0)
-    off = c["spend"]["harbour-city"]["base/ai"]["officer"]
+    off = c["spend"]["harbour-city"]["base/ai x1.0"]["officer"]
     assert off["runs"] == 1 and off["usd"] == pytest.approx(4.0) and off["turns"] == 5 and off["calls"] is None
     # never added to operating cost
     for p in (tmp_path / "m1", tmp_path / "m2"):

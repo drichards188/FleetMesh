@@ -245,6 +245,15 @@ aircraft lingering at the Marina, each escalated with "Look at the silent aircra
   (`Due first`, agents/watch/picture.py `due_first`), and the prompt has the officer give them their
   verdicts from the update before it reads anything, several at once.
 
+**With more sites** (2026-12-05) the headless officer's hourly wake budget is the live driver's 90
+at one site and, from two sites, the most its batching can use: one wake per held order's batch
+wait, 180 an hour at 20 s (eval/headless/run.py `officer_wakes_per_hour`). A budget spent before
+the hour is out leaves the rest of the hour's items to reach the person untriaged; a larger one is
+never used, since an item waits its batch before it wakes the officer. With no budget the scripted
+officer took 82 wakes in a four-site harbour-city hour (18 in its busiest ten minutes) and up to 23
+in ten minutes of an eight-site one. The update lists up to 60 waiting items; the busiest wake of
+those runs had 18.
+
 ## 10. Measurement (phase 8)
 
 The two arms on the same scenario and seed: the person alone (AI: none), and the person with the

@@ -205,6 +205,21 @@ def test_labels():
     assert parse_label("careful+fake-officer-items") == ("careful", "fake-items")
 
 
+def test_the_officers_hourly_wakes_grow_with_sites_to_what_batching_can_use():
+    from eval.headless.run import officer_wakes_per_hour
+
+    assert officer_wakes_per_hour(1, 20.0) == 90, "one site: the live driver's"
+    assert officer_wakes_per_hour(2, 20.0) == officer_wakes_per_hour(8, 20.0) == 180, "one wake per batch wait"
+    assert officer_wakes_per_hour(4, 60.0) == 90, "never below the live driver's"
+    cfg = RunConfig(scenario="harbour-city", arm="careful", out=Path("x"), sites=8, officer="fake")
+    assert cfg.officer_config().max_wakes_per_hour == 180
+    cfg.officer_max_wakes_per_hour = 50
+    assert cfg.officer_config().max_wakes_per_hour == 50, "a budget given is kept"
+    assert cfg.officer_config().max_tokens == 320_000_000, "40 million tokens a site"
+    cfg.officer_max_tokens = 1_000
+    assert cfg.officer_config().max_tokens == 1_000
+
+
 class PatternEpisode:
     """A get_inbox with a weather incident of two held orders and an odd one out, for the fake
     officer's turn; records its calls."""

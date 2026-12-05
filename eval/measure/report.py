@@ -647,13 +647,19 @@ def _x(p: dict[str, Any]) -> Any:
 
 
 def svg_series(series: dict[str, list[tuple[Any, Any]]], xlabel: str, ylabel: str,
-               dashed: dict[str, list[tuple[Any, Any]]] | None = None, w: int = 560, hgt: int = 260) -> str:
+               dashed: dict[str, list[tuple[Any, Any]]] | None = None, w: int = 560, hgt: int = 260,
+               spread: dict[str, list[tuple[Any, Any, Any]]] | None = None) -> str:
     """Lines on a logarithmic x axis, one colour per series (a dashed companion in the same colour),
-    with a legend under the plot. Inline SVG, no script."""
+    with a legend under the plot. `spread`: for a series, (x, low, high) drawn as a whisker in its
+    colour at each point (the range over seeds). Inline SVG, no script."""
     dashed = dashed or {}
+    spread = spread or {}
     clean = {k: [(float(x), float(y)) for x, y in v if x is not None and y is not None and x > 0] for k, v in series.items()}
     dclean = {k: [(float(x), float(y)) for x, y in v if x is not None and y is not None and x > 0] for k, v in dashed.items()}
-    pts = [p for v in list(clean.values()) + list(dclean.values()) for p in v]
+    sclean = {k: [(float(x), float(lo), float(hi)) for x, lo, hi in v if x is not None and lo is not None and hi is not None
+                  and x > 0] for k, v in spread.items()}
+    pts = ([p for v in list(clean.values()) + list(dclean.values()) for p in v]
+           + [(x, y) for v in sclean.values() for x, lo, hi in v for y in (lo, hi)])
     if len(pts) < 2:
         return ""
     xs, ys = [math.log10(p[0]) for p in pts], [p[1] for p in pts]
@@ -692,6 +698,12 @@ def svg_series(series: dict[str, list[tuple[Any, Any]]], xlabel: str, ylabel: st
             parts.append(f'<path d="{path}" fill="none" stroke="{col}" stroke-width="2"/>')
             parts += [f'<circle cx="{X(x):.1f}" cy="{Y(y):.1f}" r="3" fill="{col}"><title>{_e(name)}: {x:g}, {_tick(y)}</title></circle>'
                       for x, y in v]
+        for x, lo, hi in sclean.get(name, []):
+            if hi > lo:
+                parts.append(f'<path d="M{X(x):.1f},{Y(lo):.1f} L{X(x):.1f},{Y(hi):.1f} M{X(x) - 3:.1f},{Y(lo):.1f} '
+                             f'L{X(x) + 3:.1f},{Y(lo):.1f} M{X(x) - 3:.1f},{Y(hi):.1f} L{X(x) + 3:.1f},{Y(hi):.1f}" '
+                             f'stroke="{col}" stroke-width="1" fill="none"><title>{_e(name)}: {x:g}, from {_tick(lo)} '
+                             f'to {_tick(hi)}</title></path>')
         parts.append(f'<line x1="{pad_l}" y1="{leg_y + 6}" x2="{pad_l + 18}" y2="{leg_y + 6}" stroke="{col}" stroke-width="2"/>'
                      f'<text x="{pad_l + 24}" y="{leg_y + 10}" font-size="11">{_e(name)}</text>')
         leg_y += 16

@@ -137,7 +137,7 @@ def compute_dir(rd: RunDir, costs_path: Path | None = None) -> dict[str, Any]:
     cost["activity"] = act
     hub = compute_hub(m, rd.truth, pl, platforms, costs, tr)
     queue = compute_queue(m, decisions, over, run.get("clock"))
-    flood = compute_flood(m, run, rd.inbox, value, cost, harm)
+    flood = compute_flood(m, run, rd.inbox, value, cost, harm, decisions)
     important = compute_important(m, run, tr, outcomes, ref)
     return {
         "version": VERSION,

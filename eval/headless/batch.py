@@ -63,6 +63,11 @@ A config file (TOML); every key is optional and the command line overrides it:
     model = "sonnet"
     effort = "medium"
     max_usd = 30
+    sites = [1, 4, 8]            # the model officer only at these sizes (default: every size),
+    seeds = [11, 12]             # and these seeds (default: every seed): to bound model spend
+
+    parallel_sites = 16          # the most sites running at once, each run counting its sites
+                                 # (two 8-site runs, or four of 4 sites; default: no bound)
 
     [[variant]]
     name = "base"
@@ -212,11 +217,24 @@ def plan(cfg: dict) -> list[Job]:
                 for scale in cfg["scales"]:
                     for sites in cfg.get("sites") or [1]:
                         for arm, officer in arm_officers(cfg):
+                            if not model_officer_here(cfg, officer, int(seed), int(sites)):
+                                continue
                             job_out = (out / variant.name / label(arm, officer)
                                        / f"{scenario}-s{seed}-{size_tag(float(scale), int(sites))}")
                             jobs.append(Job(scenario, int(seed), float(scale), variant, arm, job_out, officer,
                                             int(sites)))
     return jobs
+
+
+def model_officer_here(cfg: dict, officer: str, seed: int, sites: int) -> bool:
+    """Whether a run with this officer is in the batch at this seed and size: the model officer
+    (`ai`, `ai-items`) only at the `[officer]` table's `sites` and `seeds` where it names them (to
+    bound model spend); every other officer everywhere."""
+    if officer not in ("ai", "ai-items"):
+        return True
+    o = cfg.get("officer") or {}
+    return ((not o.get("sites") or sites in [int(x) for x in o["sites"]])
+            and (not o.get("seeds") or seed in [int(x) for x in o["seeds"]]))
 
 
 def arm_officers(cfg: dict) -> list[tuple[str, str]]:
@@ -230,6 +248,14 @@ def arm_officers(cfg: dict) -> list[tuple[str, str]]:
             if p not in out:
                 out.append(p)
     return out
+
+
+def sites_room(cfg: dict, running_sites: int, sites: int, any_running: bool) -> bool:
+    """Whether a run of `sites` may start beside runs holding `running_sites` sites: within
+    `parallel_sites` (an 8-site hour holds about 4 GB of memory and leaves 0.5 GB of logs), and a
+    run larger than the bound alone when nothing else runs."""
+    bound = cfg.get("parallel_sites")
+    return bound is None or running_sites + sites <= bound or not any_running
 
 
 def done_ok(run_dir: Path) -> bool:
@@ -309,7 +335,7 @@ def load_config(args: argparse.Namespace) -> dict:
     if args.config:
         raw = tomllib.loads(Path(args.config).read_text())
     unknown = set(raw) - {"out", "scenarios", "seeds", "scales", "sites", "arms", "officers", "parallel", "parallel_ai",
-                          "baseline", "variant", "ai", "officer", *RUN_KEYS}
+                          "parallel_sites", "baseline", "variant", "ai", "officer", *RUN_KEYS}
     if unknown:
         raise ValueError(f"{args.config}: unknown key(s) {sorted(unknown)}")
     ai = dict(raw.get("ai") or {})
@@ -317,9 +343,12 @@ def load_config(args: argparse.Namespace) -> dict:
     if bad:
         raise ValueError(f"{args.config}: [ai] unknown key(s) {sorted(bad)}")
     officer = dict(raw.get("officer") or {})
-    bad = set(officer) - set(OFFICER_KEYS) - {"escalation"}
+    bad = set(officer) - set(OFFICER_KEYS) - {"escalation", "sites", "seeds"}
     if bad:
         raise ValueError(f"{args.config}: [officer] unknown key(s) {sorted(bad)}")
+    for k in ("sites", "seeds"):
+        if k in officer and not (isinstance(officer[k], list) and all(isinstance(x, int) for x in officer[k])):
+            raise ValueError(f"{args.config}: [officer] {k} is a list of whole numbers")
     # the command line's officer options win where they were given (not their defaults)
     for k in OFFICER_KEYS:
         v = getattr(args, f"officer_{k}", None)
@@ -369,10 +398,14 @@ def load_config(args: argparse.Namespace) -> dict:
     parallel_ai = args.parallel_ai if args.parallel_ai is not None else raw.get("parallel_ai", 1)
     if not 1 <= int(parallel) <= MAX_PARALLEL:
         raise ValueError(f"--parallel is 1 to {MAX_PARALLEL}")
+    parallel_sites = getattr(args, "parallel_sites", None) or raw.get("parallel_sites")
+    if parallel_sites is not None and (not isinstance(parallel_sites, int) or parallel_sites < 1):
+        raise ValueError(f"parallel_sites is a whole number, 1 or more, not {parallel_sites!r}")
     return {"out": str(Path(out).resolve()), "scenarios": scenarios, "seeds": seeds, "scales": scales, "sites": sites,
             "arms": arms,
             "officers": officers, "variants": variants, "run": run, "ai": ai, "officer": officer,
             "parallel": int(parallel), "parallel_ai": max(0, min(int(parallel_ai), int(parallel))),
+            "parallel_sites": parallel_sites, "config_file": args.config,
             "baseline": args.baseline or raw.get("baseline"), "force": bool(args.force), "keep_raw": bool(getattr(args, "keep_raw", False)),
             "preflight_file": getattr(args, "preflight_from", None),
             "flags": {"no_measure": bool(args.no_measure), "allow_other_auth": bool(args.allow_other_auth),
@@ -420,7 +453,10 @@ def run_batch(cfg: dict, poll_s: float = 0.5, quiet: bool = False) -> dict:
                     todo = []
             while todo and free:
                 n_ai = sum(1 for (j, _, _, _) in running.values() if j.uses_model(cfg))
-                idx = next((i for i, j in enumerate(todo) if not j.uses_model(cfg) or n_ai < cfg["parallel_ai"]), None)
+                n_sites = sum(j.sites for (j, _, _, _) in running.values())
+                idx = next((i for i, j in enumerate(todo)
+                            if (not j.uses_model(cfg) or n_ai < cfg["parallel_ai"])
+                            and sites_room(cfg, n_sites, j.sites, bool(running))), None)
                 if idx is None:
                     break
                 job = todo.pop(idx)
@@ -520,6 +556,9 @@ def main(argv: list[str] | None = None) -> int:
                     help=f"runs at a time, 1 to {MAX_PARALLEL} (default 2; port blocks are labels and may be shared)")
     ap.add_argument("--parallel-ai", type=int, default=None,
                     help="runs that call a model (the ai arm, the ai officer) at a time (default 1)")
+    ap.add_argument("--parallel-sites", type=int, default=None,
+                    help="the most sites running at once, each run counting its sites (16: two 8-site runs; "
+                         "default no bound)")
     ap.add_argument("--baseline", default=None, help="variant/arm for eval.measure.compare")
     ap.add_argument("--force", action="store_true", help="run again even where an ok run.json is")
     ap.add_argument("--keep-raw", action="store_true",

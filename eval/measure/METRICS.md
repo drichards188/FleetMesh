@@ -1,10 +1,15 @@
 # eval.measure: what each number means
 
-Version `measure-7`. This file defines every number `eval.measure` computes; the code and this file
+Version `measure-8`. This file defines every number `eval.measure` computes; the code and this file
 change together, and a change of definition raises the version in `eval/measure/__init__.py`.
 The design the measures come from is docs/design/evaluation.md (value, harm, the report),
 docs/design/attention-cost.md (oversight) and docs/design/watch-officer.md (the officer). Nothing
 here is a finding.
+
+`measure-8` (2026-12-05) adds the held items the person never looked at before their deadline
+(section 3.9, `flood.person.unread_at_deadline`): the person's capacity apart from their choice to
+let a card run out, which the unanswered fraction counts as well; splits compare's flood and spend
+tables by sites; and adds the page for experts (section 6.1, `python -m eval.measure expert`).
 
 `measure-7` (2026-12-05, rules 19) counts vessels aground as harm (tier 2 for a cargo vessel, tier 1
 for one that carries people) and our vessels inside their minimum of other vessels (tier 3), from
@@ -531,6 +536,14 @@ would not.
 - `released_untriaged`: `triage.released` rounds (section 3.7), per run-hour, held and alerts.
 - `person`: the operator's approvals and rejections (section 3.3) and the plays a person adopted
   (`play.adopted` with a `by`); `per_hour` and `per_delivery` (over deliveries, section 8.4).
+  `unread_at_deadline` (measure-6, 2026-12-05): of the held items that reached the person and
+  stayed to their deadline (approved, rejected, expired or gone on by policy), those the person
+  never looked at: no record of the arm's (decisions.jsonl, keyed to the item's round) finishing a
+  look, a decision or a "leave", from its reaching them to its end; `items`, `of` and `share`. A
+  script that reads a card and leaves it to the policy's default has looked; one that never got to
+  it has not. So it is the person's capacity apart from their choice, where section 3.3's
+  unanswered counts both (the careful script leaves about half the cards it reads). Null with no arm
+  records (a live run).
 - `beside`: value per run-hour and the capture ratio (section 2.3), operating cost per delivery
   (section 8.4), tier 1 with and without the contact proxy and tier 2 (section 4).
 
@@ -794,6 +807,36 @@ without them, else `open`. An item the log never produced is a **missed scenario
   officer-triaged hour cost.
 - `flags` counts dev runs, runs with synthetic jobs and runs decided by a script or a model;
   `cost_lists` names the cost lists the runs were measured with.
+- The flood and spend tables are by scale and sites as well as group (2026-12-05: before, an
+  eight-site run was averaged with a one-site run of its group).
+
+### 6.1 The page for experts (`expert`)
+
+`python -m eval.measure expert <batch dir> --html expert.html` (eval/measure/expert.py; `make
+expert-demo` runs eval/headless/batches/expert-demo.toml and writes it) is one self-contained page
+for readers who have not seen the project. Runs are grouped by (scenario, variant, arm, scale,
+sites); each figure is the mean over the group's runs (its seeds) with the lowest and highest
+beside it. Per scenario: each officer arm against the person alone seed by seed (`paired`: each
+officer run beside the run of the person alone on the same scenario, variant, operator arm, size
+and seed, the means over the seeds both ran; a line for the largest fleet the officer ran with,
+then a table by size of value, tier 1 and 2 harm, failed parcels, cards, the peak, never looked at
+and recall), since a mean over the person alone's three seeds set against the AI officer's two
+would set one seed's weather against another's; a table by size and arm of vehicles, value earned per run-hour, capture,
+tier 1 and tier 2 harm, failed parcels, cards to Needs you per run-hour and of them pattern cards
+and single items, the peak in five minutes, held items never looked at before their deadline
+(section 3.9) and unanswered (section 3.3), important-call recall and misses (section 3.10), the
+share the officer settled, its wakes per run-hour and its model spend per run-hour; charts of those
+against vehicles on a log axis, one line per arm with a whisker for the range over seeds, each
+titled with what it shows in numbers (each arm from its smallest size to its largest, and each
+officer arm at the largest fleet it ran with against the person alone on the same seeds: a
+percentage for money and for figures of ten or more, else the difference); every important call
+missed with why; the officer's model spend per run-hour beside the
+operator's cost per run-hour (the cost list's loaded wage for the hours on duty) and the margin per
+run-hour with and without it; what the page does and does not show; and the runs' rules versions,
+policy, cost and price lists, commits, binaries, officer models and wake budgets, the batch's
+settings and the commands to run it again. It names no scenario or arm: the arms are named by
+their officer (none, scripted, AI; item by item where so), with the operator arm and the variant
+added where a batch has several.
 
 **The cache.** A run's `measures.json` carries `cache_key`: the package version and the sha256 of
 every input (audit.jsonl, truth.jsonl, decisions.jsonl, officer.jsonl, model_calls.jsonl, inbox.jsonl, each or

@@ -103,6 +103,23 @@ def test_officers_cross_the_arms_and_name_their_groups(tmp_path):
     assert [j.uses_model(cfg) for j in jobs] == [False, True, False, True]
 
 
+def test_the_model_officer_at_some_sizes_and_seeds_and_a_bound_on_sites_running(tmp_path):
+    f = tmp_path / "b.toml"
+    f.write_text('arms = ["careful"]\nofficers = ["none", "fake", "ai"]\nseeds = [11, 12, 13]\nsites = [1, 2, 8]\n'
+                 'parallel_sites = 16\n[officer]\nsites = [1, 8]\nseeds = [11, 12]\n')
+    cfg = batch.load_config(args(config=str(f), scenarios="harbour-city", out=str(tmp_path / "out")))
+    jobs = batch.plan(cfg)
+    ai = [(j.seed, j.sites) for j in jobs if j.officer == "ai"]
+    assert ai == [(11, 1), (11, 8), (12, 1), (12, 8)], "the model officer only where [officer] names it"
+    assert sum(1 for j in jobs if j.officer == "fake") == 9 and sum(1 for j in jobs if j.officer == "none") == 9
+    assert "--officer-sites" not in batch.argv_of(next(j for j in jobs if j.officer == "ai"), cfg, slot=0)
+    assert batch.sites_room(cfg, 8, 8, True) and not batch.sites_room(cfg, 9, 8, True)
+    assert batch.sites_room(cfg, 0, 20, False), "a run larger than the bound runs alone"
+    f.write_text('[officer]\nsites = "1,8"\n')
+    with pytest.raises(ValueError):
+        batch.load_config(args(config=str(f)))
+
+
 def test_an_arm_named_with_its_officer(tmp_path):
     cfg = batch.load_config(args(scenarios="harbour-city", arms="careful+fake-officer,careful", out=str(tmp_path)))
     assert [(j.arm, j.officer) for j in batch.plan(cfg)] == [("careful", "fake"), ("careful", "none")]
