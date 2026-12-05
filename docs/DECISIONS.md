@@ -793,3 +793,56 @@ What the first runs showed is in bd: two of our drones hover at one drop zone me
 supply leg, mooring run and spoof never happen (fleetmesh-3mq), headless runs have no tide or
 current (fleetmesh-ivb.15), and without the officer about a hundred alerts an hour reach the
 person in a normal hour (fleetmesh-ivb.16).
+
+## 2026-12-04: What the first measures found is fixed (rules 15), and cost, queueing, the officer and water are measured
+
+The maintainer, after the first measured batches: continue improving and fixing. Each change
+below was shown as a before and after on the same seeds and the same data.
+
+- **Our own drones keep apart at a drop zone (rules 15, `FLEET_CRUISE_SINCE`,
+  `DROP_ZONE_TURNS_SINCE`).** Two of ours were in the air within 5 m at one zone 28 times over
+  three silent harbour-city hours. The separation rule took another of ours at the speed and
+  height it had at that moment (on its stand: still and low, so unseen), credited height between
+  a drone at its release hover and one arriving at cruise, and the dispatcher loaded two parcels
+  for one zone together. Each traffic fact now carries the vehicle's cruise speed and height, a
+  drop zone takes one of ours at a time whatever their heights, a dispatched route joins the
+  fleet's routes at once, and a plan offers one parcel per zone. Contacts fell to 0 in every arm.
+  The cost: wind-event's single hub now launches about one drone every 25 s and delivers a third
+  to two thirds of what it did (bd fleetmesh-sff); harbour-city's capture rose in every arm.
+- **A battery that has become short brings the parcel home for a pack (rules 15,
+  `ASSIGN_MARGIN_SINCE`).** Most failed parcels ended on `ENERGY_INSUFFICIENT` after their drone
+  had waited with them aboard, and the assigner's fit was looser than the energy rule's. The
+  assigner uses the rule's own margin; a short battery takes the parcel off at the hub or home
+  for a fresh pack, and that is no try against the parcel.
+- **A person's reject means not now.** It failed the parcel outright; it now brings the parcel
+  back and offers it again after the retry wait, counted as a try, and a parcel turned down each
+  time fails saying so.
+- **A surface vehicle's whole route keeps to its surface (rules 15, `SURFACE_ROUTE_SINCE`).** A
+  delivery's own legs and the way home were judged as straight lines and refused where they met
+  land. They are planned on the grid as transits are, logged and replanned by replay.
+  coastal-boat's vessel moves inside the committed grid (2 km west of Point Bonita, still beyond
+  cellular range) since the bay-region data is not fetched, and its restricted channel no longer
+  contains the mooring. Its supply leg, mooring run and spoof still do not happen: the boats do
+  not clear the dock and do not recover after the jammer (bd fleetmesh-3mq stays open).
+- **Headless runs have the scenario's tide, current and depth**, baked from tidewater's files and
+  answered in process; a run's `run.json` says whether it had water and why not.
+- **Cost is measured beside value, never blended with harm** (`sim/costs.toml`, each figure
+  sourced or marked a judgement): operating cost by component, cost per delivery, the operator's
+  share, margin. In the first sweep the operator's cost per delivery fell from $1.59 at 14
+  vehicles to $0.27 at 216 while total cost per delivery turned up past 54 as capture fell.
+- **A queueing baseline sits beside what was observed**: an M/G/1 queue with deadlines at the
+  run's arrival rate, and again fed the run's own arrival times. Poisson arrivals predicted
+  nothing unanswered where the run's bursts lost 5 to 19 percent in wind-event.
+- **The watch officer runs headless**, as the live driver's own prompt, wake rules and budgets
+  through the bridge's own MCP service, sharing the simulated clock with the operator arm
+  (`--officer none|ai|fake`). It can approve nothing, as live. In one harbour-city hour 69 items
+  reached the person alone and 35 with the officer, though its budget of 60 wakes an hour was
+  spent after 38 minutes and everything after reached the person untriaged at its deadline
+  (bd fleetmesh-ic4.8).
+- **A careful script operator** (`--arm careful`) decides each held order from its card by a
+  written rule table, never the scenario's reference, for sweeps that need no model.
+- **Informed and meaningful fractions are computed**, from the console's view events (every arm
+  posts them) against a reading minimum counted on the card's face. For a script or a model they
+  describe the arm's parameters, not attention, and every report says so.
+
+All three rules 15 gates were added in one version by two changes made side by side.

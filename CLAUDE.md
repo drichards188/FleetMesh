@@ -34,8 +34,10 @@ has no transport meaning as scheduled for removal, not as design to extend.
   writes a run directory under `logs/headless/` with its `measures.json`;
   `make headless CONFIG=eval/headless/batches/first-measure.toml` runs a batch and compares it
   (`python -m eval.measure compare <batch> --html out.html`). `--set key.path=value` overrides a
-  policy value for a variant. The `ai` arm decides as the operator on your own `claude` login;
-  it is for headless runs only and never evidence about people. Numbers: `eval/measure/METRICS.md`.
+  policy value for a variant; `--arm careful` is a rule-table script operator; `--officer ai|fake`
+  adds the watch officer to any arm; `--water off` runs in still water. The `ai` arm decides as the
+  operator on your own `claude` login; it is for headless runs only and never evidence about
+  people. Numbers: `eval/measure/METRICS.md`; costs: `sim/costs.toml`.
 - Live path is Rust: `crates/fleetmesh-bridge` (REST, MCP, tasks), `crates/fleetmesh-standins`
   (stand-in vehicles), `crates/fleetmesh-linkemu` (link emulator), `crates/fleetmesh-decide` (the
   decision engine, audit, replay). `tidewater/` supplies real terrain, tide, current and wind.

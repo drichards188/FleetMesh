@@ -31,7 +31,7 @@ person and what happens if nobody answers ([risk-matrix.md](design/risk-matrix.m
 | 10 | Rename and first commit | done (first commit 5c1003c) | [DECISIONS.md](DECISIONS.md) |
 | 11 | Other traffic and the company's picture of it | phases 1 to 3 done (rules 3: separation from other traffic, automation first); console layer by the console | [traffic.md](design/traffic.md) |
 | 12 | External interfaces (identity broadcasts, UTM, ATC and VTS, city and responders) | backlog | [external-interfaces.md](design/external-interfaces.md) |
-| 13 | AI watch officer triages the Inbox | built (rules 7): triage, verdicts, the officer, the menu's AI choice, the console; phase 8's two arms open (fleetmesh-ic4.6) | [watch-officer.md](design/watch-officer.md) |
+| 13 | AI watch officer triages the Inbox | built (rules 7): triage, verdicts, the officer, the menu's AI choice, the console; phase 8's two arms run headless; the wake budget is short (fleetmesh-ic4.8) | [watch-officer.md](design/watch-officer.md) |
 | 14 | Incidents and plays: one decision for a pattern | built (rules 8): incidents in the Inbox, ground stop and limits plays, the officer's recommendation, wind-event's exception and odd one out; rules 9: a ground stop that brings the drones in the air home, and wind-event opening on deliveries in the air; measuring item-by-item against plays is phase 8's | [incidents.md](design/incidents.md) |
 | 15 | Disruptions at real rates | next, beside 8 | [disruptions.md](design/disruptions.md) |
 | 16 | The mode framework: one desk, crewed authority, per-mode deadlines, edge arrivals, value per mode, a robotaxi and a water taxi | after 8, 15 and 21 | [modes.md](design/modes.md) |
@@ -159,7 +159,8 @@ Built (DECISIONS.md, 2026-12-04): each job's price, class, due time and decay in
 precursors and the fate of each decision from a run directory and compares runs paired by seed
 (its METRICS.md defines every number and says which are still null); `eval/headless/run.py` and
 `batch.py`, which run a scenario in the headless simulator under an arm (nobody answers, a script
-approves or rejects everything, a model makes every operator decision) with policy overrides,
+approves or rejects everything, a careful script decides by a rule table, a model makes every
+operator decision), with or without the watch officer, with policy overrides,
 scales and seeds as variants. `make headless CONFIG=eval/headless/batches/first-measure.toml` runs
 the first batch.
 
@@ -204,8 +205,9 @@ log. Rules 7 (2026-11-26, DECISIONS.md): the triage queue with deterministic dea
 officer's absence, the `triage_item` verdicts (a turn-down is the dispatcher's own withdrawal),
 the officer woken by `triage.item` with the four tests in its prompt, `AI=claude|codex` on
 `make start` and the menu, the console's escalated and untriaged cards and its Officer log, and
-replay of every step. Next: phase 8 measures the person alone against the person with the officer
-(bd fleetmesh-ic4.6).
+replay of every step. The officer now runs in headless runs beside any operator arm and the
+measures report its triage (DECISIONS.md, 2026-12-04); its hourly wake budget runs out in a normal
+hour (bd fleetmesh-ic4.8), which is next.
 
 Design: [watch-officer.md](design/watch-officer.md). Needs: phases 2 to 4. Feeds phase 8.
 
