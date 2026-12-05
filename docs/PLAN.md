@@ -31,8 +31,8 @@ person and what happens if nobody answers ([risk-matrix.md](design/risk-matrix.m
 | 10 | Rename and first commit | done (first commit 5c1003c) | [DECISIONS.md](DECISIONS.md) |
 | 11 | Other traffic and the company's picture of it | phases 1 to 3 done (rules 3: separation from other traffic, automation first); console layer by the console | [traffic.md](design/traffic.md) |
 | 12 | External interfaces (identity broadcasts, UTM, ATC and VTS, city and responders) | backlog | [external-interfaces.md](design/external-interfaces.md) |
-| 13 | AI watch officer triages the Inbox | built (rules 7): triage, verdicts, the officer, the menu's AI choice, the console; phase 8's two arms run headless; the wake budget is short (fleetmesh-ic4.8) | [watch-officer.md](design/watch-officer.md) |
-| 14 | Incidents and plays: one decision for a pattern | built (rules 8): incidents in the Inbox, ground stop and limits plays, the officer's recommendation, wind-event's exception and odd one out; rules 9: a ground stop that brings the drones in the air home, and wind-event opening on deliveries in the air; measuring item-by-item against plays is phase 8's | [incidents.md](design/incidents.md) |
+| 13 | AI watch officer triages the Inbox | built (rules 7): triage, verdicts, the officer, the menu's AI choice, the console; phase 8's arms run headless; one wake takes the batch, a ruling stands 10 minutes, patterns first (2026-12-05); the person's load and the important calls measured (measure-5) | [watch-officer.md](design/watch-officer.md) |
+| 14 | Incidents and plays: one decision for a pattern | built (rules 8): incidents in the Inbox, ground stop and limits plays, the officer's recommendation, wind-event's exception and odd one out; rules 9: a ground stop that brings the drones in the air home, and wind-event opening on deliveries in the air; item by item against pattern first is measured headless (`officer-demo.toml`, 2026-12-05) | [incidents.md](design/incidents.md) |
 | 15 | Disruptions at real rates | next, beside 8 | [disruptions.md](design/disruptions.md) |
 | 16 | The mode framework: one desk, crewed authority, per-mode deadlines, edge arrivals, value per mode, a robotaxi and a water taxi | after 8, 15 and 21 | [modes.md](design/modes.md) |
 | 17 | Road: semis, drayage, autonomous trucks, robotaxis, buses | after 16 | [modes.md](design/modes.md) |
@@ -206,8 +206,14 @@ officer's absence, the `triage_item` verdicts (a turn-down is the dispatcher's o
 the officer woken by `triage.item` with the four tests in its prompt, `AI=claude|codex` on
 `make start` and the menu, the console's escalated and untriaged cards and its Officer log, and
 replay of every step. The officer now runs in headless runs beside any operator arm and the
-measures report its triage (DECISIONS.md, 2026-12-04); its hourly wake budget runs out in a normal
-hour (bd fleetmesh-ic4.8), which is next.
+measures report its triage (DECISIONS.md, 2026-12-04). Since 2026-12-05 one wake triages every
+item waiting, a ruling on an alert stands for 10 minutes, the budget is sized from evidence (a 300 s
+heartbeat, 90 wakes an hour), and the officer answers a pattern first: one recommended play, the
+items of it escalated naming it, the odd ones out on their own. The person's load beside throughput
+and risk and whether the important calls reached them are measured (eval/measure/METRICS.md
+sections 3.9 and 3.10), and `eval/headless/batches/officer-demo.toml` compares the person alone,
+with the officer item by item, and with it pattern first. Next: the planted items and their
+scoring (fleetmesh-ivb.7).
 
 Design: [watch-officer.md](design/watch-officer.md). Needs: phases 2 to 4. Feeds phase 8.
 

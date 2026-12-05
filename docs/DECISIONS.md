@@ -1010,3 +1010,48 @@ queueing baseline from the run's own arrivals predicts 0.28 and 0.42. Tier 1 har
 parcels grow about with the fleet (approve-all 0 to 5.7 harms and 6 to 35 failed parcels a run;
 silent 1.3 to 7.0 and 8.7 to 41.7). An 8-site hour leaves about 0.45 GB of gzipped logs, a
 one-site hour 25 to 40 MB.
+
+## 2026-12-05: The watch officer takes the batch and answers patterns first, and the person's load is measured beside throughput and risk
+
+The maintainer: measure economic throughput factored with risk, with the AI watch officer
+triaging and managing as many alerts as it can, escalating to the person as a pattern card where
+it can and item by item where it must, the important calls always escalated and the flood kept
+down. No rules change: everything here is the officer's side, the runner and the measures.
+
+- **One wake takes the batch.** The officer was woken per item, and its 60 wakes an hour were
+  spent after about half of harbour-city's hour, so 58 items reached the person untriaged at their
+  deadline (fake officer, seed 11). An item now waits up to 20 s (a held order) or 45 s (an alert)
+  for others, never later than 30 s before its deadline (a grave one: 3 s), and the wake's prompt
+  lists every item waiting, soonest first, under the patterns they belong to, asking for a verdict
+  on each. Items per wake rose from 1.3 to about 2.3 in harbour-city.
+- **A ruling stands for 10 minutes.** An alert back within 600 s of the officer's own ruling is
+  given the same verdict by its driver without a model turn, the note saying so and quoting the
+  ruling; only a model's ruling starts the window, held orders are never repeated, and each repeat
+  is logged in the officer's log.
+- **The budget is sized from evidence.** A 60 s heartbeat woke the officer every minute because a
+  busy fleet always has news; it is 300 s. With batching, the busiest hour of nine fake-officer
+  runs (three scenarios, three seeds, no budget) took 65 wakes, so the hourly budget is 90 (bd
+  fleetmesh-ic4.8).
+- **Pattern first.** An incident lists the officer's open items of it (`waiting`); the officer
+  recommends the play once, escalates the items of it with one line naming the pattern and the
+  play, and triages the odd ones out on their own. Our own fleet's spacing (`SEP_HUB_ZONE`,
+  `SEP_MARGINAL`, `SEP_ROUTE_CONFLICT`) now rides along with another cause in grouping: half of
+  wind-event's gust holds also carried the hub's sequencing and stood apart as odd ones out. The
+  incident view is not logged, so no replay changes. A watch can be run item by item
+  (`ai-items`, `fake-items`), the arm a pattern-first watch is measured against. The careful arm
+  adopts a recommended play at once (`recommended_at_once`).
+- **The person's load is measured beside throughput and risk (measure-5).** The headless runner
+  records the person's Inbox at each operator stop (`inbox.jsonl`); the measures read it with the
+  console's own rules: alerts and holds raised, the share the officer settled, cards reaching
+  Needs you per hour as pattern cards and single items, items per pattern card, the peak in five
+  minutes, untriaged releases, the person's decisions per hour and per delivery, beside value per
+  hour, capture, cost per delivery and tier 1 and 2 harm.
+- **Important calls are scored.** An item is important when the policy reserves it for the
+  person (`[officer.handle]` and `[officer.bypass]` do not let the officer settle it) or simulator
+  truth shows tier 1 or 2 harm on its vehicles or parcel after it; recall over those, every miss
+  listed with why, the precision of the escalations, and what truth says followed what the
+  officer settled. The planted items and their scoring remain (bd fleetmesh-ivb.7).
+- **The officer-demo batch** (`eval/headless/batches/officer-demo.toml`) compares, on
+  harbour-city, wind-event and coastal-boat with three seeds, the person alone, the person with
+  the officer item by item, and with it pattern first. The person is the careful script: it shows
+  the load that reaches a person and what the decisions are worth, not how a person bears it.

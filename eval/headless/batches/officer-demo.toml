@@ -1,0 +1,36 @@
+# What the AI watch officer is worth to the person, and whether patterns beat items (2026-12-05).
+#   .venv/bin/python -m eval.headless.batch --config eval/headless/batches/officer-demo.toml
+#   .venv/bin/python -m eval.measure compare logs/headless/batches/officer-demo --html officer-demo.html
+# Three scenarios with a pattern to find (harbour-city's mixed hour, wind-event's gust front,
+# coastal-boat's jam and tide), three seeds, one person, three ways:
+#   careful                     the person alone: every alert and hold reaches them
+#   careful+officer-items       the person with the officer, item by item: each item settled or
+#                               escalated on its own, no plays recommended
+#   careful+officer             the person with the officer, pattern first: one recommended play for
+#                               the items of a cause at a hub, the odd ones out escalated on their own
+# The person is the careful arm (eval/headless/careful.toml), a rule table that reads each card's
+# facts and decides after a fixed handling time; it adopts a recommended play at once. It does not
+# tire, skim or miss a card, so what it shows is the load that reaches a person and what the
+# decisions are worth, not how a person bears that load: no run here is evidence about people.
+# The officer is a model on your own claude login (eval/headless/officer.py; about 21 model
+# run-hours for both ai arms); `fake` and `fake-items` run the deterministic stand-in instead, no
+# model, which this file runs first as the reference:
+#   ... --officers none,fake,fake-items      (the reference: seconds a run)
+#   ... --officers ai,ai-items               (the model arms: two at a time)
+out = "logs/headless/batches/officer-demo"
+scenarios = ["harbour-city", "wind-event", "coastal-boat"]
+seeds = [11, 12, 13]
+scales = [1.0]
+arms = ["careful"]
+officers = ["none", "fake", "fake-items", "ai", "ai-items"]
+parallel = 6
+parallel_ai = 2
+baseline = "base/careful"
+
+[officer]
+model = "sonnet"
+effort = "medium"
+max_usd = 30
+
+[[variant]]
+name = "base"

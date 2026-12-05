@@ -181,6 +181,45 @@ as an operator's decisions are. The behaviour is gated on a named constant
 It runs on the person's own Claude Code or Codex login, as before; FleetMesh never sees the
 credentials.
 
+**Handling more, waking less (2026-12-05).** A wake costs a model turn, and a busy fleet raises
+an item every twenty seconds or so; an officer woken per item spent its hourly budget in half an
+hour and left the rest to reach the person untriaged. Three changes, all on the officer's side
+(no rules change):
+
+- **One wake takes the batch.** A triage item does not wake the officer at once: it waits up to
+  20 s (a held order) or 45 s (an alert) for others to arrive with it, never later than 30 s
+  before its own deadline, and a grave one (a lost link, a failsafe) wakes it after the usual 3 s
+  coalescing. The wake reads the whole Inbox and its prompt opens with every item now waiting for
+  a verdict, soonest deadline first, grouped under the patterns they belong to, and asks for a
+  verdict on each in that turn (`agents/watch/picture.py` `render_waiting`).
+- **A ruling stands for 10 minutes.** An alert that comes back within 600 s of the officer's own
+  ruling on it (a flapping lost link, a conflict that clears and returns) is given the same verdict
+  by the officer's driver without a new model turn, its note saying so and quoting the ruling
+  (`agents/watch/repeats.py`). Only a model's ruling starts the window; held orders are never
+  repeated (each is a new order). Each repeat is logged in the officer's log (`repeat.verdict`,
+  `repeat.refused` when the bridge refuses it, which leaves the item to the next wake).
+- **Budget from evidence.** The heartbeat is 300 s, not 60 (a busy fleet always has news, so a
+  60 s heartbeat woke the officer every minute with nothing new to triage), and the hourly wake
+  budget 90: with batching, the busiest hour of the fake officer's nine headless runs (three
+  scenarios, three seeds, no budget) took 65 wakes and coastal-boat's 31; 60 ran out before
+  harbour-city's hour did.
+
+Nothing is silently dropped: an item the officer has not settled by its deadline still reaches
+the person, marked untriaged, as before.
+
+**Pattern first.** When items waiting share one cause at one hub (an incident, incidents.md), the
+officer recommends the play for it once (`recommend_play`), escalates the items of it with one
+line naming the pattern and the play, and triages the odd ones out at that hub on their own. The
+incident carries the officer's own open items of it (`waiting`, 2026-12-05) so a wake can answer
+the pattern in one go. Our own fleet's spacing (`SEP_HUB_ZONE`, `SEP_MARGINAL`, codes the
+automation waits out) rides along with another cause in grouping: a delivery held for the gust at
+its zone and the hub's sequencing is the gust's (incidents.md section 2). The incident view is not
+logged, so this changes no replay. Where no pattern covers an item and the call is the person's,
+it escalates the item on its own with its recommendation. The officer never adopts a play. A watch
+can be run item by item (`--officer ai-items`, `fake-items` headless): the prompt loses its
+incidents section and `recommend_play` is withheld, which is the arm a pattern-first watch is
+measured against.
+
 ## 10. Measurement (phase 8)
 
 The two arms on the same scenario and seed: the person alone (AI: none), and the person with the
@@ -195,6 +234,20 @@ officer. At each fleet size:
   advice, scored on planted items (evaluation.md sections 6 and 7);
 - value per operator-hour and harm in each arm (evaluation.md).
 
+Built (2026-12-05, eval/measure/METRICS.md sections 3.9 and 3.10, measure-5): the person's load
+beside throughput and risk in one table (alerts and holds raised, the share the officer settled,
+cards reaching Needs you per hour split into pattern cards and single items, items per pattern
+card, the peak in five minutes, untriaged releases, the person's decisions per hour and per
+delivery, beside value per hour, capture, cost per delivery and tier 1 and 2 harm), read from the
+runner's record of the person's Inbox with the console's own rules; and the important calls: an
+item is important when the policy reserves it for the person or simulator truth shows tier 1 or 2
+harm on its vehicles after it; recall over those, every miss listed with why, the precision of the
+escalations, and what truth says followed what the officer settled. The batch that compares the
+person alone, with the officer item by item, and with the officer pattern first is
+`eval/headless/batches/officer-demo.toml`. Open: the planted items and their signal detection
+scoring (d', criterion), the reliance measures and the person's decisions against the reference
+(fleetmesh-ivb.7).
+
 ## 11. Build order
 
 Steps 1 to 5 are built (rules 7, 2026-11-26 and 27): the triage in the bridge; `triage_item` with
@@ -203,6 +256,7 @@ all three verdicts, a turn-down being the dispatcher's own withdrawal; the offic
 and `make up` and an AI choice in the menu (`scripts/up.sh` starts the officer once the bridge
 answers, after checking its CLI's login, and an officer that stops leaves the stack running); and
 the console's escalated and untriaged cards and its Officer log. Step 6 (phase 8's measures) is
+built in part (2026-12-05, section 10): the flood and the important calls; the planted items are
 open.
 
 1. Policy `[officer]` and the triage queue in the bridge (queue, deadline, bypass), logged, with
