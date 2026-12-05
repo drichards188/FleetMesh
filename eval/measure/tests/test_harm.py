@@ -59,6 +59,27 @@ def test_pairs_at_a_hub_are_counted_apart(tmp_path):
     assert h["harms"]["tier_1"]["contact_proxy"]["count"] == 0
 
 
+def test_at_a_hub_one_pad_column_is_a_contact_and_the_next_stand_is_not(tmp_path):
+    # rules 17: two drones over a hub, each in its own column over stands 4 m or 5 m apart, are
+    # not a contact; two in one column (closer than half the 4 m pad minimum) within 5 m in height are
+    lat, lon = MARINA
+    ground = [vehicle(k, lat, lon) for k in (1, 2, 3, 4)]
+    near = [
+        vehicle(1, lat, lon, alt=20, armed=True), vehicle(2, lat + 4 * DEG_M, lon, alt=21, armed=True),
+        vehicle(3, lat + 9 * DEG_M, lon, alt=20, armed=True), vehicle(4, lat + 14 * DEG_M, lon, alt=22, armed=True),
+    ]
+    h = _run(tmp_path, [sample(0, ground), sample(10, near)])
+    assert h["harms"]["tier_1"]["contact_proxy"]["count"] == 0
+    one = [
+        vehicle(1, lat, lon, alt=20, armed=True), vehicle(2, lat + 1 * DEG_M, lon, alt=23, armed=True),
+        vehicle(3, lat + 30 * DEG_M, lon, alt=20, armed=True), vehicle(4, lat + 31 * DEG_M, lon, alt=40, armed=True),
+    ]
+    h = _run(tmp_path, [sample(0, ground), sample(10, one)])
+    assert [e["uids"] for e in h["events"]["contact_proxy"]] == [["1", "2"]]
+    assert h["events"]["contact_proxy"][0]["at_hub"] is True
+    assert h["truth"]["contact_proxy_m"]["h_m_at_hubs"] == 2.0
+
+
 def test_reserve_empty_landing_and_stranded(tmp_path):
     lat, lon = FAR
     s = [

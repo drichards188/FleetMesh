@@ -156,6 +156,14 @@ def text_run(m: dict[str, Any]) -> str:
     pt = hm["precursor_total"]
     r = (pt.get("rates") or {}).get("per_1000_vehicle_hours") or {}
     L.append(f"  all precursors {pt['count']}: {_f(r.get('rate'), 1)} per 1,000 vehicle-hours")
+    hb = m.get("hub") or {}
+    L.append("")
+    L.append("HUBS (launches from the truth samples; rules 17's arrival holds from the log)")
+    if not hb.get("available"):
+        L.append(f"  not computed: {hb.get('reason', 'no hub section (an older measures.json)')}")
+    else:
+        L += table(HUB_HEAD, hub_rows(hb), "    ")
+        L.append("  " + hub_note(hb))
     im = m["impact"]
     L.append("")
     L.append("IMPACT OF EACH DECISION (by kind, held codes and what was done; the parcel's fate after it)")
@@ -181,8 +189,32 @@ def text_run(m: dict[str, Any]) -> str:
     return "\n".join(L)
 
 
+HUB_HEAD = ["hub", "launches", "per hour", "gap min, s", "gap median, s", "holds", "per hour", "held mean, s",
+            "held max, s", "put first", "battery, % points", "kWh"]
+
+
+def hub_rows(hb: dict[str, Any]) -> list[list[Any]]:
+    """The hub section's table (METRICS.md section 4.4): each hub, then all of them."""
+    rows = []
+    for name, x in [*sorted((hb.get("by_hub") or {}).items()), ("all hubs", hb.get("total") or {})]:
+        g, hs, e = x.get("launch_gap_s") or {}, x.get("hold_s") or {}, x.get("hold_energy") or {}
+        rows.append([name, _f(x.get("launches")), _f(x.get("launches_per_hour"), 1), _f(g.get("min"), 0),
+                     _f(g.get("median"), 0), _f(x.get("holds")), _f(x.get("holds_per_hour"), 1), _f(hs.get("mean"), 0),
+                     _f(hs.get("max"), 0), _f(x.get("holds_put_first")), _f(e.get("battery_pct_points"), 1),
+                     _f(e.get("kwh"), 3)])
+    return rows
+
+
+def hub_note(hb: dict[str, Any]) -> str:
+    w = hb.get("air_waits_for_hub") or {}
+    t = hb.get("total") or {}
+    return (f"waits in the air for the fleet's sequencing (any rules version) {_f(w.get('n'))}, mean {_f(w.get('mean'), 0)} s, "
+            f"max {_f(w.get('max'), 0)} s; holds open at the end {_f(t.get('holds_open_at_end'))}, hold energy issues "
+            f"{_f(t.get('hold_energy_issues'))}. Hold energy: {hb.get('hold_energy_source')}")
+
+
 HARM_LABEL = {
-    "contact_proxy": "contact proxy (two of our aircraft within 5 m; no collision model)",
+    "contact_proxy": "contact proxy (two of our aircraft within 5 m, or in one pad column at a hub; no collision model)",
     "total": "total",
     "total_without_contact_proxy": "total without the contact proxy",
 }
@@ -913,6 +945,15 @@ def html_run(m: dict[str, Any]) -> str:
     P.append(_tbl(["harm", "count", "per 1000 vh", "95% interval"], rows))
     pt = hm["precursor_total"]
     P.append(f"<p>All precursors {_e(pt['count'])}: " + _e(", ".join(f"{k} {n}" for k, n in pt["parts"].items())) + "</p>")
+
+    hb = m.get("hub") or {}
+    P.append("<h2>Hubs</h2><p class='muted'>Launches from the truth samples (timed at the order dispatched between two "
+             "samples); rules 17's arrival holds from the log.</p>")
+    if not hb.get("available"):
+        P.append(f"<p>Not computed: {_e(hb.get('reason', 'no hub section (an older measures.json)'))}</p>")
+    else:
+        P.append(_tbl(HUB_HEAD, [[_e(x) for x in r] for r in hub_rows(hb)]))
+        P.append(f"<p class='muted'>{_e(hub_note(hb))}</p>")
 
     im = m["impact"]
     P.append("<h2>Impact of each decision</h2>")

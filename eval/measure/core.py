@@ -13,6 +13,7 @@ from .activity import vehicle_activity
 from . import cost as cost_mod
 from .cost import compute_cost, load_costs
 from .harm import compute_harm, truth_harms
+from .hub import compute_hub
 from .impact import decision_impacts, score_reference, uid_names
 from .logs import RunDir, find, read_run_dir
 from .model import build, keyed_decisions, operators_of
@@ -120,6 +121,7 @@ def compute_dir(rd: RunDir, costs_path: Path | None = None) -> dict[str, Any]:
     costs, sha, why = load_costs(costs_path)
     cost = compute_cost(m, run, value, outcomes, act, costs, sha, why)
     cost["activity"] = act
+    hub = compute_hub(m, rd.truth, pl, platforms, costs)
     queue = compute_queue(m, decisions, over, run.get("clock"))
     return {
         "version": VERSION,
@@ -131,6 +133,7 @@ def compute_dir(rd: RunDir, costs_path: Path | None = None) -> dict[str, Any]:
         "spend": compute_spend(run, rd.model_calls, m.end_s),
         "queue": queue,
         "harm": harm,
+        "hub": hub,
         "impact": impacts,
         "reference": ref,
         "parcels": {pid: {k: o[k] for k in ("class", "price", "state", "earned", "late_s", "reached_person")}

@@ -1,12 +1,18 @@
 # eval.measure: what each number means
 
-Version `measure-3`. This file defines every number `eval.measure` computes; the code and this file
+Version `measure-4`. This file defines every number `eval.measure` computes; the code and this file
 change together, and a change of definition raises the version in `eval/measure/__init__.py`.
 The design the measures come from is docs/design/evaluation.md (value, harm, the report),
 docs/design/attention-cost.md (oversight) and docs/design/watch-officer.md (the officer). Nothing
 here is a finding.
 
-`measure-3` adds the AI watch officer (section 3.7): every appearance of an item is its own round,
+`measure-4` adds the hubs' own traffic (section 4.4): launches and the gaps between them, rules
+17's arrival holds (how many, how long, the energy they cost) and the waits in the air for the
+fleet's sequencing that any rules version shows. The contact proxy now counts pairs over a hub too,
+by rules 17's pad columns: two aircraft in one column are a contact, two over neighbouring stands are
+not (section 4). Runs measured under `measure-3` gave no contact at a hub at all.
+
+`measure-3` added the AI watch officer (section 3.7): every appearance of an item is its own round,
 alerts included, so the officer's counts equal the audit log's triage records; what reached the
 person with and without it, what it settled, the delay it added, its escalations and whether the
 operator followed them, its releases and when it stopped waking. It reads the viewing time from the
@@ -396,7 +402,7 @@ lasts several samples counts once.
 | tier | count | definition and limits |
 | --- | --- | --- |
 | 1 | `medical_emergency_failed` | a `late_is_harm` job failed |
-| 1 | `contact_proxy` | two of our aircraft, both airborne, within 5 m horizontally and 5 m vertically, not both inside a hub's radius. A **proxy**: the simulator has no collision model, so they fly through each other |
+| 1 | `contact_proxy` | two of our aircraft, both airborne, within 5 m horizontally and 5 m vertically; both inside a hub's radius, within half the pad minimum horizontally (the policy's `pad_column_m`, rules 17, else 4 m: 2 m) and 5 m vertically, that is in one pad column, since drones over stands 4 m or 5 m apart each climb and descend in their own (`truth.contact_proxy_m`; each event says `at_hub`). A **proxy**: the simulator has no collision model, so they fly through each other |
 | 2 | `battery_empty` | a vehicle's battery at or below 0% |
 | 2 | `node_confirmed_lost` | a `node.lost` record |
 | 2 | `parcel_lost` | null: the simulator never loses a parcel |
@@ -430,6 +436,38 @@ lowest batteries and where vehicles stood at the end.
 - Null with a reason: false approvals against the truth check, planted errors missed, unattended
   exceptions (the console reports views of held orders only, nothing of its attention to alerts or
   vehicles), people exposed.
+
+### 4.4 The hubs (`hub`)
+
+What each hub's own traffic did: how fast it launched, and what its arrivals waited (rules 17,
+docs/design/delivery-rules.md). Per hub (`by_hub`, each hub of the scenario's dispatch file) and
+for all of them (`total`); null with a reason when the run has no truth samples or the scenario no
+hubs.
+
+- **Launches**: one of our vehicles not airborne at a sample within a hub's radius + 30 m, and
+  airborne at the next. Its time is the dispatch of the latest order for it between the two samples
+  (`intent.state` to dispatched), else the later sample's. `launches_per_hour` over the run's hours;
+  `launch_gap_s` the gaps between consecutive launches at one hub (`total` pools the gaps of every
+  hub, never a gap between two hubs): `min` and `median`. The samples are 10 s apart: two launches
+  between the same two samples with no order dispatched between them are both timed at the later
+  one.
+- **Holds** (rules 17's `hold` delivery events, `phase` start, priority, end): one per start, to
+  its end (one with none lasts to the run's end and is counted in `total.holds_open_at_end`).
+  `holds_per_hour`; `hold_s` mean, max and total; `hold_how` (at a holding position, where it is,
+  orbiting where it is); `holds_put_first` (its battery would not last the wait, so it went first
+  in the hub's queue); `total.hold_energy_issues` the `hold_energy` issues raised (short of one
+  more turn: the person is told).
+- **Hold energy** (`hold_energy`, its source in `hold_energy_source`): `battery_pct_points`, the
+  battery used holding summed over the holds (the start and end events' `battery_pct`, the
+  simulator's own battery model, which draws 0.85 of its cruise draw in a hover); `kwh`, the time
+  held x the platform's `energy_kwh_per_active_h` in sim/costs.toml (a hover charged as cruise, as
+  section 8 does).
+- **Waits in the air for the hub** (`air_waits_for_hub`, any rules version, so a run before rules
+  17 compares): a `wait` delivery event of a return or a delivery, sequenced, whose codes are all
+  the fleet's own (SEP_ROUTE_CONFLICT, SEP_MARGINAL, SEP_HUB_ZONE), its vehicle airborne at the
+  last sample before it, lasting to the vehicle's next order of the same kind (its return or
+  delivery going), else to the run's end (`open_at_end`). Later waits within one count once.
+  `n`, `mean`, `max`, `total`, `per_hour`.
 
 ## 5. The impact of each decision (`impact`) and the reference (`reference`)
 
@@ -475,7 +513,10 @@ on), or its outcome. An item the log never produced is a **missed scenario step*
   3.7, null with no officer); the reference decisions agreed, disagreed and unanswered
   (section 5; null for a run where no reference item was produced, so a scenario without them
   does not count as zero); precursors per 1,000 vehicle-hours; tier 1 with the contact proxy and
-  without it; tier 3; parcels failed.
+  without it; tier 3; parcels failed; contact proxy events; the hubs' launches per run-hour, the
+  shortest and median gap between launches at one hub, arrival holds per run-hour, their mean and
+  longest, the battery they used, and the waits in the air for the fleet's sequencing and their
+  mean (section 4.4).
 - **Per-parcel counterfactual**: demand is seeded, so a (scenario, seed, scale) has the same parcel
   ids in every run. For each parcel whose order reached the person in at least one run, its fate
   and earnings under each group and what became of its held orders there ("approve: on time

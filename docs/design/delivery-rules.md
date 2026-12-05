@@ -313,7 +313,9 @@ replay recomputes from the logged routes.
 **As built: the hub-zone row.** The code applies the air and air minimum (50 m, 30 m) inside a hub
 zone too and only names the meeting `SEP_HUB_ZONE`; `air_hub_h_m` and `air_hub_v_m` (20 m, 15 m)
 are knobs the rule does not read. The table's smaller hub-zone minimum is not applied: doing so
-would loosen what the rule enforces today, and that is the maintainer's call.
+would loosen what the rule enforces today, and that is the maintainer's call. From rules 17 two of
+ours each in its own pad column (section 8.2) keep `pad_column_m` (4 m) apart and no more; every
+other pair in a hub zone, one of them in transition or crossing, keeps the air minimum as before.
 
 ### 8.1 Other traffic (from rules 3, `TRAFFIC_SEPARATION_SINCE`)
 
@@ -491,6 +493,67 @@ a platform with no climb rate) an aircraft is taken at its cruise as before. No 
 policy key changed; the policy schema stays 6. The hub zone's minimum is still the air minimum (the
 as-built note above): with stands within 75 m of each other, a hub launches about once per climb to
 30 m.
+
+**From rules 17 (`PAD_COLUMN_SINCE`, bd fleetmesh-sff and fleetmesh-3q3, 2026-12-05): a pad
+column takes one aircraft at a time, and an arrival holds clear of the pads.** A drone nest
+launches and recovers its drones straight up and down over pads a few metres apart: the vertical
+column over each pad is the drone's own while it rises off it or comes down onto it, and nothing
+else enters it. Rules 16 held two such drones to the air minimum (50 m, 30 m) wherever they were,
+so a drone rising off its stand waited for the one before to climb 30 m above it, and a drone
+bound for the hub's own pad (a delivery to `dz-crissy-pad`) was taken, as any arrival at the hub,
+as parked from its arrival (rules 14): two sent there a few seconds apart passed each other's
+check and came down onto the pad within metres (bd fleetmesh-3q3). From rules 17:
+
+- *An aircraft of ours is in its pad column* while it rises where it stands at a hub (inside the
+  hub's radius, until its takeoff height, rules 16's `takeoff_m`); once it is over the end of its
+  way when that end is a hub's own pad drop zone (it comes down there to release, to
+  `air_over_ground_m` at most) or a hub's holding position (below); and while it hovers still, not
+  landed, over a hub's pads or at a holding position. Two of ours each in a column at the same
+  step keep the **pad minimum** (`separation.pad_column_m`, 4 m, policy schema 7) and no more,
+  whatever their heights; nearer than the pad minimum (with half a metre for an aircraft back on its
+  stand within centimetres, `COLUMN_TOL_M`) they are in **one column**, which takes one aircraft at
+  a time: refused `SEP_ROUTE_CONFLICT` ("a column takes one aircraft at a time ... delay until ...
+  is clear of it"), the column's point named, whatever else the pair meets. A refusal, not a hold:
+  automation waits it out as the hub's sequencing, and a person approving an order held for
+  something else (a gust at the zone) never sends a second aircraft into a column, since the
+  approval re-checks it. A pair one of which has left its column (it climbs out to its cruise, or
+  flies in) keeps the air minimum, as does any pair with a crosser at its cruise: the hub zone's
+  minimum is not lowered.
+  The moment either leaves its column rising is judged as well as the steps (two leaving stands
+  40 m apart in the same second are both in columns at +10 s and 80 m apart at +15 s, and were
+  30 m up and 40 m apart at +12 s).
+- *4 m is the closest stands in the scenarios*: wind-event's Crissy Field rows are 4 m apart
+  (0.0001 degrees of longitude and latitude, two rows of twenty), harbour-city's and
+  coastal-boat's 5 m. A pad minimum above a hub's stand spacing would put two neighbouring stands
+  in one column and hold every departure beside a parked drone's climb; a smaller one would let two
+  columns overlap a rotor's width. Each drone returns to its own stand within centimetres.
+- *One bound for a hub's pad is not parked from its arrival.* Its arrival at the pad is the start
+  of its column (it hovers there to release), and rules 14's "parked from its arrival" no longer
+  applies to it, for this order's vehicle or another of ours: the second of two sent to the pad
+  waits until the first is clear of the column (bd fleetmesh-3q3). A drone coming down to its own
+  stand is still parked from its arrival (rules 14): its descent is not predicted. Predicting it
+  as a column (at ArduCopter's 1.5 m/s, a crosser held to the full minimum) was tried and
+  measured: it removed every contact at the hubs, and gridlocked harbour-city at four times its
+  fleet (deliveries halved, holds as long as the run, reserves breached three to four times as
+  often), so it is not done. A drone flying in over a neighbour still coming down is the gap it
+  leaves: once in twelve one-fleet hours (wind-event, 1 m apart).
+- *A hold at a hub's holding position.* An aircraft in the air whose return, or delivery to its
+  hub's pad, waits for the fleet's own sequencing holds at one of its hub's **holding positions**
+  (`Task::Hold { at }`: the hub, the point, the height): points on a ring the air minimum beyond the
+  farther of the hub's radius and its zone (`radius_m` or `hub_zone_m`, then `air_air_h_m`: 150 m
+  at a hub up to 100 m across), spaced the air minimum's marginal band apart (75 m; 12 positions at
+  150 m), the first due north and the rest clockwise, in the **holding layer** (its cruise plus the
+  air vertical minimum plus 5 m, `HOLD_LAYER_MARGIN_M`: 115 m over a drone's 80 m), above every
+  departure climbing to its cruise and every arrival coming in at it. The order rule refuses
+  `ORDER_HOLD_AT` one whose point is not within 10 m of a holding position of an open hub or whose
+  height is below the layer, and before rules 17 any; the separation rule judges its way there as
+  any way (its climb into the layer once there), the geofence its way and the ceiling at the
+  layer. Two holders at neighbouring positions are each in a column, 75 m apart.
+
+The arrival hold itself (which vehicle holds where, in what order it is released, what happens to
+one whose battery runs short) is the dispatcher's (dispatch.md, "Arrival holds"). Without the
+policy key (a log made before rules 17) the rule is rules 16's; replay flags a log claiming rules
+16 or older that has a `pad_column_m` or a hold at a holding position.
 
 ## 9. Navigation integrity (`nav_integrity`)
 

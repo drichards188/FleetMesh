@@ -168,6 +168,10 @@ pub struct TaskParams {
     /// hold: the seconds after which the vehicle's own lost-link style return applies
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_s: Option<u32>,
+    /// hold at a hub's holding position (decision rules 17, with `hub` and `at`): the height it
+    /// holds at, m above its home (it flies there at its cruise and climbs to this over the point)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alt_m: Option<f64>,
     /// reroute: keep_out, weather, conflict, battery or operator
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cause: Option<String>,

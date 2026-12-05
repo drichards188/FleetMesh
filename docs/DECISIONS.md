@@ -876,3 +876,65 @@ Two findings stand as open questions rather than fixes: a spoofed position is ne
 while the spoof lasts, and the boat it misleads goes aground (bd fleetmesh-nwz); and the
 uncertainty kept around radar-only surface traffic stops boats for a fifth to two fifths of a run
 (bd fleetmesh-82y).
+
+## 2026-12-05: A pad column takes one aircraft at a time, and an arrival holds clear of the pads (rules 17)
+
+A drone nest launches and recovers straight up and down over pads a few metres apart; rules 16
+held two such drones to the air minimum (50 m, 30 m) wherever they were, and took one bound for
+its hub's own pad as parked from its arrival, so two sent to the pad came down onto it together
+(bd fleetmesh-3q3, six contacts in one wind-event hour). An arrival the hub could not take yet
+hovered wherever its last order had left it. From rules 17 (`PAD_COLUMN_SINCE`, policy schema 7;
+delivery-rules.md section 8.2, dispatch.md "Arrival holds"):
+
+- **Pad columns.** One of ours rising off its stand, over a hub's pad it delivers to, at a holding
+  position, or hovering still over the pads is in its column. Two in columns keep the pad minimum,
+  `pad_column_m` = 4 m, and no more: wind-event's stands are 4 m apart (harbour-city's and
+  coastal-boat's 5 m), so a larger figure would put neighbouring stands in one column and a
+  smaller one would let two rotors overlap. Nearer than that they are in one column, refused
+  `SEP_ROUTE_CONFLICT` (a refusal, so a person approving an order held for a gust never sends a
+  second aircraft in; the approval re-checks it). Once either leaves its column, and against any
+  crosser, the air minimum holds: the hub-zone minimum is not lowered (bd fleetmesh-sff stays the
+  maintainer's call). The moment a climb-out leaves its column is judged as well as the 5 s steps.
+- **Arrival holds.** A return, or a delivery to the hub's pad, that waits for the fleet's own
+  sequencing holds explicitly: a multirotor at the nearest free holding position its order passes
+  (a ring the air minimum beyond the hub's radius or zone, 150 m at a hub up to 100 m across,
+  positions 75 m apart, in a layer 35 m over its cruise, 115 m for a drone), not within 200 m of
+  one of ours orbiting near that height; else where it is; a fixed wing orbits where it is. First
+  come, first served (rules 14's queue); a holder whose battery would not last the wait it can
+  expect (30 s a turn) is put first, and one short of a single turn raises a `hold_energy` issue.
+  Every hold is logged (start, priority, end), and the measures gain a hub section (launches and
+  their gaps, holds, hold time and energy; METRICS.md section 4.4, `measure-4`). The contact proxy
+  now counts a pair over a hub when they are in one column (under 2 m) and no longer when they are
+  over neighbouring stands; before, no pair over a hub counted at all.
+
+Measured on seeds 11 to 13, silent and approve-all, before (d743e2a) and after, every log replaying
+exactly (the rules 16 logs under the new code too). One-fleet hours: wind-event silent delivers 18.7 to
+21.0 (value an hour +11%), approve-all about the same with contacts 2.3 to 0.3 (the pad stacking
+gone); harbour-city silent 93 to 102 (+8%, reserves breached 8.7 to 4.7, waits in the air 199 s to
+84 s), approve-all 4% less value. At four times harbour-city's fleet, value an hour rises 12%
+(approve-all) and 2% (silent), contacts 1 to 0 (silent) and 0.3 to 0.3 (approve-all, two drones
+just outside the Marina's radius), failed parcels about the same; launches an hour and the median
+gap between them hardly move (the climb-out to 30 m, then the air minimum, still paces each hub).
+Holds cost 0.2 to 1.8 kWh a run (46 to 374 battery points across the fleet; the hold events'
+battery, and sim/costs.toml's draw), and in harbour-city 5 to 9 holders a run were short of a turn.
+
+What it does not do, each measured or seen in the runs:
+
+- **A drone coming down to its own stand is still parked from its arrival** (rules 14). Taken
+  instead as a column (1.5 m/s, a crosser held to the full minimum) it removed every contact at the
+  hubs and gridlocked harbour-city at four times its fleet: deliveries 96 to 50 and 67, holds as
+  long as the run, reserves breached three to four times as often. So a drone flying in over a
+  neighbour still coming down remains (once in twelve one-fleet hours, wind-event, 1 m apart).
+- **Most holds stay where they are**: the way to a holding position meets the same traffic that
+  holds the return (seven in ten of harbour-city's holds, over half of wind-event's). Putting a
+  short holder first orders the queue but does not clear its way: in harbour-city's busiest hour
+  (seed 13, approve-all) two drones put first held four minutes from 39% and 45%, one landed short
+  of its hub at 6%, and both ran their batteries out on the ground (one did before rules 17).
+- **Planes have no holding scheme**: they orbit where they are, unseparated from each other or
+  from a drone's holding layer (a plane's 120 m cruise is within the vertical minimum of the
+  drones' 115 m layer); the separation rule takes an orbiting plane as flying straight on. Drones
+  keep their holding positions 200 m from one orbiting, but two planes orbiting near each other
+  came below the minimum 41 times in one x4 approve-all hour, most of that arm's rise in
+  separation events (12 to 20 an hour). Its emergency failures also rose (2 to 3.7 an hour): a
+  drop zone not clear, geofences and link failsafes for the most part, one among the hub's
+  sequencing codes.

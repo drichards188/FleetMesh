@@ -1458,6 +1458,8 @@ impl Task<'_> {
         // drops as its mission says
         let look = if action == "deliver" && !fixed_wing { self.ctx.look.clone() } else { None };
         let looked_release = look.is_some() && hover && !land_release;
+        // decision rules 17: a hold at a hub's holding position: its layer, m above home
+        let hold_alt = if action == "hold" && flies { self.ctx.params.alt_m.filter(|a| a.is_finite() && *a > 0.0) } else { None };
         // a pickup where the vehicle already is: nothing to fly
         if action == "pickup" {
             let near = self
@@ -1496,6 +1498,10 @@ impl Task<'_> {
                 items.push(Item::nav(apm::MavCmd::MAV_CMD_NAV_LAND, end_lat, end_lon, 0.0));
             } else if looked_release {
                 items.push(Item::nav(apm::MavCmd::MAV_CMD_NAV_LOITER_UNLIM, end_lat, end_lon, DROP_ALT_M));
+            } else if let Some(layer) = hold_alt {
+                // decision rules 17: at a hub's holding position it climbs into the holding layer
+                // over the point and holds there
+                items.push(Item::nav(apm::MavCmd::MAV_CMD_NAV_LOITER_UNLIM, end_lat, end_lon, layer));
             } else {
                 items.push(Item::nav(apm::MavCmd::MAV_CMD_NAV_LOITER_UNLIM, end_lat, end_lon, alt));
             }
@@ -1541,6 +1547,7 @@ impl Task<'_> {
             ("deliver", _) => "the parcel released",
             ("pickup", _) => "at the pickup site",
             ("home", _) if land_end => "landed at the hub",
+            ("hold", _) if hold_alt.is_some() => "at its holding position, holding",
             (_, true) => "at the route's end, loitering",
             _ => "at the route's end, holding",
         };

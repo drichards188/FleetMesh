@@ -84,6 +84,21 @@ HEADLINE: list[tuple[str, str, Callable[[dict[str, Any]], Any], bool | None]] = 
      lambda m: _g(m, "harm", "harms", "tier_1", "total_without_contact_proxy", "count"), False),
     ("tier_3", "tier 3 harms (loss of margin)", lambda m: _g(m, "harm", "harms", "tier_3", "total", "count"), False),
     ("parcels_failed", "parcels failed", lambda m: _g(m, "harm", "precursors", "parcels_failed"), False),
+    ("contacts", "contact proxy events", lambda m: _g(m, "harm", "harms", "tier_1", "contact_proxy", "count"), False),
+    ("launches_per_hour", "launches from the hubs per run-hour", lambda m: _g(m, "hub", "total", "launches_per_hour"), None),
+    ("launch_gap_min_s", "shortest gap between two launches at one hub, s",
+     lambda m: _g(m, "hub", "total", "launch_gap_s", "min"), None),
+    ("launch_gap_median_s", "median gap between launches at one hub, s",
+     lambda m: _g(m, "hub", "total", "launch_gap_s", "median"), None),
+    ("holds_per_hour", "arrival holds per run-hour (rules 17)", lambda m: _g(m, "hub", "total", "holds_per_hour"), None),
+    ("hold_mean_s", "arrival hold, mean s", lambda m: _g(m, "hub", "total", "hold_s", "mean"), False),
+    ("hold_max_s", "arrival hold, longest s", lambda m: _g(m, "hub", "total", "hold_s", "max"), False),
+    ("hold_battery_pct_points", "battery used holding, % points (all vehicles)",
+     lambda m: _g(m, "hub", "total", "hold_energy", "battery_pct_points"), False),
+    ("air_waits_for_hub", "waits in the air for the fleet's sequencing (any rules version)",
+     lambda m: _g(m, "hub", "air_waits_for_hub", "n"), None),
+    ("air_wait_mean_s", "wait in the air for the fleet's sequencing, mean s",
+     lambda m: _g(m, "hub", "air_waits_for_hub", "mean"), False),
 ]
 
 

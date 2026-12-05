@@ -183,6 +183,8 @@ class Model:
     watch: list[tuple[float, bool]] = field(default_factory=list)
     # the console's display events (`operator.view`): t, operator, intent, event, action, open_ms
     views: list[dict[str, Any]] = field(default_factory=list)
+    # rules 17's arrival holds (`hold` delivery events): t, uid, parcel, data (phase start | priority | end)
+    holds: list[dict[str, Any]] = field(default_factory=list)
 
 
 def _t(rec: dict[str, Any], t0: int) -> float:
@@ -211,6 +213,7 @@ def build(rd: RunDir) -> Model:
     nodes: list[dict[str, Any]] = []
     waits: list[dict[str, Any]] = []
     views: list[dict[str, Any]] = []
+    holds: list[dict[str, Any]] = []
     watch: list[tuple[float, bool]] = []
     platform: dict[str, str] = {}
     aboard: dict[str, str] = {}      # uid -> parcel aboard now
@@ -270,12 +273,19 @@ def build(rd: RunDir) -> Model:
                     continue
                 issues.append({"t": t, "kind": data.get("kind"), "id": data.get("id"), "uid": uid,
                                "parcel": _issue_parcel(data), "detail": r.get("detail", "")})
+            elif kind == "hold" and uid:
+                holds.append({"t": t, "uid": uid, "parcel": pid, "data": data, "detail": r.get("detail", "")})
             elif kind in ("wait", "look", "withdrawn", "recalled", "retry", "transfer") and pid:
                 p = parcel(pid)
                 p.events.append({"t": t, "seq": int(r.get("seq") or 0), "kind": kind, "state": None, "uid": uid,
                                  "data": data, "detail": r.get("detail", "")})
                 if kind == "wait":
-                    waits.append({"t": t, "uid": uid, "parcel": pid, "codes": list(data.get("codes") or [])})
+                    waits.append({"t": t, "uid": uid, "parcel": pid, "codes": list(data.get("codes") or []),
+                                  "order": data.get("order"), "sequenced": bool(data.get("sequenced"))})
+            elif kind == "wait" and uid:
+                # a vehicle's wait with no parcel aboard (an empty return)
+                waits.append({"t": t, "uid": uid, "parcel": None, "codes": list(data.get("codes") or []),
+                              "order": data.get("order"), "sequenced": bool(data.get("sequenced"))})
         elif typ == "intent.created":
             spec = r.get("intent") or {}
             src = spec.get("source") or {}
@@ -389,7 +399,7 @@ def build(rd: RunDir) -> Model:
                  intents=intents, items=items, issues=issues, op_failures=op_failures, failsafes=failsafes,
                  plays=plays, triage=triage, nodes=nodes, vehicle_platform=platform, waits=waits,
                  officer_seen=officer_seen, triage_rounds=rounds, triage_orphans=orphans,
-                 triage_alerts=triage_alerts, watch=watch, views=views)
+                 triage_alerts=triage_alerts, watch=watch, views=views, holds=holds)
 
 
 def operators_of(run: dict[str, Any]) -> tuple[float, str | None]:

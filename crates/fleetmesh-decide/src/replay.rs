@@ -1324,6 +1324,19 @@ fn replay_inner<S: AsRef<str>>(
                         format!("absent before rules {}", crate::rules::TRAFFIC_SEPARATION_SINCE),
                     );
                 }
+                // rules 17: the pad minimum, a key rules 16 did not have
+                if !p.rules.at_least(crate::rules::PAD_COLUMN_SINCE)
+                    && p.rules.delivery.as_ref().is_some_and(|d| d.separation.pad_column_m.is_some())
+                {
+                    bad(
+                        &mut r,
+                        e,
+                        None,
+                        "a field newer than the log's rules version (rules markers)",
+                        "policy.rules.delivery.separation.pad_column_m".into(),
+                        format!("absent before rules {}", crate::rules::PAD_COLUMN_SINCE),
+                    );
+                }
                 // rules 10: the relying party and the passkeys the run started with
                 if let Some(pk) = listed.as_ref().and_then(|ro| ro.passkeys.as_ref())
                 {
@@ -1360,6 +1373,17 @@ fn replay_inner<S: AsRef<str>>(
                         String::new(),
                     );
                     continue;
+                }
+                // rules 17: a hold at a hub's holding position, an order rules 16 could not make
+                if intent.task.hold_at().is_some() && !policy.as_ref().is_some_and(|p| p.rules.at_least(crate::rules::PAD_COLUMN_SINCE)) {
+                    bad(
+                        &mut r,
+                        e,
+                        Some(intent.id),
+                        "a field newer than the log's rules version (rules markers)",
+                        "intent.created.intent.task.at a hold's holding position".into(),
+                        format!("absent before rules {}", crate::rules::PAD_COLUMN_SINCE),
+                    );
                 }
                 // rules 34: a member order is made by its group's dispatch, under the group's
                 // approval, never by a session: it is bound to its group's check instead

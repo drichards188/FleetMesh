@@ -289,7 +289,7 @@ pub enum UnknownEndurance {
 /// with the rules it was produced under. `run.started` records it. FleetMesh starts at 1;
 /// new behaviour is gated on a named `*_SINCE` constant set to the version that adds it
 /// (never a literal), and replay is taught the same gate in the same change.
-pub const RULES_VERSION: u32 = CLIMB_OUT_SINCE;
+pub const RULES_VERSION: u32 = PAD_COLUMN_SINCE;
 
 /// Rules 2: delivery points are approved ahead of time and a person is asked only about an
 /// exception (docs/DECISIONS.md, 2026-11-25, "Routine deliveries need no person"). A drop zone
@@ -548,6 +548,25 @@ pub const SURFACE_ROUTE_SINCE: u32 = 15;
 /// policy key changed; the policy schema stays 6.
 pub const CLIMB_OUT_SINCE: u32 = 16;
 
+/// Rules 17: a hub works as a drone nest does, each aircraft of ours in its own pad column (bd
+/// fleetmesh-sff, fleetmesh-3q3). A nest keeps its aircraft a few metres apart, each rising from
+/// and coming down to its own pad, which no en-route minimum allows; under rules 16 the 50 m / 30 m
+/// air minimum held inside the hub zone too. From rules 17 an aircraft of ours is in its pad column
+/// while it rises where it stands at a hub (its takeoff, [`CLIMB_OUT_SINCE`]), while it comes down
+/// to or hovers over a hub's pad drop zone it delivers to, while it hovers still in the air within
+/// a hub's radius (over a stand or pad), and while it holds at one of a hub's holding positions
+/// ([`crate::delivery_rules::holding_positions`]: a ring just outside the hub's pads and zone, a
+/// layer above every cruise). Two of ours each in its own column are held to `pad_column_m` apart
+/// (`[rules.delivery.separation]`, 4 m: the stands' spacing in the scenarios) and to nothing more;
+/// two closer than that are in one column, a meeting whatever their heights, so a column takes one
+/// aircraft at a time. The full minimum still holds once either has left its column (its
+/// transition to cruise) and against any other aircraft. A delivery to a hub's pad is no longer
+/// taken as parked once it arrives (it hovers there to release, and one drone came down onto
+/// another hovering there under rules 16), and a `hold` may name a hub's holding position
+/// (`Task::Hold::at`): the separation rule judges its way there at the vehicle's cruise and its
+/// climb into the holding layer. The policy grows `pad_column_m` (schema 7).
+pub const PAD_COLUMN_SINCE: u32 = 17;
+
 /// The fields each rules version added to what a log carries: (the version that added it, where
 /// it is). Replay flags a log whose `run.started` claims an older version but that carries one of
 /// them (an event that could not have existed then: a newer log given an older header).
@@ -577,6 +596,8 @@ pub const RULES_MARKERS: &[(u32, &str)] = &[
     (SURFACE_ROUTE_SINCE, "check.result.inputs.route_plans.leg return leg"),
     (SURFACE_ROUTE_SINCE, "check.result.inputs.route_plans.leg task path leg of a delivery or reroute"),
     (CLIMB_OUT_SINCE, "check.result.inputs.delivery.traffic.climb_mps"),
+    (PAD_COLUMN_SINCE, "policy.rules.delivery.separation.pad_column_m"),
+    (PAD_COLUMN_SINCE, "intent.created.intent.task.at a hold's holding position"),
 ];
 
 /// The newest decision rules this build can decide under and replay: [`RULES_VERSION`] itself,
@@ -599,7 +620,11 @@ pub const PREPARED_SPACE_MAX_AGE_MS: i64 = 5_000;
 /// keys it does not log). Schema 2 (rules 2, [`STANDING_APPROVALS_SINCE`]) adds
 /// `[rules.delivery.dropzone] standing_approvals`; schema 3 (rules 3,
 /// [`TRAFFIC_SEPARATION_SINCE`]) adds `[rules.delivery.separation.traffic]`.
-pub const POLICY_SCHEMA: u32 = RISK_MATRIX_SCHEMA;
+pub const POLICY_SCHEMA: u32 = PAD_COLUMN_SCHEMA;
+
+/// The policy schema rules 17 logs: `[rules.delivery.separation] pad_column_m`
+/// ([`PAD_COLUMN_SINCE`]).
+pub const PAD_COLUMN_SCHEMA: u32 = 7;
 
 /// The policy schema rules 12 logs: `[risk]` ([`RISK_MATRIX_SINCE`]).
 pub const RISK_MATRIX_SCHEMA: u32 = 6;
@@ -693,11 +718,14 @@ impl RulesConfig {
         self.silent_rules().drift_mps
     }
 
-    /// The policy schema a run under these rules logs (`run.started`'s `policy_schema`): 5 from
-    /// rules 8 (`[plays]`), 4 from rules 7 (`[officer]`), 3 from rules 3 (the traffic figures), 2
-    /// from rules 2 (`standing_approvals`), 1 before.
+    /// The policy schema a run under these rules logs (`run.started`'s `policy_schema`): 7 from
+    /// rules 17 (`pad_column_m`), 6 from rules 12 (`[risk]`), 5 from rules 8 (`[plays]`), 4 from
+    /// rules 7 (`[officer]`), 3 from rules 3 (the traffic figures), 2 from rules 2
+    /// (`standing_approvals`), 1 before.
     pub fn policy_schema(&self) -> u32 {
-        if self.at_least(RISK_MATRIX_SINCE) {
+        if self.at_least(PAD_COLUMN_SINCE) {
+            PAD_COLUMN_SCHEMA
+        } else if self.at_least(RISK_MATRIX_SINCE) {
             RISK_MATRIX_SCHEMA
         } else if self.at_least(PLAYS_SINCE) {
             PLAYS_SCHEMA

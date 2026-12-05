@@ -2732,7 +2732,14 @@ fn proposal(req: &IntentRequest, places: &fleetmesh_decide::delivery::Places) ->
         TaskKind::Transit => Task::Transit {
             route: p.route.iter().flatten().copied().map(ll).collect(),
         },
-        TaskKind::Hold => Task::Hold { max_s: p.max_s },
+        // rules 17: at a hub's holding position (its hub, the point and the height), else where it is
+        TaskKind::Hold => Task::Hold {
+            max_s: p.max_s,
+            at: match (&p.hub, p.at, p.alt_m) {
+                (Some(hub), Some(at), Some(alt_m)) => Some(fleetmesh_decide::HoldAt { hub: hub.clone(), at: ll(at), alt_m }),
+                _ => None,
+            },
+        },
         TaskKind::Rtl => Task::Rtl {},
         // the delivery orders: a hub or a drop zone named by its id is looked up in the world's
         // places; the engine's order rules check that the id and the point agree
@@ -2905,7 +2912,16 @@ fn task_request(task: &Task, uids: &[DUid]) -> Result<TaskRequest, String> {
             params.route = Some(route.iter().map(|p| [p.lon, p.lat]).collect());
             "transit"
         }
-        Task::Hold { .. } => "hold",
+        // rules 17: a hold at a hub's holding position is flown as a transit there at the vehicle's
+        // cruise, held at the end at the holding layer
+        Task::Hold { at: Some(h), .. } => {
+            params.route = Some(vec![[h.at.lon, h.at.lat]]);
+            params.action = Some("hold".into());
+            params.hub = Some(h.hub.clone());
+            params.alt_m = Some(h.alt_m);
+            "transit"
+        }
+        Task::Hold { at: None, .. } => "hold",
         Task::Rtl {} => "rtl",
         // the delivery orders are flown as the task layer's own: a pickup, a deliver and a
         // reroute as a transit to the end of their route, a return to a hub as a transit to it

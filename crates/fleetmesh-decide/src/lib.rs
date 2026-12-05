@@ -317,7 +317,7 @@ pub use geo::{LonLat, Polygon};
 pub use group::{Band, Formation, GroupSpec, Grouping, Layout, MemberClass, Share, Spread};
 pub use ids::{AgentId, IntentId, OperatorId, SessionId, Uid};
 pub use intent::{
-    AbortThen, Constraints, IllegalTransition, Intent, IntentSpec, Place, Proposal, ProposalError, Rationale,
+    AbortThen, Constraints, HoldAt, IllegalTransition, Intent, IntentSpec, Place, Proposal, ProposalError, Rationale,
     Release, RerouteCause, Source, State, Task, TaskKind, Transition, next_state,
 };
 pub use passkey::{
@@ -335,7 +335,7 @@ pub use reach::{ReachNow, SensorNow};
 pub use route::{LegKind, Route, RouteLeg, Segment};
 pub use rules::{
     ASSIGN_MARGIN_SINCE, CHECK_FACTS_SINCE, CLIMB_OUT_SINCE, CheckFact, DROP_ZONE_TURNS_SINCE, FLEET_CRUISE_SINCE, FLEET_DETOUR_SINCE, HUB_QUEUE_SINCE, RISK_CLASS_SINCE, RISK_MATRIX_SINCE, SURFACE_ROUTE_SINCE, CheckResult, Outcome, POLICY_SCHEMA, POLICY_SCHEMA_NEWEST, RULES_MARKERS, RULES_NEWEST, RULES_VERSION, RuleId,
-    FLOOD_ALONG_ROUTE_SINCE, HOME_BASE_SINCE, HUB_SEQUENCING_SINCE, GROUND_STOP_RECALL_SINCE, OFFICER_TRIAGE_SINCE, PLAYS_SINCE, RulesConfig, STANDING_APPROVALS_SINCE, TRAFFIC_SEPARATION_SINCE, UnknownEndurance,
+    FLOOD_ALONG_ROUTE_SINCE, HOME_BASE_SINCE, HUB_SEQUENCING_SINCE, GROUND_STOP_RECALL_SINCE, OFFICER_TRIAGE_SINCE, PAD_COLUMN_SINCE, PLAYS_SINCE, RulesConfig, STANDING_APPROVALS_SINCE, TRAFFIC_SEPARATION_SINCE, UnknownEndurance,
 };
 pub use nodes::{Evidence, LostMark, NodeLedger, Presumption, Revocation};
 pub use engine::{LossOutcome, NodeStep};

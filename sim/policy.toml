@@ -298,6 +298,12 @@ air_air_v_m = 30.0
 air_hub_h_m = 20.0
 air_hub_v_m = 15.0
 hub_zone_m = 100.0
+# Rules 17 (policy schema 7): two of our aircraft each in its own pad column (rising from or coming
+# down to its stand or pad at a hub, hovering over one, or holding at a hub's holding position) keep
+# this far apart and no more; nearer, they are in one column, which takes one aircraft at a time.
+# 4 m: the closest stands in the scenarios (wind-event's Crissy Field rows; harbour-city's and
+# coastal-boat's are 5 m apart). The full minimum above holds once either leaves its column.
+pad_column_m = 4.0
 ground_ground_m = 10.0
 surface_surface_m = 30.0
 air_over_ground_m = 20.0

@@ -238,7 +238,7 @@ fn every_kind_takes_valid_params_and_refuses_bad_ones() {
     let site = Place { id: Some("hub-presidio".into()), at: hub() };
     assert_eq!(ok(Task::Pickup { parcel: "p-1".into(), site: site.clone(), load_by_s: Some(300) }), Ok(()));
     assert_eq!(ok(deliver()), Ok(()));
-    assert_eq!(ok(Task::Hold { max_s: Some(60) }), Ok(()));
+    assert_eq!(ok(Task::Hold { max_s: Some(60), at: None }), Ok(()));
     assert_eq!(ok(Task::Reroute { route: vec![hub()], cause: RerouteCause::KeepOut }), Ok(()));
     assert_eq!(ok(Task::ReturnToHub { hub: Some(site.clone()) }), Ok(()));
     assert_eq!(ok(Task::ReturnToHub { hub: None }), Ok(()));
@@ -273,7 +273,7 @@ fn every_kind_takes_valid_params_and_refuses_bad_ones() {
         release: Release::Land,
         window_end: Some("tomorrow".into())
     }));
-    assert!(bad(Task::Hold { max_s: Some(0) }));
+    assert!(bad(Task::Hold { max_s: Some(0), at: None }));
     assert!(bad(Task::Reroute { route: vec![], cause: RerouteCause::Weather }));
     assert!(bad(Task::SwapBattery { hub: String::new(), pad: None }));
     assert!(bad(Task::ConfirmDropZone { drop_zone: "dz".into(), parcel: String::new(), evidence: vec![] }));
@@ -568,7 +568,7 @@ fn a_confirmation_nobody_decides_expires_and_voids_the_delivery() {
 #[test]
 fn hold_and_return_to_hub_go_at_once() {
     let mut r = Rig::new();
-    let h = r.agent(Task::Hold { max_s: Some(120) });
+    let h = r.agent(Task::Hold { max_s: Some(120), at: None });
     assert_eq!(r.state(h), State::AutoApproved, "{:?}", r.engine.intent(h).expect("i").checks());
     assert_eq!(r.tier(h).1, "safe-stops");
     let hub_order = r.agent(Task::ReturnToHub { hub: Some(Place { id: Some("hub-marina".into()), at: places().hubs["hub-marina"].at() }) });
@@ -750,7 +750,7 @@ fn a_new_delivery_order_voids_a_queued_older_one_and_supersedes_a_running_one() 
     let w = r.world.clone();
     r.engine.dispatch(first, &w).expect("dispatched");
     // a newer order for the vehicle: the older one, running, is superseded by its dispatch
-    let hold = r.agent(Task::Hold { max_s: None });
+    let hold = r.agent(Task::Hold { max_s: None, at: None });
     let w = r.world.clone();
     r.engine.dispatch(hold, &w).expect("dispatched");
     assert_eq!(r.state(hold), State::Dispatched);
@@ -809,11 +809,12 @@ fn the_shipped_policy_routes_every_delivery_kind_as_the_design_says() {
     assert_eq!(q.expire_s(TaskKind::SwapBattery), 900);
     assert!(q.queues(TaskKind::Deliver));
     // the policy's delivery numbers are the code's defaults: one set, not two (it writes out
-    // rules 2's standing approvals and rules 3's traffic figures, which the code's default leaves
-    // implied)
+    // rules 2's standing approvals, rules 3's traffic figures and rules 17's pad minimum, which the
+    // code's default leaves implied)
     let mut defaults = fleetmesh_decide::delivery::DeliveryRules::default();
     defaults.dropzone.standing_approvals = Some(true);
     defaults.separation.traffic = Some(fleetmesh_decide::delivery::TrafficKnobs::default());
+    defaults.separation.pad_column_m = Some(fleetmesh_decide::delivery::PAD_COLUMN_M);
     // the other modes' own weather limits are the policy's alone (the code's defaults go by
     // autopilot kind); no last-mile platform has any, so its limits are still the code's
     let own = p.rules.delivery_rules().weather.platform;
@@ -1565,7 +1566,7 @@ fn every_kind_replays_and_an_edited_reason_code_or_tier_is_found() {
     let pad = places().drop_zones["dz-crissy-pad"].at();
     let reroute = r.agent(Task::Reroute { route: vec![hub(), pad], cause: RerouteCause::Weather });
     let abort = r.agent(Task::Abort { target: running, then: AbortThen::Hold });
-    let hold = r.agent(Task::Hold { max_s: Some(30) });
+    let hold = r.agent(Task::Hold { max_s: Some(30), at: None });
     let home = r.agent(Task::ReturnToHub { hub: None });
     let land = r.agent(Task::LandNow { site: None });
     let confirm_zone = r.human(confirm("dz-harbour-17"));
@@ -3484,6 +3485,189 @@ fn a_rules_16_climb_out_replays_and_given_a_rules_15_header_is_found() {
     let opts = fleetmesh_decide::replay::ReplayOptions { rules: fleetmesh_decide::replay::RulesAccepted::AtLeast(1), ..Default::default() };
     let rep = fleetmesh_decide::replay::replay_with(&events, &opts);
     assert!(rep.mismatches.iter().any(|m| m.what.contains("rules markers") && m.logged.contains("traffic.climb_mps")), "{:?}", rep.mismatches);
+}
+
+// ---- rules 17: each of our aircraft in its own pad column at a hub -------------------------------
+
+/// The Presidio hub's own pad drop zone, 28 m from the hub's point.
+fn hub_pad() -> LonLat {
+    places().drop_zones["dz-crissy-pad"].at()
+}
+
+#[test]
+fn from_rules_17_a_hub_pad_takes_one_drone_at_a_time_and_one_bound_there_is_not_parked() {
+    // sky-1 on its stand, to deliver to the hub's pad; sky-2 at its cruise 200 m north of the pad,
+    // its own delivery to the same pad dispatched (bd fleetmesh-3q3)
+    let mut w = world();
+    on_its_stand(&mut w);
+    let mut sky2 = climbing(other(fleetmesh_decide::geo::offset(hub_pad(), 0.0, 200.0), t0(), Some(80.0), Domain::Air), 80.0);
+    sky2.route = vec![hub_pad()];
+    sky2.speed_mps = Some(12.0);
+    di(&mut w).traffic.insert(Uid::new("sky-2"), sky2);
+    // rules 16 took each as parked once it reached the hub's pad: both went, and the second came
+    // down onto the first hovering there to release
+    expect_pass(&run_with(deliver_to("dz-crissy-pad"), &w, &under(CLIMB_OUT_SINCE)), RuleId::Separation);
+    // rules 17: each hovers over the pad to release, in its column: the pad takes one at a time, a
+    // refusal (never a hold a person could approve) whose fix is a short delay
+    let rs = run_with(deliver_to("dz-crissy-pad"), &w, &under(PAD_COLUMN_SINCE));
+    expect(&rs, RuleId::Separation, Outcome::Fail, Some("SEP_ROUTE_CONFLICT"));
+    assert!(result(&rs, RuleId::Separation).detail.contains("sky-2 and sky-1 in one column over"), "{}", result(&rs, RuleId::Separation).detail);
+    // sky-2 hovering over the pad, released and waiting: the same
+    di(&mut w).traffic.insert(Uid::new("sky-2"), climbing(other(hub_pad(), t0(), Some(10.0), Domain::Air), 10.0));
+    let rs = run_with(deliver_to("dz-crissy-pad"), &w, &under(PAD_COLUMN_SINCE));
+    expect(&rs, RuleId::Separation, Outcome::Fail, Some("SEP_ROUTE_CONFLICT"));
+    assert!(result(&rs, RuleId::Separation).detail.contains("in one column"), "{}", result(&rs, RuleId::Separation).detail);
+    // the pad clear: it goes
+    di(&mut w).traffic.remove(&Uid::new("sky-2"));
+    expect_pass(&run_with(deliver_to("dz-crissy-pad"), &w, &under(PAD_COLUMN_SINCE)), RuleId::Separation);
+}
+
+#[test]
+fn from_rules_17_two_drones_each_in_its_own_column_keep_the_pad_minimum_until_one_sets_off() {
+    // sky-2 hovering still 10 m up over the stand 4 m north of sky-1's, coming down to it
+    let mut w = world();
+    on_its_stand(&mut w);
+    di(&mut w).traffic.insert(Uid::new("sky-2"), climbing(other(east_north(0.0, 4.0), t0(), Some(10.0), Domain::Air), 10.0));
+    // rules 16: sky-1 rising beside it meets it on its stand (closest against the minimum widened
+    // by the drift at +10 s, still rising, 4 m from it)
+    let rs = run_with(deliver(), &w, &under(CLIMB_OUT_SINCE));
+    expect(&rs, RuleId::Separation, Outcome::Hold, Some("SEP_HUB_ZONE"));
+    assert!(result(&rs, RuleId::Separation).detail.contains("at +10 s"), "{}", result(&rs, RuleId::Separation).detail);
+    // rules 17: each in its own column while sky-1 rises, 4 m apart (the pad minimum); the hub holds
+    // sky-1 for its transition at 30 m (+12 s, the moment it leaves its column), which sky-2 is
+    // within the vertical minimum of
+    let rs = run_with(deliver(), &w, &under(PAD_COLUMN_SINCE));
+    expect(&rs, RuleId::Separation, Outcome::Hold, Some("SEP_HUB_ZONE"));
+    let detail = &result(&rs, RuleId::Separation).detail;
+    assert!(detail.contains("at +12 s") && !detail.contains("one column"), "{detail}");
+    // 2 m from sky-1's stand it is in sky-1's column, whatever its height
+    di(&mut w).traffic.insert(Uid::new("sky-2"), climbing(other(east_north(0.0, 2.0), t0(), Some(25.0), Domain::Air), 25.0));
+    let rs = run_with(deliver(), &w, &under(PAD_COLUMN_SINCE));
+    expect(&rs, RuleId::Separation, Outcome::Fail, Some("SEP_ROUTE_CONFLICT"));
+    let detail = &result(&rs, RuleId::Separation).detail;
+    assert!(detail.contains("in one column") && detail.contains("at +0 s"), "{detail}");
+    // a policy may widen the pad minimum: sky-2 hovering 4 m off at 95 m, above all of sky-1's way
+    // out, is in a column of its own at 4 m and in sky-1's at 5 m
+    let mut five = under(PAD_COLUMN_SINCE);
+    let mut d = five.delivery_rules();
+    d.separation.pad_column_m = Some(5.0);
+    five.delivery = Some(d);
+    di(&mut w).traffic.insert(Uid::new("sky-2"), climbing(other(east_north(0.0, 4.0), t0(), Some(95.0), Domain::Air), 95.0));
+    expect_pass(&run_with(deliver(), &w, &under(PAD_COLUMN_SINCE)), RuleId::Separation);
+    let rs = run_with(deliver(), &w, &five);
+    expect(&rs, RuleId::Separation, Outcome::Fail, Some("SEP_ROUTE_CONFLICT"));
+    assert!(result(&rs, RuleId::Separation).detail.contains("in one column"), "{}", result(&rs, RuleId::Separation).detail);
+}
+
+#[test]
+fn from_rules_17_two_leaving_together_are_judged_the_moment_they_leave_their_columns() {
+    // sky-2 on its stand 40 m north of sky-1's, its delivery north dispatched this second: both
+    // rise together and set off on diverging ways 12 s from now, 30 m up and 40 m apart
+    let mut w = world();
+    on_its_stand(&mut w);
+    let stand = east_north(0.0, 40.0);
+    let mut sky2 = climbing(other(stand, t0(), Some(0.0), Domain::Air), 0.0);
+    sky2.route = vec![fleetmesh_decide::geo::offset(stand, 0.0, 3000.0)];
+    di(&mut w).traffic.insert(Uid::new("sky-2"), sky2);
+    // rules 16: they meet on their stands, rising side by side within the vertical minimum
+    let rs = run_with(deliver(), &w, &under(CLIMB_OUT_SINCE));
+    expect(&rs, RuleId::Separation, Outcome::Hold, Some("SEP_HUB_ZONE"));
+    // rules 17: each in its own column while it rises, but the full minimum holds from the instant
+    // both leave them (the step after, +15 s, they are already 80 m apart): the hub holds sky-1
+    let rs = run_with(deliver(), &w, &under(PAD_COLUMN_SINCE));
+    expect(&rs, RuleId::Separation, Outcome::Hold, Some("SEP_HUB_ZONE"));
+    let detail = &result(&rs, RuleId::Separation).detail;
+    assert!(detail.contains("at +12 s") && !detail.contains("one column"), "{detail}");
+}
+
+#[test]
+fn from_rules_17_a_drone_coming_down_to_its_own_stand_is_still_parked_from_its_arrival() {
+    // sky-1 at its cruise 150 m east of the hub, home to its stand (the hub's point); sky-2 at its
+    // cruise 300 m east, home to its stand 16 m west of sky-1's: its way in passes over sky-1's
+    // stand about 12 s after sky-1 has arrived there and begun to come down
+    let mut w = world();
+    let out = east_north(150.0, 0.0);
+    w.vehicles.get_mut(&sky()).expect("sky-1").position = Some(Fact::new(out, t0()));
+    di(&mut w).traffic.insert(sky(), climbing(other(out, t0(), Some(80.0), Domain::Air), 80.0));
+    let mut sky2 = climbing(other(east_north(300.0, 0.0), t0(), Some(80.0), Domain::Air), 80.0);
+    sky2.route = vec![east_north(-16.0, 0.0)];
+    sky2.speed_mps = Some(12.0);
+    di(&mut w).traffic.insert(Uid::new("sky-2"), sky2);
+    // rules 17 keeps rules 14's stand: parked from its arrival, its descent not predicted. Taking
+    // the descent as a column, a crosser held to the full minimum, gridlocked harbour-city at four
+    // times its fleet (deliveries halved, holds as long as the run), so it is not done: a drone
+    // flying in over a neighbour still coming down is a known gap (docs/DECISIONS.md 2026-12-05)
+    let home = Task::ReturnToHub { hub: Some(presidio_at(hub())) };
+    expect_pass(&run_with(home.clone(), &w, &under(CLIMB_OUT_SINCE)), RuleId::Separation);
+    expect_pass(&run_with(home, &w, &under(PAD_COLUMN_SINCE)), RuleId::Separation);
+}
+
+/// A hold at `at` of hub-presidio, `alt_m` up.
+fn hold_at(at: LonLat, alt_m: f64) -> Task {
+    Task::Hold { max_s: None, at: Some(HoldAt { hub: "hub-presidio".into(), at, alt_m }) }
+}
+
+#[test]
+fn from_rules_17_a_hold_names_a_holding_position_of_an_open_hub_and_two_holders_keep_apart() {
+    let k = fleetmesh_decide::delivery::SeparationKnobs::default();
+    let presidio = places().hubs["hub-presidio"].clone();
+    let slots = fleetmesh_decide::delivery_rules::holding_positions(&presidio, &k);
+    // a ring the air minimum beyond the hub's zone (100 m, wider than its 60 m radius), 75 m apart
+    assert_eq!(fleetmesh_decide::delivery_rules::holding_ring_m(&presidio, &k), 150.0);
+    assert_eq!(slots.len(), 12);
+    assert!((fleetmesh_decide::geo::haversine_m(slots[0], slots[1]) - 77.6).abs() < 1.0, "{}", fleetmesh_decide::geo::haversine_m(slots[0], slots[1]));
+    // the holding layer: the vertical minimum and 5 m over a drone's 80 m cruise
+    assert_eq!(fleetmesh_decide::delivery_rules::holding_alt_m(80.0, &k), 115.0);
+    // sky-1 on its way home, at its cruise 600 m north of the hub
+    let mut w = world();
+    let out = east_north(0.0, 600.0);
+    w.vehicles.get_mut(&sky()).expect("sky-1").position = Some(Fact::new(out, t0()));
+    di(&mut w).traffic.insert(sky(), climbing(other(out, t0(), Some(80.0), Domain::Air), 80.0));
+    let rs = run_with(hold_at(slots[0], 115.0), &w, &under(PAD_COLUMN_SINCE));
+    expect_pass(&rs, RuleId::Order);
+    expect_pass(&rs, RuleId::Separation);
+    // a point that is not a holding position, or one below the layer: refused
+    expect(&run_with(hold_at(east_north(0.0, 120.0), 115.0), &w, &under(PAD_COLUMN_SINCE)), RuleId::Order, Outcome::Fail, Some("ORDER_HOLD_AT"));
+    expect(&run_with(hold_at(slots[0], 90.0), &w, &under(PAD_COLUMN_SINCE)), RuleId::Order, Outcome::Fail, Some("ORDER_HOLD_AT"));
+    // rules 16 had no such order
+    expect(&run_with(hold_at(slots[0], 115.0), &w, &under(CLIMB_OUT_SINCE)), RuleId::Order, Outcome::Fail, Some("ORDER_HOLD_AT"));
+    // sky-2 holding at the next position: each in its own column, clear; sky-1's way there at its
+    // cruise passes under it
+    di(&mut w).traffic.insert(Uid::new("sky-2"), climbing(other(slots[1], t0(), Some(115.0), Domain::Air), 115.0));
+    expect_pass(&run_with(hold_at(slots[0], 115.0), &w, &under(PAD_COLUMN_SINCE)), RuleId::Separation);
+    // at the same position: one column
+    di(&mut w).traffic.insert(Uid::new("sky-2"), climbing(other(slots[0], t0(), Some(115.0), Domain::Air), 115.0));
+    let rs = run_with(hold_at(slots[0], 115.0), &w, &under(PAD_COLUMN_SINCE));
+    expect(&rs, RuleId::Separation, Outcome::Fail, Some("SEP_ROUTE_CONFLICT"));
+    assert!(result(&rs, RuleId::Separation).detail.contains("in one column"), "{}", result(&rs, RuleId::Separation).detail);
+    // and a plain hold is still a hold where it is, with no route to separate
+    expect_pass(&run_with(Task::hold(), &w, &under(PAD_COLUMN_SINCE)), RuleId::Order);
+}
+
+#[test]
+fn a_rules_17_hold_and_pad_minimum_replay_and_given_a_rules_16_header_are_found() {
+    let mut r = Rig::new();
+    let k = fleetmesh_decide::delivery::SeparationKnobs::default();
+    let slot = fleetmesh_decide::delivery_rules::holding_positions(&places().hubs["hub-presidio"], &k)[0];
+    let t = r.world.t;
+    let out = east_north(0.0, 600.0);
+    r.world.vehicles.get_mut(&sky()).expect("sky-1").position = Some(Fact::new(out, t));
+    di(&mut r.world).traffic.insert(sky(), climbing(other(out, t, Some(80.0), Domain::Air), 80.0));
+    let id = r.agent(hold_at(slot, 115.0));
+    assert_eq!(r.state(id), State::AutoApproved, "{:?}", r.engine.intent(id).expect("i").checks());
+    let text = r.log.text();
+    assert!(text.contains("\"pad_column_m\"") && text.contains("\"alt_m\":115"), "the pad minimum and the hold's position are logged");
+    let report = r.replays();
+    assert!(report.rules_version >= PAD_COLUMN_SINCE, "{}", report.rules_version);
+    let mut events = fleetmesh_decide::audit::parse_log(&text).expect("parses");
+    let Some(EventBody::RunStarted { rules_version, .. }) = events.first_mut().map(|e| &mut e.body) else {
+        panic!("a log starts with run.started");
+    };
+    *rules_version = Some(CLIMB_OUT_SINCE);
+    let opts = fleetmesh_decide::replay::ReplayOptions { rules: fleetmesh_decide::replay::RulesAccepted::AtLeast(1), ..Default::default() };
+    let rep = fleetmesh_decide::replay::replay_with(&events, &opts);
+    assert!(rep.mismatches.iter().any(|m| m.what.contains("rules markers") && m.logged.contains("pad_column_m")), "{:?}", rep.mismatches);
+    assert!(rep.mismatches.iter().any(|m| m.what.contains("rules markers") && m.logged.contains("holding position")), "{:?}", rep.mismatches);
 }
 
 // ---- rules 15: a surface vehicle's whole route keeps to its surface ------------------------------

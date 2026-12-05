@@ -416,6 +416,12 @@ impl Policy {
         if !self.rules.at_least(crate::rules::RISK_MATRIX_SINCE) {
             self.risk = None;
         }
+        // rules 17: the pad minimum, a key older rules never had (they read no column)
+        if !self.rules.at_least(crate::rules::PAD_COLUMN_SINCE)
+            && let Some(d) = self.rules.delivery.as_mut()
+        {
+            d.separation.pad_column_m = None;
+        }
         self
     }
 

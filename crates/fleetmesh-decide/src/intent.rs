@@ -168,6 +168,10 @@ pub enum Task {
     Hold {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         max_s: Option<u32>,
+        /// Rules 17 ([`crate::rules::PAD_COLUMN_SINCE`]): hold at one of a hub's holding positions
+        /// instead of where it is: go there, then hold. Absent from every order of older rules.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<HoldAt>,
     },
     Rtl {},
     /// Rules 34: flown along `route` once, its first point to its last, and held at the last by
@@ -243,6 +247,22 @@ pub struct Place {
     pub at: LonLat,
 }
 
+/// Rules 17: where a `hold` waits for its hub: one of the hub's holding positions
+/// ([`crate::delivery_rules::holding_positions`]), outside its pads, at the holding layer above
+/// every cruise. An aircraft whose return (or delivery to the hub's pad) cannot come down yet is
+/// sent there to wait its turn rather than hover where it is.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HoldAt {
+    /// The hub whose holding position it is.
+    pub hub: String,
+    /// The holding position.
+    pub at: LonLat,
+    /// The height it holds at, m above its home: it flies there at its cruise and climbs to this
+    /// over the position.
+    pub alt_m: f64,
+}
+
 /// How a parcel leaves the vehicle at the drop zone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -282,7 +302,15 @@ fn valid_id(s: &str) -> bool {
 impl Task {
     /// A hold with no time limit.
     pub fn hold() -> Task {
-        Task::Hold { max_s: None }
+        Task::Hold { max_s: None, at: None }
+    }
+
+    /// Rules 17: a hold at a hub's holding position, if this is one.
+    pub fn hold_at(&self) -> Option<&HoldAt> {
+        match self {
+            Task::Hold { at, .. } => at.as_ref(),
+            _ => None,
+        }
     }
 
     pub fn kind(&self) -> TaskKind {
@@ -331,7 +359,9 @@ impl Task {
             Task::Reroute { route, .. } => Some(TaskPath { points: route.clone(), closed: false }),
             Task::ReturnToHub { hub: Some(h) } => Some(TaskPath { points: vec![h.at], closed: false }),
             Task::LandNow { site: Some(p) } => Some(TaskPath { points: vec![*p], closed: false }),
-            Task::Hold { .. }
+            // rules 17: to a hub's holding position
+            Task::Hold { at: Some(h), .. } => Some(TaskPath { points: vec![h.at], closed: false }),
+            Task::Hold { at: None, .. }
             | Task::Rtl {}
             | Task::ReturnToHub { hub: None }
             | Task::LandNow { site: None }
@@ -368,9 +398,14 @@ impl Task {
                     return bad("transit point out of range");
                 }
             }
-            Task::Hold { max_s } => {
+            Task::Hold { max_s, at } => {
                 if *max_s == Some(0) {
                     return bad("hold max_s must be at least 1 s (omit it to hold until superseded)");
+                }
+                if let Some(h) = at
+                    && (!valid_id(&h.hub) || !h.at.is_valid() || !(h.alt_m.is_finite() && h.alt_m > 0.0 && h.alt_m <= 10_000.0))
+                {
+                    return bad("hold at: a hub id, a point [lon, lat] and a height above 0 m");
                 }
             }
             Task::Rtl {} => {}

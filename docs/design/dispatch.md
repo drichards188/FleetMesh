@@ -266,6 +266,36 @@ Headless runs also start a vehicle a parcel is aboard (the dispatch file's `aboa
 its way, as `sim/swarm.py` starts it for the live stack (`scripts/scenario_spec.py`); before, the
 sixteen of wind-event started on their stands and queued to leave the hub.
 
+**Arrival holds (rules 17, 2026-12-05, bd fleetmesh-sff).** Before rules 17 an aircraft whose
+return (or delivery to its hub's own pad) waited for the hub's sequencing hovered wherever its
+last order left it: over a drop zone, on its way, or over the hub's stands in the departures' way.
+From rules 17 (`PAD_COLUMN_SINCE`) the dispatcher holds it explicitly (`arrival_hold`):
+
+- *Where.* A multirotor farther from the hub than its holding ring (delivery-rules.md section 8.2)
+  is sent to the nearest of the hub's holding positions no other holder has, of the three nearest,
+  whose `hold` would go at once (a dry run; the order is decided as any, its way separated), and
+  none within 200 m (`ORBIT_CLEAR_M`: the delivery plane's 120 m loiter radius and the air
+  minimum's marginal band) of one of ours orbiting near the layer's height (a fixed wing waiting
+  has no route, and the separation rule takes one with no route as flying straight on); it climbs
+  there into the holding layer. One already inside the ring, or with no such position, holds where
+  it is (its wait as before rules 17); the start event says what each position tried got
+  (`tried`: its checks' codes). A fixed wing orbits where it is: it cannot
+  hover on a point, and the layer over its 120 m cruise is above the ceiling. Every hold is logged
+  (`hold` delivery events: `phase` start with the hub, how, where, the battery, how many are
+  queued ahead of it and the wait it can expect; priority; end with how long it held).
+- *In what order.* Its place is rules 14's queue, by since when its return has waited (first come,
+  first served). A holder whose battery would not last the wait it can expect is put first: the
+  wait is `HOLD_TURN_S` (30 s, a first-draft planning figure for the time an arrival's way in and a
+  departure's climb-out keep the hub's zone) for each queued before it and one for its own, the
+  draw its platform's cruise draw (a pack lasts `endurance_h` at it; a hovering stand-in draws 0.85
+  of it), above its reserve and its way in (to its stand at its cruise speed, down at 1.5 m/s,
+  ArduCopter's `WPNAV_SPEED_DN`). Short of one more turn the person is told (a `hold_energy`
+  issue, once a hold): automation has put it first, and the person may order it to a pad
+  elsewhere. Nothing is decided for the person and nothing is silent.
+- *When it ends.* As its return or delivery goes (logged "its return goes"), or when its job ends
+  or moves on otherwise (a person's order, a failsafe, the parcel given up: "it no longer waits
+  for the hub").
+
 ## 5. What is deterministic and logged
 
 `assign` is deterministic: all sorting is stable, ties break by id, no randomness, no wall clock,

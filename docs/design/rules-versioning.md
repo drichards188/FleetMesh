@@ -150,7 +150,10 @@ logged traffic. Rules 14 marks a place in the hub's queue (`check.result.inputs.
 and `queued_to` on one of the fleet's own vehicles), flagged in a log that claims rules 13 or
 older. Rules 16 marks an aircraft of ours' climb rate and takeoff height
 (`check.result.inputs.delivery.traffic.climb_mps`, `takeoff_m`: its climb-out,
-`CLIMB_OUT_SINCE`), flagged in a log that claims rules 15 or older.
+`CLIMB_OUT_SINCE`), flagged in a log that claims rules 15 or older. Rules 17 marks the pad minimum
+(`policy.rules.delivery.separation.pad_column_m`, policy schema 7) and a hold at a hub's holding
+position (`intent.created.intent.task.at`: `PAD_COLUMN_SINCE`), flagged in a log that claims rules
+16 or older.
 Replay
 flags a log whose version is older than a
 marker it contains (an event that

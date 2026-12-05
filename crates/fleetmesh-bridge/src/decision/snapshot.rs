@@ -307,7 +307,7 @@ mod tests {
             id: IntentId(1),
             created_t: Time(0),
             source: Source::Human { id: OperatorId::new("op-1") },
-            task: Task::Hold { max_s: None },
+            task: Task::Hold { max_s: None, at: None },
             uids: vec![duid(7)],
             constraints: Constraints::default(),
             rationale: None,

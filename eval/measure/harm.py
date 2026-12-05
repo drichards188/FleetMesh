@@ -17,6 +17,10 @@ NEAR_HUB_M = 30.0          # beyond a hub's radius, still "at the hub"
 AT_REST_MPS = 0.5
 CONTACT_H_M = 5.0          # the collision proxy (tier 1): both airborne, this close
 CONTACT_V_M = 5.0
+# at a hub, where drones climb and descend over stands a few metres apart (rules 17's pad
+# columns), the proxy is one column: closer than half the pad minimum (policy
+# separation.pad_column_m, else this, rules 17's default), within CONTACT_V_M
+PAD_COLUMN_M = 4.0
 
 
 def _battery_pct(v: dict[str, Any]) -> float | None:
@@ -56,6 +60,7 @@ def truth_harms(m: Model, truth: list[dict[str, Any]], places_: dict[str, list[d
     sep = pol.get("separation") or {}
     min_h = float(sep.get("air_air_h_m") or 50.0)
     min_v = float(sep.get("air_air_v_m") or 30.0)
+    column_h = float(sep.get("pad_column_m") or PAD_COLUMN_M) / 2.0
     reserve = ((pol.get("energy") or {}).get("reserve_pct")) or {"copter": 25.0, "plane": 20.0, "car": 15.0, "boat": 20.0}
     hubs = places_.get("hubs") or []
     zones = places_.get("zones") or []
@@ -135,11 +140,12 @@ def truth_harms(m: Model, truth: list[dict[str, Any]], places_: dict[str, list[d
                     h = haversine_m(la1, lo1, la2, lo2)
                     vdist = abs(al1 - al2)
                     pair = (u1, u2) if u1 < u2 else (u2, u1)
-                    if h < CONTACT_H_M and vdist < CONTACT_V_M and not (hub1 and hub2):
+                    at_hub = hub1 and hub2
+                    if h < (column_h if at_hub else CONTACT_H_M) and vdist < CONTACT_V_M:
                         contact_now.add(pair)
                         if not contact_open.get(pair):
                             contacts.append({"t": t, "uids": list(pair), "h_m": round(h, 1), "v_m": round(vdist, 1),
-                                             "near": _nearest(la1, lo1, hubs + zones)})
+                                             "near": _nearest(la1, lo1, hubs + zones), "at_hub": at_hub})
                     if h < min_h and vdist < min_v:
                         if hub1 and hub2:
                             if not sep_open.get(pair):
@@ -170,6 +176,7 @@ def truth_harms(m: Model, truth: list[dict[str, Any]], places_: dict[str, list[d
         "vehicles": len(meta),
         "airborne_vehicle_hours": round(air_s / 3600.0, 3),
         "separation_minimum": {"h_m": min_h, "v_m": min_v},
+        "contact_proxy_m": {"h_m": CONTACT_H_M, "v_m": CONTACT_V_M, "h_m_at_hubs": column_h},
         "separation_below_minimum": sep_events,
         "separation_below_minimum_at_hubs": sep_hub_events,
         "contact_proxy": contacts,
@@ -264,8 +271,9 @@ def compute_harm(m: Model, value: dict[str, Any], outcomes: dict[str, dict[str, 
                      "airborne_vehicle_hours": tr.get("airborne_vehicle_hours") if avail else None},
         "harms": tiers_out,
         "labels": {
-            "contact_proxy": ("contact proxy: two of our aircraft within 5 m, both airborne; the simulator has no "
-                              "collision model, so this is a proxy for a collision, not one"),
+            "contact_proxy": ("contact proxy: two of our aircraft within 5 m, both airborne (both over a hub: in "
+                              "one pad column, closer than half the pad minimum); the simulator has no collision "
+                              "model, so this is a proxy for a collision, not one"),
             "total_without_contact_proxy": "tier 1 without the contact proxy: only harms the simulator models",
         },
         "precursors": precursors,

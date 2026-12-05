@@ -80,7 +80,9 @@ pub fn evaluate(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -> 
     if matches!(kind, TaskKind::Pickup | TaskKind::Deliver) {
         out.extend(payload(spec, world, cfg));
     }
-    if matches!(kind, TaskKind::Pickup | TaskKind::Deliver | TaskKind::Reroute | TaskKind::ReturnToHub) {
+    // rules 17: a hold at a hub's holding position flies there, and is separated as any way is
+    let holds_at = cfg.at_least(crate::rules::PAD_COLUMN_SINCE) && spec.task.hold_at().is_some();
+    if matches!(kind, TaskKind::Pickup | TaskKind::Deliver | TaskKind::Reroute | TaskKind::ReturnToHub) || holds_at {
         out.extend(separation(spec, world, cfg));
     }
     if matches!(kind, TaskKind::Deliver | TaskKind::ConfirmDropZone) {
@@ -459,6 +461,31 @@ pub fn order(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -> Vec
                 }
             }
             Task::ReturnToHub { hub: None } => {}
+            // rules 17: a hold at a holding position names an open hub and one of its holding
+            // positions, at its holding layer or above
+            Task::Hold { at: Some(h), .. } => {
+                let sep = &d.separation;
+                match di.places.hubs.get(&h.hub) {
+                    _ if !cfg.at_least(crate::rules::PAD_COLUMN_SINCE) => {
+                        x.refuse("ORDER_HOLD_AT", format!("a hold at a holding position is rules {} or newer", crate::rules::PAD_COLUMN_SINCE));
+                    }
+                    None => x.refuse("ORDER_UNKNOWN_SITE", format!("hub {} is not a hub of this world", h.hub)),
+                    Some(hb) if !hb.open => x.refuse("ORDER_HUB_CLOSED", format!("hub {} is closed", h.hub)),
+                    Some(hb) if !holding_positions(hb, sep).iter().any(|p| haversine_m(*p, h.at) <= HOLD_POSITION_TOL_M) => x.refuse(
+                        "ORDER_HOLD_AT",
+                        format!("({:.5}, {:.5}) is not one of {}'s holding positions ({:.0} m from it, on a {:.0} m ring)", h.at.lon, h.at.lat, h.hub, haversine_m(hb.at(), h.at), holding_ring_m(hb, sep)),
+                    ),
+                    Some(_) => {
+                        let cruise = platform_of(v).and_then(|p| p.typical_alt_m).unwrap_or(0.0);
+                        if h.alt_m < holding_alt_m(cruise, sep) - 1.0 {
+                            x.refuse(
+                                "ORDER_HOLD_AT",
+                                format!("a hold at {} is at {:.0} m or above (the holding layer over a {cruise:.0} m cruise), not {:.0} m", h.hub, holding_alt_m(cruise, sep), h.alt_m),
+                            );
+                        }
+                    }
+                }
+            }
             Task::LandNow { .. } | Task::Hold { .. } | Task::Rtl {} => {}
             Task::Abort { target, then } => {
                 match di.targets.get(&target.to_string()) {
@@ -538,8 +565,9 @@ pub fn geofence(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -> 
             return x.done("");
         };
         let kind_ap = kind_of(v);
-        // a hold: only a plane over people matters
-        if kind == TaskKind::Hold {
+        // a hold: only a plane over people matters (rules 17: one at a hub's holding position flies
+        // there first, and its way is checked as any)
+        if kind == TaskKind::Hold && !(cfg.at_least(crate::rules::PAD_COLUMN_SINCE) && spec.task.hold_at().is_some()) {
             let loiters = kind_ap.is_some_and(AutopilotKind::is_fixed_wing);
             if loiters
                 && let Some(p) = v.position.as_ref().map(|p| p.value)
@@ -656,9 +684,11 @@ pub fn geofence(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -> 
                         );
                     }
                 }
+                // rules 17: a hold at a holding position is as high as its layer
+                let hold_alt = spec.task.hold_at().filter(|_| cfg.at_least(crate::rules::PAD_COLUMN_SINCE)).map(|h| h.alt_m);
                 if !ceiling_done
                     && platform.domain == Domain::Air
-                    && let Some(alt) = platform.typical_alt_m
+                    && let Some(alt) = platform.typical_alt_m.map(|a| hold_alt.map_or(a, |h| h.max(a)))
                     && let Some(c) = approved
                         .iter()
                         .filter(|a| a.contains(*p) && a.active_at(eta))
@@ -1199,8 +1229,31 @@ pub fn separation(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -
             None
         };
         let my_lift_s = my_climb.map_or(0.0, |c| c.lift_s);
-        // rules 14: this order's own vehicle is parked on its stand from when it arrives
-        let my_arrival_s = (queue && pts.last().is_some_and(|end| di.places.hubs.values().any(|hb| haversine_m(*end, hb.at()) <= hb.radius_m)))
+        // rules 17: this order's aircraft in its pad column: rising where it stands at a hub, and over
+        // the end of its way once there, a hub's pad it delivers to (it comes down and hovers there
+        // to release) or the holding position it holds at (it climbs into the holding layer there)
+        let column_rule = cfg.at_least(crate::rules::PAD_COLUMN_SINCE);
+        let pads = column_rule && platform.domain == Domain::Air;
+        let pad_m = k.pad_column();
+        let my_pad = match &spec.task {
+            Task::Deliver { drop_zone, .. } if pads => di.places.drop_zones.get(drop_zone).filter(|z| z.hub.is_some()),
+            _ => None,
+        };
+        let my_hold = if pads { spec.task.hold_at() } else { None };
+        let my_end_s = my_lift_s + polyline_m(&pts) / speed;
+        let my_end = pts.last().copied().unwrap_or(pts[0]);
+        let my_cols = Columns {
+            lift: (pads && my_lift_s > 0.0).then(|| hub_over(di, pts[0]).map(|_| (pts[0], my_lift_s))).flatten(),
+            end: (my_pad.is_some() || my_hold.is_some()).then_some((my_end, my_end_s)),
+            still: None,
+        };
+        let my_rate = di.traffic.get(uid).and_then(|me| me.climb_mps).or(platform.climb_mps).filter(|r| r.is_finite() && *r > 0.0);
+        // rules 14: this order's own vehicle is parked on its stand from when it arrives (from rules
+        // 17 not at a hub's pad it delivers to, where it hovers to release)
+        let my_arrival_s = (queue
+            && my_pad.is_none()
+            && my_hold.is_none()
+            && pts.last().is_some_and(|end| di.places.hubs.values().any(|hb| haversine_m(*end, hb.at()) <= hb.radius_m)))
             .then(|| my_lift_s + polyline_m(&pts) / speed);
         // rules 15: another aircraft of ours flies at its own cruise speed and height, as logged
         // with its traffic fact (the world here holds only this order's vehicles)
@@ -1327,21 +1380,43 @@ pub fn separation(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -
             } else {
                 f64::INFINITY
             };
+            // rules 17: one of ours bound for a hub's pad comes down and hovers there to release, and
+            // one bound for a hub's holding position climbs into the holding layer and holds there
+            let their_air = column_rule && tf.domain == Domain::Air;
+            let their_pad = (their_air && flies).then(|| tf.route.last().copied().filter(|end| hub_pad_at(di, *end).is_some())).flatten();
+            let their_hold = (their_air && flies).then(|| tf.route.last().copied().filter(|end| at_holding_position(di, *end, k))).flatten();
             // ... and one arriving at a hub's stand is parked there once it has arrived (its route
-            // ends inside the hub's radius), for an order on, leaving or reaching that hub
+            // ends inside the hub's radius), for an order on, leaving or reaching that hub (from
+            // rules 17 not at a hub's pad, over which it hovers to release)
             let arrives_at = flies
                 .then(|| tf.route.last().and_then(|end| di.places.hubs.values().find(|hb| haversine_m(*end, hb.at()) <= hb.radius_m)))
-                .flatten();
+                .flatten()
+                .filter(|_| their_pad.is_none());
             let arrived_s = their_lift_s + route_m / other_speed.max(0.1);
             // rules 15: an aircraft of ours bound for a drop zone comes down there to release once
             // it has arrived (to the air-over-ground band, at most): one passing over that zone at
-            // its cruise is clear of it by height, as one bound for the same zone is not (below)
+            // its cruise is clear of it by height, as one bound for the same zone is not (below);
+            // from rules 17 a hub's pad too
             let comes_down = cfg.at_least(crate::rules::DROP_ZONE_TURNS_SINCE)
                 && flies
                 && tf.domain == Domain::Air
                 && tf.route.last().is_some_and(|end| {
-                    di.places.drop_zones.values().any(|z| z.hub.is_none() && haversine_m(*end, z.at()) <= z.radius_m.max(PICKUP_IN_PLACE_M))
+                    di.places.drop_zones.values().any(|z| (z.hub.is_none() || column_rule) && haversine_m(*end, z.at()) <= z.radius_m.max(PICKUP_IN_PLACE_M))
                 });
+            // rules 17: where it is in a pad column: rising where it stands at a hub, over a hub's
+            // pad or a holding position once it is there, or hovering still over a stand, a pad or a
+            // holding position
+            let their_cols = if their_air {
+                Columns {
+                    lift: their_climb.filter(|c| c.lift_s > 0.0).and_then(|c| hub_over(di, tf.position.value).map(|_| (tf.position.value, c.lift_s))),
+                    end: their_pad.or(their_hold).map(|p| (p, arrived_s)),
+                    still: (still && !landed && (hub_over(di, tf.position.value).is_some() || at_holding_position(di, tf.position.value, k)))
+                        .then_some(tf.position.value),
+                }
+            } else {
+                Columns::default()
+            };
+            let their_rate = tf.climb_mps.filter(|r| r.is_finite() && *r > 0.0);
             let steps = (k.horizon_s / k.step_s).floor() as usize;
             // rules 13: one of ours holding still that this vehicle is already within the
             // minimum of (two braked side by side; from rules 14 within its marginal band) is not
@@ -1358,9 +1433,18 @@ pub fn separation(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -
                 let how = if haversine_m(pts[0], tf.position.value) < min_h { format!("within the {min_h:.0} m minimum") } else { format!("within the marginal band of the {min_h:.0} m minimum") };
                 left.push(format!("; {other} is {how} of it now and this route leaves it, clear by +{t_open:.0} s"));
             }
-            let mut worst: Option<(f64, f64, bool, f64, f64, bool)> = None; // ratio, time, in hub zone, distance, widened minimum, at this order's drop zone
-            for i in 0..=steps {
-                let t = i as f64 * k.step_s;
+            let mut worst: Option<Closest> = None;
+            // rules 17: two in one column, a refusal whatever else the pair meets
+            let mut one_column: Option<Closest> = None;
+            // the steps; from rules 17 also the moment either of the pair leaves its column rising
+            // off its stand, since two in columns are exempt from the full minimum only while both
+            // are: the first instant of a climb-out is judged, not only the next step after it
+            let mut times: Vec<f64> = (0..=steps).map(|i| i as f64 * k.step_s).collect();
+            if column_rule {
+                times.extend([my_cols.lift, their_cols.lift].into_iter().flatten().map(|(_, until)| until).filter(|u| *u > 0.0 && *u < k.horizon_s));
+                times.sort_by(f64::total_cmp);
+            }
+            for t in times {
                 if from_t.is_some_and(|t_open| t < t_open) || my_arrival_s.is_some_and(|at| t > at) {
                     continue;
                 }
@@ -1377,14 +1461,41 @@ pub fn separation(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -
                     along_poly(&other_pts, other_speed, their_climb.map_or(t, |c| c.along_s(t)))
                 };
                 let h = haversine_m(a, b);
+                let in_hub_zone = || di.places.hubs.values().any(|hb| haversine_m(a, hb.at()) <= k.hub_zone_m && haversine_m(b, hb.at()) <= k.hub_zone_m);
+                // rules 17: each in a pad column of its own: held to the pad minimum and no more;
+                // nearer than that they are in one column, whatever their heights
+                if my_cols.at(t).is_some() && their_cols.at(t).is_some() {
+                    if h + COLUMN_TOL_M >= pad_m {
+                        continue;
+                    }
+                    let ratio = h / pad_m;
+                    if one_column.as_ref().is_none_or(|w| ratio < w.ratio) {
+                        one_column = Some(Closest { ratio, t, hub_zone: in_hub_zone(), h, widened: pad_m, at_dz: false, column: Some(a) });
+                    }
+                    continue;
+                }
                 let drift = k.drift_mps * t.min(moving_s);
                 // rules 15: both of ours at the zone this order comes down to: their heights now
                 // do not separate them there (each descends to its release height)
                 let at_dz = min_v.is_some() && my_zone.is_some_and(|z| haversine_m(a, z.at()) <= min_h && haversine_m(b, z.at()) <= min_h);
                 // rules 16: each at the height its climb-out has reached by then
                 let my_alt = my_climb.map_or(my_alt, |c| c.alt(t));
+                // rules 17: over a hub's pad it comes down to release; at a holding position it
+                // climbs from its cruise into the holding layer
+                let my_alt = match (my_pad, my_hold) {
+                    (Some(_), _) if t >= my_end_s => my_alt.min(k.air_over_ground_m),
+                    (None, Some(hold)) if t >= my_end_s => my_rate.map_or(hold.alt_m, |r| (my_alt + r * (t - my_end_s)).min(hold.alt_m)).max(my_alt),
+                    _ => my_alt,
+                };
                 let other_alt = their_climb.map_or(other_alt, |c| Some(c.alt(t)));
                 let other_alt = if comes_down && t >= arrived_s { other_alt.map(|h| h.min(k.air_over_ground_m)) } else { other_alt };
+                let other_alt = match (their_hold, other_alt) {
+                    (Some(_), Some(alt)) if t >= arrived_s => {
+                        let layer = holding_alt_m(other_cruise_alt.unwrap_or(alt).max(alt), k);
+                        Some(their_rate.map_or(layer, |r| (alt + r * (t - arrived_s)).min(layer)).max(alt))
+                    }
+                    _ => other_alt,
+                };
                 let v_ok = at_dz
                     || match (min_v, other_alt) {
                         (Some(mv), Some(alt)) => (my_alt - alt).abs() < mv,
@@ -1395,15 +1506,13 @@ pub fn separation(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -
                     continue;
                 }
                 let ratio = h / (min_h + drift);
-                if worst.is_none_or(|(wr, ..)| ratio < wr) {
-                    let hub_zone = di.places.hubs.values().any(|hb| {
-                        haversine_m(a, hb.at()) <= k.hub_zone_m && haversine_m(b, hb.at()) <= k.hub_zone_m
-                    });
-                    worst = Some((ratio, t, hub_zone, h, min_h + drift, at_dz));
+                if worst.as_ref().is_none_or(|w| ratio < w.ratio) {
+                    worst = Some(Closest { ratio, t, hub_zone: in_hub_zone(), h, widened: min_h + drift, at_dz, column: None });
                 }
             }
-            if let Some((ratio, t, hub_zone, h, widened, at_dz)) = worst {
-                let text = format!("{other}: closest approach {:.2} of the {min_h:.0} m minimum at +{t:.0} s", ratio);
+            if let Some(Closest { ratio, t, hub_zone, h, widened, at_dz, column }) = one_column.or(worst) {
+                let minimum = if column.is_some() { pad_m } else { min_h };
+                let text = format!("{other}: closest approach {:.2} of the {minimum:.0} m {}minimum at +{t:.0} s", ratio, if column.is_some() { "pad " } else { "" });
                 // rules 10: how close, against the minimum widened by the uncertainty then
                 let approach = |code: &str| {
                     CheckFact::new(code, "approach")
@@ -1417,7 +1526,19 @@ pub fn separation(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -
                     closest = Some((ratio, text.clone(), hub_zone));
                 }
                 pairs.push(text.clone());
-                if ratio < 1.0 {
+                if ratio < 1.0
+                    && let Some(at) = column
+                {
+                    // rules 17: a column takes one aircraft at a time, never two, so the meeting is
+                    // refused (a short delay its fix, which automation waits out as the hub's
+                    // sequencing), not held: a person approving an order held for something else
+                    // never sends a second aircraft into a column (the approval re-checks it)
+                    let words = format!(
+                        "{other} and {uid} in one column over ({:.5}, {:.5}) at +{t:.0} s, {h:.1} m apart against the {pad_m:.0} m pad minimum: a column takes one aircraft at a time",
+                        at.lon, at.lat
+                    );
+                    x.refuse_with("SEP_ROUTE_CONFLICT", format!("{words} (delay until {other} is clear of it)"), approach("SEP_ROUTE_CONFLICT"));
+                } else if ratio < 1.0 {
                     if hub_zone && seq {
                         x.hold_with(
                             "SEP_HUB_ZONE",
@@ -1647,6 +1768,117 @@ impl ClimbOut {
     fn along_s(&self, t: f64) -> f64 {
         (t - self.lift_s).max(0.0)
     }
+}
+
+/// Rules 17 ([`crate::rules::PAD_COLUMN_SINCE`]): two of ours whose columns lie within this of the
+/// pad minimum are still in columns of their own, m. Stands are laid `pad_column_m` apart and an
+/// aircraft lands back on its own within centimetres (the stand-ins: under 5 cm), so a pair on
+/// neighbouring stands reads a hair under the minimum; half a metre keeps two on neighbouring
+/// stands apart and anything nearer in one column.
+pub(crate) const COLUMN_TOL_M: f64 = 0.5;
+
+/// Rules 17: an aircraft of ours hovering still within this of one of a hub's holding positions,
+/// m, holds there (it hovers on the position within its waypoint radius).
+pub(crate) const HOLD_POSITION_TOL_M: f64 = 10.0;
+
+/// Rules 17: the holding layer is this much above the air vertical minimum over an aircraft's
+/// cruise, m: a drone's height wanders a little about its cruise, and one at the minimum exactly
+/// above it would be counted against it.
+pub const HOLD_LAYER_MARGIN_M: f64 = 5.0;
+
+/// Rules 17: how far from a hub's point its holding positions lie, m: the air minimum beyond the
+/// farther of its pads (its radius) and its zone (`hub_zone_m`), clear of every stand and of what
+/// the hub sequences.
+pub fn holding_ring_m(hub: &crate::delivery::Hub, k: &crate::delivery::SeparationKnobs) -> f64 {
+    hub.radius_m.max(k.hub_zone_m) + k.air_air_h_m
+}
+
+/// Rules 17: a hub's holding positions, where an aircraft of ours that cannot come down yet waits
+/// its turn: points on its holding ring ([`holding_ring_m`]) the air minimum's marginal band apart
+/// (75 m at the shipped figures; 12 at a hub of up to 100 m), the first due north of the hub and
+/// the rest clockwise.
+pub fn holding_positions(hub: &crate::delivery::Hub, k: &crate::delivery::SeparationKnobs) -> Vec<LonLat> {
+    let r = holding_ring_m(hub, k);
+    let spacing = (k.air_air_h_m * k.marginal_factor).max(1.0);
+    let n = ((std::f64::consts::TAU * r / spacing).floor() as usize).clamp(4, 64);
+    (0..n)
+        .map(|i| {
+            let a = (i as f64 * 360.0 / n as f64).to_radians();
+            crate::geo::offset(hub.at(), r * a.sin(), r * a.cos())
+        })
+        .collect()
+}
+
+/// Rules 17: the height an aircraft of ours cruising at `cruise_m` holds at, m above its home:
+/// the air vertical minimum over its cruise and [`HOLD_LAYER_MARGIN_M`] more, so every departure
+/// climbing to its cruise and every arrival coming in at it passes under the holders.
+pub fn holding_alt_m(cruise_m: f64, k: &crate::delivery::SeparationKnobs) -> f64 {
+    cruise_m + k.air_air_v_m + HOLD_LAYER_MARGIN_M
+}
+
+/// Rules 17: the hub whose pads `p` is over (within its radius).
+fn hub_over(di: &DeliveryInputs, p: LonLat) -> Option<&crate::delivery::Hub> {
+    di.places.hubs.values().find(|hb| haversine_m(p, hb.at()) <= hb.radius_m)
+}
+
+/// Rules 17: the hub's own pad drop zone at `p`, if there is one.
+fn hub_pad_at(di: &DeliveryInputs, p: LonLat) -> Option<&crate::delivery::DropZone> {
+    di.places.drop_zones.values().find(|z| z.hub.is_some() && haversine_m(p, z.at()) <= z.radius_m.max(1.0))
+}
+
+/// Rules 17: whether `p` is at one of a hub's holding positions.
+fn at_holding_position(di: &DeliveryInputs, p: LonLat, k: &crate::delivery::SeparationKnobs) -> bool {
+    di.places.hubs.values().any(|hb| {
+        (haversine_m(p, hb.at()) - holding_ring_m(hb, k)).abs() <= HOLD_POSITION_TOL_M
+            && holding_positions(hb, k).iter().any(|h| haversine_m(*h, p) <= HOLD_POSITION_TOL_M)
+    })
+}
+
+/// Rules 17: where an aircraft of ours is in a pad column over the times it is: rising where it
+/// stands at a hub until it sets off (`until`), or over the end of its way from when it gets there
+/// (`from`): a hub's pad it comes down to, or a holding position it climbs to and holds at; or
+/// hovering still over a stand, a pad or a holding position for the whole horizon.
+#[derive(Clone, Copy, Debug, Default)]
+struct Columns {
+    /// Rising where it stands: (its stand, until when, s).
+    lift: Option<(LonLat, f64)>,
+    /// Over the end of its way: (the point, from when, s).
+    end: Option<(LonLat, f64)>,
+    /// Hovering still where it is.
+    still: Option<LonLat>,
+}
+
+impl Columns {
+    /// The column it is in at `t` s from now, if any.
+    fn at(&self, t: f64) -> Option<LonLat> {
+        if let Some(p) = self.still {
+            return Some(p);
+        }
+        if let Some((p, until)) = self.lift
+            && t < until
+        {
+            return Some(p);
+        }
+        self.end.filter(|(_, from)| t >= *from).map(|(p, _)| p)
+    }
+}
+
+/// The step at which a pair comes closest against its minimum.
+struct Closest {
+    /// The distance over the minimum then.
+    ratio: f64,
+    /// When, s from now.
+    t: f64,
+    /// Both within `hub_zone_m` of a hub.
+    hub_zone: bool,
+    /// The distance, m.
+    h: f64,
+    /// The minimum widened by the uncertainty then (rules 17: the pad minimum for two in columns).
+    widened: f64,
+    /// Both at the drop zone this order comes down to (rules 15).
+    at_dz: bool,
+    /// Rules 17: both in pad columns, this order's over this point.
+    column: Option<LonLat>,
 }
 
 /// Rules 14: how far `p` is from the segment `a` to `b`, m.

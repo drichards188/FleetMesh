@@ -895,6 +895,13 @@ pub struct SeparationKnobs {
     pub air_hub_h_m: f64,
     pub air_hub_v_m: f64,
     pub hub_zone_m: f64,
+    /// Rules 17 (policy schema 7, [`crate::rules::PAD_COLUMN_SINCE`]): how far apart two of ours
+    /// each in its own pad column (rising from or coming down to a stand or pad at a hub, hovering
+    /// over one, or holding at a hub's holding position) must be, m: [`PAD_COLUMN_M`] when absent.
+    /// Closer than that, they are in one column, whatever their heights. Never logged under older
+    /// rules.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pad_column_m: Option<f64>,
     pub ground_ground_m: f64,
     pub surface_surface_m: f64,
     /// An aircraft above this height keeps no minimum from ground and surface vehicles.
@@ -913,7 +920,19 @@ impl SeparationKnobs {
     pub fn traffic_knobs(&self) -> TrafficKnobs {
         self.traffic.clone().unwrap_or_default()
     }
+
+    /// Rules 17: `pad_column_m`, or [`PAD_COLUMN_M`].
+    pub fn pad_column(&self) -> f64 {
+        self.pad_column_m.unwrap_or(PAD_COLUMN_M)
+    }
 }
+
+/// Rules 17 ([`crate::rules::PAD_COLUMN_SINCE`]): the pad minimum when the policy names none, m:
+/// the closest stands in the scenarios (wind-event's Crissy Field rows, 4 m apart; harbour-city's
+/// and coastal-boat's are 5 m), so two of ours on neighbouring stands are each in its own column
+/// and nothing nearer is. A nest's pads are a few metres apart too (Wing's 24 aircraft charge on
+/// their own pads in about a tennis court).
+pub const PAD_COLUMN_M: f64 = 4.0;
 
 /// Rules 3: separation from the traffic the company's picture shows (docs/design/traffic.md
 /// section 6, delivery-rules.md section 8.1). Every distance is a draft figure.
@@ -1034,6 +1053,7 @@ impl Default for SeparationKnobs {
             air_hub_h_m: 20.0,
             air_hub_v_m: 15.0,
             hub_zone_m: 100.0,
+            pad_column_m: None,
             ground_ground_m: 10.0,
             surface_surface_m: 30.0,
             air_over_ground_m: 20.0,
@@ -1219,6 +1239,12 @@ impl DeliveryRules {
         }
         if let Some(t) = &self.separation.traffic {
             t.validate()?;
+        }
+        // rules 17: a pad minimum is a few metres, never more than the air minimum it stands in for
+        if let Some(p) = self.separation.pad_column_m
+            && !(p.is_finite() && p > 0.0 && p <= self.separation.air_air_h_m)
+        {
+            return Err("rules.delivery.separation.pad_column_m must be above 0 and at most air_air_h_m".into());
         }
         Ok(())
     }
