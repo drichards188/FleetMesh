@@ -62,6 +62,8 @@ pub struct Episode {
     fleet: Arc<Fleet>,
     /// The water (world v3: the world's currents, a `current` fault; still otherwise).
     water: Arc<water::Water>,
+    /// The episode's surface grid (`spec.terrain_grid`), for truth's height above the surface.
+    grid: Option<Arc<terrain::Grid>>,
     /// Agents whose `session.connected` is logged (once each, as the MCP server logs it).
     connected: BTreeSet<String>,
     /// The bridge's own `/mcp` endpoint on the same `Mcp` (the view-identity test), and each
@@ -83,7 +85,7 @@ impl Episode {
             .build()
             .map_err(err("runtime"))?;
         let parts = rt.block_on(assemble(&spec))?;
-        let (zero, _world, decision, api, mcp, emu, fleet, audit_path, water) = parts;
+        let (zero, _world, decision, api, mcp, emu, fleet, audit_path, water, grid) = parts;
         let mut ep = Episode {
             rt,
             zero,
@@ -94,6 +96,7 @@ impl Episode {
             emu,
             fleet,
             water,
+            grid,
             connected: BTreeSet::new(),
             mcp_http: None,
             http_sessions: std::collections::BTreeMap::new(),
@@ -269,35 +272,80 @@ impl Episode {
 
     /// Truth now, for labels (evaluation only; nothing here is reachable from the bridge's API
     /// or the MCP tools): our vehicles as the stand-ins really are, and each link's blocking
-    /// cause.
+    /// cause. Per vehicle also what a harm count reads: its platform, its charge, whether it is
+    /// in the air or at rest, its failsafes, whether it came down without power or ran aground,
+    /// how far its own position is off the truth (a spoof), its height above the surface where
+    /// the episode has a surface grid, and the gust the rules read where it is; at the top, the
+    /// weather the rules read at each hub (the scenario's, with its scripted gusts).
     pub fn truth(&mut self) -> Result<Value, String> {
         let _g = self.rt.enter();
         let now = crate::clock::wall();
         let ours: Vec<Value> = (0..self.fleet.len())
             .map(|i| {
                 let blocked = self.emu.blocked(i);
-                self.fleet.read(i, |v| {
+                let platform = self.spec.fleet.get(i).and_then(|f| f["platform"].as_str()).map(str::to_string);
+                let mut out = self.fleet.read(i, |v| {
                     let (lat, lon, alt) = v.truth();
+                    let cap = v.capacity_mah();
+                    let in_air = v.airborne();
                     json!({
                         "uid": v.cfg.uid(),
                         "callsign": v.cfg.callsign,
+                        "platform": platform,
                         "lat": lat, "lon": lon, "alt_m": alt,
                         "mode": v.st.mode,
                         "armed": v.st.armed,
                         "speed_mps": v.st.speed,
+                        "in_air": in_air,
+                        "at_rest": !in_air && v.st.speed < AT_REST_MPS,
+                        "above_home_m": alt - v.st.home.2,
                         "battery_consumed_mah": v.battery.consumed_mah,
-                        "battery_capacity_mah": v.capacity_mah(),
+                        "battery_capacity_mah": cap,
+                        "battery_pct": (cap > 0.0).then(|| (100.0 * (1.0 - v.battery.consumed_mah / cap)).clamp(0.0, 100.0)),
+                        "failsafe": failsafes(v),
+                        "crashed": v.crashed,
+                        "aground": v.st.aground,
+                        "gnss_fix": v.nav.fix,
+                        "spoofed": v.nav.spoofed,
+                        "nav_err_m": v.nav.err_n.hypot(v.nav.err_e),
                         "link_blocked": blocked,
                     })
-                })
+                });
+                let (lat, lon, alt) = (out["lat"].as_f64().unwrap_or(f64::NAN), out["lon"].as_f64().unwrap_or(f64::NAN), out["alt_m"].as_f64().unwrap_or(f64::NAN));
+                if let Some(surface) = self.grid.as_ref().and_then(|g| g.height(lat, lon)) {
+                    out["agl_m"] = json!(alt - surface);
+                }
+                if let Some(w) = self.decision.weather_point_json(lat, lon) {
+                    out["gust_mps"] = w["gust_mps"].clone();
+                }
+                out
             })
             .collect();
-        Ok(json!({
+        // the weather the rules read at each hub, and the strongest gust among them
+        let mut wind = serde_json::Map::new();
+        let mut gust: Option<f64> = None;
+        for h in self.decision.places().hubs.values() {
+            if let Some(w) = self.decision.weather_point_json(h.lat, h.lon) {
+                if let Some(g) = w["gust_mps"].as_f64() {
+                    gust = Some(gust.map_or(g, |x| x.max(g)));
+                }
+                wind.insert(
+                    h.id.clone(),
+                    json!({ "east_mps": w["wind_east_mps"], "north_mps": w["wind_north_mps"], "gust_mps": w["gust_mps"] }),
+                );
+            }
+        }
+        let mut out = json!({
             "t": self.now_s(),
             "wall": now,
             "ours": ours,
             "bridge_start_s": self.spec.bridge_start_s,
-        }))
+        });
+        if !wind.is_empty() {
+            out["gust_mps"] = json!(gust);
+            out["wind"] = Value::Object(wind);
+        }
+        Ok(out)
     }
 
     /// A scripted fault, outside the bridge: a link event (the emulator's own `[[event]]`
@@ -363,6 +411,29 @@ impl Episode {
 }
 
 
+
+/// Truth's `at_rest`: not in the air and slower than this, m/s.
+const AT_REST_MPS: f64 = 0.2;
+
+/// The failsafes a stand-in has triggered now, `+`-joined (`gcs`, `ekf`, `battery_low` or
+/// `battery_critical`), as its firmware's flags and its battery monitor hold them; None when
+/// none has. Raw flags: which of them the firmware acts on is its own (`failsafe_active`).
+fn failsafes(v: &fleetmesh_standins::vehicle::Vehicle) -> Option<String> {
+    use fleetmesh_standins::battery::Level;
+    let mut on = Vec::new();
+    if v.fs.gcs {
+        on.push("gcs");
+    }
+    if v.fs.ekf {
+        on.push("ekf");
+    }
+    match v.battery.level {
+        Level::Ok => {}
+        Level::Low => on.push("battery_low"),
+        Level::Critical => on.push("battery_critical"),
+    }
+    (!on.is_empty()).then(|| on.join("+"))
+}
 
 /// A tool result's JSON as the live session reads it (agents/scripted_agent.py `content`): the
 /// structured content, else the first text block parsed, or `{"text": ...}` when it is not JSON,
@@ -433,6 +504,7 @@ type Parts = (
     Arc<Fleet>,
     PathBuf,
     Arc<water::Water>,
+    Option<Arc<terrain::Grid>>,
 );
 
 async fn assemble(spec: &Spec) -> Result<Parts, String> {
@@ -639,6 +711,6 @@ async fn assemble(spec: &Spec) -> Result<Parts, String> {
     let mcp = Mcp::new(crate::mcp::Settings::from_env(), world.clone(), decision.clone(), api.clone());
 
     // the contacts process (simulated contacts of the scenario) went with the removed contacts crate
-    Ok((zero, world, decision, api, mcp, emu, fleet, settings.audit.clone(), water))
+    Ok((zero, world, decision, api, mcp, emu, fleet, settings.audit.clone(), water, grid))
 }
 

@@ -322,12 +322,13 @@ pub struct Spoof {
     pub max_offset_m: f64,
 }
 
-/// Cause-free GNSS degradation in an area: J/S rises by `severity x DENY_JS_DB`.
+/// Cause-free GNSS degradation in an area, or wherever the vehicles the event selects are (by
+/// `uid`, `uids` or `class`, with no circle: one receiver's own trouble): J/S rises by
+/// `severity x DENY_JS_DB`.
 #[derive(Debug, Clone)]
 pub struct Degrade {
-    pub lat: f64,
-    pub lon: f64,
-    pub radius_m: f64,
+    /// None: everywhere, for the vehicles the event selects
+    pub area: Option<Circle>,
     /// 0 (nominal) to 1 (total outage)
     pub severity: f64,
 }
@@ -442,9 +443,14 @@ pub fn parse_events(text: &str) -> Result<Vec<Event>, String> {
                 )
             }
             Effect::Degrade => {
-                let Some(c) = e.circle.clone() else {
-                    return Err(format!("{name}: a GNSS degrade event needs a circle"));
-                };
+                // with no circle it follows the vehicles it selects wherever they are; one that
+                // selects none would degrade the whole fleet everywhere, which no event means
+                if e.circle.is_none() && e.uid.is_none() && e.uids.is_none() && e.class.is_none() {
+                    return Err(format!(
+                        "{name}: a GNSS degrade event needs a circle, or the vehicles it degrades \
+                         (uid, uids or class)"
+                    ));
+                }
                 if g.power_w.is_some()
                     || g.height_m.is_some()
                     || g.walk_mps.is_some()
@@ -458,9 +464,7 @@ pub fn parse_events(text: &str) -> Result<Vec<Event>, String> {
                     return Err(format!("{name}: severity is between 0 and 1"));
                 }
                 Kind::Degrade(Degrade {
-                    lat: c.lat,
-                    lon: c.lon,
-                    radius_m: c.radius_m,
+                    area: e.circle.clone(),
                     severity,
                 })
             }
@@ -509,7 +513,11 @@ pub fn js_db(j: &Jammer, lat: f64, lon: f64, alt_m: f64) -> Option<f64> {
 
 /// J/S of one degradation event at a vehicle, dB; None when out of its area or nominal.
 pub fn degrade_js_db(d: &Degrade, lat: f64, lon: f64) -> Option<f64> {
-    if distance_m(d.lat, d.lon, lat, lon) > d.radius_m || d.severity <= 0.0 {
+    let outside = d
+        .area
+        .as_ref()
+        .is_some_and(|c| distance_m(c.lat, c.lon, lat, lon) > c.radius_m);
+    if outside || d.severity <= 0.0 {
         return None;
     }
     Some(d.severity * DENY_JS_DB)
@@ -763,10 +771,20 @@ impl Env {
                     for e in &es {
                         println!("gnss: event {:?} from {}", e.name, f.display());
                         if let Kind::Degrade(d) = &e.kind {
-                            println!(
-                                "gnss:   degraded area at {:.4},{:.4}, circle {:.0} m, severity {:.2}",
-                                d.lat, d.lon, d.radius_m, d.severity
-                            );
+                            match &d.area {
+                                Some(c) => println!(
+                                    "gnss:   degraded area at {:.4},{:.4}, circle {:.0} m, severity {:.2}",
+                                    c.lat, c.lon, c.radius_m, d.severity
+                                ),
+                                None => println!(
+                                    "gnss:   degraded wherever {} are, severity {:.2}",
+                                    e.uids.as_ref().map_or_else(
+                                        || format!("the {} vehicles", e.class.as_deref().unwrap_or("selected")),
+                                        |u| format!("vehicles {u:?}")
+                                    ),
+                                    d.severity
+                                ),
+                            }
                         }
                         if let Kind::Jam(j) = &e.kind {
                             println!(
@@ -961,9 +979,11 @@ mod tests {
     fn degrade_runs_from_degraded_accuracy_to_outage_inside_its_area_only() {
         let sky = Sky::LEGACY;
         let d = |sev: f64| Degrade {
-            lat: 37.83,
-            lon: -122.50,
-            radius_m: 5_000.0,
+            area: Some(Circle {
+                lat: 37.83,
+                lon: -122.50,
+                radius_m: 5_000.0,
+            }),
             severity: sev,
         };
         let inside = |sev: f64| degrade_js_db(&d(sev), 37.83 + 4_000.0 / M_PER_DEG, -122.50);
@@ -993,6 +1013,23 @@ mod tests {
         assert!(bad("{ effect = \"degrade\", power_w = 1 }"));
         assert!(bad("{ effect = \"jam\", severity = 0.5 }"));
         assert!(parse_events("[[event]]\nat_s = 0\ngnss = { effect = \"degrade\" }").is_err());
+    }
+
+    #[test]
+    fn a_degrade_with_no_circle_follows_the_vehicles_it_names_anywhere() {
+        // wind-event's drone 3: one receiver's own trouble, wherever it flies
+        let text = "[[event]]\nname = \"drone 3\"\nat_s = 420\nduration_s = 240\nuids = [3]\ngnss = { effect = \"degrade\", severity = 0.8 }";
+        let es = parse_events(text).expect("a degrade naming its vehicles needs no circle");
+        assert_eq!(es[0].uids, Some(vec![3]));
+        let Kind::Degrade(d) = &es[0].kind else {
+            panic!("a degrade")
+        };
+        assert!(d.area.is_none());
+        for (lat, lon) in [(37.80, -122.46), (0.0, 0.0), (-33.9, 151.2)] {
+            assert_eq!(degrade_js_db(d, lat, lon), Some(0.8 * DENY_JS_DB));
+        }
+        let by_class = "[[event]]\nat_s = 0\nclass = \"cellular\"\ngnss = { effect = \"degrade\", severity = 0.5 }";
+        assert!(parse_events(by_class).is_ok());
     }
 
     #[test]

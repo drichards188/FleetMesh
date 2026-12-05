@@ -39,6 +39,19 @@ impl Episode {
     /// [`Episode::start`], with the scenario's weather archive when `weather` (the QNH the traffic
     /// picture brings pressure altitudes to sea level with comes from it).
     fn start_with(name: &str, scale: f64, workdir: &std::path::Path, port: u16, policy: Option<&str>, weather: bool) -> Option<Episode> {
+        Episode::start_env(name, scale, workdir, port, policy, weather, &[])
+    }
+
+    /// [`Episode::start_with`], with more of the bridge's environment (`FLEETMESH_SCENARIO_SEED`).
+    fn start_env(
+        name: &str,
+        scale: f64,
+        workdir: &std::path::Path,
+        port: u16,
+        policy: Option<&str>,
+        weather: bool,
+        env: &[(&str, &str)],
+    ) -> Option<Episode> {
         let root = repo();
         let py = root.join(".venv/bin/python");
         if !py.exists() {
@@ -74,6 +87,9 @@ impl Episode {
             .env_remove("FLEETMESH_TIDEWATER_URL")
             .env_remove("FLEETMESH_AT")
             .env_remove("FLEETMESH_RATE")
+            .env_remove("FLEETMESH_SCENARIO_SEED")
+            .env_remove("FLEETMESH_PRICES")
+            .envs(env.iter().copied())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -435,5 +451,163 @@ fn harbour_city_keeps_clear_of_other_traffic_and_asks_a_person_only_about_issues
     assert!(parcels["counts"]["delivered"].as_u64().unwrap_or(0) >= 3, "deliveries still flow: {}", parcels["counts"]);
     let text = audit_replays(ep);
     assert!(text.contains("\"picture\"") && text.contains("\"traffic_config\""), "the picture each decision read, and the tracker's configuration, are logged");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The audit log's `delivery.event`s of `kind`, in order.
+fn delivery_events(text: &str, kind: &str) -> Vec<Value> {
+    text.lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter(|e| e["type"] == json!("delivery.event") && e["kind"] == json!(kind))
+        .collect()
+}
+
+/// The run's measurement facts (docs/design/evaluation.md section 4): one `run` event before any
+/// `job`, and exactly one `job` per parcel that was created (every parcel `parcels` lists that is
+/// not still waiting for its time), each priced by its class. Returns (the run event, the jobs).
+fn run_and_jobs(text: &str, parcels: &Value) -> (Value, Vec<Value>) {
+    let runs = delivery_events(text, "run");
+    assert_eq!(runs.len(), 1, "one run event: {runs:?}");
+    let run = runs[0].clone();
+    let jobs = delivery_events(text, "job");
+    assert!(!jobs.is_empty(), "no job was logged");
+    assert!(jobs.iter().all(|j| j["seq"].as_u64() > run["seq"].as_u64() && j["t"].as_i64() >= run["t"].as_i64()), "a job before the run");
+    let mut ids = std::collections::BTreeSet::new();
+    for j in &jobs {
+        let p = j["parcel"].as_str().expect("a job names its parcel");
+        assert!(ids.insert(p.to_string()), "{p} has two jobs");
+        let d = &j["data"];
+        let class = match d["priority"].as_u64() {
+            Some(0 | 1) => "standard",
+            Some(2) => "urgent",
+            _ => "medical_emergency",
+        };
+        assert_eq!(d["class"], json!(class), "{j}");
+        assert_eq!(d["mode"], json!("last_mile"));
+        assert!(d["price_usd"].as_f64().is_some_and(|v| v >= 5.0) && d["distance_km"].as_f64().is_some_and(|k| k >= 0.0), "{j}");
+        assert!(d["due_s"].as_f64() > d["ordered_s"].as_f64() && d["decay"][0] == json!([0.0, 1.0]), "{j}");
+        assert_eq!(d["late_is_harm"], json!(class == "medical_emergency"), "{j}");
+    }
+    let created: std::collections::BTreeSet<String> = parcels["parcels"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|p| p["state"] != json!("waiting"))
+        .filter_map(|p| p["id"].as_str().map(str::to_string))
+        .collect();
+    assert_eq!(created, ids, "one job per parcel created, and none for a parcel not yet ready");
+    (run, jobs)
+}
+
+/// wind-event headless (docs/design/scenarios.md): its sixteen drones out on deliveries at the
+/// start carry their parcels (each a job at the start), its scripted gust ramp reaches the rules
+/// (pickups held for the drones' soft gust limit from about 280 s, when the gust passes 11 m/s,
+/// and not before), the weather's holds form an incident at the hub, a person adopts a ground stop
+/// through the operator API, and the log replays. Drone 3's GNSS degrade (an event with no circle,
+/// naming its vehicle) is taken by the stand-ins as the live engine takes it.
+#[test]
+fn wind_event_runs_headless_its_gusts_reach_the_rules_and_a_play_is_adopted() {
+    let dir = std::env::temp_dir().join(format!("fleetmesh-e2e-wind-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("workdir");
+    let Some(mut ep) = Episode::start("wind-event", 1.0, &dir, 17200 + (std::process::id() % 300) as u16, None) else {
+        return;
+    };
+    let mut first: std::collections::BTreeMap<String, f64> = Default::default();
+    let mut incident: Option<(f64, String)> = None;
+    let mut play: Option<Value> = None;
+    let mut aboard = 0;
+    let mut t = 0.0;
+    while t < 330.0 {
+        t += 2.0;
+        let r = ep.rpc(json!({"op": "step", "t": t}));
+        assert_eq!(r["ok"], json!(true), "{r}");
+        if t == 2.0 {
+            let parcels = ep.api("GET", "/api/parcels", None)["body"].clone();
+            aboard = parcels["parcels"].as_array().into_iter().flatten().filter(|p| p["state"] == json!("loaded") && p["id"].as_str().is_some_and(|i| i.starts_with("p-air-"))).count();
+        }
+        let inbox = ep.api("GET", "/api/inbox", None)["body"].clone();
+        for item in inbox["pending"].as_array().into_iter().flatten() {
+            for c in item["checks"].as_array().into_iter().flatten().filter(|c| c["outcome"] != json!("pass")) {
+                for code in c["codes"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+                    first.entry(code.to_string()).or_insert(t);
+                }
+            }
+            let id = item["id"].as_u64().expect("an intent id");
+            ep.api("POST", &format!("/api/intents/{id}/approve"), Some("op-1"));
+        }
+        if incident.is_none()
+            && let Some(i) = inbox["incidents"].as_array().into_iter().flatten().find(|i| i["family"] == json!("weather"))
+        {
+            incident = Some((t, i["hub"].as_str().unwrap_or("").to_string()));
+        }
+        // once the gust holds the pickups, the person grounds the hub until the wind settles
+        if play.is_none()
+            && first.contains_key("WX_GUST_LIMIT_MARGINAL")
+            && let Some((_, hub)) = &incident
+        {
+            let body = json!({"kind": "ground_stop", "hub": hub, "lift": "wind", "recall": true});
+            let r = ep.rpc(json!({"op": "api", "method": "POST", "path": "/api/plays", "body": body, "operator": "op-1"}));
+            assert_eq!(r["status"], json!(200), "adopting a ground stop: {r}");
+            play = Some(r["body"].clone());
+        }
+    }
+    eprintln!("wind-event: first seen {first:?}; incident {incident:?}; play {play:?}");
+    assert_eq!(aboard, 16, "the sixteen drones out on deliveries carry their parcels from the start");
+    let marginal = first.get("WX_GUST_LIMIT_MARGINAL").copied();
+    assert!(marginal.is_some_and(|s| (270.0..=330.0).contains(&s)), "pickups held for the soft gust limit from about 280 s: {first:?}");
+    assert!(incident.as_ref().is_some_and(|(s, h)| *s <= 300.0 && h == "hub-crissy"), "the weather's holds form an incident at the hub: {incident:?}");
+    let plays = ep.api("GET", "/api/plays", None)["body"].to_string();
+    assert!(play.is_some() && plays.contains("ground_stop"), "the ground stop is in force: {plays}");
+    let parcels = ep.api("GET", "/api/parcels", None)["body"].clone();
+    let text = audit_replays(ep);
+    let (run, jobs) = run_and_jobs(&text, &parcels);
+    assert_eq!(run["data"]["scenario"], json!("wind-event"));
+    assert_eq!((run["data"]["seed"].as_u64(), run["data"]["scale"].as_f64(), run["data"]["duration_s"].as_f64()), (Some(22), Some(1.0), Some(1800.0)));
+    assert!(run["data"]["prices"]["sha256"].as_str().is_some_and(|h| h.len() == 64), "{run}");
+    // the parcels aboard at the start are jobs at the start, ordered then
+    let at_start: Vec<&Value> = jobs.iter().filter(|j| j["parcel"].as_str().is_some_and(|p| p.starts_with("p-air-"))).collect();
+    assert_eq!(at_start.len(), 16);
+    assert!(at_start.iter().all(|j| j["t"] == run["t"] && j["data"]["ordered_s"] == json!(0.0)), "{at_start:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// coastal-boat headless with a seed of the study's (`FLEETMESH_SCENARIO_SEED`): it starts (its
+/// jammer and spoof are GNSS events the stand-ins take at the start, from 1800 s and 4200 s: past
+/// this short run), its truth has what a harm count reads, the run event logs the seed it ran
+/// under, every parcel created is a job, and the log replays. Tide and current are not in a
+/// headless run (no tidewater).
+#[test]
+fn coastal_boat_runs_headless_under_a_seed_given() {
+    let dir = std::env::temp_dir().join(format!("fleetmesh-e2e-coastal-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("workdir");
+    let Some(mut ep) = Episode::start_env("coastal-boat", 1.0, &dir, 17600 + (std::process::id() % 300) as u16, None, false, &[("FLEETMESH_SCENARIO_SEED", "5")]) else {
+        return;
+    };
+    let mut t = 0.0;
+    while t < 400.0 {
+        t += 5.0;
+        let r = ep.rpc(json!({"op": "step", "t": t}));
+        assert_eq!(r["ok"], json!(true), "{r}");
+        let inbox = ep.api("GET", "/api/inbox", None)["body"].clone();
+        for item in inbox["pending"].as_array().into_iter().flatten() {
+            let id = item["id"].as_u64().expect("an intent id");
+            ep.api("POST", &format!("/api/intents/{id}/approve"), Some("op-1"));
+        }
+    }
+    let truth = ep.rpc(json!({"op": "truth"}));
+    assert_eq!(truth["ok"], json!(true), "{truth}");
+    let ours = truth["ours"].as_array().cloned().unwrap_or_default();
+    assert_eq!(ours.len(), 11, "four boats, six drones and a plane");
+    for v in &ours {
+        assert!(v["platform"].is_string() && v["in_air"].is_boolean() && v["at_rest"].is_boolean() && v["battery_pct"].is_number(), "{v}");
+        assert!(v["gnss_fix"] == json!(true) && v["crashed"] == json!(false) && v["gust_mps"].is_number(), "{v}");
+    }
+    assert!(truth["wind"]["hub-pier-dock"]["gust_mps"].is_number() && truth["gust_mps"].is_number(), "the weather the rules read at the hubs: {truth}");
+    let parcels = ep.api("GET", "/api/parcels", None)["body"].clone();
+    assert_eq!(parcels["scenario"]["seed"], json!(5), "{}", parcels["scenario"]);
+    let text = audit_replays(ep);
+    let (run, _) = run_and_jobs(&text, &parcels);
+    assert_eq!(run["data"]["scenario"], json!("coastal-boat"));
+    assert_eq!(run["data"]["seed"], json!(5), "the run logs the seed it ran under: {run}");
     let _ = std::fs::remove_dir_all(&dir);
 }

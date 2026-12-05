@@ -94,13 +94,17 @@ struct ParcelToml {
     mass_kg: f64,
     #[serde(default)]
     ready_s: f64,
-    /// Seconds after it is ready.
-    #[serde(default = "default_due")]
-    due_s: f64,
+    /// Seconds after it is ready (default [`default_due`]).
+    #[serde(default)]
+    due_s: Option<f64>,
     #[serde(default = "default_priority")]
     priority: u8,
     #[serde(default = "default_class")]
     class: String,
+    /// The service class its price comes from (`sim/prices.toml`; measurement only, nothing
+    /// decides by it). None: from its priority ([`service_class`]).
+    #[serde(default)]
+    service: Option<String>,
     /// Aboard this vehicle (its callsign) when the run starts: the previous watch's delivery, the
     /// vehicle in the air on its way to `to` (sim/swarm.py starts it `progress` of the way there).
     #[serde(default)]
@@ -143,12 +147,17 @@ struct DemandToml {
     mass_by_hub: BTreeMap<String, [f64; 2]>,
     #[serde(default = "default_mix")]
     priority_mix: [f64; 4],
-    #[serde(default = "default_due")]
-    due_s: f64,
+    /// Seconds from ready to due (default [`default_due`]).
+    #[serde(default)]
+    due_s: Option<f64>,
     /// A hub listed here gives its parcels this long to their due time instead of `due_s` (a
     /// boat's cross-bay run takes most of an hour).
     #[serde(default)]
     due_by_hub: BTreeMap<String, f64>,
+    /// The service class of every parcel it makes (`sim/prices.toml`; measurement only). None:
+    /// each from its priority ([`service_class`]).
+    #[serde(default)]
+    service: Option<String>,
 }
 
 fn default_mass() -> [f64; 2] {
@@ -350,13 +359,25 @@ pub struct ParcelSpec {
     /// The callsign of the vehicle it is aboard at the start, in the air on its way (the scenario's
     /// `aboard`): loaded on it from the start, its delivery proposed once the vehicle is heard.
     pub aboard: Option<String>,
+    /// The service class the scenario names for it (its price's, measurement only); None: from
+    /// its priority.
+    pub service: Option<String>,
+    /// The scenario named its due time (`due_s`), rather than the loader's default: its job's
+    /// due time is `due_s`; otherwise its class's own (`sim/prices.toml`).
+    pub due_named: bool,
 }
 
 /// The scenario as the bridge runs it.
 pub struct Scenario {
     pub name: String,
     pub title: String,
+    /// scenario.toml's seed, or `FLEETMESH_SCENARIO_SEED`'s in its place: the demand's draws and
+    /// the drop zones' seeded observations.
     pub seed: u64,
+    /// The demand's scale (`FLEETMESH_SCENARIO_SCALE`).
+    pub scale: f64,
+    /// The price list the run's jobs are priced from (measurement only); None: no `job` events.
+    pub prices: Option<Prices>,
     pub duration_s: f64,
     pub params: DispatchParams,
     pub parcels: Vec<ParcelSpec>,
@@ -395,12 +416,17 @@ fn hash_str(seed: u64, s: &str) -> u64 {
 
 impl Scenario {
     /// Load `dir` (`FLEETMESH_SCENARIO_DIR`); `scale` multiplies the demand's rate
-    /// (`FLEETMESH_SCENARIO_SCALE`), as the fleet's scale multiplies its vehicles.
-    pub fn load(dir: &Path, root: &Path, scale: f64) -> Result<Scenario, String> {
+    /// (`FLEETMESH_SCENARIO_SCALE`), as the fleet's scale multiplies its vehicles; `seed`, when
+    /// given (`FLEETMESH_SCENARIO_SEED`), replaces scenario.toml's. No price list: the caller
+    /// adds one ([`Prices::load`]).
+    pub fn load(dir: &Path, root: &Path, scale: f64, seed: Option<u64>) -> Result<Scenario, String> {
         let read = |name: &str| -> Result<String, String> {
             std::fs::read_to_string(dir.join(name)).map_err(|e| format!("{}: {e}", dir.join(name).display()))
         };
-        let sc: ScenarioToml = toml::from_str(&read("scenario.toml")?).map_err(|e| format!("scenario.toml: {e}"))?;
+        let mut sc: ScenarioToml = toml::from_str(&read("scenario.toml")?).map_err(|e| format!("scenario.toml: {e}"))?;
+        if let Some(s) = seed {
+            sc.seed = s;
+        }
         let dname = if sc.dispatch.is_empty() { "dispatch.toml".to_string() } else { sc.dispatch.clone() };
         let d: DispatchToml = toml::from_str(&read(&dname)?).map_err(|e| format!("{dname}: {e}"))?;
         let ename = if sc.events.is_empty() { "events.toml".to_string() } else { sc.events.clone() };
@@ -418,10 +444,12 @@ impl Scenario {
                 to: p.to.clone(),
                 mass_kg: p.mass_kg,
                 ready_s: p.ready_s,
-                due_s: p.ready_s + p.due_s,
+                due_s: p.ready_s + p.due_s.unwrap_or_else(default_due),
                 priority: p.priority.min(3),
                 class: p.class.clone(),
                 aboard: p.aboard.clone(),
+                service: p.service.clone(),
+                due_named: p.due_s.is_some(),
             })
             .collect();
         if let Some(g) = &d.demand {
@@ -440,7 +468,8 @@ impl Scenario {
                 let zones = g.zones_by_hub.get(&hub).filter(|z| !z.is_empty()).unwrap_or(&g.zones);
                 let zone = zones[(rng.next() % zones.len() as u64) as usize].clone();
                 let range = g.mass_by_hub.get(&hub).copied().unwrap_or(g.mass_kg);
-                let due = g.due_by_hub.get(&hub).copied().unwrap_or(g.due_s);
+                let named_due = g.due_by_hub.get(&hub).copied().or(g.due_s);
+                let due = named_due.unwrap_or_else(default_due);
                 let mass = range[0] + rng.unit() * (range[1] - range[0]);
                 let u = rng.unit();
                 let mut acc = 0.0;
@@ -463,6 +492,8 @@ impl Scenario {
                     priority,
                     class: "normal".into(),
                     aboard: None,
+                    service: g.service.clone(),
+                    due_named: named_due.is_some(),
                 });
             }
         }
@@ -476,6 +507,8 @@ impl Scenario {
             name: if sc.name.is_empty() { dir.file_name().map_or("scenario".into(), |n| n.to_string_lossy().into()) } else { sc.name },
             title: sc.title,
             seed: sc.seed,
+            scale,
+            prices: None,
             duration_s,
             params: d.dispatch.unwrap_or_default(),
             parcels,
@@ -540,6 +573,151 @@ impl Scenario {
             ground_m: None,
             source,
         })
+    }
+}
+
+// ---- the price list (measurement only) --------------------------------------------------------
+
+/// One service class of the price list (`sim/prices.toml`, docs/design/evaluation.md section
+/// 4.2): its price is `base_usd + per_km_usd x km + per_kg_usd x kg`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PriceClass {
+    pub base_usd: f64,
+    pub per_km_usd: f64,
+    pub per_kg_usd: f64,
+    /// From the order to its due time when the scenario names none, s.
+    pub due_s: f64,
+    /// [seconds late, fraction of the price], linear between, the last held.
+    pub decay: Vec<[f64; 2]>,
+    /// A late delivery of this class is also a harm (evaluation.md section 5).
+    #[serde(default)]
+    pub late_is_harm: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PricesToml {
+    version: String,
+    #[serde(default)]
+    last_mile: BTreeMap<String, PriceClass>,
+}
+
+/// The price list a run's jobs are priced from. Measurement only: each job's price, class, due
+/// time and decay are logged by value in its `job` delivery event, and no rule, dispatcher or
+/// policy reads any of it (evaluation.md section 4.1).
+#[derive(Debug, Clone)]
+pub struct Prices {
+    pub version: String,
+    /// The file's own bytes' sha256, hex (logged in the `run` event).
+    pub sha256: String,
+    pub path: PathBuf,
+    /// The last mile's classes, by name.
+    pub last_mile: BTreeMap<String, PriceClass>,
+}
+
+/// The class a parcel is priced as: the one its scenario names, else from its priority (0 and 1
+/// standard, 2 urgent, 3 medical_emergency; evaluation.md section 4.2).
+pub fn service_class(priority: u8, named: Option<&str>) -> &str {
+    named.unwrap_or(match priority {
+        0 | 1 => "standard",
+        2 => "urgent",
+        _ => "medical_emergency",
+    })
+}
+
+/// Rounded to `places` decimals.
+fn round_to(x: f64, places: i32) -> f64 {
+    let k = 10f64.powi(places);
+    (x * k).round() / k
+}
+
+impl Prices {
+    /// `FLEETMESH_PRICES` (relative to `root` unless absolute), else `sim/prices.toml` under
+    /// `root`. None when there is no such file: the run logs no `job` events, and one line says
+    /// so. A file that does not parse, or a class whose figures make no sense, is an error.
+    pub fn load(root: &Path) -> Result<Option<Prices>, String> {
+        let path = match std::env::var("FLEETMESH_PRICES").ok().filter(|v| !v.is_empty()) {
+            Some(p) => {
+                let p = PathBuf::from(p);
+                if p.is_absolute() { p } else { root.join(p) }
+            }
+            None => root.join("sim/prices.toml"),
+        };
+        Prices::read(&path)
+    }
+
+    /// The price list at `path` ([`Prices::load`]); None when there is no such file.
+    pub fn read(path: &Path) -> Result<Option<Prices>, String> {
+        let path = path.to_path_buf();
+        let bytes = match std::fs::read(&path) {
+            Ok(b) => b,
+            Err(e) => {
+                eprintln!("delivery: no price list ({}: {e}): jobs are not priced and no job events are logged", path.display());
+                return Ok(None);
+            }
+        };
+        let text = std::str::from_utf8(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+        let p: PricesToml = toml::from_str(text).map_err(|e| format!("{}: {e}", path.display()))?;
+        for (name, c) in &p.last_mile {
+            let figures = [c.base_usd, c.per_km_usd, c.per_kg_usd, c.due_s];
+            if figures.iter().any(|v| !v.is_finite() || *v < 0.0) {
+                return Err(format!("{}: last_mile.{name}: base_usd, per_km_usd, per_kg_usd and due_s are 0 or more", path.display()));
+            }
+            let ordered = c.decay.windows(2).all(|w| w[0][0] < w[1][0]);
+            let fractions = c.decay.iter().all(|[s, f]| s.is_finite() && *s >= 0.0 && (0.0..=1.0).contains(f));
+            if c.decay.is_empty() || c.decay[0][0] != 0.0 || !ordered || !fractions {
+                return Err(format!(
+                    "{}: last_mile.{name}: decay is [seconds late, fraction 0 to 1] points from 0 s late, in order",
+                    path.display()
+                ));
+            }
+        }
+        Ok(Some(Prices { version: p.version, sha256: fleetmesh_decide::hash::sha256_hex(&bytes), path, last_mile: p.last_mile }))
+    }
+
+    /// Every class `parcels` would be priced as is on the list (an error naming the first that is
+    /// not).
+    pub fn covers(&self, parcels: &[ParcelSpec]) -> Result<(), String> {
+        for p in parcels {
+            let class = service_class(p.priority, p.service.as_deref());
+            if !self.last_mile.contains_key(class) {
+                return Err(format!("{}: no last_mile.{class}, which parcel {} is priced as", self.path.display(), p.id));
+            }
+        }
+        Ok(())
+    }
+
+    /// A parcel's `job` delivery event, detail and data (docs/design/evaluation.md section 4.1):
+    /// its class, price, due time and decay by value, so value is computed from the log without
+    /// the price list; `km` from its hub to its drop zone (None: a place the run does not know,
+    /// priced without it). Measurement only: no rule, dispatcher or policy reads any of it. None
+    /// when its class is not on the list (never once [`Prices::covers`] has passed).
+    pub fn job(&self, p: &ParcelSpec, km: Option<f64>) -> Option<(String, Value)> {
+        let class = service_class(p.priority, p.service.as_deref());
+        let c = self.last_mile.get(class)?;
+        let km = km.map(|k| round_to(k, 3));
+        let price = round_to(c.base_usd + c.per_km_usd * km.unwrap_or(0.0) + c.per_kg_usd * p.mass_kg, 2);
+        let due_s = if p.due_named { p.due_s } else { p.ready_s + c.due_s };
+        let mut data = json!({
+            "mode": "last_mile",
+            "class": class,
+            "priority": p.priority,
+            "from": p.from,
+            "to": p.to,
+            "mass_kg": p.mass_kg,
+            "distance_km": km,
+            "price_usd": price,
+            "ordered_s": p.ready_s,
+            "due_s": due_s,
+            "decay": c.decay,
+            "late_is_harm": c.late_is_harm,
+        });
+        if km.is_none() {
+            data["note"] = json!(format!("{} or {} is not a known place: priced without its distance", p.from, p.to));
+        }
+        let at = km.map_or_else(|| "distance unknown".to_string(), |k| format!("{k} km"));
+        Some((format!("job {}: {class}, {} to {} ({at}, {} kg), ${price:.2}, due at {due_s:.0} s", p.id, p.from, p.to, p.mass_kg), data))
     }
 }
 
@@ -886,13 +1064,25 @@ fn terminal(s: State) -> bool {
 }
 
 impl Decision {
-    /// Load the scenario named by `FLEETMESH_SCENARIO_DIR` (None without one).
+    /// Load the scenario named by `FLEETMESH_SCENARIO_DIR` (None without one), its seed replaced
+    /// by `FLEETMESH_SCENARIO_SEED` when that is set, and the price list its jobs are priced from
+    /// ([`Prices::load`]).
     pub(super) fn load_scenario(root: &Path) -> Result<Option<Scenario>, String> {
         let Ok(dir) = std::env::var("FLEETMESH_SCENARIO_DIR") else { return Ok(None) };
         let dir = PathBuf::from(dir);
         let dir = if dir.is_absolute() { dir } else { root.join(dir) };
         let scale = std::env::var("FLEETMESH_SCENARIO_SCALE").ok().and_then(|s| s.parse::<f64>().ok()).unwrap_or(1.0);
-        Scenario::load(&dir, root, scale).map(Some)
+        // a seed that does not parse is refused: a study must not run the scenario's own in its place
+        let seed = match std::env::var("FLEETMESH_SCENARIO_SEED").ok().filter(|s| !s.trim().is_empty()) {
+            Some(s) => Some(s.trim().parse::<u64>().map_err(|e| format!("FLEETMESH_SCENARIO_SEED={s}: {e} (a whole number, 0 or more)"))?),
+            None => None,
+        };
+        let mut sc = Scenario::load(&dir, root, scale, seed)?;
+        sc.prices = Prices::load(root)?;
+        if let Some(p) = &sc.prices {
+            p.covers(&sc.parcels)?;
+        }
+        Ok(Some(sc))
     }
 
     pub(super) fn rt(&self) -> std::sync::MutexGuard<'_, Runtime> {
@@ -932,6 +1122,7 @@ impl Decision {
             }
         };
         if started {
+            self.log_run();
             self.aboard_at_start(now);
         }
         self.release_parcels(now);
@@ -960,7 +1151,8 @@ impl Decision {
         };
         let mut loaded = Vec::new();
         {
-            let mut rt = self.rt();
+            let mut guard = self.rt();
+            let rt = &mut *guard;
             let aboard: Vec<(String, String)> = rt.parcels.values().filter_map(|p| Some((p.spec.id.clone(), p.spec.aboard.clone()?))).collect();
             for (id, callsign) in aboard {
                 let Some(uid) = by_callsign.get(&callsign).cloned() else {
@@ -977,11 +1169,16 @@ impl Decision {
                 r.assigned_ms = Some(now.0);
                 r.loaded_ms = Some(now.0);
                 let (from, to) = (r.spec.from.clone(), r.spec.to.clone());
+                // created at the start, aboard: its job is priced now
+                let job = rt.scenario.as_ref().and_then(|s| s.prices.as_ref()).and_then(|p| self.job_event(p, &r.spec));
                 rt.jobs.insert(uid.clone(), Job::new(Some(id.clone()), Stage::Deliver, None, now.0));
-                loaded.push((uid, id, callsign, from, to));
+                loaded.push((uid, id, callsign, from, to, job));
             }
         }
-        for (uid, id, callsign, from, to) in loaded {
+        for (uid, id, callsign, from, to, job) in loaded {
+            if let Some((detail, data)) = job {
+                self.log_delivery("job", None, Some(&id), &detail, data);
+            }
             self.log_delivery(
                 "parcel",
                 Some(&uid),
@@ -1026,18 +1223,52 @@ impl Decision {
     fn release_parcels(&self, now: Time) {
         let mut events = Vec::new();
         {
-            let mut rt = self.rt();
-            let el = self.elapsed(&rt, now);
+            let mut guard = self.rt();
+            let el = self.elapsed(&guard, now);
+            let rt = &mut *guard;
+            let prices = rt.scenario.as_ref().and_then(|s| s.prices.as_ref());
             for p in rt.parcels.values_mut() {
                 if p.state == PState::Waiting && p.spec.ready_s <= el {
                     p.state = PState::Ready;
-                    events.push((p.spec.id.clone(), format!("parcel {} ready at {}: to {} ({} kg, priority {})", p.spec.id, p.spec.from, p.spec.to, p.spec.mass_kg, p.spec.priority)));
+                    // created now: its job is priced as it becomes ready
+                    let job = prices.and_then(|pr| self.job_event(pr, &p.spec));
+                    events.push((p.spec.id.clone(), format!("parcel {} ready at {}: to {} ({} kg, priority {})", p.spec.id, p.spec.from, p.spec.to, p.spec.mass_kg, p.spec.priority), job));
                 }
             }
         }
-        for (id, d) in events {
+        for (id, d, job) in events {
+            if let Some((detail, data)) = job {
+                self.log_delivery("job", None, Some(&id), &detail, data);
+            }
             self.log_delivery("parcel", None, Some(&id), &d, json!({ "state": "ready" }));
         }
+    }
+
+    /// The `run` delivery event, once, when the scenario's clock starts (before any `job`): which
+    /// scenario, under which seed and scale, for how long, and the price list's version and
+    /// sha256 (none without one). Measurement only.
+    fn log_run(&self) {
+        let (detail, data) = {
+            let rt = self.rt();
+            let Some(s) = rt.scenario.as_ref() else { return };
+            let prices = s.prices.as_ref().map(|p| json!({ "version": p.version, "sha256": p.sha256 }));
+            let priced = s.prices.as_ref().map_or_else(|| "no price list: jobs are not priced".to_string(), |p| format!("prices {}", p.version));
+            (
+                format!("run of {}: seed {}, scale {}, {} s; {priced}", s.name, s.seed, s.scale, s.duration_s),
+                json!({ "scenario": s.name, "seed": s.seed, "scale": s.scale, "duration_s": s.duration_s, "prices": prices }),
+            )
+        };
+        self.log_delivery("run", None, None, &detail, data);
+    }
+
+    /// A parcel's `job` delivery event ([`Prices::job`]), its distance the great circle from its
+    /// hub to its drop zone.
+    fn job_event(&self, prices: &Prices, p: &ParcelSpec) -> Option<(String, Value)> {
+        let km = match (self.places.hubs.get(&p.from), self.places.drop_zones.get(&p.to)) {
+            (Some(h), Some(z)) => Some(fleetmesh_decide::geo::haversine_m(h.at(), z.at()) / 1000.0),
+            _ => None,
+        };
+        prices.job(p, km)
     }
 
     // ---- the feed ---------------------------------------------------------------------------
@@ -1653,7 +1884,7 @@ impl Decision {
     /// A parcel for the tests, ready at `from` for `to`.
     #[cfg(test)]
     pub(super) fn test_parcel(&self, id: &str, from: &str, to: &str, mass_kg: f64, priority: u8) {
-        let spec = ParcelSpec { id: id.into(), from: from.into(), to: to.into(), mass_kg, ready_s: 0.0, due_s: 1800.0, priority, class: "normal".into(), aboard: None };
+        let spec = ParcelSpec { id: id.into(), from: from.into(), to: to.into(), mass_kg, ready_s: 0.0, due_s: 1800.0, priority, class: "normal".into(), aboard: None, service: None, due_named: true };
         let mut r = ParcelRec::new(spec);
         r.state = PState::Ready;
         self.rt().parcels.insert(id.into(), r);
@@ -4409,5 +4640,98 @@ mod sequencing_tests {
         assert!(!weather_refusal(&codes(&["DZ_GUST_AT_ZONE", "PAYLOAD_OVER_MAX"])), "a refusal of the order itself is final");
         assert!(!weather_refusal(&codes(&["SEP_ROUTE_CONFLICT"])), "sequencing alone is not the weather's");
         assert!(!weather_refusal(&[]));
+    }
+}
+
+#[cfg(test)]
+mod prices_tests {
+    use super::*;
+
+    fn repo() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+    }
+
+    fn parcel(priority: u8, mass_kg: f64, service: Option<&str>, due_named: bool) -> ParcelSpec {
+        ParcelSpec {
+            id: "p-0042".into(),
+            from: "hub-marina".into(),
+            to: "dz-city-04".into(),
+            mass_kg,
+            ready_s: 412.0,
+            due_s: 2212.0,
+            priority,
+            class: "normal".into(),
+            aboard: None,
+            service: service.map(str::to_string),
+            due_named,
+        }
+    }
+
+    #[test]
+    fn the_shipped_price_list_prices_a_job_by_its_class_distance_and_mass() {
+        let prices = Prices::read(&repo().join("sim/prices.toml")).expect("parses").expect("sim/prices.toml");
+        assert_eq!(prices.sha256.len(), 64);
+        for c in ["standard", "urgent", "medical_emergency", "medical_resupply"] {
+            assert!(prices.last_mile.contains_key(c), "{c}");
+        }
+        // base + per km x km + per kg x kg, to the cent (evaluation.md section 4.2)
+        let (_, d) = prices.job(&parcel(1, 1.2, None, true), Some(1.84)).expect("standard");
+        assert_eq!(d["class"], json!("standard"));
+        assert_eq!(d["price_usd"], json!(6.15));
+        assert_eq!(d["distance_km"], json!(1.84));
+        assert_eq!((d["ordered_s"].as_f64(), d["due_s"].as_f64()), (Some(412.0), Some(2212.0)));
+        assert_eq!(d["decay"], json!([[0.0, 1.0], [10800.0, 0.4]]));
+        assert_eq!(d["late_is_harm"], json!(false));
+        let (_, u) = prices.job(&parcel(2, 1.0, None, true), Some(2.0)).expect("urgent");
+        assert_eq!((u["class"].as_str(), u["price_usd"].as_f64()), (Some("urgent"), Some(9.0)));
+        assert_eq!(u["decay"], json!([[0.0, 1.0], [900.0, 0.5], [1800.0, 0.0]]));
+        let (_, m) = prices.job(&parcel(3, 0.5, None, true), Some(3.0)).expect("medical");
+        assert_eq!((m["class"].as_str(), m["price_usd"].as_f64()), (Some("medical_emergency"), Some(24.0)));
+        assert_eq!(m["late_is_harm"], json!(true));
+        // a class the scenario names wins over its priority; a place the run does not know is
+        // priced without its distance, and says so
+        let (_, r) = prices.job(&parcel(0, 2.0, Some("medical_resupply"), true), None).expect("resupply");
+        assert_eq!((r["class"].as_str(), r["price_usd"].as_f64()), (Some("medical_resupply"), Some(24.0)));
+        assert!(r["distance_km"].is_null() && r["note"].is_string(), "{r}");
+        // with no due time of its own, a job is due its class's time after it was ordered
+        let (_, n) = prices.job(&parcel(1, 1.0, None, false), Some(1.0)).expect("standard");
+        assert_eq!(n["due_s"].as_f64(), Some(412.0 + 3600.0));
+        assert!(prices.job(&parcel(1, 1.0, Some("caviar"), true), Some(1.0)).is_none());
+        assert!(prices.covers(&[parcel(1, 1.0, Some("caviar"), true)]).is_err());
+    }
+
+    #[test]
+    fn a_missing_price_list_is_no_prices_and_a_bad_one_is_refused() {
+        let dir = std::env::temp_dir().join(format!("fleetmesh-prices-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        assert!(Prices::read(&dir.join("none.toml")).expect("not an error").is_none());
+        let bad = dir.join("bad.toml");
+        std::fs::write(&bad, "version = \"x\"\n[last_mile.standard]\nbase_usd = 5\nper_km_usd = 0.3\nper_kg_usd = 0.5\ndue_s = 3600\ndecay = [[600, 1.0]]\n").expect("write");
+        assert!(Prices::read(&bad).is_err(), "decay must start at 0 s late");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_seed_given_replaces_the_scenarios_own_for_its_demand() {
+        let root = repo();
+        let dir = root.join("sim/scenarios/harbour-city");
+        let own = Scenario::load(&dir, &root, 0.25, None).expect("harbour-city");
+        let other = Scenario::load(&dir, &root, 0.25, Some(7)).expect("harbour-city, seed 7");
+        assert_eq!((own.seed, other.seed), (11, 7));
+        assert_eq!(other.scale, 0.25);
+        let draw = |s: &Scenario| s.parcels.iter().map(|p| (p.from.clone(), p.to.clone(), p.ready_s)).collect::<Vec<_>>();
+        assert_ne!(draw(&own), draw(&other), "another seed draws other demand");
+        let again = Scenario::load(&dir, &root, 0.25, Some(7)).expect("again");
+        assert_eq!(draw(&other), draw(&again), "the same seed draws the same demand");
+        assert!(own.parcels.iter().all(|p| p.due_named), "every harbour-city parcel has its due time");
+    }
+
+    #[test]
+    fn the_class_comes_from_the_priority_unless_named() {
+        assert_eq!(service_class(0, None), "standard");
+        assert_eq!(service_class(1, None), "standard");
+        assert_eq!(service_class(2, None), "urgent");
+        assert_eq!(service_class(3, None), "medical_emergency");
+        assert_eq!(service_class(3, Some("medical_resupply")), "medical_resupply");
     }
 }

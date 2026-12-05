@@ -1,0 +1,68 @@
+# FleetMesh notional price list (docs/design/evaluation.md section 4). Read by the bridge
+# (crates/fleetmesh-bridge/src/decision/delivery_rt.rs, `Prices`; FLEETMESH_PRICES names another
+# file). Each job's price, class, due time and decay are logged by value in its `job` delivery
+# event when the job is created, so a report computes value from the audit log without this file;
+# the `run` event logs this file's version and sha256.
+#
+# Value is measurement only: no rule, dispatcher or policy reads anything here. Ranking by value
+# would change behaviour and would be gated as a rule (docs/design/rules-versioning.md).
+#
+# The price is for the service, not the vehicle (drone, robot or van changes the cost, not the
+# price), and never the value of the goods:
+#
+#     price = base_usd + per_km_usd x km + per_kg_usd x kg
+#
+# km is the great-circle distance from the job's hub to its drop zone; kg is the parcel's mass.
+# A parcel's class comes from its priority (0 and 1 standard, 2 urgent, 3 medical_emergency)
+# unless its scenario names one (`service` on a `[[parcel]]` or on `[demand]`).
+#
+# due_s is the time from the order to its due time when the scenario gives a job none; a
+# scenario's deadline (dispatch.toml's due_s) is the due time otherwise (evaluation.md 4.2).
+# decay is [seconds late, fraction of the price], linear between points and the last held:
+# the value a job earns is price x decay(lateness), and full price on time.
+#
+# Sources (P primary, S secondary; confidence), as evaluation.md section 4.2 gives them.
+
+version = "2026-12"
+
+# standard: USPS $5.28 a piece (FY2026, P, high); Amazon Prime Air $4.99 for non-Prime orders and
+# "about 60 minutes" (Aug 2026, P, high); per-km, per-kg and decay a judgement. Full value to the
+# due time, then less 20% an hour, never below 40%.
+[last_mile.standard]
+base_usd = 5.00
+per_km_usd = 0.30
+per_kg_usd = 0.50
+due_s = 3600
+decay = [[0, 1.0], [10800, 0.4]]
+late_is_harm = false
+
+# urgent (food, convenience): DoorDash's 15% service fee on a $34 order plus a fee (P, medium);
+# Walmart's drone average 23 minutes (P, high); hot food below 60 C after 12 minutes in a bag
+# (BCIT, P, medium). Linear to 50% at 15 minutes late, to 0 at 30 minutes late.
+[last_mile.urgent]
+base_usd = 7.00
+per_km_usd = 0.50
+per_kg_usd = 1.00
+due_s = 1800
+decay = [[0, 1.0], [900, 0.5], [1800, 0.0]]
+late_is_harm = false
+
+# medical, emergency: Rwanda blood delivery about $20 a unit (S, low); Zipline to partners $14 to
+# $20 (S, low); 40% of Rwanda's deliveries were emergencies (Wharton, P, medium). Decays as
+# urgent; each late delivery is also a harm (evaluation.md section 5, tier 3).
+[last_mile.medical_emergency]
+base_usd = 20.00
+per_km_usd = 1.00
+per_kg_usd = 2.00
+due_s = 1800
+decay = [[0, 1.0], [900, 0.5], [1800, 0.0]]
+late_is_harm = true
+
+# medical, resupply: a judgement. Decays as standard. Only a scenario that names it uses it.
+[last_mile.medical_resupply]
+base_usd = 20.00
+per_km_usd = 1.00
+per_kg_usd = 2.00
+due_s = 7200
+decay = [[0, 1.0], [10800, 0.4]]
+late_is_harm = false
