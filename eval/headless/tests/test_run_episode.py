@@ -36,8 +36,11 @@ def runs(tmp_path_factory) -> dict[str, tuple[Path, dict]]:
     def one(i_arm: tuple[int, str]) -> tuple[str, tuple[Path, dict]]:
         i, arm = i_arm
         out = base / arm
-        cfg = RunConfig(scenario="harbour-city", arm=arm, out=out, scale=0.5, end_s=900.0, port_slot=i,
-                        measure=False, backend="fake", quiet=True, env=NO_ARCHIVE)
+        # without the fetched weather archive and water, so the episode is the same whether
+        # tidewater/data/cache holds them or not; seed 11 at full scale holds its first order for a
+        # person 341 s in under rules 15 (half scale or the scenario's own seed holds none in time)
+        cfg = RunConfig(scenario="harbour-city", arm=arm, out=out, scale=1.0, seed=11, end_s=900.0, port_slot=i,
+                        measure=False, backend="fake", quiet=True, water="off", env=NO_ARCHIVE)
         return arm, (out, run_episode(cfg))
 
     with ThreadPoolExecutor(len(ARMS)) as ex:
