@@ -612,12 +612,34 @@ pub struct Water {
     pub wind_en: Option<[f64; 2]>,
 }
 
-/// `POST /v1/sample` against `tidewater serve`.
+/// Tidewater's conditions answered in process, from files, by whoever runs the bridge's code
+/// without `tidewater serve` (the headless simulator: crates/fleetmesh-headless `sim::water`, bd
+/// fleetmesh-ivb.15). Each answer is a `/v1/sample` sample (`elevation_m`, `water_level_m`,
+/// `water_depth_m`, `current_east`, `current_north`, `wind_east`, `wind_north`; null where it has
+/// none, `elevation_m` null outside its area) at scenario time `t_unix`.
+pub trait LocalConditions: Send + Sync {
+    fn sample(&self, points: &[LonLat], t_unix: f64) -> Vec<Value>;
+}
+
+/// The conditions in process, when installed ([`set_local_conditions`]); none in a live bridge.
+static LOCAL: Mutex<Option<Arc<dyn LocalConditions>>> = Mutex::new(None);
+
+/// Install (or with None remove) the in-process conditions [`Tidewater::from_env`] answers from
+/// when `FLEETMESH_TIDEWATER_URL` is not set: the delivery feed's tide, current and depth, and the
+/// silent-vehicle estimate's water. Only the headless simulator installs any.
+#[cfg_attr(not(fleetmesh_headless), allow(dead_code))]
+pub fn set_local_conditions(src: Option<Arc<dyn LocalConditions>>) {
+    *LOCAL.lock().unwrap_or_else(|e| e.into_inner()) = src;
+}
+
+/// `POST /v1/sample` against `tidewater serve`, or the in-process conditions in its place.
 pub(crate) struct Tidewater {
     addr: String,
     /// (scenario start, real start, rate) when `FLEETMESH_AT` is set
     at: Option<(f64, f64, f64)>,
     range: tokio::sync::OnceCell<Option<(f64, f64)>>,
+    /// Answered in process at the bridge's clock ([`LocalConditions`]), not over HTTP.
+    local: Option<Arc<dyn LocalConditions>>,
 }
 
 impl Tidewater {
@@ -643,6 +665,7 @@ impl Tidewater {
             addr,
             at,
             range: tokio::sync::OnceCell::new(),
+            local: None,
         })
     }
 
@@ -669,10 +692,14 @@ impl Tidewater {
         }
     }
 
-    /// The client the silent-vehicle estimate's water sampler uses, from
-    /// `FLEETMESH_TIDEWATER_URL`; None without one (the estimate then says so).
+    /// The client the silent-vehicle estimate's water sampler and the delivery feed use, from
+    /// `FLEETMESH_TIDEWATER_URL`; without one the in-process conditions where they are installed
+    /// ([`set_local_conditions`]), else None (the estimate then says so).
     pub(crate) fn from_env() -> Option<Tidewater> {
-        let url = std::env::var("FLEETMESH_TIDEWATER_URL").ok()?;
+        let Ok(url) = std::env::var("FLEETMESH_TIDEWATER_URL") else {
+            let local = LOCAL.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
+            return Some(Tidewater { addr: String::new(), at: None, range: tokio::sync::OnceCell::new(), local: Some(local) });
+        };
         match Tidewater::new(url.trim()) {
             Ok(c) => Some(c),
             Err(e) => {
@@ -698,6 +725,11 @@ impl Tidewater {
     }
 
     async fn sample_raw(&self, points: &[LonLat]) -> Result<Vec<Value>, String> {
+        if let Some(local) = &self.local {
+            // the bridge's clock is the scenario's where the conditions are in process
+            let s = local.sample(points, clock::wall());
+            return if s.len() == points.len() { Ok(s) } else { Err("the in-process conditions answered the wrong number of samples".into()) };
+        }
         let t = self.scenario_t().await;
         let pts: Vec<Value> = points
             .iter()

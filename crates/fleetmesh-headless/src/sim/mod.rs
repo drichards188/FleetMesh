@@ -631,6 +631,19 @@ async fn assemble(spec: &Spec) -> Result<Parts, String> {
         None => water::Water::still(),
     };
     let water = Arc::new(water);
+    // bd fleetmesh-ivb.15: the bridge's tide, current and depth from the same water, in process
+    // (its tidewater client answers from it); a run says plainly whether it had any
+    crate::decision::terrain::set_local_conditions(
+        spec.water.as_ref().map(|_| Arc::new(water::BridgeConditions(water.clone())) as Arc<dyn crate::decision::terrain::LocalConditions>),
+    );
+    match (&spec.water, &spec.water_about) {
+        (Some(_), about) => eprintln!(
+            "water: conditions from files ({}): the stand-ins and the bridge's tide, current and depth",
+            about.as_ref().map_or_else(|| "no description".to_string(), Value::to_string)
+        ),
+        (None, Some(about)) => eprintln!("water: none (still water, no tide, current or depth facts): {about}"),
+        (None, None) => eprintln!("water: none (still water, no tide, current or depth facts): the spec gives no water"),
+    }
     let conditions = spec.water.as_ref().map(|_| (&*water, spec.epoch + spec.standins_start_s.max(0.0)));
     let fleet = Arc::new(Fleet::new(cfgs, spec.seed, &spec.battery_pct, conditions)?);
     if let Some(env) = faults::from_events(spec)? {

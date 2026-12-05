@@ -87,9 +87,14 @@ pub struct Spec {
     /// (`water.rs`). None: still water and no conditions, as before world v3.
     #[serde(default)]
     pub water: Option<WaterSpec>,
+    /// bd fleetmesh-ivb.15: what the episode's water was made from, or why it has none
+    /// (scripts/scenario_spec.py `water`): said at the start, and in run.json by the runner. Not
+    /// read otherwise.
+    #[serde(default)]
+    pub water_about: Option<Value>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WaterSpec {
     /// The world's current field (`[currents] field`).
@@ -98,6 +103,13 @@ pub struct WaterSpec {
     /// The world's land/water grid (`[terrain] land_water`): depth and elevation.
     #[serde(default)]
     pub land_water: Option<PathBuf>,
+    /// bd fleetmesh-ivb.15: the ground and seabed's height above the tide's datum (a grid of
+    /// [`super::terrain::Grid`]'s form, metres), read with `tide` in place of `land_water`.
+    #[serde(default)]
+    pub elevation: Option<PathBuf>,
+    /// bd fleetmesh-ivb.15: the water level over the episode, metres above the same datum.
+    #[serde(default)]
+    pub tide: Option<super::water::TideSeries>,
     /// The situation's drawn wind, (east, north) m/s, the same everywhere.
     #[serde(default)]
     pub wind_en: Option<[f64; 2]>,

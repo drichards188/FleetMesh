@@ -18,7 +18,8 @@ there.
 The run directory (the measurement contract, section 3):
 
     run.json             what ran and how (written at the start, rewritten at the end; a failed
-                         run has `ok: false` and its `error`)
+                         run has `ok: false` and its `error`; `water` says whether the episode
+                         had the tide, current and depth, from what, or why not)
     audit.jsonl          the bridge's audit log
     truth.jsonl          one truth sample per line, every 10 simulated seconds
     decisions.jsonl      one line per action the arm took or tried
@@ -491,6 +492,9 @@ class RunConfig:
     handling_s: float = 10.0
     clock: str = "charged"
     variant: str = "base"
+    # bd fleetmesh-ivb.15: the tide, current and depth from the scenario's tidewater data (auto) or
+    # still water (off), as scripts/scenario_spec.py --water
+    water: str = "auto"
     port_slot: int | None = None
     binary: str | None = None
     measure: bool = True
@@ -779,13 +783,17 @@ def run_episode(cfg: RunConfig) -> dict:
         spec_cmd = [str(PY), "scripts/scenario_spec.py", cfg.scenario, "--scale", str(cfg.scale),
                     "--workdir", str(work), "--http-port", str(ports["http_port"]),
                     "--vehicle-base", str(ports["vehicle_base"]), "--bridge-base", str(ports["bridge_base"]),
-                    "--seed", str(seed)]
+                    "--seed", str(seed), "--water", cfg.water]
         p = subprocess.run(spec_cmd, cwd=REPO, capture_output=True, text=True, timeout=300)
         if p.returncode != 0:
             raise RuntimeError(f"scenario_spec.py failed: {p.stderr.strip()[-2000:]}")
         spec = json.loads(p.stdout)
         (run_dir / "spec.json").write_text(json.dumps(spec) + "\n")
         info["vehicles"] = len(spec.get("fleet") or [])
+        # bd fleetmesh-ivb.15: whether the run had the tide, current and depth, and from what
+        info["water"] = spec.get("water_about") or {
+            "water": "tidewater files" if spec.get("water") else "none",
+            "why": "the spec does not say (a scenario_spec.py from before the water)"}
         run_id = "headless"
         env = {k: v for k, v in os.environ.items() if not k.startswith("FLEETMESH_")}
         env.update({
@@ -1048,6 +1056,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--env", dest="envs", action="append", default=[], metavar="K=V",
                     help="an environment override for the episode (repeatable)")
     ap.add_argument("--variant", default="base", help="this configuration's name (default base)")
+    ap.add_argument("--water", choices=("auto", "off"), default="auto",
+                    help="auto: the tide, current and depth from the scenario's tidewater data when fetched "
+                         "(default); off: still water (run.json says which)")
     ap.add_argument("--out", default=None, help="the run directory (default: logs/headless/runs/<...>)")
     ap.add_argument("--port-slot", type=int, default=None, help=f"the port block, 0 to {PORT_SLOTS - 1}")
     ap.add_argument("--quiet", action="store_true")
@@ -1061,7 +1072,7 @@ def main(argv: list[str] | None = None) -> int:
     out = Path(a.out) if a.out else default_out(a.scenario, label(a.arm, a.officer), a.seed, a.scale, a.variant)
     cfg = RunConfig(scenario=a.scenario, arm=a.arm, out=out, seed=a.seed, scale=a.scale, policy=a.policy,
                     sets=sets, set_new=a.set_new, env=envs, end_s=a.end_s, step_s=a.step_s,
-                    handling_s=a.handling_s, clock=a.clock, variant=a.variant, port_slot=a.port_slot,
+                    handling_s=a.handling_s, clock=a.clock, variant=a.variant, water=a.water, port_slot=a.port_slot,
                     binary=a.binary, measure=not a.no_measure, backend=a.backend, model=a.model,
                     effort=a.effort or None, max_calls=a.max_calls, max_tokens=a.max_tokens, max_usd=a.max_usd,
                     batch_max=a.batch_max, call_timeout_s=a.call_timeout_s, allow_other_auth=a.allow_other_auth,

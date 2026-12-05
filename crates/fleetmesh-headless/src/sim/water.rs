@@ -113,11 +113,43 @@ struct Uniform {
     until: Option<f64>,
 }
 
+/// The water level over time, metres above the datum, from `t0` (unix s) every `dt` s, linear
+/// between its steps and held at its first and last outside them (one level everywhere: the
+/// scenario's reference station, as tidewater's single-station tide gives it).
+#[derive(Debug, Clone, Deserialize, serde::Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct TideSeries {
+    pub t0: f64,
+    pub dt: f64,
+    pub levels: Vec<f64>,
+}
+
+impl TideSeries {
+    pub fn at(&self, t: f64) -> Option<f64> {
+        let n = self.levels.len();
+        if n == 0 || self.dt <= 0.0 {
+            return None;
+        }
+        let s = ((t - self.t0) / self.dt).clamp(0.0, (n - 1) as f64);
+        let k = s.floor() as usize;
+        let f = s - k as f64;
+        let a = self.levels[k];
+        Some(match self.levels.get(k + 1) {
+            Some(b) if f > 0.0 => a + (b - a) * f,
+            _ => a,
+        })
+    }
+}
+
 pub struct Water {
     weather: Option<fleetmesh_weather::Store>,
     field: Option<CurrentField>,
     surface: Option<Arc<Grid>>,
     depth: Option<Arc<Grid>>,
+    /// bd fleetmesh-ivb.15: the ground and seabed's height above the datum (tidewater's
+    /// terrain), with `tide` the level over it: the depth at the hour, not at the bake's.
+    elevation: Option<Arc<Grid>>,
+    tide: Option<TideSeries>,
     wind_en: Option<[f64; 2]>,
     uniform: Mutex<Option<Uniform>>,
 }
@@ -125,15 +157,24 @@ pub struct Water {
 impl Water {
     /// Still water: no field, no grids (a `current` fault may still set one).
     pub fn still() -> Water {
-        Water { weather: None, field: None, surface: None, depth: None, wind_en: None, uniform: Mutex::new(None) }
+        Water { weather: None, field: None, surface: None, depth: None, elevation: None, tide: None, wind_en: None, uniform: Mutex::new(None) }
     }
 
-    /// The world's water (`spec.water`): its current field, its land/water grid, the drawn wind;
-    /// `surface` is the emulator's surface grid.
+    /// The world's water (`spec.water`): its current field, its land/water grid or its elevation
+    /// grid and tide, the drawn wind; `surface` is the emulator's surface grid.
     pub fn load(spec: &super::spec::WaterSpec, surface: Option<Arc<Grid>>) -> Result<Water, String> {
         let field = spec.currents.as_deref().map(CurrentField::load).transpose()?;
         let depth = spec.land_water.as_deref().map(Grid::load).transpose()?.map(Arc::new);
-        Ok(Water { weather: None, field, surface, depth, wind_en: spec.wind_en, uniform: Mutex::new(None) })
+        let elevation = spec.elevation.as_deref().map(Grid::load).transpose()?.map(Arc::new);
+        if elevation.is_some() && spec.tide.as_ref().is_none_or(|t| t.levels.is_empty()) {
+            return Err("water: an elevation grid needs the tide over it".into());
+        }
+        Ok(Water { weather: None, field, surface, depth, elevation, tide: spec.tide.clone(), wind_en: spec.wind_en, uniform: Mutex::new(None) })
+    }
+
+    /// Whether it gives the tide and the depth at the hour (an elevation grid and a tide).
+    pub fn tidal(&self) -> bool {
+        self.elevation.is_some() && self.tide.is_some()
     }
 
     pub fn set_weather(&mut self, config: &fleetmesh_weather::Config, root: &Path) {
@@ -163,16 +204,26 @@ impl Water {
     /// elevation and water level from the grids (outside them, none: out of the area), the
     /// current (0 on land, as tidewater gives), the wind.
     pub fn sample(&self, lat: f64, lon: f64, t: f64) -> Sample {
-        let depth = self.depth.as_ref().and_then(|g| g.height(lat, lon));
-        let surface = self.surface.as_ref().and_then(|g| g.height(lat, lon));
-        let (elevation, level) = match (depth, surface) {
-            (None, _) => (None, None),
-            // water: the surface is the water's; the bed is the depth below it
-            (Some(d), Some(s)) if d > 0.0 => (Some(s - d), Some(s)),
-            // land: the surface is the ground's; the water level is the depth (<= 0) above it
-            (Some(d), Some(s)) => (Some(s), Some(s + d)),
-            // no surface grid: the water level at the datum
-            (Some(d), None) => (Some(-d), Some(0.0)),
+        let (elevation, level, depth) = match (&self.elevation, &self.tide) {
+            // the ground or seabed under the tide at the hour (bd fleetmesh-ivb.15)
+            (Some(g), Some(tide)) => match (g.height(lat, lon), tide.at(t)) {
+                (Some(e), Some(l)) => (Some(e), Some(l), Some(l - e)),
+                _ => (None, None, None),
+            },
+            _ => {
+                let depth = self.depth.as_ref().and_then(|g| g.height(lat, lon));
+                let surface = self.surface.as_ref().and_then(|g| g.height(lat, lon));
+                let (elevation, level) = match (depth, surface) {
+                    (None, _) => (None, None),
+                    // water: the surface is the water's; the bed is the depth below it
+                    (Some(d), Some(s)) if d > 0.0 => (Some(s - d), Some(s)),
+                    // land: the surface is the ground's; the water level is the depth (<= 0) above it
+                    (Some(d), Some(s)) => (Some(s), Some(s + d)),
+                    // no surface grid: the water level at the datum
+                    (Some(d), None) => (Some(-d), Some(0.0)),
+                };
+                (elevation, level, depth)
+            }
         };
         let current = if depth.is_some_and(|d| d > 0.0) { self.current(lat, lon, t).unwrap_or((0.0, 0.0)) } else { (0.0, 0.0) };
         let weather = self.weather.as_ref().map(|w| w.at(lat,lon,t,0.0).values);
@@ -187,5 +238,40 @@ impl Water {
             wind_east: weather.and_then(|w| w.wind_east_mps).or(self.wind_en.map(|w| w[0])),
             wind_north: weather.and_then(|w| w.wind_north_mps).or(self.wind_en.map(|w| w[1])),
         }
+    }
+}
+
+/// The water as the bridge's tidewater client reads it in process (bd fleetmesh-ivb.15): what
+/// `/v1/sample` answers, from the same files the vehicles' conditions come from, at the bridge's
+/// clock. Outside the grids' area every field is null, as tidewater answers outside its area.
+pub struct BridgeConditions(pub Arc<Water>);
+
+impl crate::decision::terrain::LocalConditions for BridgeConditions {
+    fn sample(&self, points: &[fleetmesh_decide::LonLat], t_unix: f64) -> Vec<serde_json::Value> {
+        self.answer(points, t_unix)
+    }
+}
+
+impl BridgeConditions {
+    /// One `/v1/sample` sample a point, at `t_unix`.
+    pub fn answer(&self, points: &[fleetmesh_decide::LonLat], t_unix: f64) -> Vec<serde_json::Value> {
+        points
+            .iter()
+            .map(|p| {
+                let s = self.0.sample(p.lat, p.lon, t_unix);
+                let inside = s.elevation_m.is_some();
+                serde_json::json!({
+                    "lat": p.lat,
+                    "lon": p.lon,
+                    "elevation_m": s.elevation_m,
+                    "water_level_m": s.water_level_m,
+                    "water_depth_m": s.water_depth_m,
+                    "current_east": if inside { s.current_east } else { None },
+                    "current_north": if inside { s.current_north } else { None },
+                    "wind_east": s.wind_east,
+                    "wind_north": s.wind_north,
+                })
+            })
+            .collect()
     }
 }

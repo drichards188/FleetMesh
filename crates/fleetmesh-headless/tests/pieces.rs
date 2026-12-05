@@ -71,6 +71,7 @@ fn the_world_water_reads_the_baked_grids() {
         currents: Some(repo().join("sim/headless/terrain/golden-gate.currents.gz")),
         land_water: Some(repo().join("sim/headless/terrain/golden-gate.water.grid.gz")),
         wind_en: Some([1.0, -2.0]),
+        ..Default::default()
     };
     let w = Water::load(&spec, Some(surface)).expect("water");
     let sea = w.sample(37.8199, -122.4783, t);
@@ -89,6 +90,64 @@ fn the_world_water_reads_the_baked_grids() {
     assert_eq!(w.current(37.8199, -122.4783, t + 75.0), f.at(37.8199, -122.4783, t + 75.0));
     assert_eq!(w.current(37.0, -122.48, t + 20.0), Some((1.5, 0.5)), "uniform everywhere");
     assert_eq!(Water::still().current(37.8199, -122.4783, t), None, "still water: none, as before world v3");
+}
+
+/// A 3 x 3 elevation grid of `elev` metres at 0.01 degree from (37.80, -122.42), in the form
+/// scripts/scenario_spec.py bakes.
+fn elevation_grid(dir: &std::path::Path, elev: f64) -> PathBuf {
+    use std::io::Write;
+    let path = dir.join("elevation.grid.gz");
+    let head = r#"{"lat0":37.80,"lon0":-122.42,"dlat":0.01,"dlon":0.01,"nlat":3,"nlon":3,"scale":0.1,"nodata":-32768}"#;
+    let mut raw = format!("{head}\n").into_bytes();
+    for _ in 0..9 {
+        raw.extend_from_slice(&((elev / 0.1).round() as i16).to_le_bytes());
+    }
+    let mut gz = flate2::write::GzEncoder::new(std::fs::File::create(&path).expect("file"), flate2::Compression::fast());
+    gz.write_all(&raw).expect("write");
+    gz.finish().expect("gz");
+    path
+}
+
+#[test]
+fn the_tide_is_linear_between_its_steps_and_held_outside_them() {
+    use fleetmesh_headless::sim::water::TideSeries;
+    let t = TideSeries { t0: 100.0, dt: 10.0, levels: vec![1.0, 2.0, 0.0] };
+    assert_eq!(t.at(0.0), Some(1.0));
+    assert_eq!(t.at(105.0), Some(1.5));
+    assert_eq!(t.at(120.0), Some(0.0));
+    assert_eq!(t.at(500.0), Some(0.0));
+    assert_eq!(TideSeries { t0: 0.0, dt: 10.0, levels: vec![] }.at(5.0), None);
+}
+
+/// bd fleetmesh-ivb.15: the depth is the tide at the hour over the seabed, and the bridge's
+/// in-process tidewater answers what `/v1/sample` would, null outside the area.
+#[test]
+fn the_depth_follows_the_tide_and_the_bridge_reads_it_as_tidewater_answers() {
+    use fleetmesh_headless::sim::spec::WaterSpec;
+    use fleetmesh_headless::sim::water::{BridgeConditions, TideSeries, Water};
+    let dir = std::env::temp_dir().join(format!("fleetmesh-water-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let path = elevation_grid(&dir, -10.0);
+    let tide = TideSeries { t0: 1000.0, dt: 100.0, levels: vec![1.0, 2.0] };
+    let spec = WaterSpec { elevation: Some(path.clone()), tide: Some(tide), ..Default::default() };
+    let w = Arc::new(Water::load(&spec, None).expect("water"));
+    assert!(w.tidal());
+    let s = w.sample(37.805, -122.415, 1050.0);
+    assert_eq!((s.elevation_m, s.water_level_m), (Some(-10.0), Some(1.5)));
+    assert!((s.water_depth_m.expect("depth") - 11.5).abs() < 1e-9);
+    assert_eq!(w.sample(37.805, -122.415, 5000.0).water_level_m, Some(2.0), "held after the last step");
+    let b = BridgeConditions(w.clone());
+    let pts = [fleetmesh_decide::LonLat { lon: -122.415, lat: 37.805 }, fleetmesh_decide::LonLat { lon: -122.0, lat: 37.0 }];
+    let got = b.answer(&pts, 1100.0);
+    assert_eq!(got.len(), 2);
+    assert_eq!(got[0]["water_level_m"], serde_json::json!(2.0));
+    assert!((got[0]["water_depth_m"].as_f64().expect("depth") - 12.0).abs() < 1e-9);
+    assert_eq!(got[0]["elevation_m"], serde_json::json!(-10.0));
+    assert!(got[1]["elevation_m"].is_null() && got[1]["water_depth_m"].is_null() && got[1]["current_east"].is_null(), "{}", got[1]);
+    // an elevation grid without the tide over it is refused, never read as still water
+    let bare = WaterSpec { elevation: Some(path), ..Default::default() };
+    assert!(Water::load(&bare, None).is_err());
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A source whose answer is a function of where and when it is asked, and that counts asks.
