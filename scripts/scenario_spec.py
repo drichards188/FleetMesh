@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """The headless episode spec (crates/fleetmesh-headless `sim::spec::Spec`) of a delivery scenario
-(sim/scenarios/<name>/): its fleet as sim/swarm.py plans it, every vehicle a stand-in, its link
-and GNSS events, and its water. Printed as one JSON line for the headless driver (the end-to-end
-test, crates/fleetmesh-headless/tests/delivery_e2e.rs).
+(sim/scenarios/<name>/): its fleet as sim/swarm.py plans it, every vehicle a stand-in (one a parcel
+starts aboard in the air on its way, `place_aboard`), its link and GNSS events, and its water.
+Printed as one JSON line for the headless driver (the end-to-end test,
+crates/fleetmesh-headless/tests/delivery_e2e.rs).
 
     scenario_spec.py harbour-city --scale 0.15 --workdir /tmp/ep --http-port 18765
 
@@ -263,7 +264,10 @@ def main():
     os.environ["FLEETMESH_SCENARIO_SCALE"] = str(args.scale)
     platforms = swarm.load_platforms()
     fleet = swarm.load_fleet(d / sc.get("fleet", "fleet.toml"))
-    vehicles = swarm.plan(fleet, platforms)
+    # a parcel aboard a vehicle at the start (the dispatch file's `aboard`, `progress`) puts that
+    # vehicle in the air on its way, as sim/swarm.py starts it for the live stack (bd fleetmesh-sff:
+    # wind-event's sixteen started on their stands here and queued to leave the hub)
+    vehicles = swarm.place_aboard(swarm.plan(fleet, platforms), platforms, swarm.scenario_aboard(d))
     for i, v in enumerate(vehicles):
         v["uid"] = i + 1
         v["sysid"] = i % 250 + 1
