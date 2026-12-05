@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import json
 from pathlib import Path
@@ -141,7 +142,8 @@ def _sha256(path: Path | None) -> str | None:
     if path is None or not Path(path).exists():
         return None
     h = hashlib.sha256()
-    with open(path, "rb") as f:
+    # a gzipped log is hashed as its content, so compressing a run's logs leaves its key unchanged
+    with (gzip.open(path, "rb") if Path(path).suffix == ".gz" else open(path, "rb")) as f:
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
     return h.hexdigest()

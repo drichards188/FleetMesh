@@ -44,6 +44,12 @@ has no transport meaning as scheduled for removal, not as design to extend.
 
 ## Gotchas
 
+- Disk and memory: a headless run's raw audit log can reach several GB, and the WSL virtual disk
+  only grows. `eval/headless/diskguard.py` is the guard: the batch runner checks it before each
+  run and gzips a finished run's logs (`--keep-raw` to keep them), and `.claude/settings.json`
+  runs it as a hook that holds back builds, test suites, headless runs and new agents when room
+  or memory is short. `python eval/headless/diskguard.py` prints the state. Delete run sets a
+  newer one supersedes, and remove a worktree (with its `target/`) once its branch is merged.
 - Never `pkill -f <pattern>` that appears in your own command line (kills your shell). Use
   `make down`.
 - Background tasks here stop after 2 hours: start long runs detached

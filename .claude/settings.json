@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Agent|Workflow",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"$CLAUDE_PROJECT_DIR/eval/headless/diskguard.py\"; [ -f \"$f\" ] || exit 0; python3 \"$f\" --hook",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}

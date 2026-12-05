@@ -83,7 +83,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import REPO
+from . import REPO, diskguard
 from .arms import ARMS
 from .officer import OFFICERS, label, parse_label
 from .run import (PORT_SLOTS, PY, PolicyOverrideError, add_run_args, dump_value, parse_env, parse_overrides,
@@ -349,7 +349,7 @@ def load_config(args: argparse.Namespace) -> dict:
     return {"out": str(Path(out).resolve()), "scenarios": scenarios, "seeds": seeds, "scales": scales, "arms": arms,
             "officers": officers, "variants": variants, "run": run, "ai": ai, "officer": officer,
             "parallel": int(parallel), "parallel_ai": max(0, min(int(parallel_ai), int(parallel))),
-            "baseline": args.baseline or raw.get("baseline"), "force": bool(args.force),
+            "baseline": args.baseline or raw.get("baseline"), "force": bool(args.force), "keep_raw": bool(getattr(args, "keep_raw", False)),
             "preflight_file": getattr(args, "preflight_from", None),
             "flags": {"no_measure": bool(args.no_measure), "allow_other_auth": bool(args.allow_other_auth),
                       "no_keep_prompts": bool(args.no_keep_prompts),
@@ -382,8 +382,18 @@ def run_batch(cfg: dict, poll_s: float = 0.5, quiet: bool = False) -> dict:
         f"{cfg['parallel']} at a time ({cfg['parallel_ai']} of them model runs): {out}")
     running: dict[subprocess.Popen, tuple[Job, int, float, Any]] = {}
     free = list(range(cfg["parallel"]))
+    stopped: str | None = None
     try:
         while todo or running:
+            if todo and free and stopped is None:
+                # before each start: is there room for another run's logs (eval/headless/diskguard.py)
+                room, why = diskguard.check()
+                if not room:
+                    stopped = why
+                    say(f"STOPPING: {why} {len(todo)} runs not started; the running ones finish.")
+                    for j in todo:
+                        results[j.label] = {"status": "not started (disk guard)", "out": str(j.out)}
+                    todo = []
             while todo and free:
                 n_ai = sum(1 for (j, _, _, _) in running.values() if j.uses_model(cfg))
                 idx = next((i for i, j in enumerate(todo) if not j.uses_model(cfg) or n_ai < cfg["parallel_ai"]), None)
@@ -403,6 +413,8 @@ def run_batch(cfg: dict, poll_s: float = 0.5, quiet: bool = False) -> dict:
                 free.append(slot)
                 free.sort()
                 ok = done_ok(job.out)
+                if not cfg.get("keep_raw"):
+                    diskguard.compress(job.out)
                 try:
                     info = json.loads((job.out / "run.json").read_text())
                 except (OSError, ValueError):
@@ -426,10 +438,14 @@ def run_batch(cfg: dict, poll_s: float = 0.5, quiet: bool = False) -> dict:
         "runs": results,
         "ok": sum(1 for r in results.values() if r["status"] in ("ok", "skipped (ok run.json)")),
         "failed": sum(1 for r in results.values() if r["status"] == "failed"),
+        "not_started": sum(1 for r in results.values() if r["status"].startswith("not started")),
+        "stopped": stopped,
     }
     summary["compare"] = compare(out, run_dirs, cfg.get("baseline"))
     (out / "batch.json").write_text(json.dumps(summary, indent=1, default=str) + "\n")
-    say(f"{summary['ok']} ok, {summary['failed']} failed; batch.json in {out}")
+    say(f"{summary['ok']} ok, {summary['failed']} failed"
+        + (f", {summary['not_started']} not started (disk guard)" if summary["not_started"] else "")
+        + f"; batch.json in {out}")
     return summary
 
 
@@ -479,6 +495,9 @@ def main(argv: list[str] | None = None) -> int:
                     help="runs that call a model (the ai arm, the ai officer) at a time (default 1)")
     ap.add_argument("--baseline", default=None, help="variant/arm for eval.measure.compare")
     ap.add_argument("--force", action="store_true", help="run again even where an ok run.json is")
+    ap.add_argument("--keep-raw", action="store_true",
+                    help="leave each run's audit.jsonl and truth.jsonl uncompressed (default: gzip them when "
+                         "the run ends; a run's audit log shrinks about tenfold)")
     add_run_args(ap)
     # only what was given on the command line overrides the config file
     officer_dests = {f"officer_{k}" for k in OFFICER_KEYS}
@@ -491,7 +510,7 @@ def main(argv: list[str] | None = None) -> int:
     except (ValueError, PolicyOverrideError, OSError, tomllib.TOMLDecodeError) as e:
         ap.error(str(e))
     summary = run_batch(cfg)
-    return 0 if summary["failed"] == 0 else 1
+    return 0 if summary["failed"] == 0 and not summary["not_started"] else 1
 
 
 if __name__ == "__main__":
