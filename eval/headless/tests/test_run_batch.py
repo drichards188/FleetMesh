@@ -82,3 +82,59 @@ def test_a_run_already_done_is_skipped(tmp_path, monkeypatch):
     summary = batch.run_batch(cfg, quiet=True)
     assert started == [] and summary["ok"] == 2 and summary["failed"] == 0
     assert (tmp_path / "batch.json").exists()
+
+
+def test_officers_cross_the_arms_and_name_their_groups(tmp_path):
+    f = tmp_path / "b.toml"
+    f.write_text('arms = ["silent", "ai"]\nofficers = ["none", "ai"]\n[ai]\nbackend = "fake"\n'
+                 '[officer]\nmodel = "sonnet"\nmax_usd = 12\n')
+    cfg = batch.load_config(args(config=str(f), scenarios="harbour-city", out=str(tmp_path / "out")))
+    jobs = batch.plan(cfg)
+    assert [(j.arm, j.officer, j.group) for j in jobs] == [
+        ("silent", "none", "silent"), ("silent", "ai", "silent+officer"), ("ai", "none", "ai"), ("ai", "ai", "ai+officer")]
+    assert jobs[3].label == "base/ai+officer/harbour-city-s11-x1"
+    argv = batch.argv_of(jobs[3], cfg, slot=12)
+    assert argv[argv.index("--officer") + 1] == "ai"
+    assert argv[argv.index("--officer-model") + 1] == "sonnet"
+    assert argv[argv.index("--officer-max-usd") + 1] == "12"
+    assert argv[argv.index("--port-slot") + 1] == "3"  # a label, shared above the nine blocks
+    assert "--officer" not in batch.argv_of(jobs[2], cfg, slot=0)
+    # who calls a model: the ai officer always, the ai arm unless on its fake backend
+    assert [j.uses_model(cfg) for j in jobs] == [False, True, False, True]
+
+
+def test_an_arm_named_with_its_officer(tmp_path):
+    cfg = batch.load_config(args(scenarios="harbour-city", arms="careful+fake-officer,careful", out=str(tmp_path)))
+    assert [(j.arm, j.officer) for j in batch.plan(cfg)] == [("careful", "fake"), ("careful", "none")]
+    with pytest.raises(ValueError):
+        batch.load_config(args(arms="silent", officers="human", out=str(tmp_path)))
+
+
+def test_more_runs_at_once_than_port_blocks(tmp_path):
+    cfg = batch.load_config(args(arms="silent", parallel=16, out=str(tmp_path)))
+    assert cfg["parallel"] == 16
+
+
+def test_one_preflight_for_the_batchs_model_runs(tmp_path, monkeypatch):
+    cfg = batch.load_config(args(scenarios="harbour-city", arms="ai,silent", seeds="11,12", backend="fake",
+                                 out=str(tmp_path)))
+    started = []
+
+    class Done:
+        returncode = 0
+
+        def poll(self):
+            return 0
+
+    def popen(argv, **k):
+        started.append(argv)
+        return Done()
+
+    monkeypatch.setattr(batch.subprocess, "Popen", popen)
+    monkeypatch.setattr(batch, "compare", lambda out, dirs, baseline: "skipped in a test")
+    batch.run_batch(cfg, quiet=True, poll_s=0.0)
+    pre = json.loads((tmp_path / "preflight.json").read_text())
+    assert pre["backend"] == "fake"
+    ai = [a for a in started if a[a.index("--arm") + 1] == "ai"]
+    assert len(ai) == 2 and all(a[a.index("--preflight-from") + 1] == str(tmp_path / "preflight.json") for a in ai)
+    assert all("--preflight-from" not in a for a in started if a[a.index("--arm") + 1] == "silent")

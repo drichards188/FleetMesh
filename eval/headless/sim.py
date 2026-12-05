@@ -100,6 +100,14 @@ class Sim:
     def mcp(self, agent: str, client: tuple[str, str], tool: str, args: dict[str, Any]) -> dict[str, Any]:
         return self.rpc({"op": "mcp", "agent": agent, "client": list(client), "tool": tool, "args": args})
 
+    def mcp_http(self, agent: str, client: tuple[str, str], tool: str, args: dict[str, Any]) -> dict[str, Any]:
+        """The same tool call through the bridge's own `/mcp` service in process (rmcp's
+        streamable HTTP server around the same `Mcp`): what a live agent's call goes through,
+        so it also counts for the watch officer's presence (`Decision::agent_seen`, rules 7),
+        which a call by `mcp` does not. The watch officer's calls go this way
+        (eval/headless/officer.py)."""
+        return self.rpc({"op": "mcp_http", "agent": agent, "client": list(client), "tool": tool, "args": args})
+
     def api(self, method: str, path: str, body: Any = None, operator: str | None = None) -> tuple[int, Any]:
         out = self.rpc({"op": "api", "method": method, "path": path, "body": body, "operator": operator})
         return int(out["status"]), out["body"]
@@ -147,12 +155,16 @@ class HeadlessSession:
     `agents/scripted_agent.call` does (a tool error raises `RuntimeError("<tool>: <error>")`),
     `propose` as `AgentSession.propose` (a refusal that created an intent comes back with
     `refused`). Only the MCP server's tools exist; nothing else of the simulator is reachable
-    from here."""
+    from here. `via="http"` sends each call through the bridge's `/mcp` service (`Sim.mcp_http`),
+    as the watch officer's must go to keep it on watch."""
 
-    def __init__(self, sim: Sim, agent: str, client_version: str = "0.1"):
+    def __init__(self, sim: Sim, agent: str, client_version: str = "0.1", via: str = "mcp"):
+        if via not in ("mcp", "http"):
+            raise ValueError(f"via is mcp or http, not {via!r}")
         self._sim = sim
         self.agent = agent
         self.client_version = client_version
+        self.via = via
         self.tools = list(sim.tools)
 
     async def __aenter__(self) -> "HeadlessSession":
@@ -162,7 +174,8 @@ class HeadlessSession:
         return None
 
     def _call(self, name: str, args: dict[str, Any]) -> tuple[bool, Any]:
-        out = self._sim.mcp(self.agent, (self.agent, self.client_version), name, args)
+        send = self._sim.mcp_http if self.via == "http" else self._sim.mcp
+        out = send(self.agent, (self.agent, self.client_version), name, args)
         if "protocol_error" in out:
             raise RuntimeError(str(out["protocol_error"]))
         return bool(out.get("is_error")), out.get("structured")
@@ -188,3 +201,8 @@ class HeadlessSession:
 
     async def explain(self, id: int) -> dict[str, Any]:
         return await self.call("explain_intent", id=id)
+
+    async def intents(self, mine: bool = True) -> list[dict]:
+        """As `AgentSession.intents` (agents/policy_agent.py): what agents/watch/picture.py's
+        `Poller.mine` reads."""
+        return list((await self.call("get_intents", mine=mine)).get("intents", []))

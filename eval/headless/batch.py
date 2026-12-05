@@ -1,17 +1,36 @@
-"""A batch of headless runs: scenarios x seeds x scales x variants x arms, a few at a time.
+"""A batch of headless runs: scenarios x seeds x scales x variants x arms x officers, a few at a time.
 
     python -m eval.headless.batch --scenarios harbour-city --seeds 11-13 --scales 0.5 \\
-        --arms silent,approve-all,reject-all --end-s 1800 --parallel 4
+        --arms silent,approve-all,reject-all,careful --end-s 1800 --parallel 4
     python -m eval.headless.batch --config batch.toml --arms ai --only-variants base --parallel-ai 1
+    python -m eval.headless.batch --config batch.toml --arms ai,silent --officers none,ai --only-variants base
 
 Each run is its own process (`python -m eval.headless.run`, its output in the run directory's
-`runner.log`) with its own working directory and port block. A batch is resumable: a run
-directory whose run.json says `ok` is skipped unless `--force`. Model arms run with their own,
-lower, parallelism (`--parallel-ai`, default 1) inside the overall `--parallel`, so a batch does
-not fan out a burst of model calls. At the end `eval.measure.compare` is called on the batch's
-runs when that package is there (its answer in `compare.json`), and `batch.json` says what ran.
+`runner.log`) with its own working directory. A batch is resumable: a run directory whose
+run.json says `ok` is skipped unless `--force`. Runs that call a model (the ai arm, or the ai
+officer) run with their own, lower, parallelism (`--parallel-ai`, default 1) inside the overall
+`--parallel`, so a batch does not fan out a burst of model calls. `--parallel` has no cap of its
+own: an episode's port block is a label only (eval/headless/run.py PORT_SLOTS), so runs beyond
+the nine blocks share labels. At the end `eval.measure.compare` is called on the batch's runs when
+that package is there (its answer in `compare.json`), and `batch.json` says what ran.
 
-The batch directory holds `<variant>/<arm>/<scenario>-s<seed>-x<scale>/`, one run directory each.
+The officer (eval/headless/officer.py): `--officers none,ai` (or `officers = [...]` in the file)
+crosses every arm with each officer kind: `none` is the person alone, `ai` the person with the AI
+watch officer, `fake` a deterministic stand-in for it. A run with an officer is filed, and grouped
+by eval.measure, under the arm with the officer named (`ai+officer`, `silent+officer`,
+`careful+fake-officer`); such a name may also be given in `--arms` directly. The officer's model
+and budgets are the `[officer]` table's (or `--officer-model`, `--officer-max-usd`, ...).
+
+One preflight for the batch: before the first run that needs the model CLI as the ai arm, the
+batch checks the CLI and its login with one one-line model call and writes `preflight.json`; each
+run then checks the CLI's version and login only (`--preflight-from`), so a batch of model runs
+spends one check call, not one a run. If that check fails, no model run starts.
+
+`--only-variants a,b` runs only the named variants of the config file (others are left for later
+invocations of the same batch directory: the model arms on the base policy only, say).
+
+The batch directory holds `<variant>/<arm>/<scenario>-s<seed>-x<scale>/`, one run directory each
+(`<arm>` with the officer named where there is one).
 
 A config file (TOML); every key is optional and the command line overrides it:
 
@@ -19,7 +38,8 @@ A config file (TOML); every key is optional and the command line overrides it:
     scenarios = ["harbour-city"]
     seeds = "11-13"              # or [11, 12, 13]; default: each scenario's own seed
     scales = [0.5]
-    arms = ["silent", "approve-all", "reject-all", "ai"]
+    arms = ["silent", "approve-all", "reject-all", "careful", "ai"]
+    officers = ["none", "ai"]    # default ["none"]
     end_s = 1800                 # default: each scenario's duration
     step_s = 5
     handling_s = 10
@@ -27,12 +47,18 @@ A config file (TOML); every key is optional and the command line overrides it:
     parallel = 4
     parallel_ai = 1
     baseline = "base/silent"     # for eval.measure.compare
+    careful_table = "eval/headless/careful.toml"
 
     [ai]                         # the ai arm (eval/headless/operator_ai.py)
     backend = "claude"
     model = "sonnet"
     effort = "medium"
     max_calls = 300
+
+    [officer]                    # the ai officer (eval/headless/officer.py)
+    model = "sonnet"
+    effort = "medium"
+    max_usd = 30
 
     [[variant]]
     name = "base"
@@ -59,11 +85,16 @@ from typing import Any
 
 from . import REPO
 from .arms import ARMS
+from .officer import OFFICERS, label, parse_label
 from .run import (PORT_SLOTS, PY, PolicyOverrideError, add_run_args, dump_value, parse_env, parse_overrides,
                   scenario_info)
 
-RUN_KEYS = ("end_s", "step_s", "handling_s", "clock", "binary")
+RUN_KEYS = ("end_s", "step_s", "handling_s", "clock", "binary", "careful_table")
 AI_KEYS = ("backend", "model", "effort", "max_calls", "max_tokens", "max_usd", "batch_max", "call_timeout_s")
+# the [officer] table's keys, and the run's options they become (`--officer-<key>`)
+OFFICER_KEYS = ("model", "effort", "strong_model", "poll_s", "max_wakes", "max_wakes_per_hour", "max_tokens", "max_usd",
+                "turn_timeout_s")
+MAX_PARALLEL = 64
 
 
 @dataclass
@@ -83,10 +114,20 @@ class Job:
     variant: Variant
     arm: str
     out: Path
+    officer: str = "none"
+
+    @property
+    def group(self) -> str:
+        """The arm as the run is filed and grouped: with the officer named when there is one."""
+        return label(self.arm, self.officer)
 
     @property
     def label(self) -> str:
-        return f"{self.variant.name}/{self.arm}/{self.scenario}-s{self.seed}-x{self.scale:g}"
+        return f"{self.variant.name}/{self.group}/{self.scenario}-s{self.seed}-x{self.scale:g}"
+
+    def uses_model(self, cfg: dict) -> bool:
+        """Whether the run calls a model (the ai arm on a real backend, or the ai officer)."""
+        return self.officer == "ai" or (self.arm == "ai" and (cfg.get("ai") or {}).get("backend", "claude") != "fake")
 
 
 def parse_seeds(v: Any) -> list[int] | None:
@@ -154,10 +195,23 @@ def plan(cfg: dict) -> list[Job]:
             seeds = cfg["seeds"] or [sc["seed"]]
             for seed in seeds:
                 for scale in cfg["scales"]:
-                    for arm in cfg["arms"]:
-                        job_out = out / variant.name / arm / f"{scenario}-s{seed}-x{scale:g}"
-                        jobs.append(Job(scenario, int(seed), float(scale), variant, arm, job_out))
+                    for arm, officer in arm_officers(cfg):
+                        job_out = out / variant.name / label(arm, officer) / f"{scenario}-s{seed}-x{scale:g}"
+                        jobs.append(Job(scenario, int(seed), float(scale), variant, arm, job_out, officer))
     return jobs
+
+
+def arm_officers(cfg: dict) -> list[tuple[str, str]]:
+    """(arm, officer) pairs: every arm crossed with every officer kind, an arm named with its
+    officer (`ai+officer`) taken as it is; each pair once, in order."""
+    out: list[tuple[str, str]] = []
+    for a in cfg["arms"]:
+        arm, officer = parse_label(a)
+        pairs = [(arm, officer)] if officer != "none" else [(arm, o) for o in cfg.get("officers") or ["none"]]
+        for p in pairs:
+            if p not in out:
+                out.append(p)
+    return out
 
 
 def done_ok(run_dir: Path) -> bool:
@@ -170,7 +224,15 @@ def done_ok(run_dir: Path) -> bool:
 def argv_of(job: Job, cfg: dict, slot: int) -> list[str]:
     a = [str(PY), "-m", "eval.headless.run", job.scenario, "--arm", job.arm, "--seed", str(job.seed),
          "--scale", repr(job.scale), "--variant", job.variant.name, "--out", str(job.out),
-         "--port-slot", str(slot)]
+         "--port-slot", str(slot % PORT_SLOTS)]
+    if job.officer != "none":
+        a += ["--officer", job.officer]
+        for k in OFFICER_KEYS:
+            v = (cfg.get("officer") or {}).get(k)
+            if v is not None:
+                a += [f"--officer-{k.replace('_', '-')}", str(v)]
+        if (cfg.get("officer") or {}).get("escalation") is False:
+            a.append("--officer-no-escalation")
     if job.variant.policy:
         a += ["--policy", job.variant.policy]
     for k, v in job.variant.sets.items():
@@ -187,27 +249,64 @@ def argv_of(job: Job, cfg: dict, slot: int) -> list[str]:
         for k in AI_KEYS:
             if cfg["ai"].get(k) is not None:
                 a += [f"--{k.replace('_', '-')}", str(cfg["ai"][k])]
+        if cfg.get("preflight_file"):
+            a += ["--preflight-from", str(cfg["preflight_file"])]
+    if job.arm == "ai" or job.officer == "ai":
         if cfg.get("flags", {}).get("allow_other_auth"):
             a.append("--allow-other-auth")
         if cfg.get("flags", {}).get("no_keep_prompts"):
             a.append("--no-keep-prompts")
     if cfg.get("flags", {}).get("no_measure"):
         a.append("--no-measure")
+    if cfg.get("flags", {}).get("no_views"):
+        a.append("--no-views")
     return a
+
+
+def batch_preflight(cfg: dict, out: Path) -> Path:
+    """One check of the ai arm's CLI for the whole batch (its one-line model call), written to
+    `preflight.json`; each run then checks only the CLI's version and login."""
+    from .operator_ai import make_backend
+
+    ai = cfg.get("ai") or {}
+    backend = make_backend(ai.get("backend", "claude"), model=ai.get("model", "sonnet"),
+                           effort=ai.get("effort", "medium"), timeout_s=float(ai.get("call_timeout_s") or 240.0),
+                           allow_other_auth=bool(cfg.get("flags", {}).get("allow_other_auth")))
+    try:
+        info = backend.preflight()
+    finally:
+        close = getattr(backend, "close", None)
+        if close:
+            close()
+    path = out / "preflight.json"
+    path.write_text(json.dumps({"t": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), **info},
+                               indent=1, default=str) + "\n")
+    return path
 
 
 def load_config(args: argparse.Namespace) -> dict:
     raw: dict[str, Any] = {}
     if args.config:
         raw = tomllib.loads(Path(args.config).read_text())
-    unknown = set(raw) - {"out", "scenarios", "seeds", "scales", "arms", "parallel", "parallel_ai", "baseline",
-                          "variant", "ai", *RUN_KEYS}
+    unknown = set(raw) - {"out", "scenarios", "seeds", "scales", "arms", "officers", "parallel", "parallel_ai",
+                          "baseline", "variant", "ai", "officer", *RUN_KEYS}
     if unknown:
         raise ValueError(f"{args.config}: unknown key(s) {sorted(unknown)}")
     ai = dict(raw.get("ai") or {})
     bad = set(ai) - set(AI_KEYS)
     if bad:
         raise ValueError(f"{args.config}: [ai] unknown key(s) {sorted(bad)}")
+    officer = dict(raw.get("officer") or {})
+    bad = set(officer) - set(OFFICER_KEYS) - {"escalation"}
+    if bad:
+        raise ValueError(f"{args.config}: [officer] unknown key(s) {sorted(bad)}")
+    # the command line's officer options win where they were given (not their defaults)
+    for k in OFFICER_KEYS:
+        v = getattr(args, f"officer_{k}", None)
+        if v is not None:
+            officer[k] = v
+    if getattr(args, "officer_no_escalation", False):
+        officer["escalation"] = False
     run = {k: raw.get(k) for k in RUN_KEYS}
     # the command line wins where it was given
     given = {k for k in vars(args) if args.__dict__[k] is not None}
@@ -232,22 +331,29 @@ def load_config(args: argparse.Namespace) -> dict:
     scenarios = _list(args.scenarios) or _list(raw.get("scenarios")) or ["harbour-city"]
     arms = _list(args.arms) or _list(raw.get("arms")) or ["silent", "approve-all", "reject-all"]
     for a in arms:
-        if a not in ARMS:
-            raise ValueError(f"unknown arm {a!r} (one of {', '.join(ARMS)})")
+        base, _ = parse_label(a)
+        if base not in ARMS:
+            raise ValueError(f"unknown arm {a!r} (one of {', '.join(ARMS)}, each optionally +officer or +fake-officer)")
+    officers = _list(getattr(args, "officers", None)) or _list(raw.get("officers")) or ["none"]
+    for o in officers:
+        if o not in OFFICERS:
+            raise ValueError(f"unknown officer {o!r} (one of {', '.join(OFFICERS)})")
     scales = _list(args.scales, float) or _list(raw.get("scales"), float) or [1.0]
     seeds = parse_seeds(args.seeds) if args.seeds else parse_seeds(raw.get("seeds"))
     out = args.out or raw.get("out") or str(
         REPO / "logs" / "headless" / "batches" / dt.datetime.now().strftime("%Y%m%d-%H%M%S"))
     parallel = args.parallel or raw.get("parallel") or 2
     parallel_ai = args.parallel_ai if args.parallel_ai is not None else raw.get("parallel_ai", 1)
-    if not 1 <= int(parallel) <= PORT_SLOTS:
-        raise ValueError(f"--parallel is 1 to {PORT_SLOTS} (one port block each)")
+    if not 1 <= int(parallel) <= MAX_PARALLEL:
+        raise ValueError(f"--parallel is 1 to {MAX_PARALLEL}")
     return {"out": str(Path(out).resolve()), "scenarios": scenarios, "seeds": seeds, "scales": scales, "arms": arms,
-            "variants": variants, "run": run, "ai": ai, "parallel": int(parallel),
-            "parallel_ai": max(0, min(int(parallel_ai), int(parallel))),
+            "officers": officers, "variants": variants, "run": run, "ai": ai, "officer": officer,
+            "parallel": int(parallel), "parallel_ai": max(0, min(int(parallel_ai), int(parallel))),
             "baseline": args.baseline or raw.get("baseline"), "force": bool(args.force),
+            "preflight_file": getattr(args, "preflight_from", None),
             "flags": {"no_measure": bool(args.no_measure), "allow_other_auth": bool(args.allow_other_auth),
-                      "no_keep_prompts": bool(args.no_keep_prompts)}}
+                      "no_keep_prompts": bool(args.no_keep_prompts),
+                      "no_views": bool(getattr(args, "no_views", False))}}
 
 
 def run_batch(cfg: dict, poll_s: float = 0.5, quiet: bool = False) -> dict:
@@ -262,8 +368,11 @@ def run_batch(cfg: dict, poll_s: float = 0.5, quiet: bool = False) -> dict:
             results[j.label] = {"status": "skipped (ok run.json)", "out": str(j.out)}
         else:
             todo.append(j)
-    if "ai" in cfg["arms"] and cfg["parallel_ai"] == 0 and any(j.arm == "ai" for j in todo):
-        raise ValueError("--parallel-ai 0 leaves the ai arm's runs never started")
+    if cfg["parallel_ai"] == 0 and any(j.uses_model(cfg) for j in todo):
+        raise ValueError("--parallel-ai 0 leaves the model runs never started")
+    if any(j.arm == "ai" for j in todo) and not cfg.get("preflight_file"):
+        # one check call for the batch; a failed check starts no model run
+        cfg["preflight_file"] = str(batch_preflight(cfg, out))
 
     def say(msg: str) -> None:
         if not quiet:
@@ -276,8 +385,8 @@ def run_batch(cfg: dict, poll_s: float = 0.5, quiet: bool = False) -> dict:
     try:
         while todo or running:
             while todo and free:
-                n_ai = sum(1 for (j, _, _, _) in running.values() if j.arm == "ai")
-                idx = next((i for i, j in enumerate(todo) if j.arm != "ai" or n_ai < cfg["parallel_ai"]), None)
+                n_ai = sum(1 for (j, _, _, _) in running.values() if j.uses_model(cfg))
+                idx = next((i for i, j in enumerate(todo) if not j.uses_model(cfg) or n_ai < cfg["parallel_ai"]), None)
                 if idx is None:
                     break
                 job = todo.pop(idx)
@@ -351,24 +460,30 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--scenarios", default=None, help="comma-separated (default harbour-city)")
     ap.add_argument("--seeds", default=None, help="11,12 or 1-10 (default: each scenario's own)")
     ap.add_argument("--scales", default=None, help="comma-separated (default 1)")
-    ap.add_argument("--arms", default=None, help=f"comma-separated from {', '.join(ARMS)} "
-                                                 "(default silent,approve-all,reject-all)")
+    ap.add_argument("--arms", default=None, help=f"comma-separated from {', '.join(ARMS)}, each optionally with "
+                                                 "+officer or +fake-officer (default silent,approve-all,reject-all)")
+    ap.add_argument("--officers", default=None,
+                    help=f"comma-separated from {', '.join(OFFICERS)}: each arm is run with each (default none)")
     ap.add_argument("--only-variants", default=None,
-                    help="run only these of the configured variants (comma-separated names)")
+                    help="run only these of the configured variants (comma-separated names); the others are left "
+                         "for another invocation on the same batch directory")
     ap.add_argument("--variant", default=None, help="a variant from the options below (name)")
     ap.add_argument("--policy", default=None, help="that variant's policy file")
     ap.add_argument("--set", dest="sets", action="append", default=[], metavar="KEY.PATH=VALUE")
     ap.add_argument("--set-new", action="store_true")
     ap.add_argument("--env", dest="envs", action="append", default=[], metavar="K=V")
     ap.add_argument("--out", default=None, help="the batch directory (default logs/headless/batches/<time>)")
-    ap.add_argument("--parallel", type=int, default=None, help=f"runs at a time, 1 to {PORT_SLOTS} (default 2)")
-    ap.add_argument("--parallel-ai", type=int, default=None, help="model runs at a time (default 1)")
+    ap.add_argument("--parallel", type=int, default=None,
+                    help=f"runs at a time, 1 to {MAX_PARALLEL} (default 2; port blocks are labels and may be shared)")
+    ap.add_argument("--parallel-ai", type=int, default=None,
+                    help="runs that call a model (the ai arm, the ai officer) at a time (default 1)")
     ap.add_argument("--baseline", default=None, help="variant/arm for eval.measure.compare")
     ap.add_argument("--force", action="store_true", help="run again even where an ok run.json is")
     add_run_args(ap)
     # only what was given on the command line overrides the config file
+    officer_dests = {f"officer_{k}" for k in OFFICER_KEYS}
     for action in ap._actions:
-        if action.dest in RUN_KEYS + AI_KEYS:
+        if action.dest in RUN_KEYS + AI_KEYS or action.dest in officer_dests:
             action.default = None
     a = ap.parse_args(argv)
     try:

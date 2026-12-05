@@ -3,6 +3,8 @@
     python -m eval.headless.run harbour-city --arm approve-all --scale 0.25 --end-s 900
     python -m eval.headless.run harbour-city --arm ai --scale 0.25 --end-s 600 --model sonnet
     python -m eval.headless.run harbour-city --arm silent --set risk.marginal_from=0.85 --variant m85
+    python -m eval.headless.run harbour-city --arm ai --officer ai --model sonnet --officer-model sonnet
+    python -m eval.headless.run harbour-city --arm careful --officer fake --handling-s 30
 
 The episode is crates/fleetmesh-headless (eval/headless/sim.py drives it): the bridge's own code,
 stand-in vehicles, the link emulator and traffic in one process on a paused clock. The runner
@@ -24,8 +26,23 @@ The run directory (the measurement contract, section 3):
     measures.json        eval.measure's, when it is installed
 
 and beside them `spec.json` (the episode spec), `policy.toml` (the modified policy, only with
-`--set`), `model_calls.jsonl` and `model_prompts.jsonl` (the ai arm), `error.txt` (a failed
-run's traceback) and `work/` (the episode's working directory).
+`--set`), `model_calls.jsonl` and `model_prompts.jsonl` (the ai arm and the ai officer), the
+officer's files (with `--officer`), `error.txt` (a failed run's traceback) and `work/` (the
+episode's working directory).
+
+`--officer ai|fake` puts the AI watch officer (or its deterministic stand-in) on watch beside
+the operator arm, as agent `agent-watch` (eval/headless/officer.py, which also says how the two
+share the simulated clock); run.json's `arm` is then the arm with the officer named
+(`ai+officer`, `silent+fake-officer`), so the person alone and the person with the officer are
+two groups of one batch. Its records: `officer.jsonl`, `officer_prompt.md`, its turns in
+`model_calls.jsonl` (`"actor": "officer"`; the operator's lines say `"actor": "operator"`), and
+`officer` and `officer_spend` in run.json.
+
+As the console does, the arm's handling of each held order is posted to the bridge
+(`POST /api/operator/view`: an `open` when it starts, a `decide` with the handling time charged
+before an approval or rejection, a `close` when it leaves the order or the order went first), so
+the audit log has `operator.view` events; `--no-views` turns that off. run.json's `views` counts
+them.
 
 `--set key.path=value` runs under a modified copy of the policy: the value is read as TOML (a
 bare word that is not TOML is a string), the key must exist unless `--set-new`, the new value
@@ -61,14 +78,19 @@ from pathlib import Path
 from typing import Any
 
 from . import REPO
-from .arms import ARMS, Action, Arm, hold_codes, matrix_cell, parcel_of, request_of, risk_class, make_arm
+from .arms import (ARMS, Action, Arm, hold_codes, intent_id, make_arm, matrix_cell, parcel_of, request_of,
+                   risk_class, view_body)
+from .officer import OFFICERS, OfficerConfig, label, make_officer
 from .sim import BINARY, Sim
 
 TRUTH_EVERY_S = 10.0
 PY = REPO / ".venv" / "bin" / "python"
 SCENARIOS = REPO / "sim" / "scenarios"
 LAND_WATER_GRID = REPO / "sim" / "terrain" / "golden-gate.water.grid.gz"
-# port blocks: one per concurrent episode, below the ephemeral range (CLAUDE.md)
+# port blocks, below the ephemeral range (CLAUDE.md). In a headless episode they are labels only:
+# its links are in memory, its stand-ins share one idle socket the OS picks, it has no HTTP
+# listener; three episodes run at once on one block gave identical logs (2026-12-04). So a batch
+# may run more episodes at once than there are blocks: they share the labels.
 PORT_SLOTS = 9
 
 
@@ -484,6 +506,38 @@ class RunConfig:
     allow_other_auth: bool = False
     keep_prompts: bool = True
     quiet: bool = False
+    # a batch's preflight of the model CLI (a JSON file): this run checks the CLI's version and
+    # login but makes no model call of its own to check it
+    preflight_from: str | None = None
+    # the careful arm's rule table (default eval/headless/careful.toml)
+    careful_table: str | None = None
+    # post the console's view events for each held order the arm handles
+    views: bool = True
+    # the watch officer (eval/headless/officer.py)
+    officer: str = "none"
+    officer_model: str = "sonnet"
+    officer_effort: str = "medium"
+    officer_strong_model: str | None = None
+    officer_escalation: bool = True
+    officer_poll_s: float = 2.0
+    officer_max_wakes: int = 400
+    officer_max_wakes_per_hour: int = 60
+    officer_max_tokens: int = 40_000_000
+    officer_max_usd: float | None = None
+    officer_turn_timeout_s: float = 900.0
+
+    @property
+    def label(self) -> str:
+        """The run's group: the arm, with the officer named when there is one."""
+        return label(self.arm, self.officer)
+
+    def officer_config(self) -> OfficerConfig:
+        return OfficerConfig(kind=self.officer, backend="claude", model=self.officer_model, effort=self.officer_effort,
+                             strong_model=self.officer_strong_model, escalation=self.officer_escalation,
+                             poll_s=self.officer_poll_s, max_wakes=self.officer_max_wakes,
+                             max_wakes_per_hour=self.officer_max_wakes_per_hour,
+                             max_tokens=self.officer_max_tokens, max_usd=self.officer_max_usd,
+                             turn_timeout_s=self.officer_turn_timeout_s, allow_other_auth=self.allow_other_auth)
 
 
 def _now_rfc3339() -> str:
@@ -540,7 +594,7 @@ def decision_record(a: Action, t: float, status: int | None, answer: Any, operat
 def log(cfg: RunConfig, msg: str) -> None:
     if not cfg.quiet:
         seed = "" if cfg.seed is None else f" s{cfg.seed}"
-        print(f"[{cfg.scenario} {cfg.variant} {cfg.arm}{seed}] {msg}", file=sys.stderr, flush=True)
+        print(f"[{cfg.scenario} {cfg.variant} {cfg.label}{seed}] {msg}", file=sys.stderr, flush=True)
 
 
 def build_arm(cfg: RunConfig) -> Arm:
@@ -550,7 +604,86 @@ def build_arm(cfg: RunConfig) -> Arm:
                                allow_other_auth=cfg.allow_other_auth)
         return ModelArm(backend, clock=cfg.clock, max_calls=cfg.max_calls, max_tokens=cfg.max_tokens,
                         max_usd=cfg.max_usd, batch_max=cfg.batch_max, keep_prompts=cfg.keep_prompts)
-    return make_arm(cfg.arm, handling_s=cfg.handling_s, clock=cfg.clock, ai_factory=ai)
+    return make_arm(cfg.arm, handling_s=cfg.handling_s, clock=cfg.clock, ai_factory=ai, table=cfg.careful_table)
+
+
+class Stepper:
+    """The episode's clock and its stops, for one operator arm and at most one officer
+    (eval/headless/officer.py has how the two share it).
+
+    The operator's stops are as they always were: every `step_s` of the grid, every truth sample,
+    and each instant its arm asks for (`wake_at`); at each, `operator_stop(t)` runs (truth, the
+    Inbox, the arm's actions). The officer's stops are its polls (`officer.next_stop`). With no
+    officer the stops, and so the run, are exactly the runner's before the officer existed. A
+    wake found at a stop runs its turn at once (`officer.turn(wake, self)`), and the turn moves
+    the world with `advance_to`, which runs every stop on the way."""
+
+    def __init__(self, sim: Any, end_s: float, operator_stop, next_operator_stop, officer: Any = None):
+        self.sim = sim
+        self.end_s = float(end_s)
+        self.operator_stop = operator_stop
+        self.next_operator_stop = next_operator_stop
+        self.officer = officer
+        self.t = 0.0
+        self.next_op = 0.0
+        self.next_off = 0.0 if officer is not None else math.inf
+        self.turns = 0
+
+    def _off_next(self, t: float) -> float:
+        if self.officer is None:
+            return math.inf
+        n = self.officer.next_stop(t)
+        return math.inf if n is None else n
+
+    def next_stop(self) -> float:
+        return min(self.next_op, self.next_off)
+
+    def stop(self, t: float, allow_wake: bool = True):
+        """Run the stops due at `t`: the operator's, then the officer's poll. Returns the
+        officer's wake when one is due and `allow_wake` (not inside a turn)."""
+        wake = None
+        if t + 1e-9 >= self.next_op:
+            self.operator_stop(t)
+            self.next_op = self.next_operator_stop(t) if t + 1e-9 < self.end_s else math.inf
+        if self.officer is not None and t + 1e-9 >= self.next_off:
+            self.officer.poll(t)
+            if allow_wake:
+                wake = self.officer.due(t)
+            self.next_off = self._off_next(t)
+        return wake
+
+    def advance_to(self, target: float) -> None:
+        """Move the world to `target` (at most the end), running every stop on the way; no new
+        officer wake starts meanwhile (the officer is in a turn)."""
+        target = min(float(target), self.end_s)
+        while True:
+            nxt = self.next_stop()
+            if nxt > target + 1e-9:
+                break
+            if nxt > self.t:
+                self.sim.step(nxt)
+                self.t = nxt
+            self.stop(self.t, allow_wake=False)
+        if target > self.t:
+            self.sim.step(target)
+            self.t = target
+
+    def run(self) -> None:
+        while True:
+            wake = self.stop(self.t)
+            if wake is not None:
+                self.turns += 1
+                self.officer.turn(wake, self)
+                if self.officer is not None and self.t + 1e-9 >= self.next_off:
+                    self.next_off = self._off_next(self.t)
+            if self.t + 1e-9 >= self.end_s:
+                break
+            nxt = self.next_stop()
+            if nxt <= self.t + 1e-9:
+                continue
+            nxt = min(nxt, self.end_s)
+            self.sim.step(nxt)
+            self.t = nxt
 
 
 def run_episode(cfg: RunConfig) -> dict:
@@ -561,9 +694,12 @@ def run_episode(cfg: RunConfig) -> dict:
     for name in ("decisions.jsonl", "truth.jsonl", "model_calls.jsonl", "model_prompts.jsonl", "error.txt",
                  "measures.json", "audit.jsonl"):
         (run_dir / name).unlink(missing_ok=True)
+    for name in ("officer.jsonl", "officer_prompt.md"):
+        (run_dir / name).unlink(missing_ok=True)
     binary = resolve_binary(cfg.binary)
     info: dict[str, Any] = {
-        "ok": False, "scenario": cfg.scenario, "seed": cfg.seed, "scale": cfg.scale, "arm": cfg.arm,
+        "ok": False, "scenario": cfg.scenario, "seed": cfg.seed, "scale": cfg.scale, "arm": cfg.label,
+        "operator_arm": cfg.arm, "officer": None,
         "variant": cfg.variant, "policy": None, "policy_sha256": None, "policy_overrides": dict(cfg.sets),
         "env_overrides": dict(cfg.env), "duration_s": None, "end_s": cfg.end_s, "step_s": cfg.step_s,
         "clock": cfg.clock, "operator": None, "operators": 0 if cfg.arm == "silent" else 1,
@@ -573,12 +709,15 @@ def run_episode(cfg: RunConfig) -> dict:
     _write_json(run_dir / "run.json", info)
     sim: Sim | None = None
     arm: Arm | None = None
+    officer: Any = None
     files: list[Any] = []
     work = run_dir / "work"
     audit_src: Path | None = None
     try:
         if cfg.arm not in ARMS:
             raise ValueError(f"unknown arm {cfg.arm!r} (one of {', '.join(ARMS)})")
+        if cfg.officer not in OFFICERS:
+            raise ValueError(f"unknown officer {cfg.officer!r} (one of {', '.join(OFFICERS)})")
         if cfg.clock not in ("charged", "paused"):
             raise ValueError(f"--clock is charged or paused, not {cfg.clock!r}")
         if cfg.step_s <= 0:
@@ -611,14 +750,27 @@ def run_episode(cfg: RunConfig) -> dict:
             info["policy_written"] = how
             info["policy_overrides"] = {k: v for k, v in cfg.sets.items()}
         info["policy_sha256"] = sha256_file(policy_used)
+        policy_doc = tomllib.loads(policy_used.read_text())
 
         # the arm (a model's preflight comes before the episode starts: fail fast)
         arm = build_arm(cfg)
         info["operator"] = arm.describe()
         if hasattr(arm, "preflight"):
             log(cfg, "checking the model CLI")
-            arm.preflight()  # type: ignore[attr-defined]
+            if cfg.preflight_from:
+                arm.preflight(from_batch=json.loads(Path(cfg.preflight_from).read_text()))  # type: ignore[attr-defined]
+            else:
+                arm.preflight()  # type: ignore[attr-defined]
             info["operator"] = arm.describe()
+        # the watch officer, if any (its CLI's version and login checked here too)
+        officer = make_officer(cfg.officer_config(), clock=cfg.clock, keep_prompts=cfg.keep_prompts)
+        if officer is not None:
+            if not isinstance(policy_doc.get("officer"), dict):
+                raise ValueError(f"{info['policy']} has no [officer]: an officer arm needs one (rules 7)")
+            if cfg.officer == "ai":
+                log(cfg, "checking the officer's CLI")
+            officer.preflight()
+            info["officer"] = officer.describe()
 
         # the episode
         ports = port_block(cfg.port_slot if cfg.port_slot is not None else os.getpid() % PORT_SLOTS)
@@ -659,21 +811,50 @@ def run_episode(cfg: RunConfig) -> dict:
         log(cfg, f"starting: scale {cfg.scale}, to {end_s:.0f} s, {info['vehicles']} vehicles, {binary.name}")
         sim = Sim(spec, env, binary=binary, log=run_dir / "sim.log")
         get = lambda path: sim.api("GET", path)  # noqa: E731
-        arm.begin({"epoch": float(spec["epoch"]), "scenario": {k: sc[k] for k in ("name", "title", "brief", "duration_s")},
-                   "run_dir": run_dir, "step_s": cfg.step_s, "end_s": end_s, "get": get})
+        epoch = float(spec["epoch"])
+        scenario_ctx = {k: sc[k] for k in ("name", "title", "brief", "duration_s")}
+        arm.begin({"epoch": epoch, "scenario": scenario_ctx, "run_dir": run_dir, "step_s": cfg.step_s, "end_s": end_s,
+                   "get": get})
+        if officer is not None:
+            log(cfg, f"the officer ({cfg.officer}) comes on watch")
+            officer.begin({"sim": sim, "epoch": epoch, "scenario": scenario_ctx, "run_dir": run_dir, "end_s": end_s,
+                           "policy": policy_doc})
+            info["officer"] = officer.describe()
 
         decisions_f = open(run_dir / "decisions.jsonl", "a")
         truth_f = open(run_dir / "truth.jsonl", "a")
         files += [decisions_f, truth_f]
         counts: dict[str, dict[str, int]] = {}
-        t = 0.0
-        next_truth = 0.0
-        next_note = 300.0
+        state = {"next_truth": 0.0, "next_note": 300.0}
+        views: dict[str, Any] = {"posted": 0, "by_event": {}, "refused": {}, "examples": []}
+        info["views"] = views if cfg.views and arm.operator else None
+
+        def post_view(card: dict | None, event: str, at: float, open_s: float | None = None,
+                      action: str | None = None) -> None:
+            """What the console would post for a held order's card (best effort, as the console's)."""
+            if not cfg.views or arm.operator is None:
+                return
+            body = view_body(card, event, epoch, at, open_s, action)
+            if body is None:
+                return
+            st, ans = sim.api("POST", "/api/operator/view", body, operator=arm.operator)
+            if st == 200:
+                views["posted"] += 1
+                views["by_event"][event] = views["by_event"].get(event, 0) + 1
+            else:
+                views["refused"][str(st)] = views["refused"].get(str(st), 0) + 1
+                if len(views["examples"]) < 5:
+                    views["examples"].append({"t_s": round(at, 3), "event": event, "intent": body["intent_id"],
+                                              "status": st, "answer": ans})
 
         def apply(a: Action, at: float) -> None:
             req = request_of(a)
             status = answer = None
             retried = False
+            if a.action in ("approve", "reject") and req is not None and intent_id(a.item) is not None:
+                post_view(a.card, "decide", at, a.handling_s, a.action)
+            elif a.action in ("leave", "approve", "reject") and intent_id(a.item) is not None:
+                post_view(a.card, "close", at, a.handling_s)
             if req is not None:
                 method, path, body = req
                 status, answer = sim.api(method, path, body, operator=arm.operator)
@@ -689,36 +870,44 @@ def run_episode(cfg: RunConfig) -> dict:
             c = counts.setdefault(a.action, {})
             c[outcome] = c.get(outcome, 0) + 1
 
-        while True:
-            if t + 1e-9 >= next_truth:
+        def operator_stop(t: float) -> None:
+            if t + 1e-9 >= state["next_truth"]:
                 tr = sim.rpc({"op": "truth"})
                 tr.pop("ok", None)
                 truth_f.write(json.dumps(tr, separators=(",", ":")) + "\n")
-                next_truth += TRUTH_EVERY_S
+                state["next_truth"] += TRUTH_EVERY_S
             st, inbox = sim.api("GET", "/api/inbox")
             if st != 200 or not isinstance(inbox, dict):
                 raise RuntimeError(f"GET /api/inbox answered {st}: {inbox}")
             for _ in range(4):
                 acts = arm.step(inbox, t)
+                for o in arm.take_opened():
+                    post_view(o["card"], "open", o["at_s"])
                 if not acts:
                     break
                 for a in acts:
                     apply(a, t)
                 st, inbox = sim.api("GET", "/api/inbox")
-            if t >= next_note:
+            if t >= state["next_note"]:
                 n_pending = len(inbox.get("pending") or [])
-                log(cfg, f"t {t:.0f} s, {n_pending} pending, {sum(sum(c.values()) for c in counts.values())} "
+                tri = (inbox.get("counts") or {}).get("triage") or {}
+                extra = f", officer holds {tri.get('with_officer')}" if officer is not None else ""
+                log(cfg, f"t {t:.0f} s, {n_pending} pending{extra}, {sum(sum(c.values()) for c in counts.values())} "
                          f"actions, wall {time.monotonic() - t_wall:.0f} s")
-                next_note += 300.0
-            if t + 1e-9 >= end_s:
-                break
-            nxt = min(_next_grid(t, cfg.step_s), next_truth, end_s)
+                state["next_note"] += 300.0
+
+        def next_operator_stop(t: float) -> float:
+            nxt = min(_next_grid(t, cfg.step_s), state["next_truth"], end_s)
             w = arm.wake_at()
             if w is not None and w > t + 1e-9:
                 nxt = min(nxt, w)
-            sim.step(nxt)
-            t = nxt
+            return nxt
+
+        stepper = Stepper(sim, end_s, operator_stop, next_operator_stop, officer)
+        stepper.run()
         info["counts"] = counts
+        if officer is not None:
+            info["officer_turns"] = stepper.turns
         end = sim.end()
         info["sim"] = {"rpc_calls": sim.calls, "rpc_wait_s": round(sim.wait_s, 2), "t_end": end.get("t")}
         audit_src = Path(end.get("audit") or audit_src)
@@ -744,6 +933,12 @@ def run_episode(cfg: RunConfig) -> dict:
             close = getattr(arm, "close", None)
             if close:
                 close()
+        if officer is not None:
+            try:
+                info.update(officer.summary())
+                info["officer"] = officer.describe()
+            finally:
+                officer.close()
         if audit_src is not None and audit_src.exists():
             # the bridge's fleet file beside its log (platform and callsign per uid), for the measures
             fleet_src = audit_src.with_name(audit_src.stem + ".fleet.json")
@@ -814,6 +1009,27 @@ def add_run_args(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("--allow-other-auth", action="store_true",
                     help="the ai arm: accept a Claude Code login other than a subscription (may bill an API account)")
     ap.add_argument("--no-keep-prompts", action="store_true", help="the ai arm: do not keep each prompt's text")
+    ap.add_argument("--careful-table", default=None, help="the careful arm's rule table (default eval/headless/careful.toml)")
+    ap.add_argument("--no-views", action="store_true",
+                    help="do not post the console's view events (POST /api/operator/view) for the arm's handling")
+    ap.add_argument("--preflight-from", default=None,
+                    help="the ai arm: a batch's preflight record (JSON); check the CLI's login but make no model call")
+    g = ap.add_argument_group("the watch officer (eval/headless/officer.py)")
+    g.add_argument("--officer-model", default="sonnet", help="the officer's model (default sonnet)")
+    g.add_argument("--officer-effort", default="medium", help="the officer's effort (default medium)")
+    g.add_argument("--officer-strong-model", default=None,
+                   help="the model the officer consults for a grave item (default: the officer's own model)")
+    g.add_argument("--officer-no-escalation", action="store_true", help="the officer never consults a stronger model")
+    g.add_argument("--officer-poll-s", type=float, default=2.0, help="simulated seconds between its polls (default 2)")
+    g.add_argument("--officer-max-wakes", type=int, default=400, help="its wakes per run at most (default 400)")
+    g.add_argument("--officer-max-wakes-per-hour", type=int, default=60,
+                   help="its wakes per simulated hour at most (default 60, the live driver's): past it the officer "
+                        "stays on watch unwoken and what it holds reaches the person at each item's deadline")
+    g.add_argument("--officer-max-tokens", type=int, default=40_000_000,
+                   help="its tokens per run at most, cache reads included (default 40,000,000: its one "
+                        "long session rereads its context at every model call)")
+    g.add_argument("--officer-max-usd", type=float, default=None, help="its spend per run at most (the CLI's estimate)")
+    g.add_argument("--officer-turn-timeout-s", type=float, default=900.0, help="wall seconds a turn may take at most")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -821,6 +1037,8 @@ def main(argv: list[str] | None = None) -> int:
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("scenario")
     ap.add_argument("--arm", choices=ARMS, required=True)
+    ap.add_argument("--officer", choices=OFFICERS, default="none",
+                    help="the AI watch officer beside the arm: none (default), ai (a model) or fake (deterministic)")
     ap.add_argument("--seed", type=int, default=None)
     ap.add_argument("--scale", type=float, default=1.0)
     ap.add_argument("--policy", default=None, help="the policy file (default: the scenario's)")
@@ -840,14 +1058,21 @@ def main(argv: list[str] | None = None) -> int:
         envs = parse_env(a.envs)
     except ValueError as e:
         ap.error(str(e))
-    out = Path(a.out) if a.out else default_out(a.scenario, a.arm, a.seed, a.scale, a.variant)
+    out = Path(a.out) if a.out else default_out(a.scenario, label(a.arm, a.officer), a.seed, a.scale, a.variant)
     cfg = RunConfig(scenario=a.scenario, arm=a.arm, out=out, seed=a.seed, scale=a.scale, policy=a.policy,
                     sets=sets, set_new=a.set_new, env=envs, end_s=a.end_s, step_s=a.step_s,
                     handling_s=a.handling_s, clock=a.clock, variant=a.variant, port_slot=a.port_slot,
                     binary=a.binary, measure=not a.no_measure, backend=a.backend, model=a.model,
                     effort=a.effort or None, max_calls=a.max_calls, max_tokens=a.max_tokens, max_usd=a.max_usd,
                     batch_max=a.batch_max, call_timeout_s=a.call_timeout_s, allow_other_auth=a.allow_other_auth,
-                    keep_prompts=not a.no_keep_prompts, quiet=a.quiet)
+                    keep_prompts=not a.no_keep_prompts, quiet=a.quiet, preflight_from=a.preflight_from,
+                    careful_table=a.careful_table, views=not a.no_views, officer=a.officer,
+                    officer_model=a.officer_model, officer_effort=a.officer_effort,
+                    officer_strong_model=a.officer_strong_model, officer_escalation=not a.officer_no_escalation,
+                    officer_poll_s=a.officer_poll_s, officer_max_wakes=a.officer_max_wakes,
+                    officer_max_wakes_per_hour=a.officer_max_wakes_per_hour,
+                    officer_max_tokens=a.officer_max_tokens, officer_max_usd=a.officer_max_usd,
+                    officer_turn_timeout_s=a.officer_turn_timeout_s)
     info = run_episode(cfg)
     return 0 if info.get("ok") else 1
 

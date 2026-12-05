@@ -3,6 +3,13 @@
 # Arms: nobody answers (policy's default on silence), a script that approves or rejects everything
 # ten seconds an item, and a model that makes every operator decision (on your own claude login).
 # The model arm is run apart, on the base policy:  ... --arms ai --only-variants base --seeds 11,12
+# (--only-variants runs only the named variants; the batch directory keeps the others' runs).
+# The person with the AI watch officer (eval/headless/officer.py) beside the person alone, both on
+# the base policy:  ... --arms ai,silent --officers none,ai --only-variants base --seeds 11
+# (filed as ai, ai+officer, silent, silent+officer; --officers fake runs the deterministic
+# stand-in instead, no model). A deterministic reader of the cards:  ... --arms careful
+# (its rule table: eval/headless/careful.toml). A batch checks the model CLI once for all its
+# model runs (preflight.json); --parallel may exceed nine (port blocks are labels only).
 out = "logs/headless/batches/first-measure"
 scenarios = ["harbour-city", "wind-event"]
 seeds = [11, 12, 13]
@@ -17,6 +24,12 @@ backend = "claude"
 model = "sonnet"
 effort = "medium"
 max_calls = 200
+
+# the AI watch officer, where a run has one (--officers ai)
+[officer]
+model = "sonnet"
+effort = "medium"
+max_usd = 30
 
 [[variant]]
 name = "base"

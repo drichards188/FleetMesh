@@ -1,0 +1,870 @@
+"""The AI watch officer in a headless run: `--officer none|ai|fake` (eval/headless/run.py).
+
+In a live run the watch officer (agents/watch_officer.py, rules 7, docs/design/watch-officer.md)
+triages every held order and alert before the person: while it is on watch the bridge routes each
+new item to it first, it settles the notices the policy lets it settle, turns down some of the
+dispatcher's held orders, escalates the rest with a one-line recommendation, recommends plays,
+and approves nothing; an item it leaves reaches the person at its deadline (`[officer.deadline_s]`)
+marked untriaged, and when it makes no MCP call for `absent_after_s` everything it holds goes to
+the person. Here the same officer runs beside any operator arm, so that "the person alone" and
+"the person with the officer" are two arms of one batch:
+
+    none   no officer: nothing is routed for triage (the bridge's Inbox as before)
+    ai     the model officer, as live as it can be made: agents/watch/prompt.md with the
+           scenario's title and brief (`watch_officer.build_prompt`, no operator tasking, the CLI's
+           tool prefix), the wake table and budgets (agents/watch/wake.py `Waker`), the update it
+           is woken with (agents/watch/picture.py `Poller`, `compose`, `render_mine`), the CLI
+           (agents/watch/claude.py `ClaudeBackend`: one long-lived `claude -p` on the user's own
+           login, the stronger model's consult in a process of its own) and the policy's
+           `[officer] agent` (`agent-watch`). Its CLI reaches the bridge's MCP tools through
+           eval/headless/mcp_relay.py, and each call is answered by the bridge's own `/mcp`
+           service in the episode (the `mcp_http` op), so the bridge sees the officer exactly as
+           it sees a live one: its calls keep it on watch, its verdicts are checked against the
+           policy and logged (`triage.*`).
+    fake   a deterministic stand-in, no model: at each wake it reads `get_inbox` and gives every
+           item that waits for it a verdict, soonest deadline first: `handled` for an alert the
+           policy lets it settle (`[officer.handle] alerts`), `escalated` with a fixed line for a
+           held order and for any other alert. It turns nothing down, recommends no play and
+           posts no summary. For tests and script batches that need triage without a model.
+
+The run's group is the arm with the officer named (`label`): `ai+officer`, `silent+officer`,
+`approve-all+fake-officer`; run.json's `arm` is that label (eval/measure groups by variant and
+arm), `operator_arm` the operator's arm, and `officer` what the officer was.
+
+## One clock, two actors
+
+The runner (run.py `Stepper`) stops the simulated clock at the operator's instants (its grid,
+the truth samples, the instants its decisions land) and at the officer's (a poll every `poll_s`,
+2 s as the live driver's, which also keeps it on watch). At an officer stop it reads what
+changed (`get_changes`) and the wake table says whether to wake; a wake starts a turn at that
+instant, t0, unless a turn is running.
+
+While the officer thinks the world goes on, and so does the operator:
+
+- **Charged clock.** Each tool call the officer makes is answered at t0 plus the officer's own
+  thinking time so far: the wall time its CLI took, at 1x (a live officer's world moves while it
+  thinks), less every moment it waited on the runner for an answer. Before answering, the runner
+  moves the world to that instant, stopping at every operator stop and officer poll on the way:
+  the operator reads its Inbox, decides, and its decisions land meanwhile, so the officer's turn
+  never freezes the operator. The turn ends at t0 plus all of its own time; the officer may wake
+  again from then.
+- **The two never think at the same wall moment**, so neither is charged for the other: while
+  the officer's CLI thinks the runner waits for its next call, and while the runner moves the
+  world (an operator's model call included) the officer's call waits, which is not its time.
+- **The operator's charge** is unchanged (its arm's: latency.py's token charge for the ai arm,
+  `handling_s` for the scripts): its look starts at its stop and lands later, whatever the
+  officer is doing.
+- **Why wall time for the officer.** A turn is several model calls with tool calls between them,
+  and the CLI reports tokens only when the turn ends, so the instant of a call inside a turn
+  cannot be priced from tokens. Each turn's token charge (latency.py: `a_s` per model call plus
+  its tokens and tool calls) is recorded beside its wall charge, for comparison.
+- **The fake officer** thinks `a_s` before its first call, `c_s` between calls and `a_s` after
+  the last (latency.toml): its turns are deterministic.
+- **Paused clock.** The world waits for both: every call of a turn is answered at t0 and the
+  turn ends there.
+- A call past the run's end is answered at the end.
+
+## Records and budgets
+
+`officer.jsonl` (one line per wake, turn, verdict refused or stop, with the simulated time),
+`model_calls.jsonl` lines with `"actor": "officer"` (one per turn: its update's hash, the model,
+the CLI's usage and cost estimate, the wall and the charge, every tool call with its simulated
+instant and result), `model_prompts.jsonl` (each update's text, `"actor": "officer"`),
+`officer_prompt.md` (the system prompt), and in run.json `officer` (what it was) and
+`officer_spend` (wakes, turns, verdicts, tokens, cost, time). The live budgets apply on the
+simulated clock (wakes per hour and per run, tool turns per wake, consults of the stronger model),
+with `max_tokens` and `max_usd` (the CLI's own estimate) per run. When a budget is spent, or the
+CLI stops (a usage limit, three crashes in ten minutes, a lockdown breach, no MCP tools), the
+officer goes off watch: it makes no more MCP calls, so the bridge hands what it holds to the
+person `absent_after_s` later, as in a live run.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import queue
+import shutil
+import sys
+import tempfile
+import time
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any, Iterator
+
+from . import REPO
+from .latency import Latency
+
+if str(REPO / "agents") not in sys.path:
+    sys.path.insert(0, str(REPO / "agents"))
+from watch.backend import BackendCrashed, LimitReached, LockdownBreach, PreflightError, excerpt  # noqa: E402
+from watch.picture import Poller, compose, render_mine  # noqa: E402
+from watch.wake import Budgets, Wake, Waker  # noqa: E402
+
+OFFICERS = ("none", "ai", "fake")
+DEFAULT_AGENT = "agent-watch"
+RESULT_EXCERPT = 400
+
+FAKE_HANDLED = "fake officer: a notice the policy lets the officer settle ({kind}); automation is on it, no action"
+FAKE_ESCALATED_NOTE = "fake officer: escalates every held order and every alert it may not settle"
+FAKE_RECOMMEND_HELD = "Not read: decide this held order yourself (fake officer)"
+FAKE_RECOMMEND_ALERT = "Not read: this alert is yours to judge (fake officer)"
+
+
+def label(arm: str, officer: str) -> str:
+    """The run's group name: the operator's arm, and the officer when there is one."""
+    if officer == "none":
+        return arm
+    return f"{arm}+{'officer' if officer == 'ai' else 'fake-officer'}"
+
+
+def parse_label(name: str) -> tuple[str, str]:
+    """`ai+officer` -> ("ai", "ai"); `silent+fake-officer` -> ("silent", "fake"); `ai` -> ("ai", "none")."""
+    for suffix, officer in (("+fake-officer", "fake"), ("+officer", "ai")):
+        if name.endswith(suffix):
+            return name[: -len(suffix)], officer
+    return name, "none"
+
+
+def policy_officer(policy: dict) -> dict | None:
+    """The policy's `[officer]` table (parsed TOML), or None when it has none."""
+    o = policy.get("officer")
+    return o if isinstance(o, dict) else None
+
+
+@dataclass
+class OfficerConfig:
+    kind: str = "none"
+    backend: str = "claude"
+    model: str = "sonnet"
+    effort: str = "medium"
+    strong_model: str | None = None  # the consult's model (default: the routine one)
+    strong_effort: str = "high"
+    escalation: bool = True
+    poll_s: float = 2.0
+    max_wakes: int = 400
+    max_wakes_per_hour: int = 60
+    max_turns_per_wake: int = 12
+    max_escalations: int = 6
+    heartbeat_s: float = 60.0
+    coalesce_s: float = 3.0
+    min_gap_s: float = 10.0
+    max_tokens: int = 40_000_000
+    max_usd: float | None = None
+    turn_timeout_s: float = 900.0  # wall seconds; the runner's own waits are inside it
+    error_backoff_s: float = 30.0  # simulated seconds after a failed turn, doubling
+    error_backoff_max_s: float = 900.0
+    allow_other_auth: bool = False
+    claude_bin: str = "claude"
+
+    def budgets(self) -> Budgets:
+        return Budgets(max_wakes_per_hour=self.max_wakes_per_hour, max_turns_per_wake=self.max_turns_per_wake,
+                       max_escalations=self.max_escalations, max_wakes=self.max_wakes, heartbeat_s=self.heartbeat_s,
+                       coalesce_s=self.coalesce_s, min_gap_s=self.min_gap_s)
+
+
+class Intervals:
+    """A union of wall-clock intervals (when the officer waited on the runner)."""
+
+    def __init__(self) -> None:
+        self.spans: list[tuple[float, float]] = []
+
+    def add(self, a: float, b: float) -> None:
+        if b > a:
+            self.spans.append((a, b))
+
+    def covered(self, lo: float, hi: float) -> float:
+        """How much of [lo, hi] the union covers."""
+        cut = sorted((max(a, lo), min(b, hi)) for a, b in self.spans if b > lo and a < hi)
+        total, cur_a, cur_b = 0.0, None, None
+        for a, b in cut:
+            if cur_b is None or a > cur_b:
+                if cur_b is not None:
+                    total += cur_b - cur_a
+                cur_a, cur_b = a, b
+            else:
+                cur_b = max(cur_b, b)
+        if cur_b is not None:
+            total += cur_b - cur_a
+        return total
+
+
+def own_time(w0: float, w: float, held: Intervals) -> float:
+    """The officer's own time from the turn's start w0 to wall instant w: the wall time less
+    what it spent waiting on the runner."""
+    return max(0.0, (w - w0) - held.covered(w0, w))
+
+
+@dataclass
+class Lane:
+    """The back-off of one model (routine or consult), on the simulated clock."""
+
+    streak: int = 0
+    wait_s: float = 0.0
+    until: float = 0.0  # epoch seconds (simulated)
+
+    def reset(self) -> None:
+        self.streak, self.wait_s, self.until = 0, 0.0, 0.0
+
+
+@dataclass
+class TurnRecord:
+    n: int
+    wake: int
+    purpose: str  # wake | consult | renamed
+    t_s: float
+    end_s: float = 0.0
+    model: str | None = None
+    calls: list[dict] = field(default_factory=list)
+    usage: dict | None = None
+    usd: float | None = None
+    num_turns: int | None = None
+    wall_s: float = 0.0
+    own_wall_s: float = 0.0
+    held_wall_s: float = 0.0
+    charge_s: float = 0.0
+    charge_basis: str = "wall"
+    token_charge_s: float | None = None
+    stop: str | None = None
+    error: str | None = None
+    text: str = ""
+    update_sha256: str | None = None
+
+
+def _sha(s: str) -> str:
+    return hashlib.sha256(s.encode()).hexdigest()
+
+
+def _tokens(usage: dict | None) -> dict[str, int]:
+    u = usage or {}
+    return {"input": int(u.get("input_tokens") or 0), "cache_write": int(u.get("cache_creation_input_tokens") or 0),
+            "cache_read": int(u.get("cache_read_input_tokens") or 0), "output": int(u.get("output_tokens") or 0)}
+
+
+def waiting_items(inbox: dict, deadlines: dict[str, float] | None = None) -> list[tuple[str, str, str]]:
+    """The items of a `get_inbox` answer (the officer's view) that wait for its verdict:
+    (item, class, kind), soonest deadline first where the wake said it (`triage.item` changes'
+    `deadline_t`), else in the Inbox's order."""
+    out: list[tuple[str, str, str, float, int]] = []
+    dl = deadlines or {}
+    n = 0
+    for card in inbox.get("pending") or []:
+        tri = card.get("triage") if isinstance(card, dict) else None
+        if isinstance(tri, dict) and tri.get("stage") == "with_officer" and tri.get("item"):
+            out.append((tri["item"], "held", str(card.get("kind")), dl.get(tri["item"], float("inf")), n))
+            n += 1
+    for a in inbox.get("alerts") or []:
+        tri = a.get("triage") if isinstance(a, dict) else None
+        if isinstance(tri, dict) and tri.get("stage") == "with_officer" and tri.get("item"):
+            out.append((tri["item"], "alert", str(a.get("kind")), dl.get(tri["item"], float("inf")), n))
+            n += 1
+    out.sort(key=lambda x: (x[3], x[4]))
+    return [(k, c, kind) for k, c, kind, _, _ in out]
+
+
+def fake_verdict(item: str, cls: str, kind: str, handle_alerts: set[str]) -> dict:
+    """The fake officer's verdict on one item (the `triage_item` arguments)."""
+    if cls == "alert" and kind in handle_alerts:
+        return {"item": item, "verdict": "handled", "note": FAKE_HANDLED.format(kind=kind)}
+    rec = FAKE_RECOMMEND_ALERT if cls == "alert" else FAKE_RECOMMEND_HELD
+    return {"item": item, "verdict": "escalated", "note": FAKE_ESCALATED_NOTE, "recommendation": rec}
+
+
+class HeadlessOfficer:
+    """The officer of one headless run. The runner calls `begin`, then at each officer stop
+    `poll(t)` and `due(t)`, and for a wake `turn(wake, stepper)`; `next_stop(t)` says when it
+    wants the clock stopped next (None: off watch)."""
+
+    def __init__(self, cfg: OfficerConfig, clock: str = "charged", latency: Latency | None = None,
+                 backend: Any = None, keep_prompts: bool = True):
+        if cfg.kind not in ("ai", "fake"):
+            raise ValueError(f"an officer is ai or fake, not {cfg.kind!r}")
+        if clock not in ("charged", "paused"):
+            raise ValueError(f"clock is charged or paused, not {clock!r}")
+        if cfg.poll_s <= 0:
+            raise ValueError("the officer's poll_s must be above 0")
+        self.cfg = cfg
+        self.kind = cfg.kind
+        self.clock = clock
+        self.latency = latency or Latency.load()
+        self.keep_prompts = keep_prompts
+        self.waker = Waker(cfg.budgets(), escalation=cfg.escalation and cfg.kind == "ai")
+        self.backend = backend
+        self.agent = DEFAULT_AGENT
+        self.policy: dict = {}
+        self.handle_alerts: set[str] = set()
+        self.ctx: dict = {}
+        self.sim: Any = None
+        self.session: Any = None
+        self.poller: Poller | None = None
+        self.aio: asyncio.AbstractEventLoop | None = None
+        self.loop_thread: Any = None
+        self.relay: Any = None
+        self.cli_dir: Path | None = None
+        self.prompt_text: str | None = None
+        self.next_poll = 0.0
+        self.busy = False
+        self.off: dict | None = None
+        self.lanes = {"routine": Lane(), "consult": Lane()}
+        self.crashes: list[float] = []
+        self.consult_notes: list[str] = []
+        self.init_logged = False
+        self.bridge_tools: set[str] = set()
+        self.preflight_info: dict | None = None
+        self.n = 0
+        self.wake_deadlines: dict[str, float] = {}
+        self.fake_done: set[str] = set()
+        self._deferred_logged = False
+        self.totals: dict[str, Any] = {
+            "wakes": 0, "turns": 0, "consults": 0, "failed_turns": 0, "model_calls": 0, "tool_calls": 0,
+            "input": 0, "cache_write": 0, "cache_read": 0, "output": 0, "usd": None,
+            "wall_s": 0.0, "own_wall_s": 0.0, "charge_s": 0.0, "token_charge_s": 0.0, "polls": 0,
+            "poll_errors": 0, "busy_s": 0.0, "deferrals": 0}
+        self.verdicts: dict[str, dict[str, int]] = {}
+        self.other_tools: dict[str, int] = {}
+        self._files: dict[str, Any] = {}
+
+    # ---- lifecycle ------------------------------------------------------------------------
+
+    def preflight(self) -> dict:
+        """The CLI and its login (no model call), as the live driver's `--preflight`."""
+        if self.kind == "fake":
+            self.preflight_info = {"backend": "fake"}
+            return self.preflight_info
+        # the endpoint and prompt are not read by a preflight (the CLI's version and login only)
+        backend = self.backend or self._make_backend(Path(tempfile.gettempdir()), "http://127.0.0.1:1/mcp",
+                                                     Path(tempfile.gettempdir()) / "unused-prompt.md")
+        self.preflight_info = asyncio.run(backend.preflight())
+        return self.preflight_info
+
+    def _make_backend(self, run_dir: Path, url: str, prompt_path: Path):
+        if self.cfg.backend != "claude":
+            raise NotImplementedError(
+                f"the headless officer runs on claude only, not {self.cfg.backend!r} (agents/watch/codex.py "
+                "would need its MCP endpoint relayed the same way)")
+        from watch.claude import ClaudeBackend, ClaudeConfig
+
+        cfg = ClaudeConfig(bin=self.cfg.claude_bin, model=self.cfg.model, effort=self.cfg.effort,
+                           strong_model=self.cfg.strong_model or self.cfg.model, strong_effort=self.cfg.strong_effort,
+                           max_budget_usd=None, allow_other_auth=self.cfg.allow_other_auth)
+        return ClaudeBackend(cfg, run_dir, url, self.agent, None, prompt_path, max_turns=self.cfg.max_turns_per_wake)
+
+    def begin(self, ctx: dict) -> None:
+        """`ctx`: `sim` (the episode), `epoch`, `run_dir`, `scenario` (title, brief), `end_s`,
+        `policy` (the run's parsed policy)."""
+        self.ctx = ctx
+        self.sim = ctx["sim"]
+        off = policy_officer(ctx.get("policy") or {})
+        if off is None:
+            raise ValueError("the run's policy has no [officer]: nothing would be routed to an officer")
+        self.agent = str(off.get("agent") or DEFAULT_AGENT)
+        self.policy = off
+        self.handle_alerts = set(((off.get("handle") or {}).get("alerts")) or [])
+        run_dir = ctx.get("run_dir")
+        if run_dir is not None:
+            self._files["log"] = open(Path(run_dir) / "officer.jsonl", "a")
+            self._files["calls"] = open(Path(run_dir) / "model_calls.jsonl", "a")
+            if self.keep_prompts:
+                self._files["prompts"] = open(Path(run_dir) / "model_prompts.jsonl", "a")
+        from .sim import HeadlessSession
+
+        self.session = HeadlessSession(self.sim, self.agent, via="http")
+        self.poller = Poller(lambda: self.session)
+        self.aio = asyncio.new_event_loop()
+        info = self.aio.run_until_complete(self.poller.open())
+        self.bridge_tools = set(info.get("tools") or [])
+        self.log("connected", t_s=0.0, agent=self.agent, cursor=info.get("cursor"), tools=sorted(self.bridge_tools))
+        if self.kind == "ai":
+            self._start_cli(ctx)
+
+    def _start_cli(self, ctx: dict) -> None:
+        from watch_officer import build_prompt, make_run_dir
+        from watch.claude import FLEETMESH_PREFIX
+
+        from .mcp_relay import LoopThread, Relay, bridge_instructions
+
+        sc = ctx.get("scenario") or {}
+        # the brief as scripts/up.sh writes it for a live officer: the title, then the scenario's brief
+        brief = f"# {sc.get('title') or ''}\n\n{(sc.get('brief') or '').strip()}"
+        self.prompt_text = build_prompt(brief, tasking=False, tool_prefix=FLEETMESH_PREFIX)
+        self.cli_dir = make_run_dir(None)
+        prompt_path = self.cli_dir / "system-prompt.md"
+        prompt_path.write_text(self.prompt_text)
+        run_dir = ctx.get("run_dir")
+        if run_dir is not None:
+            (Path(run_dir) / "officer_prompt.md").write_text(self.prompt_text)
+            if self._files.get("prompts"):
+                self._write("prompts", {"actor": "officer", "n": 0, "kind": "system", "sha256": _sha(self.prompt_text),
+                                        "text": self.prompt_text})
+        self.loop_thread = LoopThread("officer")
+        self.relay = Relay(self.sim.tool_defs(), self.agent, bridge_instructions())
+        url = self.loop_thread.run(self.relay.start(), timeout=30)
+        if self.backend is None:
+            self.backend = self._make_backend(self.cli_dir, url, prompt_path)
+        else:  # an injected backend (tests) is told where the endpoint is
+            for k, v in (("url", url), ("run_dir", self.cli_dir), ("prompt_path", prompt_path)):
+                if hasattr(self.backend, k):
+                    setattr(self.backend, k, v)
+        if hasattr(self.backend, "fleetmesh_tools"):
+            self.backend.fleetmesh_tools = set(self.bridge_tools)
+        started = self.loop_thread.run(self.backend.start(), timeout=60)
+        self.log("backend.start", t_s=0.0, url=url, **{k: v for k, v in (started or {}).items() if k != "argv"})
+
+    def close(self) -> None:
+        if self.loop_thread is not None:
+            try:
+                if self.backend is not None and hasattr(self.backend, "stop"):
+                    self.loop_thread.run(self.backend.stop(), timeout=30)
+            except Exception as e:  # noqa: BLE001 (closing is best effort)
+                self.log("close.error", error=f"{type(e).__name__}: {e}")
+            try:
+                if self.relay is not None:
+                    self.loop_thread.run(self.relay.stop(), timeout=10)
+            except Exception:  # noqa: BLE001
+                pass
+            self.loop_thread.close()
+            self.loop_thread = None
+        if self.aio is not None:
+            self.aio.close()
+            self.aio = None
+        if self.cli_dir is not None:
+            shutil.rmtree(self.cli_dir, ignore_errors=True)
+            self.cli_dir = None
+        for f in self._files.values():
+            try:
+                f.close()
+            except OSError:
+                pass
+        self._files = {}
+
+    # ---- records ---------------------------------------------------------------------------
+
+    def _write(self, which: str, rec: dict) -> None:
+        f = self._files.get(which)
+        if f is not None:
+            f.write(json.dumps(rec, default=str, ensure_ascii=False) + "\n")
+            f.flush()
+
+    def log(self, kind: str, **fields: Any) -> None:
+        self._write("log", {"kind": kind, **fields})
+
+    def describe(self) -> dict:
+        b = self.backend.describe() if self.backend is not None and hasattr(self.backend, "describe") else None
+        return {"id": self.agent, "kind": "model" if self.kind == "ai" else "fake", "backend": self.cfg.backend if self.kind == "ai" else "fake",
+                "model": self.cfg.model if self.kind == "ai" else None,
+                "strong_model": (self.cfg.strong_model or self.cfg.model) if self.kind == "ai" else None,
+                "effort": self.cfg.effort if self.kind == "ai" else None, "escalation": self.waker.escalation,
+                "clock": self.clock, "charge": ("wall time at 1x, less its waits on the runner" if self.kind == "ai"
+                                                 else "a_s before the first call, c_s between, a_s after the last"),
+                "latency": self.latency.as_dict(), "poll_s": self.cfg.poll_s, "budgets": asdict(self.cfg.budgets()),
+                "max_tokens": self.cfg.max_tokens, "max_usd": self.cfg.max_usd,
+                "turn_timeout_s": self.cfg.turn_timeout_s,
+                "prompt_sha256": _sha(self.prompt_text) if self.prompt_text else None,
+                "policy_officer": self.policy or None, "cli": b, "preflight": self.preflight_info}
+
+    def summary(self) -> dict:
+        tt = self.totals
+        tokens = tt["input"] + tt["cache_write"] + tt["cache_read"] + tt["output"]
+        return {"officer_spend": {
+            "wakes": tt["wakes"], "turns": tt["turns"], "consults": tt["consults"], "failed_turns": tt["failed_turns"],
+            "model_calls": tt["model_calls"], "tool_calls": tt["tool_calls"], "polls": tt["polls"],
+            "deferrals": tt["deferrals"],
+            "poll_errors": tt["poll_errors"],
+            "input_tokens": tt["input"], "cache_write_tokens": tt["cache_write"], "cache_read_tokens": tt["cache_read"],
+            "output_tokens": tt["output"], "tokens": tokens,
+            "usd": None if tt["usd"] is None else round(tt["usd"], 6),
+            "usd_is": "the CLI's own estimate (total_cost_usd); a subscription is not billed by it",
+            "wall_s": round(tt["wall_s"], 2), "own_wall_s": round(tt["own_wall_s"], 2),
+            "charge_s": round(tt["charge_s"], 2), "token_charge_s": round(tt["token_charge_s"], 2),
+            "busy_s": round(tt["busy_s"], 2),
+            "verdicts": self.verdicts, "other_tools": self.other_tools,
+            "off_watch": self.off, "budget": {"max_tokens": self.cfg.max_tokens, "max_usd": self.cfg.max_usd,
+                                              "max_wakes": self.cfg.max_wakes,
+                                              "max_wakes_per_hour": self.cfg.max_wakes_per_hour},
+            "relay": None if self.relay is None else {"calls": self.relay.n_calls, "refused": self.relay.refused}}}
+
+    # ---- the runner's hooks ------------------------------------------------------------------
+
+    def epoch_s(self, t: float) -> float:
+        return float(self.ctx.get("epoch") or 0.0) + t
+
+    def next_stop(self, t: float) -> float | None:
+        """The next instant after `t` the officer wants the clock stopped (its poll), or None
+        when it is off watch."""
+        if self.off is not None:
+            return None
+        return self.next_poll if self.next_poll > t + 1e-9 else t + self.cfg.poll_s
+
+    def poll(self, t: float) -> None:
+        """Read what changed (as agent, through `/mcp`: it keeps the officer on watch)."""
+        if self.off is not None:
+            return
+        self.next_poll = t + self.cfg.poll_s
+        self.totals["polls"] += 1
+        try:
+            changes = self.aio.run_until_complete(self.poller.poll())
+        except Exception as e:  # noqa: BLE001 (the watch goes on; a few misses in a row are logged)
+            self.totals["poll_errors"] += 1
+            if self.totals["poll_errors"] in (1, 5) or self.totals["poll_errors"] % 30 == 0:
+                self.log("poll.error", t_s=round(t, 3), error=f"{type(e).__name__}: {e}")
+            return
+        for c in changes:
+            if isinstance(c, dict) and c.get("kind") == "triage.item" and isinstance(c.get("deadline_t"), (int, float)):
+                self.wake_deadlines[str(c.get("item"))] = float(c["deadline_t"])
+        if changes:
+            self.waker.add(changes, self.epoch_s(t))
+            for change, error in self.waker.take_dropped():
+                self.log("change.dropped", t_s=round(t, 3), error=error, change=str(change)[:500])
+
+    def due(self, t: float) -> Wake | None:
+        """The wake to run now, if any (the live driver's choice, on the simulated clock)."""
+        if self.off is not None or self.busy:
+            return None
+        end_s = self.ctx.get("end_s")
+        if end_s is not None and t + 1e-9 >= float(end_s):
+            return None  # the run ends here: a turn now could act on nothing
+        now = self.epoch_s(t)
+        if self.waker.exhausted():
+            self.go_off(t, "budget: wakes per run")
+            return None
+        routine = self.lanes["routine"]
+        if now < routine.until:
+            if now >= self.lanes["consult"].until:
+                return self.waker.due(now, escalating_only=True)
+            return None
+        wake = self.waker.due(now)
+        if wake is None and self.waker.deferred and not self._deferred_logged:
+            # as the live driver logs it: the hour's wakes are spent; it stays on watch, and what
+            # it holds reaches the person at each item's deadline
+            self._deferred_logged = True
+            self.totals["deferrals"] += 1
+            self.log("budget.deferred", t_s=round(t, 3), what="wakes per hour",
+                     max_wakes_per_hour=self.waker.budgets.max_wakes_per_hour, pending=len(self.waker.pending))
+        if wake is not None:
+            self._deferred_logged = False
+        return wake
+
+    def go_off(self, t: float, why: str) -> None:
+        if self.off is None:
+            self.off = {"at_s": round(t, 3), "why": why}
+            self.log("off_watch", t_s=round(t, 3), why=why)
+
+    # ---- one wake ------------------------------------------------------------------------
+
+    def turn(self, wake: Wake, rt: Any) -> None:
+        """Run the wake's turn on the runner `rt` (`t`, `end_s`, `advance_to(t)`): its tool calls
+        at their simulated instants, the world moving meanwhile."""
+        self.busy = True
+        t0 = rt.t
+        try:
+            self._wake(wake, rt)
+        finally:
+            self.busy = False
+            self.totals["busy_s"] += rt.t - t0
+
+    def _wake(self, wake: Wake, rt: Any) -> None:
+        t0 = rt.t
+        now = self.epoch_s(t0)
+        self.totals["wakes"] += 1
+        escalate = bool(wake.escalate) and now >= self.lanes["consult"].until
+        if wake.escalate and not escalate:
+            self.waker.unescalate(wake)
+        try:
+            mine = render_mine(self.aio.run_until_complete(self.poller.mine()), now)
+        except Exception:  # noqa: BLE001 (the update goes out without the list)
+            mine = ["(could not read your intents: use get_intents with mine)"]
+        notes = [] if escalate else list(self.consult_notes)
+        text = compose(wake, mine, self.budget_line(wake), notes, now, first=wake.reason == "start",
+                       tasking=None, me=self.agent, can_reply=False)
+        if escalate:
+            from watch_officer import CONSULT_HEAD
+
+            text = CONSULT_HEAD.format(why="; ".join(wake.escalate_why), agent=self.agent) + text
+        self.log("wake", t_s=round(t0, 3), n=wake.n, reason=wake.reason, why=wake.why, escalated=escalate,
+                 escalate_why=wake.escalate_why if escalate else [], changes=len(wake.changes),
+                 update_sha256=_sha(text))
+        if self.kind == "fake":
+            self._fake_turn(wake, t0, rt, text)
+            return
+        rec, outcome, err = self._cli_turn(wake, t0, rt, text, escalate, "consult" if escalate else "wake")
+        self._after(wake, rec, outcome, err, escalate, rt, text)
+
+    def budget_line(self, wake: Wake) -> str:
+        b = self.waker.budgets
+        left = max(0, b.max_escalations - self.waker.escalations)
+        return (f"Budget: this is wake {wake.n} of at most {b.max_wakes} this run ({b.max_wakes_per_hour} an "
+                f"hour); you have up to {b.max_turns_per_wake} tool turns for this update; "
+                f"{left} escalations to the senior model left.")
+
+    # ---- a tool call at its instant -------------------------------------------------------
+
+    def _serve(self, rt: Any, at: float, tool: str, args: dict, rec: TurnRecord) -> dict:
+        """Move the world to `at` (never back, never past the end), then run the call as the
+        officer through the bridge's `/mcp`."""
+        at = min(max(at, rt.t), rt.end_s)
+        rt.advance_to(at)
+        try:
+            out = self.sim.mcp_http(self.agent, (self.agent, "0.1"), tool, args)
+            out = {k: v for k, v in out.items() if k != "ok"}
+        except Exception as e:  # noqa: BLE001 (a failed request is the CLI's tool error, not the run's)
+            out = {"is_error": True, "structured": {"error": f"{type(e).__name__}: {e}"}}
+        self._count(tool, args, out)
+        rec.calls.append({"t_s": round(rt.t, 3), "name": tool, "input": args,
+                          "is_error": bool(out.get("is_error")) or "protocol_error" in out,
+                          "result": excerpt(json.dumps(out.get("structured", out.get("protocol_error")), default=str),
+                                            RESULT_EXCERPT)})
+        return out
+
+    def _count(self, tool: str, args: dict, out: dict) -> None:
+        self.totals["tool_calls"] += 1
+        ok = not out.get("is_error") and "protocol_error" not in out
+        if tool == "triage_item":
+            v = str(args.get("verdict"))
+            c = self.verdicts.setdefault(v, {"accepted": 0, "refused": 0})
+            c["accepted" if ok else "refused"] += 1
+        else:
+            key = tool if ok else f"{tool} (refused)"
+            self.other_tools[key] = self.other_tools.get(key, 0) + 1
+
+    # ---- the fake officer -----------------------------------------------------------------
+
+    def _fake_calls(self) -> Iterator[tuple[str, dict]]:
+        inbox = yield ("get_inbox", {})
+        items = waiting_items((inbox or {}).get("structured") or {}, self.wake_deadlines)
+        for item, cls, kind in items:
+            # the bridge's view (decision/mod.rs `inbox_json`) marks an alert the officer handled
+            # as with_officer again; the fake remembers its own verdicts and does not repeat one
+            if item in self.fake_done:
+                continue
+            out = yield ("triage_item", fake_verdict(item, cls, kind, self.handle_alerts))
+            if not (out or {}).get("is_error") and "protocol_error" not in (out or {}):
+                self.fake_done.add(item)
+
+    def _fake_turn(self, wake: Wake, t0: float, rt: Any, text: str) -> None:
+        self.n += 1
+        rec = TurnRecord(n=self.n, wake=wake.n, purpose="wake", t_s=round(t0, 3), model="fake",
+                         charge_basis="fake" if self.clock == "charged" else "paused", update_sha256=_sha(text))
+        a, c = (self.latency.a_s, self.latency.c_s) if self.clock == "charged" else (0.0, 0.0)
+        gen = self._fake_calls()
+        offset = a
+        last = None
+        try:
+            tool, args = next(gen)
+            while True:
+                out = self._serve(rt, t0 + offset, tool, args, rec)
+                last = offset
+                offset += c
+                tool, args = gen.send(out)
+        except StopIteration:
+            pass
+        end = t0 + ((last if last is not None else 0.0) + a if self.clock == "charged" else 0.0)
+        rt.advance_to(min(max(end, rt.t), rt.end_s))
+        rec.end_s = round(rt.t, 3)
+        rec.charge_s = round(rt.t - t0, 3)
+        rec.stop = "success"
+        rec.text = f"fake officer: {sum(1 for x in rec.calls if x['name'] == 'triage_item')} verdicts"
+        self.totals["turns"] += 1
+        self.totals["charge_s"] += rec.charge_s
+        self._record_turn(rec, text)
+
+    # ---- the model officer ----------------------------------------------------------------
+
+    async def _cli(self, text: str, deadline: float, escalate: bool):
+        try:
+            if escalate:
+                turn = await self.backend.escalate(text, deadline)
+            else:
+                turn = await self.backend.turn(text, deadline)
+            return turn, None, time.monotonic()
+        except BaseException as e:  # noqa: BLE001 (handed to the runner's thread)
+            return getattr(e, "turn", None), e, time.monotonic()
+
+    def _cli_turn(self, wake: Wake, t0: float, rt: Any, text: str, escalate: bool, purpose: str):
+        """One CLI turn: serve its calls as they come, each at t0 plus the officer's own time."""
+        self.n += 1
+        rec = TurnRecord(n=self.n, wake=wake.n, purpose=purpose, t_s=round(t0, 3),
+                         charge_basis="wall" if self.clock == "charged" else "paused", update_sha256=_sha(text))
+        if self._files.get("prompts"):
+            self._write("prompts", {"actor": "officer", "n": self.n, "kind": "update", "sha256": rec.update_sha256,
+                                    "text": text})
+        held = Intervals()
+        w0 = time.monotonic()
+        fut = self.loop_thread.submit(self._cli(text, time.time() + self.cfg.turn_timeout_s, escalate))
+        calls: "queue.Queue" = self.relay.calls
+        while True:
+            try:
+                call = calls.get(timeout=0.05)
+            except queue.Empty:
+                if fut.done():
+                    break
+                continue
+            own = own_time(w0, call.wall, held)
+            at = t0 + own if self.clock == "charged" else t0
+            out = self._serve(rt, at, call.tool, call.args, rec)
+            call.answer(out)
+            held.add(call.wall, call.answered_wall or time.monotonic())
+        turn, err, w_end = fut.result()
+        # anything still waiting is from a turn that ended without it (interrupted): refused
+        while True:
+            try:
+                left = calls.get_nowait()
+            except queue.Empty:
+                break
+            left.answer({"protocol_error": "the officer's turn ended before this call was run"})
+        own_total = own_time(w0, w_end, held)
+        rec.wall_s = round(w_end - w0, 3)
+        rec.own_wall_s = round(own_total, 3)
+        rec.held_wall_s = round(held.covered(w0, w_end), 3)
+        end = t0 + own_total if self.clock == "charged" else t0
+        rt.advance_to(min(max(end, rt.t), rt.end_s))
+        rec.end_s = round(rt.t, 3)
+        rec.charge_s = round(rt.t - t0, 3)
+        if turn is not None:
+            rec.model = getattr(turn, "model", None)
+            rec.usage = getattr(turn, "usage", None) or None
+            rec.num_turns = getattr(turn, "num_turns", None)
+            rec.stop = getattr(turn, "stop", None)
+            rec.error = getattr(turn, "error", None)
+            rec.text = getattr(turn, "text", "") or ""
+        if err is not None:
+            rec.error = f"{type(err).__name__}: {err}"
+        tok = _tokens(rec.usage)
+        n_model = int(rec.num_turns or (1 if turn is not None else 0))
+        if rec.usage:
+            rec.token_charge_s = round(self.latency.a_s * max(0, n_model - 1)
+                                       + self.latency.call_s(tok, len(rec.calls)), 3)
+        spent_before = self.totals["usd"] or 0.0
+        spent_now = (getattr(self.backend, "session_cost_usd", 0.0) or 0.0) + (getattr(self.backend, "consult_cost_usd", 0.0) or 0.0)
+        if spent_now or self.totals["usd"] is not None:
+            rec.usd = round(max(0.0, spent_now - spent_before), 6)
+            self.totals["usd"] = spent_now
+        tt = self.totals
+        tt["turns"] += 1
+        tt["consults"] += 1 if escalate else 0
+        tt["model_calls"] += n_model
+        for k in ("input", "cache_write", "cache_read", "output"):
+            tt[k] += tok[k]
+        tt["wall_s"] += rec.wall_s
+        tt["own_wall_s"] += rec.own_wall_s
+        tt["charge_s"] += rec.charge_s
+        tt["token_charge_s"] += rec.token_charge_s or 0.0
+        self._record_turn(rec, text)
+        return rec, turn, err
+
+    def _record_turn(self, rec: TurnRecord, text: str) -> None:
+        d = asdict(rec)
+        d["actor"] = "officer"
+        d["tokens"] = _tokens(rec.usage)
+        self._write("calls", d)
+        self.log("turn", t_s=rec.t_s, end_s=rec.end_s, n=rec.n, wake=rec.wake, purpose=rec.purpose, model=rec.model,
+                 calls=[f"{c['t_s']:.1f} {c['name']}{' (refused)' if c['is_error'] else ''}" for c in rec.calls],
+                 stop=rec.stop, error=rec.error, charge_s=rec.charge_s, text=excerpt(rec.text, 600))
+
+    # ---- after a turn: the live driver's handling, on the simulated clock ------------------
+
+    def _failed(self, t: float, crashed: bool, lane: str) -> str | None:
+        now = self.epoch_s(t)
+        if crashed:
+            self.crashes = [x for x in self.crashes if now - x < 600] + [now]
+            if len(self.crashes) > 3:
+                return "crashes: the CLI died more than three times in ten minutes"
+        state = self.lanes[lane]
+        ceiling = self.cfg.error_backoff_max_s
+        if lane == "routine" and state.streak and state.wait_s >= ceiling:
+            return f"errors: turns kept failing after a {ceiling:.0f} s wait ({state.streak + 1} in a row)"
+        state.streak += 1
+        state.wait_s = min(self.cfg.error_backoff_s * 2 ** (state.streak - 1), ceiling)
+        state.until = now + state.wait_s
+        self.log("backoff", t_s=round(t, 3), model=lane, wait_s=state.wait_s, failures_in_a_row=state.streak,
+                 crashed=crashed)
+        return None
+
+    def _after(self, wake: Wake, rec: TurnRecord, turn: Any, err: BaseException | None, escalate: bool, rt: Any,
+               text: str) -> None:
+        t = rt.t
+        lane = "consult" if escalate else "routine"
+        if isinstance(err, LimitReached):
+            self.totals["failed_turns"] += 1
+            self.go_off(t, f"usage limit: {excerpt(str(err), 300)}")
+            return
+        if isinstance(err, LockdownBreach):
+            self.totals["failed_turns"] += 1
+            self.go_off(t, f"lockdown breach: {excerpt(str(err), 300)}")
+            return
+        if err is not None:  # a crash (BackendCrashed) or anything else the turn raised
+            self.totals["failed_turns"] += 1
+            self.waker.give_back(wake, self.epoch_s(t))
+            stop = self._failed(t, crashed=True, lane=lane)
+            if stop:
+                self.go_off(t, stop)
+                return
+            if not escalate:
+                try:
+                    self.loop_thread.run(self.backend.restart(), timeout=60)
+                    self.log("backend.restart", t_s=round(t, 3), why="crashed")
+                except Exception as e:  # noqa: BLE001
+                    self.go_off(t, f"the CLI could not be restarted: {type(e).__name__}: {e}")
+            return
+        from watch_officer import misnamed, rename_note
+
+        prefix = getattr(self.backend, "tool_prefix", "")
+        bad = misnamed(list(getattr(turn, "refused", []) or []), self.bridge_tools, prefix)
+        for r in getattr(turn, "refused", []) or []:
+            self.log("lockdown.refused", t_s=round(t, 3), tool=r.get("name"), input=r.get("input"))
+        if bad and getattr(turn, "stop", None) != "error":
+            self.log("tools.renamed", t_s=round(t, 3), tools=bad)
+            note = rename_note(bad, prefix)
+            rec2, turn2, err2 = self._cli_turn(wake, rt.t, rt, note, escalate, "renamed")
+            if isinstance(err2, (LimitReached, LockdownBreach)):
+                self.go_off(rt.t, f"{type(err2).__name__}: {excerpt(str(err2), 300)}")
+                return
+        if getattr(turn, "stop", None) == "error":
+            self.totals["failed_turns"] += 1
+            self.waker.give_back(wake, self.epoch_s(t))
+            stop = self._failed(t, crashed=False, lane=lane)
+            if stop:
+                self.go_off(t, stop)
+            return
+        self.lanes[lane].reset()
+        if not escalate and not self.init_logged and getattr(self.backend, "init", None):
+            self.init_logged = True
+            init = self.backend.init or {}
+            self.log("backend.init", t_s=round(t, 3), **{k: v for k, v in init.items() if k != "tools"},
+                     fleetmesh_tools=sorted(x for x in init.get("tools") or [] if str(x).startswith("mcp__fleetmesh__")))
+            if not self._mcp_ok(init):
+                self.go_off(t, "the model cannot reach the bridge's MCP tools (the relay's server is not connected)")
+                return
+        if escalate:
+            calls = ", ".join(c["name"] for c in rec.calls) or "none"
+            self.consult_notes.append(
+                f"While you were not woken, the senior watch officer ({rec.model}) handled update {wake.n} "
+                f"({'; '.join(wake.escalate_why)}). Its tool calls: {calls}. It said: {(rec.text or '').strip()[:800]}")
+        else:
+            self.consult_notes = []
+        tt = self.totals
+        tokens = tt["input"] + tt["cache_write"] + tt["cache_read"] + tt["output"]
+        if tokens >= self.cfg.max_tokens:
+            self.go_off(rt.t, f"budget: max_tokens ({tokens} of {self.cfg.max_tokens})")
+        elif self.cfg.max_usd is not None and (tt["usd"] or 0.0) >= self.cfg.max_usd:
+            self.go_off(rt.t, f"budget: max_usd ({tt['usd']:.2f} of {self.cfg.max_usd:.2f}, the CLI's estimate)")
+
+    @staticmethod
+    def _mcp_ok(init: dict) -> bool:
+        if "mcp_servers" not in init:
+            return True
+        servers = {s.get("name"): s.get("status") for s in init.get("mcp_servers") or [] if isinstance(s, dict)}
+        tools = init.get("tools") or []
+        return servers.get("fleetmesh") == "connected" and any(str(t).startswith("mcp__fleetmesh__") for t in tools)
+
+
+def make_officer(cfg: OfficerConfig, clock: str = "charged", keep_prompts: bool = True) -> HeadlessOfficer | None:
+    if cfg.kind == "none":
+        return None
+    if cfg.kind not in OFFICERS:
+        raise ValueError(f"unknown officer {cfg.kind!r} (one of {', '.join(OFFICERS)})")
+    return HeadlessOfficer(cfg, clock=clock, keep_prompts=keep_prompts)
+
+
+__all__ = ["OFFICERS", "OfficerConfig", "HeadlessOfficer", "Intervals", "own_time", "label", "parse_label",
+           "make_officer", "waiting_items", "fake_verdict", "policy_officer", "PreflightError", "BackendCrashed"]

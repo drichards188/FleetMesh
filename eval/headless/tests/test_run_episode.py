@@ -21,6 +21,9 @@ pytestmark = pytest.mark.skipif(not BINARY.exists() or not PY.exists(),
                                 reason=f"needs {BINARY} (cargo build --release -p fleetmesh-headless) and {PY}")
 
 ARMS = ("silent", "approve-all", "reject-all", "ai")
+# the scenario's weather without its archive (tidewater/data/cache, present on some machines and
+# not others): what these runs hold for a person must not depend on the machine's cache
+NO_ARCHIVE = {"FLEETMESH_WEATHER_ARCHIVE": "off"}
 RUN_KEYS = {"ok", "scenario", "seed", "scale", "arm", "variant", "policy", "policy_sha256", "policy_overrides",
             "env_overrides", "duration_s", "end_s", "step_s", "clock", "operator", "operators", "binary_sha256",
             "git", "started", "wall_s", "error"}
@@ -34,7 +37,7 @@ def runs(tmp_path_factory) -> dict[str, tuple[Path, dict]]:
         i, arm = i_arm
         out = base / arm
         cfg = RunConfig(scenario="harbour-city", arm=arm, out=out, scale=0.5, end_s=900.0, port_slot=i,
-                        measure=False, backend="fake", quiet=True)
+                        measure=False, backend="fake", quiet=True, env=NO_ARCHIVE)
         return arm, (out, run_episode(cfg))
 
     with ThreadPoolExecutor(len(ARMS)) as ex:

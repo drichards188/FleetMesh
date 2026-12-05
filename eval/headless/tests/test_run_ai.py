@@ -282,3 +282,24 @@ def test_what_the_prompt_holds():
     text = json.dumps(doc)
     assert "reference" not in text and "summary" not in text
     assert brief_of("A\n\nThe question it asks: x") == "A"
+
+
+def test_a_batchs_preflight_is_taken_and_no_check_call_is_made():
+    a = arm()
+    info = a.preflight(from_batch={"check": {"wall_s": 1.0}, "version": "x"})
+    assert info["check"] == "the batch's" and info["batch_preflight"]["version"] == "x"
+    assert a.backend.calls == []
+
+
+def test_a_look_opens_each_card_it_shows_and_each_call_says_its_actor(tmp_path):
+    a = ModelArm(FakeBackend(), clock="charged", latency=LAT, system_prompt="SYSTEM")
+    a.begin({"epoch": EPOCH, "scenario": {"title": "T", "brief": "B", "duration_s": 3600}, "end_s": 3600.0,
+             "run_dir": tmp_path})
+    a.step(inbox(card(1), card(2)), 50.0)
+    assert [(o["item"], o["at_s"]) for o in a.take_opened()] == [("intent:1", 50.0), ("intent:2", 50.0)]
+    out = a.step(inbox(card(1), card(2)), 52.0)
+    assert all(x.model["call_ids"] == [1] for x in out)
+    a.close()
+    rec = json.loads((tmp_path / "model_calls.jsonl").read_text().splitlines()[0])
+    assert rec["actor"] == "operator"
+    assert json.loads((tmp_path / "model_prompts.jsonl").read_text().splitlines()[0])["actor"] == "operator"

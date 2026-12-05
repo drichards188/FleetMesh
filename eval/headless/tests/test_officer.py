@@ -1,0 +1,395 @@
+"""The watch officer in a headless run (eval/headless/officer.py) and how it shares the simulated
+clock with the operator (eval/headless/run.py `Stepper`): on synthetic inboxes with a stand-in
+for the episode, the CLI's accounting with a stand-in backend (short real sleeps, no model), the
+MCP relay with the MCP SDK's own client on 127.0.0.1, and the fake officer over a real short
+episode on the headless binary. No test calls a model or leaves the machine."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from pathlib import Path
+
+import pytest
+
+from eval.headless.arms import ScriptArm
+from eval.headless.officer import (FAKE_RECOMMEND_HELD, HeadlessOfficer, Intervals, OfficerConfig, fake_verdict,
+                                   label, own_time, parse_label, waiting_items)
+from eval.headless.run import PY, RunConfig, Stepper, resolve_binary, run_episode
+from watch.backend import Turn
+from watch.wake import Wake
+
+EPOCH = 1_781_456_400.0
+POLICY = {"officer": {"agent": "agent-watch", "absent_after_s": 20,
+                      "deadline_s": {"held": 60, "alert": 90, "before_expiry_s": 15},
+                      "handle": {"alerts": ["lost_link", "drop_not_clear"], "turn_down": {"kinds": [], "codes": []}}}}
+
+
+def held_card(n: int, stage: str | None = None) -> dict:
+    c = {"id": n, "kind": "deliver", "params": {"parcel": f"p-{n:04d}"}, "uids": ["7"], "state": "pending_approval",
+         "checks": [{"rule": "energy", "uid": "7", "outcome": "hold", "codes": ["ENERGY_MARGIN_THIN"]}],
+         "policy": {"tier": "human"}, "expires_t": (EPOCH + 1000) * 1000, "why": ["policy (hold)"], "rationale": "x"}
+    if stage:
+        c["triage"] = {"stage": stage, "item": f"intent:{n}"}
+    return c
+
+
+class FakeEpisode:
+    """A stand-in for `Sim`: a held order and an alert appear at t=10 and go to the officer; an
+    escalation puts the order in the person's Inbox. Every request is logged with the clock."""
+
+    tools = ["get_changes", "get_policy", "get_inbox", "get_intents", "triage_item"]
+
+    def __init__(self, at: float = 10.0):
+        self.t = 0.0
+        self.at = at
+        self.events: list[tuple] = []
+        self.escalated: set[str] = set()
+        self.settled: set[str] = set()
+        self.approved: list[tuple[float, int]] = []
+        self.cursor = 0
+
+    def step(self, t: float) -> float:
+        assert t >= self.t - 1e-9, f"the clock went back: {self.t} -> {t}"
+        self.t = t
+        return t
+
+    def rpc(self, req: dict) -> dict:
+        assert req["op"] == "truth"
+        return {"ok": True, "t": self.t, "ours": []}
+
+    def api(self, method: str, path: str, body=None, operator=None):
+        self.events.append(("api", self.t, method, path))
+        if path == "/api/inbox":
+            pend = [held_card(5, "escalated")] if "intent:5" in self.escalated and not self.approved else []
+            return 200, {"pending": pend, "alerts": [], "incidents": [], "plays": [], "recommended_plays": []}
+        if path == "/api/operator/view":
+            return 200, {"ok": True}
+        if path.endswith("/approve"):
+            self.approved.append((self.t, int(path.split("/")[3])))
+            return 200, {"dispatched": True, "intent": {"state": "approved"}}
+        return 404, {"detail": path}
+
+    def mcp_http(self, agent, client, tool, args):
+        self.events.append(("mcp", self.t, tool, json.dumps(args, sort_keys=True)))
+        assert agent == "agent-watch"
+        if tool == "get_policy":
+            return {"ok": True, "is_error": False, "structured": {"policy": POLICY}}
+        if tool == "get_changes":
+            changes = []
+            if self.t + 1e-9 >= self.at and self.cursor == 0:
+                self.cursor = 1
+                changes = [{"kind": "triage.item", "item": "intent:5", "class": "held", "item_kind": "deliver",
+                            "deadline_t": EPOCH + self.at + 60, "t": EPOCH + self.at},
+                           {"kind": "triage.item", "item": "alert:a1", "class": "alert", "item_kind": "lost_link",
+                            "deadline_t": EPOCH + self.at + 90, "t": EPOCH + self.at}]
+            return {"ok": True, "is_error": False, "structured": {"cursor": f"c:{self.cursor}", "run": "r", "changes": changes}}
+        if tool == "get_intents":
+            return {"ok": True, "is_error": False, "structured": {"intents": []}}
+        if tool == "get_inbox":
+            pend, alerts = [], []
+            if self.t + 1e-9 >= self.at:
+                if "intent:5" not in self.escalated:
+                    pend.append(held_card(5, "with_officer"))
+                if "alert:a1" not in self.settled:
+                    alerts.append({"id": "a1", "kind": "lost_link", "triage": {"stage": "with_officer", "item": "alert:a1"}})
+            return {"ok": True, "is_error": False, "structured": {"pending": pend, "alerts": alerts}}
+        if tool == "triage_item":
+            (self.escalated if args["verdict"] == "escalated" else self.settled).add(args["item"])
+            return {"ok": True, "is_error": False, "structured": {"item": args["item"], "verdict": args["verdict"]}}
+        return {"ok": True, "protocol_error": f"unknown tool {tool}"}
+
+
+def drive(clock: str, end_s: float = 40.0, handling_s: float = 10.0):
+    ep = FakeEpisode()
+    officer = HeadlessOfficer(OfficerConfig(kind="fake"), clock=clock)
+    officer.begin({"sim": ep, "epoch": EPOCH, "policy": POLICY, "end_s": end_s})
+    arm = ScriptArm("approve", handling_s=handling_s, clock=clock)
+    op_stops: list[float] = []
+    state = {"truth": 0.0}
+
+    def operator_stop(t: float) -> None:
+        op_stops.append(t)
+        ep.events.append(("operator_stop", t))
+        if t + 1e-9 >= state["truth"]:
+            state["truth"] += 10.0
+        st, inbox = ep.api("GET", "/api/inbox")
+        for a in arm.step(inbox, t):
+            ep.api("POST", f"/api/intents/{a.item.split(':')[1]}/{a.action}", operator="op-script")
+
+    def next_operator_stop(t: float) -> float:
+        nxt = min((int(t // 5) + 1) * 5.0, state["truth"], end_s)
+        w = arm.wake_at()
+        return min(nxt, w) if w is not None and w > t + 1e-9 else nxt
+
+    st = Stepper(ep, end_s, operator_stop, next_operator_stop, officer)
+    st.run()
+    officer.close()
+    return ep, officer, op_stops, st
+
+
+def test_the_officer_thinks_while_the_operator_carries_on():
+    ep, officer, op_stops, st = drive("charged")
+    triage = [(e[1], json.loads(e[3])["item"], json.loads(e[3])["verdict"]) for e in ep.events
+              if e[0] == "mcp" and e[2] == "triage_item"]
+    # woken at 14 (the items came at 10: a 3 s coalesce, polled every 2 s); it thinks a_s = 2 s
+    # before its first call (get_inbox at 16), c_s = 0.5 s between calls, soonest deadline first
+    assert triage == [(16.5, "intent:5", "escalated"), (17.0, "alert:a1", "handled")]
+    first = [e for e in ep.events if e[0] == "mcp" and e[2] == "get_inbox"]
+    assert [e[1] for e in first][:2] == [2.0, 16.0]
+    # the operator's stop at 15 ran inside the officer's turn, before its verdicts
+    i15 = ep.events.index(("operator_stop", 15.0))
+    i_verdict = next(i for i, e in enumerate(ep.events) if e[0] == "mcp" and e[2] == "triage_item")
+    assert i15 < i_verdict
+    assert op_stops[:5] == [0.0, 5.0, 10.0, 15.0, 20.0]
+    # the person sees the escalated order at their next stop and approves it after handling_s
+    assert ep.approved == [(30.0, 5)]
+    spend = officer.summary()["officer_spend"]
+    assert spend["verdicts"] == {"escalated": {"accepted": 1, "refused": 0}, "handled": {"accepted": 1, "refused": 0}}
+    assert spend["wakes"] >= 2 and spend["turns"] == spend["wakes"]
+    # its first turn ran from 0 to 4 (2 s, the call, 2 s), the second from 14 to 19
+    assert spend["busy_s"] >= 9.0 - 1e-6
+
+
+def test_on_a_paused_clock_the_whole_turn_is_at_its_wake():
+    ep, officer, op_stops, st = drive("paused", handling_s=10.0)
+    triage = [e[1] for e in ep.events if e[0] == "mcp" and e[2] == "triage_item"]
+    assert triage == [14.0, 14.0]
+    # the script person answers at once on a paused clock
+    assert ep.approved == [(15.0, 5)]
+
+
+def test_no_officer_leaves_the_operators_stops_as_they_were():
+    ep = FakeEpisode()
+    stops: list[float] = []
+    st = Stepper(ep, 30.0, lambda t: stops.append(t), lambda t: min((int(t // 5) + 1) * 5.0, 30.0), None)
+    st.run()
+    assert stops == [0.0, 5.0, 10.0, 15.0, 20.0, 25.0, 30.0]
+    assert not [e for e in ep.events if e[0] == "mcp"]
+
+
+def test_intervals_and_own_time():
+    held = Intervals()
+    held.add(1.0, 3.0)
+    held.add(2.0, 4.0)
+    held.add(6.0, 7.0)
+    assert held.covered(0.0, 10.0) == pytest.approx(4.0)
+    assert held.covered(3.5, 6.5) == pytest.approx(1.0)
+    assert own_time(0.0, 10.0, held) == pytest.approx(6.0)
+    assert own_time(0.0, 2.0, held) == pytest.approx(1.0)
+
+
+def test_labels():
+    assert label("ai", "none") == "ai" and label("ai", "ai") == "ai+officer"
+    assert label("silent", "fake") == "silent+fake-officer"
+    assert parse_label("ai+officer") == ("ai", "ai") and parse_label("careful+fake-officer") == ("careful", "fake")
+    assert parse_label("approve-all") == ("approve-all", "none")
+
+
+def test_what_the_fake_officer_does():
+    inbox = {"pending": [held_card(3, "with_officer"), held_card(4, "escalated")],
+             "alerts": [{"id": "x", "kind": "not_moving", "triage": {"stage": "with_officer", "item": "alert:x"}},
+                        {"id": "y", "kind": "silent_long", "triage": {"stage": "with_officer", "item": "alert:y"}}]}
+    items = waiting_items(inbox, {"alert:y": 5.0})
+    assert items == [("alert:y", "alert", "silent_long"), ("intent:3", "held", "deliver"), ("alert:x", "alert", "not_moving")]
+    handle = {"not_moving"}
+    assert fake_verdict("alert:x", "alert", "not_moving", handle)["verdict"] == "handled"
+    v = fake_verdict("alert:y", "alert", "silent_long", handle)
+    assert v["verdict"] == "escalated" and v["recommendation"]
+    v = fake_verdict("intent:3", "held", "deliver", handle)
+    assert v == {"item": "intent:3", "verdict": "escalated", "note": v["note"], "recommendation": FAKE_RECOMMEND_HELD}
+
+
+# ---- the model officer's accounting, with a stand-in CLI ----------------------------------------
+
+class SlowRunner:
+    """The runner's side of a turn: moving the world takes `delay_s` of wall time (an operator's
+    model call, say), which is not the officer's."""
+
+    def __init__(self, delay_s: float):
+        self.t = 100.0
+        self.end_s = 1000.0
+        self.delay_s = delay_s
+        self.moves: list[float] = []
+
+    def advance_to(self, target: float) -> None:
+        if target > self.t:
+            time.sleep(self.delay_s)
+            self.moves.append(target)
+            self.t = target
+
+
+class CliStandIn:
+    """A CLI turn: think, call, think, call, think; each call through the relay's queue."""
+
+    def __init__(self, relay, think_s: tuple[float, float, float]):
+        self.relay = relay
+        self.think_s = think_s
+        self.init = None
+
+    async def call(self, tool: str, args: dict) -> dict:
+        from eval.headless.mcp_relay import Call
+
+        loop = asyncio.get_running_loop()
+        c = Call(tool=tool, args=args, wall=time.monotonic(), loop=loop, future=loop.create_future())
+        self.relay.calls.put(c)
+        return await c.future
+
+    async def turn(self, text: str, deadline: float) -> Turn:
+        await asyncio.sleep(self.think_s[0])
+        await self.call("get_inbox", {})
+        await asyncio.sleep(self.think_s[1])
+        await self.call("post_summary", {"text": "quiet"})
+        await asyncio.sleep(self.think_s[2])
+        return Turn(model="stand-in", text="no action", stop="success", num_turns=3,
+                    usage={"input_tokens": 10, "cache_read_input_tokens": 1000, "output_tokens": 50})
+
+
+class FakeRelay:
+    def __init__(self):
+        import queue
+
+        self.calls = queue.Queue()
+        self.n_calls = 0
+        self.refused: list = []
+
+
+class EchoEpisode:
+    def mcp_http(self, agent, client, tool, args):
+        return {"ok": True, "is_error": False, "structured": {"tool": tool}}
+
+
+def test_the_officers_time_is_its_own_wall_time_less_its_waits():
+    from eval.headless.mcp_relay import LoopThread
+
+    officer = HeadlessOfficer(OfficerConfig(kind="ai"), clock="charged")
+    officer.sim = EchoEpisode()
+    officer.relay = FakeRelay()
+    officer.loop_thread = LoopThread("test")
+    officer.backend = CliStandIn(officer.relay, (0.3, 0.2, 0.1))
+    rt = SlowRunner(delay_s=0.5)
+    wake = Wake(n=1, reason="changes", changes=[], why=["x"], escalate=False, escalate_why=[], t=0.0)
+    try:
+        rec, turn, err = officer._cli_turn(wake, rt.t, rt, "update", False, "wake")
+    finally:
+        officer.loop_thread.close()
+    assert err is None and turn.text == "no action"
+    calls = [(c["name"], c["t_s"]) for c in rec.calls]
+    assert [n for n, _ in calls] == ["get_inbox", "post_summary"]
+    # each call at t0 + the time it thought, the runner's 0.5 s per move excluded
+    assert calls[0][1] == pytest.approx(100.3, abs=0.12)
+    assert calls[1][1] == pytest.approx(100.5, abs=0.15)
+    assert rec.end_s == pytest.approx(100.6, abs=0.18)
+    assert rec.held_wall_s >= 1.0 and rec.wall_s >= 1.5
+    assert rec.own_wall_s == pytest.approx(rec.wall_s - rec.held_wall_s, abs=2e-3)
+    spend = officer.summary()["officer_spend"]
+    assert spend["model_calls"] == 3 and spend["cache_read_tokens"] == 1000 and spend["tool_calls"] == 2
+
+
+def test_the_relay_answers_the_sdk_client_with_the_runners_answers():
+    """tools/list is the bridge's definitions; tools/call waits for the runner, whose answer the
+    client reads as the bridge's (text and structured content), and a protocol error as one."""
+    from eval.headless.mcp_relay import LoopThread, Relay, result_of
+    from policy_agent import AgentSession
+
+    defs = [{"name": "get_inbox", "description": "the inbox", "inputSchema": {"type": "object", "properties": {}},
+             "_meta": {"anthropic/maxResultSizeChars": 150000}}]
+    lt = LoopThread("relay-test")
+    relay = Relay(defs, "agent-watch", "instructions")
+    try:
+        url = lt.run(relay.start(), timeout=20)
+        got: dict = {}
+
+        async def client():
+            async with AgentSession(url, "agent-watch") as s:
+                got["tools"] = list(s.tools)
+                got["inbox"] = await s.call("get_inbox")
+                try:
+                    await s.call("nope")
+                except Exception as e:  # noqa: BLE001
+                    got["error"] = str(e)
+
+        fut = lt.submit(client())
+        served = []
+        deadline = time.monotonic() + 20
+        while not fut.done() and time.monotonic() < deadline:
+            try:
+                c = relay.calls.get(timeout=0.05)
+            except Exception:  # noqa: BLE001
+                continue
+            served.append(c.tool)
+            c.answer({"is_error": False, "structured": {"pending": [1]}} if c.tool == "get_inbox"
+                     else {"protocol_error": "unknown tool \"nope\""})
+        fut.result(5)
+        lt.run(relay.stop(), timeout=10)
+    finally:
+        lt.close()
+    assert got["tools"] == ["get_inbox"] and served == ["get_inbox", "nope"]
+    assert got["inbox"] == {"pending": [1]}
+    assert "unknown tool" in got["error"]
+    r = result_of({"is_error": True, "structured": {"error": "no"}})
+    assert r == {"content": [{"type": "text", "text": '{"error":"no"}'}], "structuredContent": {"error": "no"},
+                 "isError": True}
+
+
+def test_the_bridges_instructions_are_read_from_its_source():
+    from eval.headless.mcp_relay import bridge_instructions
+
+    text = bridge_instructions()
+    assert text and text.startswith("FleetMesh's decision layer") and "  " not in text
+    assert "only an operator revokes a loss" in text
+
+
+# ---- the fake officer over a real episode ------------------------------------------------------
+
+BINARY = resolve_binary(None)
+needs_binary = pytest.mark.skipif(not BINARY.exists() or not PY.exists(),
+                                  reason=f"needs {BINARY} (cargo build --release -p fleetmesh-headless) and {PY}")
+
+
+def lines(path: Path) -> list[dict]:
+    return [json.loads(x) for x in path.read_text().splitlines() if x.strip()]
+
+
+@needs_binary
+def test_the_fake_officer_over_a_real_episode(tmp_path):
+    out = tmp_path / "run"
+    cfg = RunConfig(scenario="harbour-city", arm="approve-all", officer="fake", out=out, scale=1.0, end_s=720.0,
+                    port_slot=4, measure=False, quiet=True, env={"FLEETMESH_WEATHER_ARCHIVE": "off"})
+    info = run_episode(cfg)
+    assert info["ok"], info["error"]
+    run = json.loads((out / "run.json").read_text())
+    assert run["arm"] == "approve-all+fake-officer" and run["operator_arm"] == "approve-all"
+    assert run["officer"]["id"] == "agent-watch" and run["officer"]["kind"] == "fake"
+    audit = lines(out / "audit.jsonl")
+    watch = [e for e in audit if e["type"] == "triage.watch"]
+    assert watch and watch[0]["on"] is True
+    verdicts = [e for e in audit if e["type"] == "triage.verdict"]
+    assert verdicts and all(e["by"] == "agent-watch" for e in verdicts)
+    routed = {e["item"]: e for e in audit if e["type"] == "triage.routed"}
+    for v in verdicts:
+        kind = routed[v["item"]]["input"]["kind"]
+        cls = routed[v["item"]]["input"]["class"]
+        handle = set(run["officer"]["policy_officer"]["handle"]["alerts"])
+        assert v["verdict"] == ("handled" if cls == "alert" and kind in handle else "escalated"), v
+    spend = run["officer_spend"]
+    assert spend["verdicts"].get("escalated", {}).get("refused", 0) == 0
+    assert sum(c["accepted"] for c in spend["verdicts"].values()) == len(verdicts)
+    # each turn: get_inbox 2 s after its wake, then a verdict every 0.5 s, done 2 s after the last
+    turns = lines(out / "model_calls.jsonl")
+    assert turns and all(t["actor"] == "officer" and t["model"] == "fake" for t in turns)
+    for t in turns:
+        assert t["calls"][0]["name"] == "get_inbox" and t["calls"][0]["t_s"] == pytest.approx(t["t_s"] + 2.0)
+        for k, c in enumerate(t["calls"][1:], 1):
+            assert c["t_s"] == pytest.approx(min(t["t_s"] + 2.0 + 0.5 * k, 720.0))
+    assert lines(out / "officer.jsonl")[0]["kind"] == "connected"
+    # the person decides only what the officer passed on (escalated) or left (untriaged)
+    for d in lines(out / "decisions.jsonl"):
+        assert (d["card"].get("triage") or {}).get("stage") in ("escalated", "untriaged", "bypassed")
+    # and the console's views of what the person handled
+    views = [e for e in audit if e["type"] == "operator.view"]
+    decided = [d for d in lines(out / "decisions.jsonl") if d["status"] == 200]
+    assert len([v for v in views if v["view"]["event"] == "decide"]) == len(decided)
+    assert all(v["operator"] == "op-script" for v in views)
+    assert run["views"]["refused"] == {}

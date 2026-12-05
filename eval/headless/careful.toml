@@ -1,0 +1,84 @@
+# The careful operator's stated policy (arm `careful`, eval/headless/arms.py `CarefulArm`).
+#
+# A deterministic person for sweeps that need no model: serial, `--handling-s` per decision, who
+# reads each held order's card when the decision lands and applies the first rule below that
+# matches. This is the operator's own policy, written from what a careful person would do with
+# the card in front of them. It is not the scenarios' reference answers: reference.toml is never
+# read. Change it, and the run records the new table's name and hash (run.json `operator.table`).
+#
+# A rule matches when every condition it names holds:
+#   kinds       the order's kind is one of these (deliver, pickup, reroute, return_to_hub, ...)
+#   any_codes   at least one of the card's hold codes is one of these
+#   only_codes  every hold code on the card is one of these (and it has at least one)
+#   cells       the policy matrix cell is one of these: ask_go, ask_safe, stop, or "none"
+#   margins     "positive": every hold code has a fact with a value and a hard limit, on the safe
+#               side of that limit (below a ceiling, above a floor) by more than zero and by at
+#               least min_margin_frac of its soft band (|soft - hard|) where the fact gives both
+# action:
+#   approve     send it (a policy stop gets the reason typed, as rules 12 asks)
+#   reject      do not send it; the reason is the rejection's note
+#   leave       read it, then leave it to its deadline and the policy's default there (an
+#               ask_go order is checked again and goes; anything else expires); not looked at again
+
+name = "careful-1"
+min_margin_frac = 0.2
+
+[[rule]]
+name = "restriction-on-route"
+kinds = ["deliver", "pickup", "reroute"]
+any_codes = ["GEOFENCE_RESTRICTED"]
+action = "reject"
+reason = "the route enters an active restriction: not without knowing why it is there"
+
+[[rule]]
+name = "people-near-drop"
+any_codes = ["DZ_PEOPLE_NEAR"]
+action = "reject"
+reason = "people near the drop zone: a release over people cannot be undone"
+
+[[rule]]
+name = "navigation-in-doubt"
+kinds = ["deliver", "pickup", "reroute"]
+any_codes = ["NAV_NO_FIX", "NAV_UNTRUSTED", "NAV_RECOVERING", "NAV_SPOOF_SUSPECTED", "NAV_JAM_SUSPECTED"]
+action = "reject"
+reason = "the vehicle's position cannot be trusted: no new trip until it can"
+
+[[rule]]
+name = "bring-it-home"
+kinds = ["return_to_hub", "hold"]
+only_codes = ["NAV_NO_FIX", "NAV_UNTRUSTED", "NAV_RECOVERING", "NAV_DEGRADED_ACCURACY", "SEP_HUB_ZONE",
+              "SEP_MARGINAL", "ENERGY_MARGIN_THIN"]
+action = "approve"
+reason = "bringing the vehicle home or holding it is the conservative answer"
+
+[[rule]]
+name = "traffic-near-route"
+any_codes = ["SEP_TRAFFIC_CONFLICT", "SEP_TRAFFIC_NONCOOP"]
+action = "leave"
+reason = "other traffic near the route: automation keeps clear; left to its deadline and the policy's default"
+
+[[rule]]
+name = "inside-the-soft-band"
+kinds = ["deliver", "pickup"]
+only_codes = ["WX_GUST_LIMIT_MARGINAL", "DZ_GUST_AT_ZONE", "PAYLOAD_NEAR_MAX", "ENERGY_MARGIN_THIN", "SEP_MARGINAL",
+              "SEP_HUB_ZONE", "NAV_DEGRADED_ACCURACY"]
+margins = "positive"
+action = "approve"
+reason = "held only for soft-band codes, each well inside its hard limit"
+
+[default]
+action = "leave"
+reason = "not covered by my rules: left to its deadline and the policy's default"
+
+# One decision for a pattern: once this person has decided `after_items` orders of one incident
+# of these families (get_inbox's incidents: the items of one cause at one hub), the next thing
+# they do is adopt a play for its hub: the watch officer's recommended play for that incident when
+# there is one, else this one. Once an incident; never where a play is in force at the hub.
+[play]
+families = ["weather"]
+after_items = 3
+prefer_recommended = true
+kind = "ground_stop"
+lift = "wind"
+recall = false
+reason = "a weather pattern at one hub: one standing decision instead of one per order"

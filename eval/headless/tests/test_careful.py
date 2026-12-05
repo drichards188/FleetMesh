@@ -1,0 +1,182 @@
+"""The careful operator (eval/headless/arms.py `CarefulArm`, its table eval/headless/careful.toml):
+the rule table on synthetic cards, the margins it reads, the serial person it is, its play for a
+weather pattern, and the table's checks."""
+
+from __future__ import annotations
+
+import pytest
+
+from eval.headless.arms import (CAREFUL_TABLE, CarefulArm, TableError, careful_rule, fact_margins, load_table,
+                                make_arm, margins_positive, shown_of, view_body)
+
+TABLE = load_table()
+
+
+def card(n: int, codes: dict[str, dict | None], kind: str = "deliver", cell: str | None = None) -> dict:
+    """A held order whose checks hold for `codes`, each with its fact (None: no fact)."""
+    checks = []
+    for code, fact in codes.items():
+        ch = {"rule": "r-" + code.lower(), "uid": "7", "outcome": "hold", "codes": [code], "detail": code}
+        if fact is not None:
+            ch["facts"] = [{"code": code, **fact}]
+        checks.append(ch)
+    checks.append({"rule": "capability", "uid": "7", "outcome": "pass"})
+    policy = {"tier": "human", "rule": "(hold)"}
+    if cell:
+        policy["matrix"] = {"class": "cargo_only", "band": "marginal", "cell": cell, "codes": list(codes)}
+    return {"id": n, "kind": kind, "params": {"parcel": f"p-{n:04d}"}, "uids": ["7"], "state": "pending_approval",
+            "checks": checks, "risk": {"class": "cargo_only"}, "policy": policy, "expires_t": 2_000_000_000_000,
+            "why": ["policy (hold): x", "a second reason"], "rationale": "dispatcher: p to dz"}
+
+
+GUST_OK = {"what": "gust", "value": 11.5, "unit": "m/s", "soft": 11.0, "hard": 14.0}      # margin 2.5 of 3
+GUST_TIGHT = {"what": "gust", "value": 13.7, "unit": "m/s", "soft": 11.0, "hard": 14.0}   # margin 0.3 of 3
+ENERGY_OK = {"what": "battery", "value": 55.0, "soft": 56.0, "hard": 51.0, "floor": True}  # margin 4 of 5
+ENERGY_OVER = {"what": "battery", "value": 50.0, "soft": 56.0, "hard": 51.0, "floor": True}
+
+
+def inbox(*cards, **extra):
+    return {"pending": list(cards), "alerts": [], "incidents": [], "plays": [], "recommended_plays": [], **extra}
+
+
+@pytest.mark.parametrize("codes, kind, rule, action", [
+    ({"GEOFENCE_RESTRICTED": None}, "deliver", "restriction-on-route", "reject"),
+    ({"DZ_PEOPLE_NEAR": {"what": "people", "value": 2.0}, "DZ_GUST_AT_ZONE": GUST_OK}, "deliver", "people-near-drop", "reject"),
+    ({"NAV_RECOVERING": {"what": "trusted_for", "value": 0.0, "soft": 20.0, "floor": True}}, "pickup",
+     "navigation-in-doubt", "reject"),
+    ({"NAV_UNTRUSTED": None, "NAV_RECOVERING": None}, "return_to_hub", "bring-it-home", "approve"),
+    ({"SEP_TRAFFIC_CONFLICT": {"what": "approach", "value": 500.0, "hard": 580.0, "floor": True}}, "deliver",
+     "traffic-near-route", "leave"),
+    ({"WX_GUST_LIMIT_MARGINAL": GUST_OK}, "pickup", "inside-the-soft-band", "approve"),
+    ({"WX_GUST_LIMIT_MARGINAL": GUST_OK, "ENERGY_MARGIN_THIN": ENERGY_OK}, "deliver", "inside-the-soft-band", "approve"),
+    ({"WX_GUST_LIMIT_MARGINAL": GUST_TIGHT}, "pickup", "default", "leave"),      # too near the hard limit
+    ({"ENERGY_MARGIN_THIN": ENERGY_OVER}, "deliver", "default", "leave"),        # below the floor
+    ({"PAYLOAD_NEAR_MAX": None}, "deliver", "default", "leave"),                 # no fact: no margin to read
+    ({"GEOFENCE_RESTRICTED": None}, "return_to_hub", "default", "leave"),        # the restriction rule is for trips
+])
+def test_the_table_decides_by_kind_codes_and_margins(codes, kind, rule, action):
+    r = careful_rule(card(1, codes, kind), TABLE)
+    assert (r["rule"], r["action"]) == (rule, action)
+    assert r["reason"]
+
+
+def test_margins_on_both_sides_of_a_limit():
+    m = fact_margins(card(1, {"WX_GUST_LIMIT_MARGINAL": GUST_TIGHT, "ENERGY_MARGIN_THIN": ENERGY_OK}))
+    assert m["WX_GUST_LIMIT_MARGINAL"][0]["margin"] == pytest.approx(0.3)
+    assert m["WX_GUST_LIMIT_MARGINAL"][0]["frac"] == pytest.approx(0.1)
+    assert m["ENERGY_MARGIN_THIN"][0]["margin"] == pytest.approx(4.0)   # a floor: value above hard
+    assert m["ENERGY_MARGIN_THIN"][0]["frac"] == pytest.approx(0.8)
+    ok, read = margins_positive(card(1, {"WX_GUST_LIMIT_MARGINAL": GUST_TIGHT}), 0.0)
+    assert ok and len(read) == 1                                     # any margin above zero
+    assert not margins_positive(card(1, {"WX_GUST_LIMIT_MARGINAL": GUST_TIGHT}), 0.2)[0]
+
+
+def test_a_serial_person_who_records_the_rule_and_types_the_reason():
+    arm = CarefulArm(TABLE, handling_s=20)
+    a = card(1, {"GEOFENCE_RESTRICTED": None})
+    b = card(2, {"WX_GUST_LIMIT_MARGINAL": GUST_OK}, kind="pickup", cell="stop")
+    c = card(3, {"PAYLOAD_NEAR_MAX": None})
+    assert arm.step(inbox(a, b, c), 0.0) == []
+    assert [o["item"] for o in arm.take_opened()] == ["intent:1"]
+    out = arm.step(inbox(a, b, c), 20.0)
+    assert [(x.action, x.item, x.extra["rule"], x.handling_s) for x in out] == [
+        ("reject", "intent:1", "restriction-on-route", 20.0)]
+    assert out[0].body == {"note": out[0].reason}
+    out = arm.step(inbox(b, c), 40.0)
+    # a policy stop is sent only with its reason typed (rules 12)
+    assert [(x.action, x.extra["rule"], x.body) for x in out] == [("approve", "inside-the-soft-band", {"note": out[0].reason})]
+    out = arm.step(inbox(c), 60.0)
+    assert [(x.action, x.extra["rule"], x.body) for x in out] == [("leave", "default", None)]
+    assert arm.wake_at() is None
+    s = arm.summary()["script"]
+    assert s["decided"] == 3 and s["by_rule"] == {"restriction-on-route": 1, "inside-the-soft-band": 1, "default": 1}
+    assert arm.describe()["table"]["name"] == "careful-1"
+
+
+def test_it_reads_the_card_as_it_stands_when_the_decision_lands():
+    arm = CarefulArm(TABLE, handling_s=10)
+    arm.step(inbox(card(1, {"WX_GUST_LIMIT_MARGINAL": GUST_OK}, "pickup")), 0.0)
+    out = arm.step(inbox(card(1, {"WX_GUST_LIMIT_MARGINAL": GUST_TIGHT}, "pickup")), 10.0)
+    assert out[0].action == "leave" and out[0].extra["rule"] == "default"
+
+
+def test_an_order_that_left_first_is_dropped():
+    arm = CarefulArm(TABLE, handling_s=10)
+    arm.step(inbox(card(1, {"GEOFENCE_RESTRICTED": None})), 0.0)
+    out = arm.step(inbox(), 5.0)
+    assert out[0].dropped and out[0].handling_s == 5.0
+
+
+def weather_incident(items, hub="hub-crissy"):
+    return {"id": f"weather@{hub}", "family": "weather", "hub": hub, "items": items}
+
+
+def test_a_play_for_a_weather_pattern_after_its_items():
+    arm = CarefulArm(TABLE, handling_s=10)
+    cards = [card(n, {"WX_GUST_LIMIT_MARGINAL": GUST_TIGHT}, "pickup") for n in (1, 2, 3, 4)]
+    inc = [weather_incident([f"intent:{n}" for n in (1, 2, 3, 4)])]
+    t = 0.0
+    acts = []
+    for _ in range(6):
+        acts += arm.step(inbox(*[c for c in cards if f"intent:{c['id']}" not in {a.item for a in acts}],
+                               incidents=inc), t)
+        t += 10.0
+    kinds = [(a.action, a.item) for a in acts]
+    # three items of the incident decided, then the play, then the fourth item
+    assert kinds[:4] == [("leave", "intent:1"), ("leave", "intent:2"), ("leave", "intent:3"),
+                         ("adopt_play", "incident:weather@hub-crissy")]
+    play = acts[3]
+    assert play.body == {"kind": "ground_stop", "hub": "hub-crissy", "lift": "wind", "recall": False}
+    assert play.extra["rule"] == "play:weather" and play.handling_s == 10.0
+    assert ("leave", "intent:4") in kinds[4:]
+    assert sum(1 for a in acts if a.action == "adopt_play") == 1
+
+
+def test_the_officers_recommended_play_is_preferred_and_a_play_in_force_is_left():
+    arm = CarefulArm(TABLE, handling_s=0, clock="paused")
+    cards = [card(n, {"WX_GUST_LIMIT_MARGINAL": GUST_TIGHT}, "pickup") for n in (1, 2, 3)]
+    inc = [weather_incident(["intent:1", "intent:2", "intent:3"])]
+    rec = [{"incident": "weather@hub-crissy", "hub": "hub-crissy", "kind": "limits",
+            "limits": {"max_trip_m": 2000, "max_mass_kg": None, "min_battery_pct": 60}}]
+    out = arm.step(inbox(*cards, incidents=inc, recommended_plays=rec), 0.0)
+    play = [a for a in out if a.action == "adopt_play"]
+    assert play and play[0].body == {"kind": "limits", "hub": "hub-crissy",
+                                     "limits": {"max_trip_m": 2000, "min_battery_pct": 60}, "lift": "wind"}
+    arm2 = CarefulArm(TABLE, handling_s=0, clock="paused")
+    out = arm2.step(inbox(*cards, incidents=inc, plays=[{"id": 1, "hub": "hub-crissy", "kind": "ground_stop"}]), 0.0)
+    assert not [a for a in out if a.action == "adopt_play"]
+
+
+def test_the_table_is_checked(tmp_path):
+    bad = tmp_path / "t.toml"
+    bad.write_text('[[rule]]\nname = "x"\naction = "maybe"\nreason = "r"\n')
+    with pytest.raises(TableError, match="action"):
+        load_table(bad)
+    bad.write_text('[[rule]]\nname = "x"\naction = "reject"\nreason = "r"\nwhen = 1\n')
+    with pytest.raises(TableError, match="unknown"):
+        load_table(bad)
+    bad.write_text('[[rule]]\nname = "x"\naction = "reject"\n')
+    with pytest.raises(TableError, match="reason"):
+        load_table(bad)
+    good = tmp_path / "g.toml"
+    good.write_text('name = "mine"\n[[rule]]\nname = "all"\naction = "approve"\nreason = "yes"\n')
+    arm = make_arm("careful", handling_s=5, table=good)
+    assert arm.table["name"] == "mine" and arm.table["sha256"]
+    assert load_table()["path"] == str(CAREFUL_TABLE)
+
+
+def test_the_table_reads_no_reference_answers():
+    """The careful operator's policy is its own: nothing in it names a scenario's reference."""
+    text = CAREFUL_TABLE.read_text()
+    body = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+    assert "reference" not in body and "scenarios" not in body
+
+
+def test_what_the_console_would_post():
+    c = card(9, {"GEOFENCE_RESTRICTED": None})
+    s = shown_of(c)
+    assert s == {"checks": ["r-geofence_restricted:7", "capability:7"], "warnings": ["a second reason"], "rationale": True}
+    assert view_body(c, "open", 1000.0, 5.0) == {"intent_id": 9, "event": "open", "shown": s, "client_t": 1_005_000}
+    d = view_body(c, "decide", 1000.0, 15.0, open_s=10.0, action="reject")
+    assert d["open_ms"] == 10_000 and d["action"] == "reject"
+    assert view_body({"id": "x"}, "open", 0.0, 0.0) is None

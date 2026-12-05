@@ -323,7 +323,10 @@ class ClaudeCLI:
             return 124, "", f"{' '.join(argv[:3])}: no answer in {timeout:.0f} s"
         return p.returncode, p.stdout, p.stderr
 
-    def preflight(self) -> dict:
+    def preflight(self, check_call: bool = True) -> dict:
+        """The CLI's version and login, then (with `check_call`) one line end to end. A batch makes
+        that one call once for all its model runs (eval/headless/batch.py) and each run checks
+        only the version and the login."""
         code, out, err = self._quick([self.bin, "--version"])
         if code == 127:
             raise PreflightError(f"{self.bin} is not installed or not on PATH",
@@ -345,6 +348,10 @@ class ClaudeCLI:
             raise PreflightError(f"Claude Code is logged in by {method!r}, not with a Claude subscription (claude.ai)",
                                  "log in with your subscription, or pass --allow-other-auth to use this login "
                                  "knowingly (it may bill an API account)")
+        here = {"cli": self.bin, "version": version, "auth_method": method,
+                "subscription": status.get("subscriptionType"), "api_key_env_removed": self.removed_env}
+        if not check_call:
+            return {**here, "check": None}
         # one line, end to end: the flags are accepted and the login answers (a shorter wait: a
         # CLI that asks for something on a terminal hangs rather than fails)
         timeout, self.timeout_s = self.timeout_s, min(self.timeout_s, 90.0)
@@ -355,9 +362,7 @@ class ClaudeCLI:
         if r.error or "ready" not in r.text.lower():
             raise PreflightError(f"the one-line check failed: {r.error or excerpt(r.text, 200)}",
                                  "run `claude -p hello` yourself to see what the CLI says")
-        return {"cli": self.bin, "version": version, "auth_method": method,
-                "subscription": status.get("subscriptionType"), "api_key_env_removed": self.removed_env,
-                "check": {"wall_s": round(r.wall_s, 2), "usage": r.usage, "usd": r.usd, "model": r.model}}
+        return {**here, "check": {"wall_s": round(r.wall_s, 2), "usage": r.usage, "usd": r.usd, "model": r.model}}
 
     def call(self, system: str, user: str) -> CallResult:
         path = self.system_path()
@@ -450,7 +455,7 @@ class FakeBackend:
         self.wall_s = wall_s
         self.calls: list[tuple[str, str]] = []
 
-    def preflight(self) -> dict:
+    def preflight(self, check_call: bool = True) -> dict:
         return {"backend": "fake"}
 
     def call(self, system: str, user: str) -> CallResult:
@@ -560,8 +565,17 @@ class ModelArm(Arm):
 
     # ---- lifecycle ----
 
-    def preflight(self) -> dict:
-        self.preflight_info = self.backend.preflight()
+    def preflight(self, from_batch: dict | None = None) -> dict:
+        """The backend's preflight. `from_batch`: the batch already made the one-line model call
+        for all its runs (its record is kept here); this run checks the CLI's version and login."""
+        if from_batch is not None:
+            try:
+                here = self.backend.preflight(check_call=False)
+            except TypeError:
+                here = self.backend.preflight()
+            self.preflight_info = {**here, "check": "the batch's", "batch_preflight": from_batch}
+        else:
+            self.preflight_info = self.backend.preflight()
         return self.preflight_info
 
     def begin(self, ctx: dict) -> None:
@@ -631,6 +645,8 @@ class ModelArm(Arm):
             self.shown_incidents.add(str(i.get("id")))
         for r in new_rec:
             self.shown_recs.add(_rec_key(r))
+        for k in shown:
+            self.opened(k, pend[k], t)
         dec = self._look(inbox, t, shown, {k: pend[k] for k in shown})
         if self.clock == "paused":
             return self._land(dec, inbox, t)
@@ -774,7 +790,7 @@ class ModelArm(Arm):
         elif self.failures_in_row >= 3:
             self.exhausted = {"at_s": round(t, 3), "why": "the backend failed 3 calls in a row"}
         sha = _sha(user)
-        rec = {"n": n, "t_s": round(t, 3), "purpose": purpose, "answer_for": answer_for,
+        rec = {"actor": "operator", "n": n, "t_s": round(t, 3), "purpose": purpose, "answer_for": answer_for,
                "shown": [it["item"] for it in doc.get("items") or []],
                "prompt_sha256": sha, "prompt_chars": len(user), "system_sha256": _sha(self.system),
                "usage": res.usage, "usd": res.usd, "wall_s": round(res.wall_s, 3),
@@ -787,7 +803,8 @@ class ModelArm(Arm):
             self._calls_f.write(json.dumps(rec, default=str) + "\n")
             self._calls_f.flush()
         if self._prompts_f is not None:
-            self._prompts_f.write(json.dumps({"n": n, "sha256": sha, "text": user}, ensure_ascii=False) + "\n")
+            self._prompts_f.write(json.dumps({"actor": "operator", "n": n, "sha256": sha, "text": user},
+                                             ensure_ascii=False) + "\n")
             self._prompts_f.flush()
         return res, parsed
 
