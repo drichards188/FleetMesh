@@ -74,10 +74,13 @@ reason = "not covered by my rules: left to its deadline and the policy's default
 # of these families (get_inbox's incidents: the items of one cause at one hub), the next thing
 # they do is adopt a play for its hub: the watch officer's recommended play for that incident when
 # there is one, else this one. Once an incident; never where a play is in force at the hub.
+# `recommended_at_once`: a pattern card that leads with the officer's play is answered with it at
+# the first look, before any of its orders (2026-12-05: the officer's pattern-first triage).
 [play]
 families = ["weather"]
 after_items = 3
 prefer_recommended = true
+recommended_at_once = true
 kind = "ground_stop"
 lift = "wind"
 recall = false

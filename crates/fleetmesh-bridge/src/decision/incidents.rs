@@ -51,6 +51,9 @@ pub struct Incident {
     pub hub: String,
     /// its items in the person's Inbox now (their cards fold into its card), held orders first
     pub items: Vec<String>,
+    /// its open items with the watch officer now, held orders first: what the officer triages of
+    /// the pattern (2026-12-05, so a wake can answer the pattern once and name the rest)
+    pub waiting: Vec<String>,
     /// its items over the window: held orders and alerts
     pub held: usize,
     pub alerts: usize,
@@ -104,12 +107,18 @@ fn kind_family(kind: &str) -> Option<&'static str> {
 }
 
 /// An item's one cause: the family all its codes share (its kind's when it has none), or none
-/// when they span families or say nothing.
+/// when they span families or say nothing. Our own fleet's spacing (`separation`: the hub's
+/// sequencing, a route crossing another of ours, which automation waits out) rides along with
+/// another cause (2026-12-05): a delivery held for the gust at its zone and the hub's sequencing is
+/// the gust's. Other traffic, navigation and the rest never ride along: they stay odd ones out.
 pub fn cause(item: &Item) -> Option<&'static str> {
     if item.codes.is_empty() {
         return kind_family(&item.kind);
     }
-    let fams: BTreeSet<Option<&'static str>> = item.codes.iter().map(|c| family(c)).collect();
+    let mut fams: BTreeSet<Option<&'static str>> = item.codes.iter().map(|c| family(c)).collect();
+    if fams.len() > 1 {
+        fams.remove(&Some("separation"));
+    }
     match fams.into_iter().collect::<Vec<_>>().as_slice() {
         [Some(f)] => Some(f),
         _ => None,
@@ -145,6 +154,7 @@ pub fn group(items: &[Item], now_ms: i64) -> Vec<Incident> {
                 with_officer: v.iter().filter(|i| i.open && !i.mine).count(),
                 settled: v.iter().filter(|i| !i.open).count(),
                 items: v.iter().filter(|i| i.mine).map(|i| i.key.clone()).collect(),
+                waiting: v.iter().filter(|i| i.open && !i.mine).map(|i| i.key.clone()).collect(),
                 codes: codes.into_iter().collect(),
                 others,
                 hub,
@@ -264,8 +274,24 @@ mod tests {
         assert_eq!(got.len(), 1, "the officer's and the settled count; one past the window does not");
         assert_eq!((got[0].mine, got[0].with_officer, got[0].settled), (0, 1, 2));
         assert!(got[0].items.is_empty(), "no card of the person's to fold in");
+        assert_eq!(got[0].waiting, vec!["intent:1"], "the officer's open item, by its key");
         let quiet: Vec<Item> = items.iter().map(|i| Item { open: false, last_ms: NOW - 200_000, ..i.clone() }).collect();
         assert!(group(&quiet, NOW).is_empty(), "nothing seen for three minutes: the incident has closed");
+    }
+
+    #[test]
+    fn the_fleets_own_spacing_rides_along_with_another_cause() {
+        let items = vec![
+            held(1, "hub-crissy", &["DZ_GUST_AT_ZONE", "SEP_MARGINAL"]),
+            held(2, "hub-crissy", &["DZ_GUST_AT_ZONE", "SEP_HUB_ZONE", "SEP_MARGINAL"]),
+            held(3, "hub-crissy", &["WX_GUST_LIMIT_MARGINAL"]),
+            held(4, "hub-crissy", &["DZ_GUST_AT_ZONE", "SEP_TRAFFIC_NONCOOP"]),
+            held(5, "hub-crissy", &["SEP_MARGINAL"]),
+        ];
+        let got = group(&items, NOW);
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert_eq!(got[0].items, vec!["intent:1", "intent:2", "intent:3"], "the gust's, its sequencing riding along");
+        assert_eq!(got[0].others, vec!["intent:4", "intent:5"], "other traffic is another cause; spacing alone is its own");
     }
 
     #[test]

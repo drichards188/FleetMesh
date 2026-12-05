@@ -89,7 +89,7 @@ from typing import Any
 from . import REPO
 from .arms import (ARMS, Action, Arm, hold_codes, intent_id, make_arm, matrix_cell, parcel_of, request_of,
                    risk_class, view_body)
-from .officer import OFFICERS, OfficerConfig, label, make_officer
+from .officer import OFFICERS, WINDOW_S, Budgets, OfficerConfig, base_kind, label, make_officer
 from .sim import BINARY, Sim
 
 TRUTH_EVERY_S = 10.0
@@ -538,10 +538,16 @@ class RunConfig:
     officer_escalation: bool = True
     officer_poll_s: float = 2.0
     officer_max_wakes: int = 400
-    officer_max_wakes_per_hour: int = 60
+    officer_max_wakes_per_hour: int = Budgets.max_wakes_per_hour
     officer_max_tokens: int = 40_000_000
     officer_max_usd: float | None = None
     officer_turn_timeout_s: float = 900.0
+    # its triage batches and its standing verdict on an alert that comes back (2026-12-05)
+    officer_triage_batch_s: float = Budgets.triage_batch_s
+    officer_triage_batch_alert_s: float = Budgets.triage_batch_alert_s
+    officer_triage_lead_s: float = Budgets.triage_lead_s
+    officer_repeat_window_s: float = WINDOW_S
+    officer_heartbeat_s: float = OfficerConfig.heartbeat_s
 
     @property
     def label(self) -> str:
@@ -554,7 +560,11 @@ class RunConfig:
                              poll_s=self.officer_poll_s, max_wakes=self.officer_max_wakes,
                              max_wakes_per_hour=self.officer_max_wakes_per_hour,
                              max_tokens=self.officer_max_tokens, max_usd=self.officer_max_usd,
-                             turn_timeout_s=self.officer_turn_timeout_s, allow_other_auth=self.allow_other_auth)
+                             turn_timeout_s=self.officer_turn_timeout_s, allow_other_auth=self.allow_other_auth,
+                             triage_batch_s=self.officer_triage_batch_s,
+                             triage_batch_alert_s=self.officer_triage_batch_alert_s,
+                             triage_lead_s=self.officer_triage_lead_s, repeat_window_s=self.officer_repeat_window_s,
+                             heartbeat_s=self.officer_heartbeat_s)
 
 
 def _now_rfc3339() -> str:
@@ -823,7 +833,7 @@ def run_episode(cfg: RunConfig) -> dict:
         if officer is not None:
             if not isinstance(policy_doc.get("officer"), dict):
                 raise ValueError(f"{info['policy']} has no [officer]: an officer arm needs one (rules 7)")
-            if cfg.officer == "ai":
+            if base_kind(cfg.officer) == "ai":
                 log(cfg, "checking the officer's CLI")
             officer.preflight()
             info["officer"] = officer.describe()
@@ -1092,14 +1102,25 @@ def add_run_args(ap: argparse.ArgumentParser) -> None:
     g.add_argument("--officer-no-escalation", action="store_true", help="the officer never consults a stronger model")
     g.add_argument("--officer-poll-s", type=float, default=2.0, help="simulated seconds between its polls (default 2)")
     g.add_argument("--officer-max-wakes", type=int, default=400, help="its wakes per run at most (default 400)")
-    g.add_argument("--officer-max-wakes-per-hour", type=int, default=60,
-                   help="its wakes per simulated hour at most (default 60, the live driver's): past it the officer "
+    g.add_argument("--officer-max-wakes-per-hour", type=int, default=Budgets.max_wakes_per_hour,
+                   help="its wakes per simulated hour at most (default 90, the live driver's): past it the officer "
                         "stays on watch unwoken and what it holds reaches the person at each item's deadline")
     g.add_argument("--officer-max-tokens", type=int, default=40_000_000,
                    help="its tokens per run at most, cache reads included (default 40,000,000: its one "
                         "long session rereads its context at every model call)")
     g.add_argument("--officer-max-usd", type=float, default=None, help="its spend per run at most (the CLI's estimate)")
     g.add_argument("--officer-turn-timeout-s", type=float, default=900.0, help="wall seconds a turn may take at most")
+    g.add_argument("--officer-triage-batch-s", type=float, default=Budgets.triage_batch_s,
+                   help="a held order waits this long for others before it wakes the officer (agents/watch/wake.py)")
+    g.add_argument("--officer-triage-batch-alert-s", type=float, default=Budgets.triage_batch_alert_s,
+                   help="the same for an alert")
+    g.add_argument("--officer-triage-lead-s", type=float, default=Budgets.triage_lead_s,
+                   help="and wakes it no later than this before its deadline")
+    g.add_argument("--officer-heartbeat-s", type=float, default=OfficerConfig.heartbeat_s,
+                   help="its heartbeat with no trigger, doubling while nothing is new (agents/watch/wake.py; 0: none)")
+    g.add_argument("--officer-repeat-window-s", type=float, default=WINDOW_S,
+                   help="an alert back within this of the officer's verdict on it gets the same verdict from its "
+                        "driver, without a wake (agents/watch/repeats.py; 0: never)")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1151,7 +1172,11 @@ def main(argv: list[str] | None = None) -> int:
                     officer_poll_s=a.officer_poll_s, officer_max_wakes=a.officer_max_wakes,
                     officer_max_wakes_per_hour=a.officer_max_wakes_per_hour,
                     officer_max_tokens=a.officer_max_tokens, officer_max_usd=a.officer_max_usd,
-                    officer_turn_timeout_s=a.officer_turn_timeout_s)
+                    officer_turn_timeout_s=a.officer_turn_timeout_s,
+                    officer_triage_batch_s=a.officer_triage_batch_s,
+                    officer_triage_batch_alert_s=a.officer_triage_batch_alert_s,
+                    officer_triage_lead_s=a.officer_triage_lead_s, officer_repeat_window_s=a.officer_repeat_window_s,
+                    officer_heartbeat_s=a.officer_heartbeat_s)
     info = run_episode(cfg)
     return 0 if info.get("ok") else 1
 

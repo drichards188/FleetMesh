@@ -46,7 +46,9 @@ policy's default (it read it, the time is spent, and it does not come back to it
 it records names its rule and the rule's reason. It also adopts one play for a pattern: once it
 has decided `after_items` orders of one incident of a family its table names (weather), its next
 task is a play for that incident's hub (the officer's recommended play when there is one, else
-the table's), which costs `handling_s` like a decision. The table is the operator's own policy,
+the table's), which costs `handling_s` like a decision; with `recommended_at_once`, an incident
+the officer recommends a play for gets that play as its next task at once (the pattern card leads
+with it), before any of its orders. The table is the operator's own policy,
 written beforehand; it never reads a scenario's reference answers (reference.toml). Alerts,
 review items and queued orders it leaves, as the other script arms do.
 
@@ -394,7 +396,8 @@ def load_table(path: Path | str | None = None) -> dict:
         raise TableError(f"{path}: min_margin_frac is a number, 0 or more")
     play = raw.get("play")
     if play is not None:
-        bad = set(play) - {"families", "after_items", "prefer_recommended", "kind", "lift", "recall", "reason"}
+        bad = set(play) - {"families", "after_items", "prefer_recommended", "recommended_at_once", "kind", "lift",
+                           "recall", "reason"}
         if bad:
             raise TableError(f"{path}: [play]: unknown key(s) {sorted(bad)}")
         if play.get("kind", "ground_stop") not in ("ground_stop", "limits"):
@@ -534,9 +537,12 @@ class CarefulArm(Arm):
             iid = str(inc.get("id"))
             if inc.get("family") not in families or iid in self.played or inc.get("hub") in hubs_in_force:
                 continue
-            if len(self.in_incident.get(iid, set())) < after:
-                continue
             rec = recs.get(iid) if play.get("prefer_recommended", True) else None
+            # the officer's pattern card leads with its play: adopted at the first look
+            # (`recommended_at_once`); else after `after_items` of the incident's orders
+            at_once = bool(play.get("recommended_at_once")) and rec is not None
+            if not at_once and len(self.in_incident.get(iid, set())) < after:
+                continue
             if rec is not None and rec.get("kind") in ("ground_stop", "limits"):
                 body: dict[str, Any] = {"kind": rec["kind"], "hub": rec.get("hub") or inc.get("hub")}
                 if rec["kind"] == "limits":

@@ -245,6 +245,105 @@ def render_mine(intents: list[dict], now: float) -> list[str]:
 
 MAX_LINES = 60
 MAX_TASKING = 20
+MAX_WAITING = 60
+
+
+def _codes_of(card: dict) -> list[str]:
+    out: list[str] = []
+    for ch in card.get("checks") or []:
+        if isinstance(ch, dict) and ch.get("outcome") != "pass":
+            for c in ch.get("codes") or []:
+                if c not in out:
+                    out.append(str(c))
+    return out
+
+
+def waiting_of(inbox: dict) -> list[dict]:
+    """The items of a `get_inbox` answer (the officer's view) that wait for its verdict, soonest
+    deadline first: each with its key, class, kind, vehicles, codes or detail, and deadline."""
+    out: list[dict] = []
+    for card in inbox.get("pending") or []:
+        tri = card.get("triage") if isinstance(card, dict) else None
+        if isinstance(tri, dict) and tri.get("stage") == "with_officer" and tri.get("item"):
+            out.append({"item": tri["item"], "class": "held", "kind": str(card.get("kind")),
+                        "uids": card.get("uids") or [], "codes": _codes_of(card),
+                        "proposed_by": ((card.get("source") or {}).get("id") if isinstance(card.get("source"), dict) else None),
+                        "deadline_t": tri.get("deadline_t")})
+    for a in inbox.get("alerts") or []:
+        tri = a.get("triage") if isinstance(a, dict) else None
+        if isinstance(tri, dict) and tri.get("stage") == "with_officer" and tri.get("item"):
+            out.append({"item": tri["item"], "class": "alert", "kind": str(a.get("kind")),
+                        "uids": [a.get("uid")] if a.get("uid") is not None else [],
+                        "callsign": a.get("callsign"), "severity": a.get("severity"), "detail": a.get("detail"),
+                        "deadline_t": tri.get("deadline_t")})
+    out.sort(key=lambda x: (x["deadline_t"] if isinstance(x.get("deadline_t"), (int, float)) else float("inf"),
+                            x["item"]))
+    return out
+
+
+def _waiting_line(w: dict, now: float) -> str:
+    left = ""
+    if isinstance(w.get("deadline_t"), (int, float)):
+        left = f", {max(0.0, w['deadline_t'] - now):.0f} s to its deadline"
+    if w["class"] == "held":
+        codes = ", ".join(w.get("codes") or []) or "no codes"
+        by = w.get("proposed_by") or "a person"
+        return f"{w['item']}: a held {w['kind']} on {w.get('uids')} proposed by {by} ({codes}){left}"
+    who = w.get("callsign") or (w.get("uids") or ["?"])[0]
+    return (f"{w['item']}: alert {w['kind']} ({w.get('severity')}) on {who}, the bridge's detail "
+            f"{quote(w.get('detail', ''))}{left}")
+
+
+def render_waiting(inbox: dict | None, now: float, patterns: bool = True) -> str | None:
+    """What waits for the officer's verdict now, for the head of its update (2026-12-05, bd
+    fleetmesh-ic4.8): every item, not only the ones that came since the last update, so one wake
+    settles them all. With `patterns`, the items of one incident (`incidents`, its `waiting` keys:
+    the items of one cause at one hub) are listed under it, with its codes, the play recommended
+    for it and the plays in force at its hub, before the items of no pattern; without, one list.
+    None when nothing waits (or the read failed)."""
+    if not isinstance(inbox, dict):
+        return None
+    items = waiting_of(inbox)
+    if not items:
+        return None
+    by_key = {w["item"]: w for w in items}
+    lines: list[str] = [f"Waiting for your verdict now: {len(items)} item{'s' if len(items) != 1 else ''}, soonest "
+                        "deadline first. Give every one its verdict in this turn: an item you leave reaches the "
+                        "person untriaged at its deadline, and your next wake may come after it."]
+    shown: set[str] = set()
+    if patterns:
+        recs = {r.get("incident"): r for r in inbox.get("recommended_plays") or [] if isinstance(r, dict)}
+        plays = [p for p in inbox.get("plays") or [] if isinstance(p, dict)]
+        for inc in inbox.get("incidents") or []:
+            if not isinstance(inc, dict):
+                continue
+            want = set(inc.get("waiting") or [])
+            mine = [w["item"] for w in items if w["item"] in want and w["item"] not in shown]
+            if not mine:
+                continue
+            iid = inc.get("id")
+            rec = recs.get(iid)
+            rec_s = (f"you recommended {rec.get('kind')} at {hms(rec.get('t'))}" if rec else "none recommended yet")
+            in_force = [f"{p.get('kind')} (play {p.get('id')})" for p in plays if p.get("hub") == inc.get("hub")]
+            others = inc.get("others") or []
+            lines.append(
+                f"Pattern {iid}: {inc.get('held', 0)} held and {inc.get('alerts', 0)} alerts of one cause "
+                f"({inc.get('family')}) at {inc.get('hub')} in ten minutes, codes {', '.join(inc.get('codes') or []) or 'none'}; "
+                f"{len(mine)} wait for you; play: {rec_s}; in force at the hub: {', '.join(in_force) or 'none'}"
+                + (f"; NOT of this cause at this hub (triage each on its own): {', '.join(others)}" if others else ""))
+            for k in mine:
+                lines.append(f"- {_waiting_line(by_key[k], now)}")
+                shown.add(k)
+        rest = [w for w in items if w["item"] not in shown]
+        if rest and shown:
+            lines.append("Not part of a pattern (each on its own):")
+    else:
+        rest = items
+    for w in rest[:MAX_WAITING]:
+        lines.append(f"- {_waiting_line(w, now)}")
+    if len(rest) > MAX_WAITING:
+        lines.append(f"({len(rest) - MAX_WAITING} more: get_inbox lists them.)")
+    return "\n".join(lines)
 
 
 def _age(at_ms, now: float) -> str:
@@ -302,12 +401,15 @@ def render_tasking(items: list[dict], me: str | None = None, now: float | None =
 
 def compose(wake, mine: list[str], budget_line: str, consult_notes: list[str], now: float,
             first: bool = False, tasking: list[dict] | None = None,
-            me: str | None = None, can_reply: bool = True) -> str:
+            me: str | None = None, can_reply: bool = True, waiting: str | None = None) -> str:
     """The update the model is woken with (`tasking`: the operator's requests in force, said when
     there is any, each with `me`'s last answer to it: so an update without them is as it was, and
-    the headless officer, which passes none, is unchanged)."""
+    the headless officer, which passes none, is unchanged; `waiting`: what waits for its verdict
+    now, `render_waiting`, said right after the head when there is any)."""
     head = f"Watch update {wake.n} at {hms(now)} ({wake.reason})."
     parts = [head]
+    if waiting:
+        parts.append(waiting)
     if first:
         parts.append("Your watch starts now. Read the picture (fleet, inbox, your own "
                      "intents) and give the operator a short summary. Propose only if something "

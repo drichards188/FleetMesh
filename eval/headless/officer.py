@@ -99,10 +99,13 @@ from .latency import Latency
 if str(REPO / "agents") not in sys.path:
     sys.path.insert(0, str(REPO / "agents"))
 from watch.backend import BackendCrashed, LimitReached, LockdownBreach, PreflightError, excerpt  # noqa: E402
-from watch.picture import Poller, compose, render_mine  # noqa: E402
+from watch.picture import Poller, compose, render_mine, render_waiting, waiting_of  # noqa: E402
+from watch.repeats import WINDOW_S, Rulings  # noqa: E402
 from watch.wake import Budgets, Wake, Waker  # noqa: E402
 
-OFFICERS = ("none", "ai", "fake")
+# `-items`: the same officer triaging item by item (no incidents in its update, no plays: the
+# headless arm that pattern-first triage is compared with, 2026-12-05)
+OFFICERS = ("none", "ai", "fake", "ai-items", "fake-items")
 DEFAULT_AGENT = "agent-watch"
 RESULT_EXCERPT = 400
 
@@ -110,18 +113,36 @@ FAKE_HANDLED = "fake officer: a notice the policy lets the officer settle ({kind
 FAKE_ESCALATED_NOTE = "fake officer: escalates every held order and every alert it may not settle"
 FAKE_RECOMMEND_HELD = "Not read: decide this held order yourself (fake officer)"
 FAKE_RECOMMEND_ALERT = "Not read: this alert is yours to judge (fake officer)"
+FAKE_RECOMMEND_PATTERN = "Not read: part of pattern {incident}; {play} (fake officer)"
+FAKE_PLAY_WHY = ("fake officer: {n} items of one weather cause at {hub} in ten minutes\n"
+                 "- codes {codes}\n- not read: a ground stop is this stand-in's answer to every weather pattern")
+# the families the fake officer answers with a play (a ground stop), pattern-first
+FAKE_PLAY_FAMILIES = ("weather",)
+
+
+def base_kind(officer: str) -> str:
+    """`ai-items` -> `ai`, `fake-items` -> `fake`; the others as they are."""
+    return officer[: -len("-items")] if officer.endswith("-items") else officer
+
+
+def patterns_of(officer: str) -> bool:
+    """Whether the officer triages pattern first (every kind but `-items`)."""
+    return not officer.endswith("-items")
 
 
 def label(arm: str, officer: str) -> str:
     """The run's group name: the operator's arm, and the officer when there is one."""
     if officer == "none":
         return arm
-    return f"{arm}+{'officer' if officer == 'ai' else 'fake-officer'}"
+    name = "officer" if base_kind(officer) == "ai" else "fake-officer"
+    return f"{arm}+{name}{'' if patterns_of(officer) else '-items'}"
 
 
 def parse_label(name: str) -> tuple[str, str]:
-    """`ai+officer` -> ("ai", "ai"); `silent+fake-officer` -> ("silent", "fake"); `ai` -> ("ai", "none")."""
-    for suffix, officer in (("+fake-officer", "fake"), ("+officer", "ai")):
+    """`ai+officer` -> ("ai", "ai"); `silent+fake-officer` -> ("silent", "fake");
+    `careful+officer-items` -> ("careful", "ai-items"); `ai` -> ("ai", "none")."""
+    for suffix, officer in (("+fake-officer-items", "fake-items"), ("+officer-items", "ai-items"),
+                            ("+fake-officer", "fake"), ("+officer", "ai")):
         if name.endswith(suffix):
             return name[: -len(suffix)], officer
     return name, "none"
@@ -144,10 +165,10 @@ class OfficerConfig:
     escalation: bool = True
     poll_s: float = 2.0
     max_wakes: int = 400
-    max_wakes_per_hour: int = 60
+    max_wakes_per_hour: int = Budgets.max_wakes_per_hour
     max_turns_per_wake: int = 12
     max_escalations: int = 6
-    heartbeat_s: float = 60.0
+    heartbeat_s: float = 300.0
     coalesce_s: float = 3.0
     min_gap_s: float = 10.0
     max_tokens: int = 40_000_000
@@ -157,11 +178,20 @@ class OfficerConfig:
     error_backoff_max_s: float = 900.0
     allow_other_auth: bool = False
     claude_bin: str = "claude"
+    # pattern first (False: item by item, the `-items` kinds)
+    patterns: bool = True
+    # triage items in batches, and an alert that comes back settled by the model's last ruling
+    # (agents/watch/wake.py, agents/watch/repeats.py)
+    triage_batch_s: float = Budgets.triage_batch_s
+    triage_batch_alert_s: float = Budgets.triage_batch_alert_s
+    triage_lead_s: float = Budgets.triage_lead_s
+    repeat_window_s: float = WINDOW_S
 
     def budgets(self) -> Budgets:
         return Budgets(max_wakes_per_hour=self.max_wakes_per_hour, max_turns_per_wake=self.max_turns_per_wake,
                        max_escalations=self.max_escalations, max_wakes=self.max_wakes, heartbeat_s=self.heartbeat_s,
-                       coalesce_s=self.coalesce_s, min_gap_s=self.min_gap_s)
+                       coalesce_s=self.coalesce_s, min_gap_s=self.min_gap_s, triage_batch_s=self.triage_batch_s,
+                       triage_batch_alert_s=self.triage_batch_alert_s, triage_lead_s=self.triage_lead_s)
 
 
 class Intervals:
@@ -316,11 +346,13 @@ class HeadlessOfficer:
         self.wake_deadlines: dict[str, float] = {}
         self.fake_done: set[str] = set()
         self._deferred_logged = False
+        self.rulings = Rulings(cfg.repeat_window_s)
         self.totals: dict[str, Any] = {
             "wakes": 0, "turns": 0, "consults": 0, "failed_turns": 0, "model_calls": 0, "tool_calls": 0,
             "input": 0, "cache_write": 0, "cache_read": 0, "output": 0, "usd": None,
             "wall_s": 0.0, "own_wall_s": 0.0, "charge_s": 0.0, "token_charge_s": 0.0, "polls": 0,
-            "poll_errors": 0, "busy_s": 0.0, "deferrals": 0}
+            "poll_errors": 0, "busy_s": 0.0, "deferrals": 0, "repeat_verdicts": 0, "repeat_refused": 0,
+            "items_in_updates": 0}
         self.verdicts: dict[str, dict[str, int]] = {}
         self.other_tools: dict[str, int] = {}
         self._files: dict[str, Any] = {}
@@ -387,7 +419,7 @@ class HeadlessOfficer:
         sc = ctx.get("scenario") or {}
         # the brief as scripts/up.sh writes it for a live officer: the title, then the scenario's brief
         brief = f"# {sc.get('title') or ''}\n\n{(sc.get('brief') or '').strip()}"
-        self.prompt_text = build_prompt(brief, tasking=False, tool_prefix=FLEETMESH_PREFIX)
+        self.prompt_text = build_prompt(brief, tasking=False, tool_prefix=FLEETMESH_PREFIX, patterns=self.cfg.patterns)
         self.cli_dir = make_run_dir(None)
         prompt_path = self.cli_dir / "system-prompt.md"
         prompt_path.write_text(self.prompt_text)
@@ -398,7 +430,11 @@ class HeadlessOfficer:
                 self._write("prompts", {"actor": "officer", "n": 0, "kind": "system", "sha256": _sha(self.prompt_text),
                                         "text": self.prompt_text})
         self.loop_thread = LoopThread("officer")
-        self.relay = Relay(self.sim.tool_defs(), self.agent, bridge_instructions())
+        defs = self.sim.tool_defs()
+        if not self.cfg.patterns:
+            # item by item: the model is offered no play to recommend
+            defs = [d for d in defs if d.get("name") != "recommend_play"]
+        self.relay = Relay(defs, self.agent, bridge_instructions())
         url = self.loop_thread.run(self.relay.start(), timeout=30)
         if self.backend is None:
             self.backend = self._make_backend(self.cli_dir, url, prompt_path)
@@ -458,6 +494,7 @@ class HeadlessOfficer:
                 "clock": self.clock, "charge": ("wall time at 1x, less its waits on the runner" if self.kind == "ai"
                                                  else "a_s before the first call, c_s between, a_s after the last"),
                 "latency": self.latency.as_dict(), "poll_s": self.cfg.poll_s, "budgets": asdict(self.cfg.budgets()),
+                "patterns": self.cfg.patterns, "repeat_window_s": self.cfg.repeat_window_s,
                 "max_tokens": self.cfg.max_tokens, "max_usd": self.cfg.max_usd,
                 "turn_timeout_s": self.cfg.turn_timeout_s,
                 "prompt_sha256": _sha(self.prompt_text) if self.prompt_text else None,
@@ -479,6 +516,8 @@ class HeadlessOfficer:
             "charge_s": round(tt["charge_s"], 2), "token_charge_s": round(tt["token_charge_s"], 2),
             "busy_s": round(tt["busy_s"], 2),
             "verdicts": self.verdicts, "other_tools": self.other_tools,
+            "repeat_verdicts": tt["repeat_verdicts"], "repeat_refused": tt["repeat_refused"],
+            "items_in_updates": tt["items_in_updates"],
             "off_watch": self.off, "budget": {"max_tokens": self.cfg.max_tokens, "max_usd": self.cfg.max_usd,
                                               "max_wakes": self.cfg.max_wakes,
                                               "max_wakes_per_hour": self.cfg.max_wakes_per_hour},
@@ -512,10 +551,40 @@ class HeadlessOfficer:
         for c in changes:
             if isinstance(c, dict) and c.get("kind") == "triage.item" and isinstance(c.get("deadline_t"), (int, float)):
                 self.wake_deadlines[str(c.get("item"))] = float(c["deadline_t"])
+                self.fake_done.discard(str(c.get("item")))  # routed again: a new round to triage
+        changes = self.settle_repeats(changes, t)
         if changes:
             self.waker.add(changes, self.epoch_s(t))
             for change, error in self.waker.take_dropped():
                 self.log("change.dropped", t_s=round(t, 3), error=error, change=str(change)[:500])
+
+    def settle_repeats(self, changes: list, t: float) -> list:
+        """An alert that came back within the window of the model's own verdict on it gets the same
+        verdict at once, from the driver, at this instant (agents/watch/repeats.py); the rest go to
+        the wake table. A refused verdict leaves the item to the model."""
+        out = []
+        now = self.epoch_s(t)
+        for c in changes:
+            self.rulings.seen(c)
+            args = self.rulings.standing(c, now) if self.rulings.window_s > 0 else None
+            if args is None:
+                out.append(c)
+                continue
+            try:
+                res = self.sim.mcp_http(self.agent, (self.agent, "0.1"), "triage_item", args)
+                ok = not res.get("is_error") and "protocol_error" not in res
+            except Exception as e:  # noqa: BLE001 (left to the model)
+                res, ok = {"error": f"{type(e).__name__}: {e}"}, False
+            if not ok:
+                self.totals["repeat_refused"] += 1
+                self.log("repeat.refused", t_s=round(t, 3), item=args["item"], verdict=args["verdict"],
+                         result=excerpt(json.dumps(res.get("structured", res), default=str), RESULT_EXCERPT))
+                out.append(c)
+                continue
+            self.rulings.applied(args["item"])
+            self.totals["repeat_verdicts"] += 1
+            self.log("repeat.verdict", t_s=round(t, 3), item=args["item"], verdict=args["verdict"], note=args["note"])
+        return out
 
     def due(self, t: float) -> Wake | None:
         """The wake to run now, if any (the live driver's choice, on the simulated clock)."""
@@ -575,15 +644,24 @@ class HeadlessOfficer:
         except Exception:  # noqa: BLE001 (the update goes out without the list)
             mine = ["(could not read your intents: use get_intents with mine)"]
         notes = [] if escalate else list(self.consult_notes)
+        # everything waiting for its verdict now, grouped by pattern unless item by item (the
+        # driver's read, as the live driver's: it takes none of the officer's time)
+        try:
+            inbox = self.aio.run_until_complete(self.session.call("get_inbox"))
+        except Exception:  # noqa: BLE001 (the update goes out without the list)
+            inbox = None
+        waiting = render_waiting(inbox, now, patterns=self.cfg.patterns)
+        n_waiting = len(waiting_of(inbox)) if isinstance(inbox, dict) else 0
+        self.totals["items_in_updates"] += n_waiting
         text = compose(wake, mine, self.budget_line(wake), notes, now, first=wake.reason == "start",
-                       tasking=None, me=self.agent, can_reply=False)
+                       tasking=None, me=self.agent, can_reply=False, waiting=waiting)
         if escalate:
             from watch_officer import CONSULT_HEAD
 
             text = CONSULT_HEAD.format(why="; ".join(wake.escalate_why), agent=self.agent) + text
         self.log("wake", t_s=round(t0, 3), n=wake.n, reason=wake.reason, why=wake.why, escalated=escalate,
                  escalate_why=wake.escalate_why if escalate else [], changes=len(wake.changes),
-                 update_sha256=_sha(text))
+                 waiting=n_waiting, update_sha256=_sha(text))
         if self.kind == "fake":
             self._fake_turn(wake, t0, rt, text)
             return
@@ -610,6 +688,8 @@ class HeadlessOfficer:
         except Exception as e:  # noqa: BLE001 (a failed request is the CLI's tool error, not the run's)
             out = {"is_error": True, "structured": {"error": f"{type(e).__name__}: {e}"}}
         self._count(tool, args, out)
+        if tool == "triage_item" and not out.get("is_error") and "protocol_error" not in out and isinstance(args, dict):
+            self.rulings.record(args, self.epoch_s(rt.t))
         rec.calls.append({"t_s": round(rt.t, 3), "name": tool, "input": args,
                           "is_error": bool(out.get("is_error")) or "protocol_error" in out,
                           "result": excerpt(json.dumps(out.get("structured", out.get("protocol_error")), default=str),
@@ -631,13 +711,42 @@ class HeadlessOfficer:
 
     def _fake_calls(self) -> Iterator[tuple[str, dict]]:
         inbox = yield ("get_inbox", {})
-        items = waiting_items((inbox or {}).get("structured") or {}, self.wake_deadlines)
+        view = (inbox or {}).get("structured") or {}
+        items = waiting_items(view, self.wake_deadlines)
+        pattern: dict[str, str] = {}  # item -> the play line its escalation gives
+        if self.cfg.patterns:
+            # pattern first: a ground stop recommended once for each weather incident with items
+            # waiting and none recommended or in force at its hub, before any verdict; each item
+            # of an incident escalated naming it
+            recs = {r.get("incident") for r in view.get("recommended_plays") or [] if isinstance(r, dict)}
+            hubs = {p.get("hub") for p in view.get("plays") or [] if isinstance(p, dict)}
+            for inc in view.get("incidents") or []:
+                if not isinstance(inc, dict) or not inc.get("waiting"):
+                    continue
+                iid = str(inc.get("id"))
+                line = "decide it with the pattern"
+                if inc.get("family") in FAKE_PLAY_FAMILIES and inc.get("hub") not in hubs:
+                    if iid not in recs:
+                        why = FAKE_PLAY_WHY.format(n=int(inc.get("held") or 0) + int(inc.get("alerts") or 0),
+                                                   hub=inc.get("hub"), codes=", ".join(inc.get("codes") or []) or "none")
+                        out = yield ("recommend_play", {"incident": iid, "kind": "ground_stop", "why": why})
+                        if not (out or {}).get("is_error") and "protocol_error" not in (out or {}):
+                            recs.add(iid)
+                    if iid in recs:
+                        line = "the ground stop recommended for it covers it"
+                elif inc.get("hub") in hubs:
+                    line = "a play is in force at its hub"
+                for k in inc.get("waiting") or []:
+                    pattern[str(k)] = FAKE_RECOMMEND_PATTERN.format(incident=iid, play=line)
         for item, cls, kind in items:
             # the bridge's view (decision/mod.rs `inbox_json`) marks an alert the officer handled
             # as with_officer again; the fake remembers its own verdicts and does not repeat one
             if item in self.fake_done:
                 continue
-            out = yield ("triage_item", fake_verdict(item, cls, kind, self.handle_alerts))
+            v = fake_verdict(item, cls, kind, self.handle_alerts)
+            if v["verdict"] == "escalated" and item in pattern:
+                v["recommendation"] = pattern[item]
+            out = yield ("triage_item", v)
             if not (out or {}).get("is_error") and "protocol_error" not in (out or {}):
                 self.fake_done.add(item)
 
@@ -863,8 +972,11 @@ def make_officer(cfg: OfficerConfig, clock: str = "charged", keep_prompts: bool 
         return None
     if cfg.kind not in OFFICERS:
         raise ValueError(f"unknown officer {cfg.kind!r} (one of {', '.join(OFFICERS)})")
+    if cfg.kind.endswith("-items"):
+        cfg.kind, cfg.patterns = base_kind(cfg.kind), False
     return HeadlessOfficer(cfg, clock=clock, keep_prompts=keep_prompts)
 
 
 __all__ = ["OFFICERS", "OfficerConfig", "HeadlessOfficer", "Intervals", "own_time", "label", "parse_label",
-           "make_officer", "waiting_items", "fake_verdict", "policy_officer", "PreflightError", "BackendCrashed"]
+           "make_officer", "waiting_items", "fake_verdict", "policy_officer", "PreflightError", "BackendCrashed",
+           "base_kind", "patterns_of", "Budgets", "WINDOW_S"]

@@ -26,7 +26,14 @@ of one hub whose reasons are all of one family (weather: `WX_*`, `DZ_GUST_AT_ZON
 derate; traffic: `SEP_TRAFFIC_*`, `SEP_SHIP_*`; navigation: `NAV_*`; link; energy; drop zone;
 airspace). Three or more open items make one. An item whose reasons span families is never in
 one: it stands on its own, and an incident lists the items at its hub that are not part of it
-("1 held item here is not about the wind"), so grouping never hides the odd one out.
+("1 held item here is not about the wind"), so grouping never hides the odd one out. Our own
+fleet's spacing (`SEP_HUB_ZONE`, `SEP_MARGINAL`, `SEP_ROUTE_CONFLICT`: the hub's sequencing and
+our own routes crossing, which the automation waits out) rides along with another family
+(2026-12-05): a delivery held for the gust at its zone and the hub's sequencing is the gust's,
+since a play for the gust answers it and the spacing is kept either way. On its own it is its own
+family; other traffic, navigation and the rest never ride along. In wind-event, half the gust's
+holds also carried the hub's sequencing and stood apart as odd ones out, so the person saw a
+pattern card with a few items and a dozen single cards of the same cause.
 
 An incident has the hub's measure of its cause where there is one (the gust against the
 strictest limits of the platforms based there, and how it moved over the last minute) and offers
@@ -66,7 +73,10 @@ re-derives each routing from them.
 
 The officer sees incidents in its update and may recommend a play for one (`recommend_play`): the
 incident's card leads with it, the person adopts it or not. Orders a play sends need no verdict;
-what a play leaves (its exceptions, the odd ones out) the officer triages as before.
+what a play leaves (its exceptions, the odd ones out) the officer triages as before. Since
+2026-12-05 an incident also lists the officer's own open items of it (`waiting`), and a wake
+answers the pattern first: one recommendation, the items of it escalated with a line naming the
+pattern and the play, the odd ones out on their own (watch-officer.md section 9).
 
 ## 5. Being told the officer is on it
 

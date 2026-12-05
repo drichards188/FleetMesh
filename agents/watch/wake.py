@@ -64,6 +64,16 @@ with the next update.
   driver to log: one bad change never stops the watch. Notes kept for the next update are
   bounded (`MAX_PENDING`; the oldest notes go first, and the update says how many).
 - Budgets (`Budgets`) cap wakes per hour, escalations per run and wakes per run.
+- Triage items are batched (2026-12-05, bd fleetmesh-ic4.8): an item waiting for a verdict
+  (`triage.item`) wakes the model only once it has waited `triage_batch_s` (an alert,
+  `triage_batch_alert_s`) for others to join it, and never later than `triage_lead_s` before its
+  own deadline, so one wake reads everything waiting and settles it together, and the model
+  still has a turn's time before the first deadline. Any wake that comes sooner (another
+  trigger, a heartbeat) takes the waiting items with it. An item that left before its wake
+  (`triage.gone`: decided, cleared, released) wakes nothing. Each is its own decision, so a
+  triage item is never held back as a repeat of an earlier one: the driver settles a returning
+  alert it ruled on lately itself (agents/watch/repeats.py), and one it never ruled on waits for
+  a verdict like any other.
 """
 
 from __future__ import annotations
@@ -260,11 +270,14 @@ def live(changes: list[Change]) -> list[Change]:
 
 @dataclass
 class Budgets:
-    max_wakes_per_hour: int = 60
+    # 90 (2026-12-05, bd fleetmesh-ic4.8): the busiest hour of the fake officer's nine headless runs
+    # (three scenarios, three seeds, batched, no budget) took 65 wakes; 60 ran out before the hour did
+    max_wakes_per_hour: int = 90
     max_turns_per_wake: int = 12
     max_escalations: int = 6
     max_wakes: int = 400  # total for the run
-    heartbeat_s: float = 60.0  # 0: off
+    heartbeat_s: float = 300.0  # 0: off; 300 (2026-12-05): a busy fleet always has news, and a minute's
+    # heartbeat spent most of the hour's wakes on nothing to triage (bd fleetmesh-ic4.8)
     heartbeat_max_s: float = 300.0  # quiet heartbeats back off to this
     coalesce_s: float = 3.0
     coalesce_max_s: float = 10.0
@@ -273,6 +286,11 @@ class Budgets:
     escalate_cooldown_s: float = 1800.0  # and escalates at most this often
     flap_window_s: float = 300.0  # a second come-and-go within this is flapping
     max_escalations_per_subject: int = 2  # a run's escalations for one subject
+    # triage items wait this long for others before they wake the model (held orders, alerts),
+    # and never later than `triage_lead_s` before their own deadline (0 and 0: wake at once)
+    triage_batch_s: float = 20.0
+    triage_batch_alert_s: float = 45.0
+    triage_lead_s: float = 30.0
 
 
 @dataclass
@@ -369,6 +387,7 @@ class Waker:
     escalated_runs: dict = field(default_factory=dict)  # subject -> escalations this run
     tasking_recent: deque = field(default_factory=deque)  # wakes operator tasking woke, last hour
     tasking_wakes: int = 0  # and this run
+    triage_due_t: float | None = None  # when the waiting triage items' batch is due (next_check)
 
     # ---- judging one change ---------------------------------------------------------------
 
@@ -397,7 +416,9 @@ class Waker:
         subj = subject(c)
         last = self.woke.get(subj)
         since = NEVER if last is None else last + self.budgets.per_subject_s
-        if now < since:
+        if now < since and c.get("kind") != "triage.item":
+            # a repeat inside its interval is held back; never a triage item, each of which is a
+            # decision waiting for a verdict (the module's notes)
             return Judged(False, False, why, since, True)
         b = self.budgets
         esc_now = (esc and now - self.escalated.get(subj, NEVER) >= b.escalate_cooldown_s
@@ -556,8 +577,13 @@ class Waker:
         self.last_change_t = now
         if any(self.news(c, now) for c in accepted):
             self.quiet = 0
-        if self.first_wake_t is None and any(self.wakes_now(c, now) for c in accepted):
+        if self.first_wake_t is None and any(self.wakes_now(c, now) for c in accepted
+                                             if c.get("kind") != "triage.item"):
             self.first_wake_t = now
+        for c in accepted:
+            if c.get("kind") == "triage.item" and self.wakes_now(c, now):
+                due = self.triage_ready(c, now)
+                self.triage_due_t = due if self.triage_due_t is None else min(self.triage_due_t, due)
 
     def heartbeat_every(self) -> float:
         b = self.budgets
@@ -577,6 +603,33 @@ class Waker:
         gone = came_and_went(self.pending)
         return {i for i in range(len(self.pending)) if i not in gone}
 
+    def triage_ready(self, c: Change, at: float) -> float:
+        """When a triage item that arrived at `at` wakes the model: once it has waited its batch
+        (`triage_batch_s` for a held order, `triage_batch_alert_s` for an alert), and no later than
+        `triage_lead_s` before its deadline; a grave one (GRAVE_TRIAGE) at once."""
+        b = self.budgets
+        if c.get("item_kind") in GRAVE_TRIAGE:
+            return at + b.coalesce_s
+        ready = at + (b.triage_batch_s if c.get("class") == "held" else b.triage_batch_alert_s)
+        dl = c.get("deadline_t")
+        if isinstance(dl, (int, float)) and not isinstance(dl, bool):
+            ready = min(ready, float(dl) - b.triage_lead_s)
+        # never sooner than any change's coalescing (a batch of 0 wakes as every trigger does)
+        return max(at + b.coalesce_s, ready)
+
+    def _gone_triage(self) -> dict:
+        """Each triage item the feed said left the officer (`triage.gone`), with when it arrived."""
+        out: dict = {}
+        for c, at in zip(self.pending, self.arrived):
+            if c.get("kind") == "triage.gone" and c.get("item") is not None:
+                out[_h(c.get("item"))] = max(at, out.get(_h(c.get("item")), NEVER))
+        return out
+
+    @staticmethod
+    def _left(c: Change, at: float, gone: dict) -> bool:
+        """Whether this triage item left the officer after it came (it waits for nothing now)."""
+        return gone.get(_h(c.get("item")), NEVER) >= at
+
     def due(self, now: float, escalating_only: bool = False) -> Wake | None:
         """The wake to run now, if any (and record it). `escalating_only`: only a wake that
         goes to the stronger model (the routine model is waiting after failed turns; its
@@ -588,19 +641,29 @@ class Waker:
         if not self.started and not escalating_only:
             return self._take(now, "start")
         live_i = self._live_indices()
+        gone = self._gone_triage()
         # each waking change from when it may wake: a held-back repeat from when its interval
-        # ended, so it becomes a trigger of its own
+        # ended, so it becomes a trigger of its own; a triage item once its batch is due
         judged = [self.judge(self.pending[i], now) for i in sorted(live_i)]
         times = [self.arrived[i] for i in sorted(live_i)]
+        changes = [self.pending[i] for i in sorted(live_i)]
         held_next = [j.since for j in judged if j.held]
         for h in self.holding.values():
             j = self.judge(h.change, now)
             judged.append(j)
             times.append(h.last_t)
+            changes.append(h.change)
             if j.held:
                 held_next.append(j.since)
-        waking = [(t, j) for t, j in zip(times, judged) if j.wakes]
+        waking = [(t, j) for t, j, c in zip(times, judged, changes) if j.wakes and c.get("kind") != "triage.item"]
         eligible = [max(t, j.since) for t, j in waking]
+        # triage items (the module's notes): due at the soonest batch's end, never later than the
+        # lead before a deadline; one that left meanwhile wakes nothing
+        triage_due = [self.triage_ready(c, t) for t, j, c in zip(times, judged, changes)
+                      if j.wakes and c.get("kind") == "triage.item" and not self._left(c, t, gone)]
+        self.triage_due_t = min(triage_due) if triage_due else None
+        waking += [(t, j) for t, j, c in zip(times, judged, changes)
+                   if j.wakes and c.get("kind") == "triage.item" and not self._left(c, t, gone)]
         # an instruction the person posted wakes at once (no coalescing, gap or hourly cap)
         asked = any(self.pending[i].get("kind") == TASKING and self.judge(self.pending[i], now).wakes for i in live_i)
         self.first_wake_t = min(eligible) if eligible else None
@@ -616,6 +679,8 @@ class Waker:
                 or self.last_change_t <= first
             if asked or (now - first >= b.coalesce_s and settled) or now - first >= b.coalesce_max_s:
                 reason = "changes"
+        if reason is None and self.triage_due_t is not None and now + 1e-9 >= self.triage_due_t:
+            reason = "changes"
         if reason is None and self.last_wake_t is not None and now - self.last_wake_t >= self.heartbeat_every():
             # a heartbeat that finds a waking change coalescing wakes for the change
             reason = "changes" if waking else "heartbeat"
@@ -704,6 +769,7 @@ class Waker:
         held = [f"{k} ({n} repeat{'s' if n != 1 else ''})" for k, n in counts.items()]
         self.pending, self.arrived = [], []
         self.first_wake_t = None
+        self.triage_due_t = None
         self.last_wake_t = now
         self.recent.append(now)
         self.wakes += 1
@@ -760,6 +826,8 @@ class Waker:
         times = []
         if self.first_wake_t is not None:
             times.append(self.first_wake_t + b.coalesce_s)
+        if self.triage_due_t is not None:
+            times.append(self.triage_due_t)
         if self.last_wake_t is not None:
             times.append(self.last_wake_t + max(b.min_gap_s, min(self.heartbeat_every(), 1e9)))
         return max(now, min(times)) if times else now + 1.0

@@ -97,7 +97,8 @@ RUN_KEYS = ("end_s", "step_s", "handling_s", "clock", "binary", "careful_table")
 AI_KEYS = ("backend", "model", "effort", "max_calls", "max_tokens", "max_usd", "batch_max", "call_timeout_s")
 # the [officer] table's keys, and the run's options they become (`--officer-<key>`)
 OFFICER_KEYS = ("model", "effort", "strong_model", "poll_s", "max_wakes", "max_wakes_per_hour", "max_tokens", "max_usd",
-                "turn_timeout_s")
+                "turn_timeout_s", "triage_batch_s", "triage_batch_alert_s", "triage_lead_s", "repeat_window_s",
+                "heartbeat_s")
 MAX_PARALLEL = 64
 
 
@@ -132,7 +133,8 @@ class Job:
 
     def uses_model(self, cfg: dict) -> bool:
         """Whether the run calls a model (the ai arm on a real backend, or the ai officer)."""
-        return self.officer == "ai" or (self.arm == "ai" and (cfg.get("ai") or {}).get("backend", "claude") != "fake")
+        return (self.officer in ("ai", "ai-items")
+                or (self.arm == "ai" and (cfg.get("ai") or {}).get("backend", "claude") != "fake"))
 
 
 def parse_seeds(v: Any) -> list[int] | None:

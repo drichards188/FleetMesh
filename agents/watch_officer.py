@@ -48,7 +48,8 @@ from watch.backend import BackendCrashed, LimitReached, LockdownBreach, Prefligh
 from watch.claude import FLEETMESH_PREFIX, ClaudeBackend, ClaudeConfig  # noqa: E402
 from watch.codex import CodexBackend, CodexConfig  # noqa: E402
 from watch.limits import LimitHit  # noqa: E402
-from watch.picture import NoChangesTool, Poller, compose, render_mine  # noqa: E402
+from watch.picture import NoChangesTool, Poller, compose, render_mine, render_waiting  # noqa: E402
+from watch.repeats import WINDOW_S, Rulings  # noqa: E402
 from watch.situation import SituationLog  # noqa: E402
 from watch.wake import Budgets, Waker, Wake  # noqa: E402
 
@@ -89,11 +90,34 @@ def sha256(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-def build_prompt(brief: str | None, tasking: bool = False, tool_prefix: str = "") -> str:
+ITEMS_ONLY = (
+    "## Item by item\n\n"
+    "This watch triages item by item: give each item its own verdict and recommendation on its own "
+    "facts, and recommend no play.")
+
+
+def without_section(text: str, heading: str) -> str:
+    """`text` without the `## heading` section (up to the next `## ` heading)."""
+    lines = text.split("\n")
+    out: list[str] = []
+    skip = False
+    for ln in lines:
+        if ln.startswith("## "):
+            skip = ln.strip() == f"## {heading}"
+        if not skip:
+            out.append(ln)
+    return "\n".join(out)
+
+
+def build_prompt(brief: str | None, tasking: bool = False, tool_prefix: str = "", patterns: bool = True) -> str:
     """The system prompt: agents/watch/prompt.md, the operator tasking section where the driver
     reads the operator's tasking (`tasking`), the names the CLI gives the FleetMesh tools where it
-    prefixes them (`tool_prefix`), and the run's brief."""
+    prefixes them (`tool_prefix`), and the run's brief. Without `patterns` (2026-12-05: the headless
+    officer's item-by-item arm) its incidents and plays section is left out and it is told to
+    triage each item on its own."""
     base = PROMPT.read_text().rstrip()
+    if not patterns:
+        base = without_section(base, "Incidents and plays: answer a pattern once").rstrip() + "\n\n" + ITEMS_ONLY
     if tasking:
         base += "\n\n" + TASKING_PROMPT.read_text().rstrip()
     if tool_prefix:
@@ -315,6 +339,36 @@ class Officer:
         self.bridge_restarted = False
         self.limits: list[float] = []  # usage limits hit in the last hour
         self.lanes = {"routine": Lane(), "consult": Lane()}
+        # the model's verdicts on alerts, given again to one that comes back (agents/watch/repeats.py)
+        self.rulings = Rulings(getattr(args, "repeat_window_s", WINDOW_S) or 0.0)
+
+    async def settle_repeats(self, changes: list) -> list:
+        """An alert that came back within the window of the model's ruling on it gets the same
+        verdict at once, from the driver (agents/watch/repeats.py); the rest go to the wake table.
+        A refused verdict leaves the item to the model."""
+        out = []
+        now = time.time()
+        for c in changes:
+            self.rulings.seen(c)
+            args = self.rulings.standing(c, now) if self.rulings.window_s > 0 else None
+            if args is None:
+                out.append(c)
+                continue
+            try:
+                await self.poller.session.call("triage_item", **args)
+            except Exception as e:  # noqa: BLE001 (refused or failed: the model decides it)
+                self.log.write("repeat.refused", item=args["item"], verdict=args["verdict"], error=str(e)[:300])
+                out.append(c)
+                continue
+            self.rulings.applied(args["item"])
+            self.log.write("repeat.verdict", item=args["item"], verdict=args["verdict"], note=args["note"])
+        return out
+
+    def learn(self, turn) -> None:
+        """The model's accepted triage verdicts in a turn, for the repeats of their alerts."""
+        for c in getattr(turn, "tool_calls", None) or []:
+            if str(c.name).endswith("triage_item") and not c.is_error and isinstance(c.input, dict):
+                self.rulings.record(c.input, time.time())
 
     def signal(self, name: str) -> None:
         if not self.stop.is_set():
@@ -371,6 +425,8 @@ class Officer:
                 self.poll_errors = 0
                 if any(isinstance(c, dict) and c.get("kind") == "feed.reset" for c in changes):
                     self.bridge_restarted = True
+                if changes:
+                    changes = await self.settle_repeats(changes)
                 if changes:
                     self.waker.add(changes, time.time())
                     self.log_dropped()
@@ -634,8 +690,12 @@ class Officer:
             mine = ["(could not read your intents: use get_intents with mine)"]
         notes = [] if escalate else list(self.consult_notes)
         tasking = await self.tasking()
+        try:  # everything waiting for its verdict, grouped by pattern (2026-12-05)
+            waiting = render_waiting(await self.poller.session.call("get_inbox"), now)
+        except Exception:  # noqa: BLE001 (the update goes out without the list: the model reads get_inbox)
+            waiting = None
         text = compose(wake, mine, self.budget_line(wake), notes, now, first=wake.reason == "start",
-                       tasking=tasking, me=self.args.agent, can_reply=self.can_reply())
+                       tasking=tasking, me=self.args.agent, can_reply=self.can_reply(), waiting=waiting)
         if escalate:
             text = CONSULT_HEAD.format(why="; ".join(wake.escalate_why), agent=self.args.agent) + text
         cfg = self.backend.cfg
@@ -684,6 +744,7 @@ class Officer:
             return None
         self.turns += 1
         self.proposed += turn.proposals()
+        self.learn(turn)
         self.log.write("turn", n=wake.n, escalated=escalate, **turn.as_dict())
         for r in turn.refused:
             self.log.write("lockdown.refused", n=wake.n, tool=r.get("name"), input=r.get("input"),
@@ -906,7 +967,9 @@ async def main_async(args) -> int:
         return 0
     budgets = Budgets(max_wakes_per_hour=args.max_wakes_per_hour, max_turns_per_wake=args.max_turns_per_wake,
                       max_escalations=args.max_escalations, max_wakes=args.max_wakes,
-                      heartbeat_s=args.heartbeat_s, coalesce_s=args.coalesce_s, min_gap_s=args.min_gap_s)
+                      heartbeat_s=args.heartbeat_s, coalesce_s=args.coalesce_s, min_gap_s=args.min_gap_s,
+                      triage_batch_s=args.triage_batch_s, triage_batch_alert_s=args.triage_batch_alert_s,
+                      triage_lead_s=args.triage_lead_s)
     waker = Waker(budgets, escalation=not args.no_escalation)
     key = args.key or os.environ.get("FLEETMESH_AGENT_KEY") or None
 
@@ -957,16 +1020,28 @@ def parse_args(argv: list[str] | None = None):
     ap.add_argument("--until", type=float, help="stop at this Unix time")
     ap.add_argument("--minutes", type=float, default=60.0, help="without --until: stop after this long")
     g = ap.add_argument_group("budgets")
-    g.add_argument("--max-wakes-per-hour", type=int, default=60)
+    g.add_argument("--max-wakes-per-hour", type=int, default=Budgets.max_wakes_per_hour,
+                   help="default 90: sized on the busiest headless hour with batched triage (agents/watch/wake.py)")
     g.add_argument("--max-turns-per-wake", type=int, default=12, help="tool turns the model gets per update")
     g.add_argument("--max-escalations", type=int, default=6, help="consults of the stronger model per run")
     g.add_argument("--max-wakes", type=int, default=400, help="wakes per run, all told")
     g.add_argument("--max-budget-usd", type=float, help="claude: stop when the CLI's own cost estimate reaches this")
-    g.add_argument("--heartbeat-s", type=float, default=60.0, help="wake this often with no trigger (0: never); "
-                   "doubles while nothing changes, up to 300 s")
+    g.add_argument("--heartbeat-s", type=float, default=Budgets.heartbeat_s,
+                   help="wake this often with no trigger (0: never; default 300 s, the summary's cadence: a busy "
+                        "fleet always has news, so a shorter one spends the hour's wakes on nothing to triage)")
     g.add_argument("--poll-s", type=float, default=2.0)
     g.add_argument("--coalesce-s", type=float, default=3.0)
     g.add_argument("--min-gap-s", type=float, default=10.0)
+    g.add_argument("--triage-batch-s", type=float, default=Budgets.triage_batch_s,
+                   help="a held order waiting for a verdict wakes the model after this long, so others join it "
+                        "(agents/watch/wake.py)")
+    g.add_argument("--triage-batch-alert-s", type=float, default=Budgets.triage_batch_alert_s,
+                   help="the same for an alert")
+    g.add_argument("--triage-lead-s", type=float, default=Budgets.triage_lead_s,
+                   help="and never later than this before the item's deadline")
+    g.add_argument("--repeat-window-s", type=float, default=WINDOW_S,
+                   help="an alert that comes back within this of the model's verdict on it gets the same verdict "
+                        "from the driver, without a wake (agents/watch/repeats.py; 0: never)")
     g.add_argument("--turn-timeout-s", type=float, default=300.0)
     g.add_argument("--on-limit", choices=("wait", "stop"), default="wait",
                    help="on a usage limit: wait for the reset if it comes before --until, or stop")

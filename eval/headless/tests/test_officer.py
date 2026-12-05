@@ -101,9 +101,13 @@ class FakeEpisode:
         return {"ok": True, "protocol_error": f"unknown tool {tool}"}
 
 
-def drive(clock: str, end_s: float = 40.0, handling_s: float = 10.0):
+def drive(clock: str, end_s: float = 40.0, handling_s: float = 10.0, batch: bool = False):
+    """The episode with the fake officer and a script person. Without `batch`, triage items wake
+    the officer as any trigger does (a 3 s coalesce); with it, at the officer's batching."""
     ep = FakeEpisode()
-    officer = HeadlessOfficer(OfficerConfig(kind="fake"), clock=clock)
+    cfg = OfficerConfig(kind="fake") if batch else OfficerConfig(kind="fake", triage_batch_s=0.0,
+                                                                 triage_batch_alert_s=0.0, triage_lead_s=0.0)
+    officer = HeadlessOfficer(cfg, clock=clock)
     officer.begin({"sim": ep, "epoch": EPOCH, "policy": POLICY, "end_s": end_s})
     arm = ScriptArm("approve", handling_s=handling_s, clock=clock)
     op_stops: list[float] = []
@@ -137,7 +141,8 @@ def test_the_officer_thinks_while_the_operator_carries_on():
     # before its first call (get_inbox at 16), c_s = 0.5 s between calls, soonest deadline first
     assert triage == [(16.5, "intent:5", "escalated"), (17.0, "alert:a1", "handled")]
     first = [e for e in ep.events if e[0] == "mcp" and e[2] == "get_inbox"]
-    assert [e[1] for e in first][:2] == [2.0, 16.0]
+    # the driver reads what waits at each wake (for the update), the fake 2 s later
+    assert [e[1] for e in first][:4] == [0.0, 2.0, 14.0, 16.0]
     # the operator's stop at 15 ran inside the officer's turn, before its verdicts
     i15 = ep.events.index(("operator_stop", 15.0))
     i_verdict = next(i for i, e in enumerate(ep.events) if e[0] == "mcp" and e[2] == "triage_item")
@@ -150,6 +155,16 @@ def test_the_officer_thinks_while_the_operator_carries_on():
     assert spend["wakes"] >= 2 and spend["turns"] == spend["wakes"]
     # its first turn ran from 0 to 4 (2 s, the call, 2 s), the second from 14 to 19
     assert spend["busy_s"] >= 9.0 - 1e-6
+
+
+def test_one_wake_takes_the_batch():
+    """With the officer's batching (agents/watch/wake.py): the held order and the alert came at 10;
+    the order's 20 s batch is due at 30, and that one wake settles both."""
+    ep, officer, op_stops, st = drive("charged", end_s=60.0, batch=True)
+    triage = [(e[1], json.loads(e[3])["item"]) for e in ep.events if e[0] == "mcp" and e[2] == "triage_item"]
+    assert triage == [(32.5, "intent:5"), (33.0, "alert:a1")]
+    assert officer.summary()["officer_spend"]["wakes"] == 2, "the start, then one for both items"
+    assert ep.approved == [(45.0, 5)]
 
 
 def test_on_a_paused_clock_the_whole_turn_is_at_its_wake():
@@ -185,6 +200,63 @@ def test_labels():
     assert label("silent", "fake") == "silent+fake-officer"
     assert parse_label("ai+officer") == ("ai", "ai") and parse_label("careful+fake-officer") == ("careful", "fake")
     assert parse_label("approve-all") == ("approve-all", "none")
+    assert label("careful", "ai-items") == "careful+officer-items" and label("careful", "fake-items") == "careful+fake-officer-items"
+    assert parse_label("careful+officer-items") == ("careful", "ai-items")
+    assert parse_label("careful+fake-officer-items") == ("careful", "fake-items")
+
+
+class PatternEpisode:
+    """A get_inbox with a weather incident of two held orders and an odd one out, for the fake
+    officer's turn; records its calls."""
+
+    def __init__(self, recommended: bool = False):
+        self.calls: list[tuple[str, dict]] = []
+        self.recommended = recommended
+
+    def mcp_http(self, agent, client, tool, args):
+        self.calls.append((tool, args))
+        if tool == "get_inbox":
+            pend = [held_card(1, "with_officer"), held_card(2, "with_officer"), held_card(3, "with_officer")]
+            return {"ok": True, "is_error": False, "structured": {
+                "pending": pend, "alerts": [],
+                "incidents": [{"id": "weather@hub-a", "family": "weather", "hub": "hub-a", "held": 3, "alerts": 0,
+                               "waiting": ["intent:1", "intent:2"], "items": [], "codes": ["WX_GUST_LIMIT_MARGINAL"],
+                               "others": ["intent:3"]}],
+                "recommended_plays": [{"incident": "weather@hub-a"}] if self.recommended else [], "plays": []}}
+        return {"ok": True, "is_error": False, "structured": {}}
+
+
+class Rt:
+    def __init__(self):
+        self.t, self.end_s = 100.0, 1000.0
+
+    def advance_to(self, t):
+        self.t = max(self.t, t)
+
+
+@pytest.mark.parametrize("patterns", [True, False])
+def test_the_fake_officer_answers_a_pattern_first(patterns):
+    officer = HeadlessOfficer(OfficerConfig(kind="fake", patterns=patterns), clock="charged")
+    officer.sim = PatternEpisode()
+    officer.handle_alerts = set()
+    wake = Wake(n=1, reason="changes", changes=[], why=["x"], escalate=False, escalate_why=[], t=0.0)
+    officer._fake_turn(wake, 100.0, Rt(), "update")
+    tools = [t for t, _ in officer.sim.calls]
+    verdicts = {a["item"]: a for t, a in officer.sim.calls if t == "triage_item"}
+    if patterns:
+        assert tools == ["get_inbox", "recommend_play", "triage_item", "triage_item", "triage_item"]
+        rec = officer.sim.calls[1][1]
+        assert rec["incident"] == "weather@hub-a" and rec["kind"] == "ground_stop" and rec["why"]
+        assert "pattern weather@hub-a" in verdicts["intent:1"]["recommendation"]
+        assert verdicts["intent:3"]["recommendation"] == FAKE_RECOMMEND_HELD, "the odd one out on its own"
+    else:
+        assert "recommend_play" not in tools
+        assert all(v["recommendation"] == FAKE_RECOMMEND_HELD for v in verdicts.values())
+    # a play already recommended is not recommended again
+    officer = HeadlessOfficer(OfficerConfig(kind="fake"), clock="charged")
+    officer.sim = PatternEpisode(recommended=True)
+    officer._fake_turn(wake, 100.0, Rt(), "update")
+    assert "recommend_play" not in [t for t, _ in officer.sim.calls]
 
 
 def test_what_the_fake_officer_does():
