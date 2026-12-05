@@ -6,6 +6,7 @@
 export interface Incident {
   /** `<family>@<hub>` */
   id: string
+  /** one family, or the whole set of an item whose codes span several ("traffic and weather") */
   family: string
   hub: string
   /** its items in the person's Inbox now (`intent:<id>`, `alert:<id>`): their cards fold into its card */
@@ -76,10 +77,11 @@ const FAMILY: Record<string, string> = {
   'drop zone': 'Drop zones',
 }
 
-/** "Wind at Crissy Field hub": its cause, at its hub. */
+/** "Wind at Crissy Field hub": its cause, at its hub; a cause of several families as the bridge
+ *  names it ("Traffic and weather at Pier 39 dock", 2026-12-05). */
 export function incidentTitle(i: Pick<Incident, 'family' | 'codes'>, hubName: string): string {
   const windy = i.codes.some((c) => c.startsWith('WX_GUST') || c.startsWith('WX_WIND') || c === 'DZ_GUST_AT_ZONE')
-  const what = i.family === 'weather' ? (windy ? 'Wind' : 'Weather') : (FAMILY[i.family] ?? i.family)
+  const what = i.family === 'weather' ? (windy ? 'Wind' : 'Weather') : (FAMILY[i.family] ?? i.family.charAt(0).toUpperCase() + i.family.slice(1))
   return `${what} at ${hubName}`
 }
 

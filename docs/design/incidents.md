@@ -35,6 +35,19 @@ family; other traffic, navigation and the rest never ride along. In wind-event, 
 holds also carried the hub's sequencing and stood apart as odd ones out, so the person saw a
 pattern card with a few items and a dozen single cards of the same cause.
 
+An item whose reasons span families has as its cause the whole set of them (2026-12-05), named in
+order: "traffic and weather". It is still never in an incident of one of those families, and an
+incident of one of them still lists it among the items of another cause; but three items of the
+same whole set at one hub are an incident of their own. In harbour-city the boats of the Pier 39
+dock are offered again together every six to twelve minutes and held each time for the current and
+a ship's closest approach: three single cards a time, about seven an hour in the officer-demo
+batch, which are now one pattern card a time. The id and the console's title carry the set
+("traffic and weather@hub-pier-dock", "Traffic and weather at Pier 39 dock"). A ground stop can
+answer it as it can any pattern, and the officer may recommend one, but it does not end with the
+wind (the wind's lift is the weather family's), so the person lifts it. The careful script adopts
+plays for weather patterns only, so in the measured runs its items reach it each with the officer's
+one line naming the pattern.
+
 An incident has the hub's measure of its cause where there is one (the gust against the
 strictest limits of the platforms based there, and how it moved over the last minute) and offers
 the plays that fit it. It is a view: deterministic from the Inbox and the fleet view, never

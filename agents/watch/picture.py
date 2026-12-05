@@ -246,6 +246,11 @@ def render_mine(intents: list[dict], now: float) -> list[str]:
 MAX_LINES = 60
 MAX_TASKING = 20
 MAX_WAITING = 60
+# items this close to their deadline are named `Due first` at the head of the update, to be given
+# their verdicts before the officer reads anything (2026-12-05, bd fleetmesh-enc: a ten-item batch
+# read for 37 s before its first verdict, and two held pickups with 60 s deadlines ran out); a held
+# order reaches the officer's wake with about 40 s left, so this names it
+DUE_FIRST_S = 45.0
 
 
 def _codes_of(card: dict) -> list[str]:
@@ -281,6 +286,13 @@ def waiting_of(inbox: dict) -> list[dict]:
     return out
 
 
+def due_first(items: list[dict], now: float, within: float = DUE_FIRST_S) -> list[str]:
+    """The keys of the waiting items (`waiting_of`) whose deadline is within `within` s of `now`,
+    soonest first."""
+    return [w["item"] for w in items
+            if isinstance(w.get("deadline_t"), (int, float)) and w["deadline_t"] - now <= within]
+
+
 def _waiting_line(w: dict, now: float) -> str:
     left = ""
     if isinstance(w.get("deadline_t"), (int, float)):
@@ -310,6 +322,10 @@ def render_waiting(inbox: dict | None, now: float, patterns: bool = True) -> str
     lines: list[str] = [f"Waiting for your verdict now: {len(items)} item{'s' if len(items) != 1 else ''}, soonest "
                         "deadline first. Give every one its verdict in this turn: an item you leave reaches the "
                         "person untriaged at its deadline, and your next wake may come after it."]
+    due = due_first(items, now)
+    if due:
+        lines.append(f"Due first (deadline within {DUE_FIRST_S:.0f} s): give these their verdicts before you read "
+                     f"anything, from what this update says of them, then read for the rest: {', '.join(due)}")
     shown: set[str] = set()
     if patterns:
         recs = {r.get("incident"): r for r in inbox.get("recommended_plays") or [] if isinstance(r, dict)}

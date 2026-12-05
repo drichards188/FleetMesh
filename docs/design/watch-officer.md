@@ -220,6 +220,31 @@ can be run item by item (`--officer ai-items`, `fake-items` headless): the promp
 incidents section and `recommend_play` is withheld, which is the arm a pattern-first watch is
 measured against.
 
+**Cutting the person's load (2026-12-05, bd fleetmesh-1bm, fleetmesh-enc).** In harbour-city the
+AI officer, pattern first, left the person's cards where they were (36 an hour alone, 35 with it).
+What reached Needs you were held orders the policy keeps for the person, which no verdict but an
+escalation can pass on; of 85 single cards in three AI run-hours, 26 were the dock's boats held
+together for the current and a ship's closest approach (two families, so in no pattern), 32 low
+visibility in the hour's last ten minutes (alone, or beside other traffic, or before its pattern
+had formed), and 14 routes into the street fair's restriction, which the careful person rejects
+every time and the officer escalated with "Don't send". Its escalations the person did not need
+were notices: 22 `traffic_conflict` and 7 `traffic_noncooperative_near` alerts about a silent
+aircraft lingering at the Marina, each escalated with "Look at the silent aircraft". Four changes:
+
+- **A pattern of several causes** (incidents.md section 2): items held for the same mix of
+  families at one hub are a pattern of their own, so the boats are one card a time.
+- **The policy lets the officer turn down a route into an active restriction**
+  (`GEOFENCE_RESTRICTED` in `[officer.handle.turn_down] codes`): not flying answers it, and a
+  turn-down counts as a try as the person's rejection does. A hold of it beside another code (other
+  traffic, our own spacing) is still the person's.
+- **The prompt** settles other traffic automation keeps clear of even when it lingers (said once
+  in the summary), turns down what the policy lets it turn down when not sending is plainly right,
+  escalates a pattern of several causes with one line, and names an order offered again for the
+  same reasons ("Don't send again: the same current and ship as at 12:04").
+- **Due first** (bd fleetmesh-enc): the update names the items within 45 s of their deadline
+  (`Due first`, agents/watch/picture.py `due_first`), and the prompt has the officer give them their
+  verdicts from the update before it reads anything, several at once.
+
 ## 10. Measurement (phase 8)
 
 The two arms on the same scenario and seed: the person alone (AI: none), and the person with the

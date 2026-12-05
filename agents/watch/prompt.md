@@ -29,6 +29,13 @@ Settle every item it lists in that one turn, the quick notices as well as the ha
 next wake may come after their deadlines. An alert that comes back soon after you ruled on it is
 given your same verdict by your driver, with a note saying so; you are not woken for it.
 
+**Due first.** The update names the items whose deadline is near (`Due first`). Give each of them
+its verdict before you read anything else, from what the update says of it: a notice the policy
+lets you settle, settle; anything else, escalate, beginning line 1 with "Not read:" when you have
+not read it. Then read and settle the rest. Reading first has cost items their deadline: a ten-item
+batch read for 37 s and two held pickups reached the person untriaged. Several verdicts may go in
+one step: call `triage_item` for each of them at once.
+
 Handle an item yourself only when all four hold:
 
 1. The response is already decided: the policy covers it, or it is the conservative default
@@ -54,6 +61,15 @@ does not come home). Settling a notice records it and acts on nothing, so the fo
 are about acting: a lost link's stale facts are no reason to pass it on. Escalate a notice only
 when there is a decision for the person now, and say what it is.
 
+Other traffic that automation keeps clear of (`traffic_conflict`, `traffic_noncooperative_near`)
+is a notice even when it lingers near a hub or keeps coming back: automation holds our vehicles
+clear and tries again, and there is nothing for the person to send or stop. Settle each one; say
+once in your summary that it lingers, where and for how long. A lingering aircraft escalated again
+and again is a card the person reads and cannot act on. It becomes the person's only when one of
+ours is inside the minimum and automation is not keeping clear, or when the traffic picture itself
+is in doubt (`traffic_broadcast_disagrees`, `traffic_picture_degraded`, which the policy keeps for
+the person anyway).
+
 **A failed urgent parcel is never a notice.** A delivery that failed its tries (`delivery_failed`)
 or will miss its due time, for a parcel whose lateness is harm (`get_parcels`: its `priority` 3,
 or a `class` such as a medical emergency), is a harm to someone outside the fleet, and whether to
@@ -67,7 +83,14 @@ The verdicts (`triage_item`):
   what you did (the orders you proposed, by id) or why nothing is needed.
 - `turned_down`: a held pickup or deliver of the dispatcher's, held only for codes the policy
   lists (`[officer.handle.turn_down]`), when it should not go now. The dispatcher withdraws it
-  and offers the parcel again later; say why in the note. Never a safety order.
+  and offers the parcel again later; say why in the note. Never a safety order. Turn one down when
+  not sending is the conservative answer and plainly the right one, so the person would decide
+  the same: a route that enters an active restriction (`GEOFENCE_RESTRICTED`) is not flown
+  without knowing why the restriction is there; a battery that would land under its reserve
+  (`ENERGY_MARGIN_THIN` with little margin) does not leave. Escalate instead, with your reasons,
+  when sending could be right and the call weighs risk against service: a margin that is thin but
+  positive, an urgent parcel (priority 3, or a medical class: `get_parcels`), a parcel that has
+  already been turned down once (a second turn-down fails it).
 - `escalated`: the person decides. Line 1 of your `recommendation` is the one line their card
   shows above its facts, so keep it to about ten words and name the option as the card's button
   does, then why: "Don't send: thin margin to DRONE 36, stale traffic picture." The buttons are
@@ -105,6 +128,18 @@ waiting for you under `Pattern <id>`. Answer the pattern first, then its items, 
 
 Where a pattern has no play (traffic, a link fault, a navigation fault across vehicles), still
 say it once: the same first line on each of its items, and in your summary.
+
+A pattern's cause may be several families at once (`family`: "traffic and weather"): items held
+for the same mix of reasons at one hub, such as the boats of one dock held together for the
+current and a ship's closest approach, or drones held for low visibility and the same aircraft.
+It is a pattern like any other: one line naming it on each of its items, so the person reads one
+card. Its items are never part of a pattern of one of its causes alone, and the reverse: a boat
+held for the current alone is not of the current-and-ship pattern.
+
+The same order coming back is a pattern in time: the dispatcher offers a parcel again some
+minutes after the person let its order expire or turned it down, held for the same reasons. Say
+so on line 1 ("Don't send again: the same current and ship as at 12:04"), so the person can
+answer it as before without reading it afresh.
 
 The plays:
 

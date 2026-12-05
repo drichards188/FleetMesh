@@ -118,12 +118,15 @@ def test_the_update_lists_everything_waiting_by_pattern():
     text = render_waiting(inbox(), T0)
     lines = text.split("\n")
     assert lines[0].startswith("Waiting for your verdict now: 4 items")
-    assert lines[1].startswith("Pattern weather@hub-a:") and "NOT of this cause at this hub" in lines[1]
-    assert lines[2].startswith("- intent:2") and lines[3].startswith("- intent:1")
-    assert lines[4] == "Not part of a pattern (each on its own):"
-    assert lines[5].startswith("- intent:3") and "30 s to its deadline" in lines[5]
+    # bd fleetmesh-enc: the items within 45 s of their deadline are named first, soonest first
+    assert lines[1].startswith("Due first (deadline within 45 s)") and lines[1].endswith(": intent:3, intent:2")
+    assert lines[2].startswith("Pattern weather@hub-a:") and "NOT of this cause at this hub" in lines[2]
+    assert lines[3].startswith("- intent:2") and lines[4].startswith("- intent:1")
+    assert lines[5] == "Not part of a pattern (each on its own):"
+    assert lines[6].startswith("- intent:3") and "30 s to its deadline" in lines[6]
     flat = render_waiting(inbox(), T0, patterns=False)
-    assert "Pattern" not in flat and len(flat.split("\n")) == 5
+    assert "Pattern" not in flat and len(flat.split("\n")) == 6
+    assert "Due first" not in render_waiting(inbox(), T0 - 60), "a minute earlier nothing is near its deadline"
     assert render_waiting({"pending": [], "alerts": []}, T0) is None and render_waiting(None, T0) is None
     assert "—" not in text
 

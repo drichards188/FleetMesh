@@ -7,6 +7,7 @@ import { cardKey, incidentCount, incidentStand, incidentTitle, liftWords, playWo
 assert.equal(incidentTitle({ family: 'weather', codes: ['WX_GUST_LIMIT_MARGINAL', 'PAYLOAD_NEAR_MAX'] }, 'Crissy Field hub'), 'Wind at Crissy Field hub')
 assert.equal(incidentTitle({ family: 'weather', codes: ['TIDE_SHALLOW'] }, 'Pier 39 dock'), 'Weather at Pier 39 dock')
 assert.equal(incidentTitle({ family: 'traffic', codes: [] }, 'Marina'), 'Traffic at Marina')
+assert.equal(incidentTitle({ family: 'traffic and weather', codes: ['SEP_SHIP_CPA', 'WX_CURRENT_MARGINAL'] }, 'Pier 39 dock'), 'Traffic and weather at Pier 39 dock')
 assert.equal(incidentCount({ held: 4, alerts: 2 }), '4 held orders and 2 alerts')
 assert.equal(incidentCount({ held: 1, alerts: 0 }), '1 held order')
 

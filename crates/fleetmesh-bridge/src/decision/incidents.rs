@@ -7,9 +7,12 @@
 //! delivery's refusing checks, else its alert's kind). Items of one hub whose codes are all of one
 //! family, seen within [`WINDOW_MS`], make an incident once there are [`MIN_ITEMS`] of them and one
 //! was seen within [`ACTIVE_MS`]: open ones (the person's, or the officer's still) and ones already
-//! settled (decided, turned down, expired, withdrawn). An item whose codes span families is in
-//! none: it stands on its own, and each incident lists the open items at its hub that are not part
-//! of it, so grouping never hides the odd one out.
+//! settled (decided, turned down, expired, withdrawn). An item whose codes span families is never
+//! in an incident of one of them: its cause is the whole set ("traffic and weather"), so it stands
+//! apart from each, and each incident lists the open items at its hub that are not part of it, so
+//! grouping never hides the odd one out. Three items of the same whole set at one hub are a pattern
+//! of their own (2026-12-05: harbour-city's boats, held together at their dock for the current and
+//! a ship's closest approach every few minutes, reached the person as three single cards each time).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -47,7 +50,9 @@ pub struct Item {
 pub struct Incident {
     /// `<family>@<hub>`
     pub id: String,
-    pub family: &'static str,
+    /// its cause: one family, or the whole set of an item whose codes span several
+    /// ("traffic and weather", [`cause`])
+    pub family: String,
     pub hub: String,
     /// its items in the person's Inbox now (their cards fold into its card), held orders first
     pub items: Vec<String>,
@@ -106,28 +111,32 @@ fn kind_family(kind: &str) -> Option<&'static str> {
     }
 }
 
-/// An item's one cause: the family all its codes share (its kind's when it has none), or none
-/// when they span families or say nothing. Our own fleet's spacing (`separation`: the hub's
-/// sequencing, a route crossing another of ours, which automation waits out) rides along with
-/// another cause (2026-12-05): a delivery held for the gust at its zone and the hub's sequencing is
-/// the gust's. Other traffic, navigation and the rest never ride along: they stay odd ones out.
-pub fn cause(item: &Item) -> Option<&'static str> {
+/// An item's cause: the family all its codes share (its kind's when it has none); when they span
+/// families, the whole set of them, named in order ("traffic and weather"); none when a code has no
+/// family or the item says nothing. Our own fleet's spacing (`separation`: the hub's sequencing, a
+/// route crossing another of ours, which automation waits out) rides along with another cause
+/// (2026-12-05): a delivery held for the gust at its zone and the hub's sequencing is the gust's.
+/// Other traffic, navigation and the rest never ride along: an item held for the gust and other
+/// traffic is of "traffic and weather", never of the gust's pattern.
+pub fn cause(item: &Item) -> Option<String> {
     if item.codes.is_empty() {
-        return kind_family(&item.kind);
+        return kind_family(&item.kind).map(str::to_string);
     }
     let mut fams: BTreeSet<Option<&'static str>> = item.codes.iter().map(|c| family(c)).collect();
     if fams.len() > 1 {
         fams.remove(&Some("separation"));
     }
-    match fams.into_iter().collect::<Vec<_>>().as_slice() {
-        [Some(f)] => Some(f),
-        _ => None,
+    let fams: Option<Vec<&'static str>> = fams.into_iter().collect();
+    match fams?.as_slice() {
+        [] => None,
+        [f] => Some((*f).to_string()),
+        [rest @ .., last] => Some(format!("{} and {last}", rest.join(", "))),
     }
 }
 
 /// The incidents among `items` at `now_ms`, the largest first (then by id).
 pub fn group(items: &[Item], now_ms: i64) -> Vec<Incident> {
-    let mut by: BTreeMap<(&'static str, String), Vec<&Item>> = BTreeMap::new();
+    let mut by: BTreeMap<(String, String), Vec<&Item>> = BTreeMap::new();
     for i in items.iter().filter(|i| now_ms - i.last_ms <= WINDOW_MS) {
         if let (Some(f), Some(h)) = (cause(i), i.hub.as_ref()) {
             by.entry((f, h.clone())).or_default().push(i);
@@ -256,7 +265,7 @@ mod tests {
         let got = group(&items, NOW);
         assert_eq!(got.len(), 1, "{got:?}");
         let i = &got[0];
-        assert_eq!((i.id.as_str(), i.family), ("weather@hub-crissy", "weather"));
+        assert_eq!((i.id.as_str(), i.family.as_str()), ("weather@hub-crissy", "weather"));
         assert_eq!(i.items, vec!["intent:1", "intent:2", "alert:delivery:p-4"], "held orders first; the alert joins by its codes");
         assert_eq!((i.held, i.alerts, i.mine, i.with_officer, i.settled), (2, 1, 3, 0, 0));
         assert_eq!(i.others, vec!["intent:3", "intent:5"], "navigation, and wind with energy: not folded in");
@@ -292,6 +301,33 @@ mod tests {
         assert_eq!(got.len(), 1, "{got:?}");
         assert_eq!(got[0].items, vec!["intent:1", "intent:2", "intent:3"], "the gust's, its sequencing riding along");
         assert_eq!(got[0].others, vec!["intent:4", "intent:5"], "other traffic is another cause; spacing alone is its own");
+    }
+
+    #[test]
+    fn items_of_several_causes_are_a_pattern_of_that_whole_set_and_never_of_one_of_them() {
+        // harbour-city's boats, held together at their dock for the current and a ship's closest
+        // approach (one of them also for other traffic, another also for our own spacing)
+        let items = vec![
+            held(1, "dock", &["WX_CURRENT_MARGINAL", "SEP_SHIP_CPA"]),
+            held(2, "dock", &["WX_CURRENT_MARGINAL", "SEP_SHIP_CPA", "SEP_TRAFFIC_CONFLICT"]),
+            held(3, "dock", &["WX_CURRENT_MARGINAL", "SEP_SHIP_CPA", "SEP_MARGINAL"]),
+            held(4, "dock", &["WX_CURRENT_MARGINAL"]),
+            held(5, "dock", &["WX_CURRENT_MARGINAL"]),
+            held(6, "dock", &["WX_CURRENT_MARGINAL", "NAV_DEGRADED_ACCURACY"]),
+            held(7, "dock", &["WX_CURRENT_MARGINAL", "UNKNOWN_CODE"]),
+        ];
+        assert_eq!(cause(&items[0]).as_deref(), Some("traffic and weather"));
+        assert_eq!(cause(&Item { codes: vec!["GEOFENCE_RESTRICTED".into(), "SEP_TRAFFIC_NONCOOP".into(), "WX_VISIBILITY_MARGINAL".into()], ..items[0].clone() }).as_deref(), Some("airspace, traffic and weather"));
+        assert_eq!(cause(&items[6]), None, "a code of no family: in no pattern");
+        let got = group(&items, NOW);
+        assert_eq!(got.len(), 1, "two of the current alone are no pattern: {got:?}");
+        assert_eq!(got[0].id, "traffic and weather@dock");
+        assert_eq!(got[0].items, vec!["intent:1", "intent:2", "intent:3"]);
+        assert_eq!(got[0].others, vec!["intent:4", "intent:5", "intent:6", "intent:7"], "the current alone, with navigation, with an unknown code: each apart");
+        let more = [items.clone(), vec![held(8, "dock", &["WX_CURRENT_MARGINAL"])]].concat();
+        let got = group(&more, NOW);
+        let weather = got.iter().find(|i| i.family == "weather").expect("the current alone, three times");
+        assert!(weather.others.contains(&"intent:1".to_string()), "the boats held for a ship too stay apart from the current's pattern");
     }
 
     #[test]
