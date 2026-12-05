@@ -1055,3 +1055,24 @@ down. No rules change: everything here is the officer's side, the runner and the
   harbour-city, wind-event and coastal-boat with three seeds, the person alone, the person with
   the officer item by item, and with it pattern first. The person is the careful script: it shows
   the load that reaches a person and what the decisions are worth, not how a person bears it.
+- **An urgent parcel's failure is the person's.** Policy lets the officer settle
+  `delivery_failed`, and the alert does not say the parcel's class; the AI officer settled a
+  medical emergency's failure in a harbour-city pilot as "costs only a delay". The prompt now has
+  it look the parcel up and escalate a failed priority 3 or medical parcel. Routing those alerts
+  past the officer would be a rules change and is left open.
+
+What the batch showed (rules 17, measure-5, 45 runs, means of three seeds; the AI officer on
+Sonnet). With the AI officer pattern first, the cards reaching the person's Needs you fell in
+wind-event from 33 to 17 an hour (item by item: 23) and the peak in five minutes from 11 to 6, and
+the person's decisions from 13 to 9 an hour; in harbour-city cards barely moved (36 to 35: it
+escalated 51 items an hour, with a precision of 0.84) while decisions fell from 10 to 8;
+coastal-boat has little to triage (6 to 7 cards an hour either way). Recall of the important calls
+was 1.0 in 17 of 18 AI runs. The one miss, and the extra drone battery lost in every pattern-first
+wind-event run (fake officer and AI alike), are drones held as arrivals when the ground stop lifts
+and out of energy minutes later (bd fleetmesh-pv9); the miss is a traffic notice on one of them
+that the 30-minute attribution window ties to it. The stop comes 15 to 55 s sooner when the
+officer recommends it. Value per hour moved within its seed-to-seed spread except wind-event item
+by item (-$69, the officer turning down 22 holds a run). Two held pickups reached the person
+untriaged in one harbour-city run: a ten-item batch's turn read for 37 s before its first verdict,
+and their 60 s deadlines passed. The AI officer took 24 to 67 wakes an hour of its 90 and cost
+$1.30 to $4.70 a scenario hour (the CLI's estimate).
