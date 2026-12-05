@@ -249,7 +249,8 @@ to a mooring at Sausalito (37.857, -122.482), and two boats stay in the harbour 
 through the Gate on 14 June spring tides). With an ebb, the outbound boat has a following current
 and the energy rule sees a gain; at the return, the current turns and is against, up to 0.6 of the
 boat's cruise speed. Planned departure is set so the outbound leg meets the ebb; the return plan
-meets slack and then flood. The checks:
+meets slack and then flood: the scenario starts at 12:00Z (05:00 local), the Gate ebbing at 1.3 m/s
+and slack about 15:00Z, before the day's ferries off Pier 39 and Pier 41. The checks:
 
 - on the return, `WX_CURRENT_MARGINAL` (ratio 0.5 to 0.8) holds the order: the operator decides
   whether to wait for slack water. The reference answer is **wait** (reject and reschedule one hour
