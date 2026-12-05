@@ -346,14 +346,8 @@ class Officer:
         """An alert that came back within the window of the model's ruling on it gets the same
         verdict at once, from the driver (agents/watch/repeats.py); the rest go to the wake table.
         A refused verdict leaves the item to the model."""
-        out = []
-        now = time.time()
-        for c in changes:
-            self.rulings.seen(c)
-            args = self.rulings.standing(c, now) if self.rulings.window_s > 0 else None
-            if args is None:
-                out.append(c)
-                continue
+        settle, out = self.rulings.split(changes, time.time())
+        for c, args in settle:
             try:
                 await self.poller.session.call("triage_item", **args)
             except Exception as e:  # noqa: BLE001 (refused or failed: the model decides it)

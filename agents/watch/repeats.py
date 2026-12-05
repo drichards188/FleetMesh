@@ -101,6 +101,22 @@ class Rulings:
                                                                      f"escalated to you, unchanged"])
         return out
 
+    def split(self, changes: list, now: float) -> tuple[list[tuple[dict, dict]], list]:
+        """Both drivers' one step on new changes: the (change, `triage_item` arguments) pairs the
+        driver settles at once by a standing ruling, and the rest, for the wake table. The driver
+        sends each verdict over its own transport and calls `applied` on success; a refused one
+        goes back to the rest (the model decides it)."""
+        settle: list[tuple[dict, dict]] = []
+        rest: list = []
+        for c in changes:
+            self.seen(c)
+            args = self.standing(c, now) if self.window_s > 0 else None
+            if args is None:
+                rest.append(c)
+            else:
+                settle.append((c, args))
+        return settle, rest
+
     def applied(self, item: str) -> None:
         r = self.by.get(item)
         if r is not None:

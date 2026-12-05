@@ -562,14 +562,8 @@ class HeadlessOfficer:
         """An alert that came back within the window of the model's own verdict on it gets the same
         verdict at once, from the driver, at this instant (agents/watch/repeats.py); the rest go to
         the wake table. A refused verdict leaves the item to the model."""
-        out = []
-        now = self.epoch_s(t)
-        for c in changes:
-            self.rulings.seen(c)
-            args = self.rulings.standing(c, now) if self.rulings.window_s > 0 else None
-            if args is None:
-                out.append(c)
-                continue
+        settle, out = self.rulings.split(changes, self.epoch_s(t))
+        for c, args in settle:
             try:
                 res = self.sim.mcp_http(self.agent, (self.agent, "0.1"), "triage_item", args)
                 ok = not res.get("is_error") and "protocol_error" not in res

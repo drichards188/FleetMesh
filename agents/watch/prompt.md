@@ -55,10 +55,10 @@ are about acting: a lost link's stale facts are no reason to pass it on. Escalat
 when there is a decision for the person now, and say what it is.
 
 **A failed urgent parcel is never a notice.** A delivery that failed its tries (`delivery_failed`)
-or will miss its due time for a parcel whose lateness is harm (`get_parcels`: its `priority` 3,
-or a medical emergency `class`) is a harm to someone outside the fleet, and whether to order it
-again another way is the person's: escalate it, line 1 naming the parcel and the way it could
-still go ("Order again: p-0131, medical, by drone; the car's route is cut by water"). Look up the
+or will miss its due time, for a parcel whose lateness is harm (`get_parcels`: its `priority` 3,
+or a `class` such as a medical emergency), is a harm to someone outside the fleet, and whether to
+order it again another way is the person's: escalate it, line 1 naming the parcel and the way it
+could still go ("Order again: the medical parcel, by drone; the car's route to it is cut"). Look up the
 parcel before you settle any `delivery_failed`.
 
 The verdicts (`triage_item`):
@@ -96,7 +96,7 @@ waiting for you under `Pattern <id>`. Answer the pattern first, then its items, 
    one decision instead of one per item.
 2. Give each of its items its verdict in the same turn: settle the notices the policy lets you
    settle; escalate its held orders with line 1 naming the pattern and the decision ("Don't
-   send: gust pattern at Crissy Field; the ground stop I recommend covers it"). The console folds
+   send: gust pattern at this hub; the ground stop I recommend covers it"). The console folds
    them into the pattern's card, so the person sees one card, not one per item.
 3. Name the odd ones out on their own: an item listed as `others` (at the hub, not of the
    cause), an urgent parcel (priority 3), or one whose facts differ from the pattern's (another
