@@ -5683,7 +5683,8 @@ fn check_waiting(
 /// The fields a decision's inputs carry that its rules version did not have
 /// ([`crate::rules::RULES_MARKERS`]): from rules 2 a drop zone's standing `approval`, from rules
 /// 3 the traffic picture, from rules 5 the fleet's own vehicles' routes; from rules 15 a plan for
-/// a way home or for a delivery's or a reroute's own legs.
+/// a way home or for a delivery's or a reroute's own legs; from rules 16 the fleet's own aircraft's
+/// climb rate and takeoff height.
 fn check_markers(r: &mut ReplayReport, e: &Event, id: IntentId, w: &WorldSnapshot, rules: &crate::rules::RulesConfig, kind: crate::intent::TaskKind) {
     // rules 15: a surface vehicle's way home, and a delivery's or a reroute's own legs, planned
     if !rules.at_least(crate::rules::SURFACE_ROUTE_SINCE) {
@@ -5787,6 +5788,27 @@ fn check_markers(r: &mut ReplayReport, e: &Event, id: IntentId, w: &WorldSnapsho
                 "a field newer than the log's rules version (rules markers)",
                 format!("check.result.inputs.delivery.traffic.cruise_mps on {}", cruising.join(", ")),
                 format!("absent before rules {}", crate::rules::FLEET_CRUISE_SINCE),
+            );
+        }
+    }
+    // rules 16: the fleet's own aircraft's climb rate and takeoff height in the separation rule's
+    // inputs
+    if !rules.at_least(crate::rules::CLIMB_OUT_SINCE) {
+        let climbing: Vec<String> = w
+            .delivery
+            .iter()
+            .flat_map(|d| d.traffic.iter())
+            .filter(|(_, t)| t.climb_mps.is_some() || t.takeoff_m.is_some())
+            .map(|(u, _)| u.to_string())
+            .collect();
+        if !climbing.is_empty() {
+            bad(
+                r,
+                e,
+                Some(id),
+                "a field newer than the log's rules version (rules markers)",
+                format!("check.result.inputs.delivery.traffic.climb_mps on {}", climbing.join(", ")),
+                format!("absent before rules {}", crate::rules::CLIMB_OUT_SINCE),
             );
         }
     }

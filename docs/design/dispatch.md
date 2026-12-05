@@ -232,6 +232,40 @@ at most `PACK_RETURNS_MAX`, 3, per parcel); a parcel left unassigned for `ENERGY
 asks the fullest free vehicle at its hub that could carry it for a swap. Before, an energy refusal
 after a wait in the air failed the parcel at once. Bridge behaviour, not a rule.
 
+**Departures, and one of ours stopped ahead (2026-12-04, bd fleetmesh-sff).** Rules 16 lets a hub
+launch a drone once the one before it has climbed clear (delivery-rules.md section 8.2), and the
+first runs under it showed four gaps in what the separation rule is given, each closed in the
+bridge (no rule, outcome or policy key changed; each issues ordinary orders, decided as any is):
+
+- *The fleet's routes are the ways flown.* An order the engine routed round land, a no-go area or
+  one of ours holding (its transit waypoints, `via`) is among the fleet's routes with those
+  waypoints first, and a vehicle's way ahead keeps the next point it has not reached. Before, a
+  drone sent round one of ours holding by the Pier 39 hub was taken to fly straight, and one sent
+  15 s after it on nearly the same way caught it up (5 m apart).
+- *Orders that go on at their deadline go one at a time.* Rules 12's `ask_go` orders due together
+  are each checked on the world as it is once the one before has gone (its route the fleet's at
+  once, as any dispatched order's is). Before, all were checked on one world: two held through
+  wind-event's gusts for one drop zone went on in the same second, neither seeing the other, and
+  met over the zone.
+- *A watch for one of ours stopped ahead.* Every 2 s, one of ours under way on a delivery or a
+  return whose way ahead (within the traffic horizon, 60 s) comes within the air minimum of another
+  of ours that has stopped in the air since the order was decided (held for other traffic, the
+  weather, a person or this watch), at the heights it flies at, is held where it is too (a `fleet`
+  delivery event) and its order is proposed again after `hold_retry_s`: the separation rule then
+  routes it round the one holding (rules 13) or waits it out. Not for one holding within a hub's
+  zone (the hub sequences it), nor for a vehicle over a hub's stands, nor for a way that leaves the
+  one holding. An order's route was checked against the fleet when it was sent and never again: in
+  harbour-city a drone flew into one held for an aircraft 48 s before (3 m apart).
+- *The look before departure is on the ground.* A loaded vehicle looks at its zone before it leaves
+  its hub only while it is on the ground there; one in the air near the hub (held there by the
+  watch) is under way: it looks over the zone, and a weather refusal brings it home. Before, any
+  vehicle within a hub's catchment was "at the hub", and one held in the air over its stand kept its
+  parcel "at the hub" and hovered there for the rest of the run, in every departure's way.
+
+Headless runs also start a vehicle a parcel is aboard (the dispatch file's `aboard`) in the air on
+its way, as `sim/swarm.py` starts it for the live stack (`scripts/scenario_spec.py`); before, the
+sixteen of wind-event started on their stands and queued to leave the hub.
+
 ## 5. What is deterministic and logged
 
 `assign` is deterministic: all sorting is stable, ties break by id, no randomness, no wall clock,

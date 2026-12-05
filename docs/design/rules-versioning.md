@@ -148,7 +148,9 @@ Rules 13 marks a route plan that goes round the fleet's own aircraft holding on 
 section 8), flagged in a log that claims rules 12 or older; replay plans the detour again from the
 logged traffic. Rules 14 marks a place in the hub's queue (`check.result.inputs.delivery.traffic.queued_since`
 and `queued_to` on one of the fleet's own vehicles), flagged in a log that claims rules 13 or
-older.
+older. Rules 16 marks an aircraft of ours' climb rate and takeoff height
+(`check.result.inputs.delivery.traffic.climb_mps`, `takeoff_m`: its climb-out,
+`CLIMB_OUT_SINCE`), flagged in a log that claims rules 15 or older.
 Replay
 flags a log whose version is older than a
 marker it contains (an event that

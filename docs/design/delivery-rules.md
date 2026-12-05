@@ -468,6 +468,30 @@ inputs and in the rule:
 
 No minimum, threshold or policy key changed; the policy schema stays 6.
 
+**From rules 16 (`CLIMB_OUT_SINCE`, bd fleetmesh-sff, 2026-12-04): each of our aircraft climbs out
+to its cruise.** Under rules 15 an aircraft of ours with a route to fly, this order's or another's,
+was taken at its cruise height from now: the one on its stand and the one climbing off the next
+stand alike. At wind-event's hub, whose stands are 4 m apart, every departure met the one before it
+at +0 s (`SEP_HUB_ZONE`) until that one had flown clear of the marginal band, and the hub launched a
+drone about every 25 s. From rules 16 the bridge logs each of ours' climb rate (the catalog's
+`climb_mps`; a drone's is 2.5 m/s, ArduCopter's `WP_SPD_UP`, which SITL and the stand-in climb at)
+and, for one that takes off straight up, the height its mission's takeoff item rises to where it
+stands (`takeoff_m`: 30 m for a copter, 40 m for a VTOL, none for a plane, which climbs out along
+its run), on its traffic fact (`climb_mps`, `takeoff_m`; the order's own vehicle's in its own). The
+rule predicts each of ours whose route starts below its cruise: its height rises from where it is at
+its climb rate to its cruise; one on the ground first rises where it stands to its takeoff height
+and sets off along its route only then, so its arrival, and the time the pair's uncertainty grows,
+are that much later. One in the air sets off at once. Two leaving a few seconds apart are therefore
+apart by height while both climb (the one before is 30 m up about 13 s after it was sent) and then,
+on diverging ways, by distance; on the same way the uncertainty that grows on the way still asks
+for a longer lead. And one rising off its stand beside another of ours hovering low (landing on the
+next stand, or releasing over a pad drop zone at the hub) meets it at its height, where under rules
+15 it was taken at 80 m and passed 60 m over it. Without the facts (a log made before rules 16, or
+a platform with no climb rate) an aircraft is taken at its cruise as before. No minimum, threshold or
+policy key changed; the policy schema stays 6. The hub zone's minimum is still the air minimum (the
+as-built note above): with stands within 75 m of each other, a hub launches about once per climb to
+30 m.
+
 ## 9. Navigation integrity (`nav_integrity`)
 
 A vehicle whose position fix is wrong is a vehicle that does not know where it is. The rule keeps

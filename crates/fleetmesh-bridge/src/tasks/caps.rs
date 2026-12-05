@@ -207,6 +207,18 @@ pub fn takeoff_alt(kind: Kind) -> f64 {
     }
 }
 
+/// How high an aircraft of this kind on the ground rises straight up where it stands before its
+/// mission sets off along its way, m above its stand: a copter's or a VTOL's takeoff item
+/// ([`takeoff_alt`], at most the mission's altitude). None for a plane, which climbs out along its
+/// takeoff run, and for a kind with no takeoff item. Decision rules 16 read it
+/// (`TrafficFact::takeoff_m`, `fleetmesh_decide::CLIMB_OUT_SINCE`).
+pub fn vertical_takeoff_m(kind: Kind) -> Option<f64> {
+    match (kind, caps(kind).and_then(|c| c.takeoff)) {
+        (Kind::Copter | Kind::Vtol, Some(_)) => Some(takeoff_alt(kind)),
+        _ => None,
+    }
+}
+
 /// Which bridge kind each platform in sim/platforms.toml runs as (for the Platforms panel):
 /// SITL platforms by `vehicle`, stand-ins by the autopilot their `behavior` imitates. A
 /// drifter has no propulsion and no row.

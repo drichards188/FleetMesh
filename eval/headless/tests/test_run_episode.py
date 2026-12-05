@@ -37,9 +37,10 @@ def runs(tmp_path_factory) -> dict[str, tuple[Path, dict]]:
         i, arm = i_arm
         out = base / arm
         # without the fetched weather archive and water, so the episode is the same whether
-        # tidewater/data/cache holds them or not; seed 11 at full scale holds its first order for a
-        # person 341 s in under rules 15 (half scale or the scenario's own seed holds none in time)
-        cfg = RunConfig(scenario="harbour-city", arm=arm, out=out, scale=1.0, seed=11, end_s=900.0, port_slot=i,
+        # tidewater/data/cache holds them or not; seed 13 at full scale holds its first order for a
+        # person 291 s in under rules 16 (seed 11, used before, holds its first at 845 s; half scale
+        # or the scenario's own seed holds none in time)
+        cfg = RunConfig(scenario="harbour-city", arm=arm, out=out, scale=1.0, seed=13, end_s=900.0, port_slot=i,
                         measure=False, backend="fake", quiet=True, water="off", env=NO_ARCHIVE)
         return arm, (out, run_episode(cfg))
 
@@ -57,7 +58,7 @@ def test_the_run_directory_is_complete(runs, arm):
     assert info["ok"], info["error"]
     on_disk = json.loads((out / "run.json").read_text())
     assert RUN_KEYS <= set(on_disk), RUN_KEYS - set(on_disk)
-    assert on_disk["ok"] and on_disk["error"] is None and on_disk["seed"] == 11 and on_disk["end_s"] == 900.0
+    assert on_disk["ok"] and on_disk["error"] is None and on_disk["seed"] == 13 and on_disk["end_s"] == 900.0
     for name in ("audit.jsonl", "truth.jsonl", "decisions.jsonl", "sim.log", "spec.json"):
         assert (out / name).exists(), name
     truth = lines(out / "truth.jsonl")
@@ -85,7 +86,10 @@ def test_a_script_arm_answers_as_op_script(runs, arm, verb, event):
     for r in recs:
         assert r["operator"] == "op-script" and r["action"] == verb
         assert r["item"].startswith("intent:") and r["card"]["id"] == int(r["item"].split(":")[1])
-        assert r["status"] == 200 or r.get("dropped")
+        # an approval the bridge refuses because the order no longer passes its checks on the world
+        # now (voided, as for a person) is the bridge's answer, not the arm's mistake
+        voided = r["status"] == 409 and "was voided" in (r.get("answer") or {}).get("detail", "")
+        assert r["status"] == 200 or r.get("dropped") or voided
         assert r["seen_s"] is not None and r["t_s"] >= r["seen_s"]
         if r["status"] == 200:
             assert r["handling_s"] == 10.0 and r["t_s"] - r["seen_s"] >= 10.0 - 1e-6

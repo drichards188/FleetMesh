@@ -289,7 +289,7 @@ pub enum UnknownEndurance {
 /// with the rules it was produced under. `run.started` records it. FleetMesh starts at 1;
 /// new behaviour is gated on a named `*_SINCE` constant set to the version that adds it
 /// (never a literal), and replay is taught the same gate in the same change.
-pub const RULES_VERSION: u32 = ASSIGN_MARGIN_SINCE;
+pub const RULES_VERSION: u32 = CLIMB_OUT_SINCE;
 
 /// Rules 2: delivery points are approved ahead of time and a person is asked only about an
 /// exception (docs/DECISIONS.md, 2026-11-25, "Routine deliveries need no person"). A drop zone
@@ -529,6 +529,25 @@ pub const ASSIGN_MARGIN_SINCE: u32 = 15;
 /// policy key changed; the policy schema stays 6.
 pub const SURFACE_ROUTE_SINCE: u32 = 15;
 
+/// Rules 16: the separation rule predicts how each of our aircraft climbs out to its cruise (bd
+/// fleetmesh-sff). Under rules 15 an aircraft of ours with a route to fly, this order's or
+/// another's, was taken at its cruise height from now, the one on its stand and the one climbing
+/// off the next stand alike: at a hub whose stands are a few metres apart every departure met the
+/// one before it at +0 s (`SEP_HUB_ZONE`) until that one had flown clear of the marginal band, and
+/// wind-event's hub launched a drone about every 25 s. From rules 16 the bridge logs each of ours'
+/// climb rate (the catalog's `climb_mps`) and, for an aircraft that takes off straight up, the
+/// height its mission rises to where it stands before it sets off (`TrafficFact::climb_mps`,
+/// `takeoff_m`; the order's own vehicle's in its own fact). The rule then predicts each of ours
+/// whose route starts below its cruise: its height rises from where it is at its climb rate to its
+/// cruise, and one on the ground first rises where it stands to its takeoff height and sets off
+/// along its route only then (its arrival, and the time the pair's uncertainty grows, as much
+/// later). Two leaving a few seconds apart are apart by height while both climb and then, on
+/// diverging ways, by distance; one rising beside another hovering low, or under one at its
+/// cruise, meets it at its height. Without the facts (a log made before rules 16, or a platform
+/// with no climb rate) the aircraft is taken at its cruise as before. No minimum, threshold or
+/// policy key changed; the policy schema stays 6.
+pub const CLIMB_OUT_SINCE: u32 = 16;
+
 /// The fields each rules version added to what a log carries: (the version that added it, where
 /// it is). Replay flags a log whose `run.started` claims an older version but that carries one of
 /// them (an event that could not have existed then: a newer log given an older header).
@@ -557,6 +576,7 @@ pub const RULES_MARKERS: &[(u32, &str)] = &[
     (FLEET_CRUISE_SINCE, "check.result.inputs.delivery.traffic.cruise_mps"),
     (SURFACE_ROUTE_SINCE, "check.result.inputs.route_plans.leg return leg"),
     (SURFACE_ROUTE_SINCE, "check.result.inputs.route_plans.leg task path leg of a delivery or reroute"),
+    (CLIMB_OUT_SINCE, "check.result.inputs.delivery.traffic.climb_mps"),
 ];
 
 /// The newest decision rules this build can decide under and replay: [`RULES_VERSION`] itself,

@@ -216,8 +216,12 @@ pub fn build(
 ///
 /// From rules 15 (`cruise`, [`fleetmesh_decide::FLEET_CRUISE_SINCE`]) each traffic fact carries its
 /// platform's cruise speed and (an aircraft's) cruise height, which the separation rule predicts a
-/// route of ours flown at: the world an order's checks are given holds only its own vehicles.
-pub fn delivery_vehicle_inputs(world: &World, catalog: &Catalog, di: &mut fleetmesh_decide::delivery::DeliveryInputs, cruise: bool) {
+/// route of ours flown at: the world an order's checks are given holds only its own vehicles. From
+/// rules 16 (`climb`, [`fleetmesh_decide::CLIMB_OUT_SINCE`]) an aircraft's also carries its
+/// platform's climb rate and, for one that takes off straight up, the height its mission rises to
+/// where it stands before it sets off ([`crate::tasks::vertical_takeoff_m`]), from which the rule
+/// predicts its climb-out.
+pub fn delivery_vehicle_inputs(world: &World, catalog: &Catalog, di: &mut fleetmesh_decide::delivery::DeliveryInputs, cruise: bool, climb: bool) {
     use fleetmesh_decide::delivery::{NavFacts, TrafficFact};
     let now = clock::mono();
     for cell in world.vehicles() {
@@ -240,6 +244,12 @@ pub fn delivery_vehicle_inputs(world: &World, catalog: &Catalog, di: &mut fleetm
                 Some(p) if cruise => (p.cruise_mps, p.typical_alt_m.filter(|_| p.domain == fleetmesh_decide::Domain::Air)),
                 _ => (None, None),
             };
+            let (climb_mps, takeoff_m) = match facts.platform.as_ref() {
+                Some(p) if climb && p.domain == fleetmesh_decide::Domain::Air => {
+                    (p.climb_mps, cell.read(|v| v.kind).and_then(crate::tasks::vertical_takeoff_m))
+                }
+                _ => (None, None),
+            };
             if let Some(domain) = domain {
                 di.traffic.insert(
                     uid,
@@ -254,6 +264,8 @@ pub fn delivery_vehicle_inputs(world: &World, catalog: &Catalog, di: &mut fleetm
                         queued_to: Vec::new(),
                         cruise_mps,
                         cruise_alt_m,
+                        climb_mps,
+                        takeoff_m,
                     },
                 );
             }

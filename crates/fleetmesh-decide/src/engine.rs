@@ -1829,12 +1829,25 @@ impl Engine {
     /// which the caller runs after this.
     /// Returns the orders it approved.
     pub fn go_on_due(&mut self, world: &WorldSnapshot, terrain: &dyn TerrainOracle) -> Result<Vec<IntentId>, EngineError> {
+        let mut sent = Vec::new();
+        for id in self.go_on_due_ids() {
+            if self.go_on(id, world, terrain)? {
+                sent.push(id);
+            }
+        }
+        Ok(sent)
+    }
+
+    /// Rules 12: the pending orders whose `ask_go` deadline has passed, in id order: what
+    /// [`Self::go_on_due`] checks again. A caller that sends each before the next is checked (the
+    /// bridge: the one sent first is in the world the next is checked on) takes them one at a time
+    /// with [`Self::go_on`].
+    pub fn go_on_due_ids(&self) -> Vec<IntentId> {
         if !self.policy.rules.at_least(rules::RISK_MATRIX_SINCE) {
-            return Ok(Vec::new());
+            return Vec::new();
         }
         let now = self.now();
-        let due: Vec<IntentId> = self
-            .intents
+        self.intents
             .values()
             .filter(|i| {
                 i.state() == State::PendingApproval
@@ -1842,33 +1855,36 @@ impl Engine {
                     && i.policy().and_then(|p| p.matrix.as_ref()).is_some_and(|m| m.cell == crate::risk::Cell::AskGo)
             })
             .map(Intent::id)
-            .collect();
-        let mut sent = Vec::new();
-        for id in due {
-            let spec = self.get(id)?.spec().clone();
-            let expires_t = self.get(id)?.expires_t().unwrap_or(now);
-            let (inputs, _, results, ok) = self.run_checks(&spec, CheckPhase::Approve, world, terrain)?;
-            if !ok {
-                let reason = format!("checks failed at its deadline: {}", summarize_failures(&results));
-                self.transition(id, Transition::Void, reason)?;
-                continue;
-            }
-            // still ask_go, or now needing no person at all
-            let d = policy::decide(&spec, &inputs, &self.policy);
-            let still = d.matrix.as_ref().is_some_and(|m| m.cell == crate::risk::Cell::AskGo);
-            if !still && d.tier != Tier::Auto {
-                continue;
-            }
-            self.emit(EventBody::ApprovalWentOn { intent: id, expires_t })?;
-            let reason = match &d.matrix {
-                Some(m) if still => format!("no answer before its deadline: {}, near its limit ({}), goes on", m.class.as_str(), m.codes.join(", ")),
-                _ => format!("no answer before its deadline, and it now needs no person (policy {}): goes on", d.rule),
-            };
-            let t = self.transition_at(id, Transition::AutoApprove, reason)?;
-            self.get_mut(id)?.set_basis(Basis { t, by_human: false, checks: results, policy: Some(d), in_play: inputs.in_play.clone() });
-            sent.push(id);
+            .collect()
+    }
+
+    /// Rules 12: one order of [`Self::go_on_due_ids`] checked again on `world`, as
+    /// [`Self::go_on_due`] does each: true when it went on (approved by policy, for the caller to
+    /// dispatch); false when it was voided or is left for [`Self::expire_due`].
+    pub fn go_on(&mut self, id: IntentId, world: &WorldSnapshot, terrain: &dyn TerrainOracle) -> Result<bool, EngineError> {
+        let now = self.now();
+        let spec = self.get(id)?.spec().clone();
+        let expires_t = self.get(id)?.expires_t().unwrap_or(now);
+        let (inputs, _, results, ok) = self.run_checks(&spec, CheckPhase::Approve, world, terrain)?;
+        if !ok {
+            let reason = format!("checks failed at its deadline: {}", summarize_failures(&results));
+            self.transition(id, Transition::Void, reason)?;
+            return Ok(false);
         }
-        Ok(sent)
+        // still ask_go, or now needing no person at all
+        let d = policy::decide(&spec, &inputs, &self.policy);
+        let still = d.matrix.as_ref().is_some_and(|m| m.cell == crate::risk::Cell::AskGo);
+        if !still && d.tier != Tier::Auto {
+            return Ok(false);
+        }
+        self.emit(EventBody::ApprovalWentOn { intent: id, expires_t })?;
+        let reason = match &d.matrix {
+            Some(m) if still => format!("no answer before its deadline: {}, near its limit ({}), goes on", m.class.as_str(), m.codes.join(", ")),
+            _ => format!("no answer before its deadline, and it now needs no person (policy {}): goes on", d.rule),
+        };
+        let t = self.transition_at(id, Transition::AutoApprove, reason)?;
+        self.get_mut(id)?.set_basis(Basis { t, by_human: false, checks: results, policy: Some(d), in_play: inputs.in_play.clone() });
+        Ok(true)
     }
 
     /// Hand an approved (or auto-approved) vehicle intent to the task layer. A collect or

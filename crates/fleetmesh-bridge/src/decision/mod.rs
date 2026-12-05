@@ -1680,13 +1680,20 @@ impl Decision {
                 h.packs = *n;
             }
         }
-        // rules 15: with each of ours' cruise speed and height
-        snapshot::delivery_vehicle_inputs(&self.world, self.facts_catalog(), &mut di, self.rules.at_least(fleetmesh_decide::FLEET_CRUISE_SINCE));
+        // rules 15: with each of ours' cruise speed and height; rules 16: and its climb-out
+        snapshot::delivery_vehicle_inputs(
+            &self.world,
+            self.facts_catalog(),
+            &mut di,
+            self.rules.at_least(fleetmesh_decide::FLEET_CRUISE_SINCE),
+            self.rules.at_least(fleetmesh_decide::CLIMB_OUT_SINCE),
+        );
         // rules 5: the fleet's own vehicles' routes still ahead of them, for the separation rule
+        // (the way each flies, its planned waypoints included)
         if self.rules.at_least(fleetmesh_decide::HUB_SEQUENCING_SINCE) {
             for (uid, path) in &feed.routes {
                 if let Some(t) = di.traffic.get_mut(uid) {
-                    t.route = delivery_rt::remaining_route(t.position.value, path).into_iter().skip(1).collect();
+                    t.route = delivery_rt::way_ahead(t.position.value, path).into_iter().skip(1).collect();
                 }
             }
         }
@@ -2008,26 +2015,28 @@ impl Decision {
     }
 
     /// Rules 12: the orders whose matrix cell goes on at their deadline, checked again on the
-    /// world now and sent as after an approval ([`fleetmesh_decide::Engine::go_on_due`]).
+    /// world now and sent as after an approval ([`fleetmesh_decide::Engine::go_on`]). One at a
+    /// time, each on the world as it is once the one before has gone (bd fleetmesh-sff): its route
+    /// is the fleet's at once, as any dispatched order's is. All were checked on one world before,
+    /// so two held in the wind for one drop zone went on in the same second, neither seeing the
+    /// other, and met over the zone.
     fn go_on_due(&self, core: &mut Core) {
-        let due = core.engine.intents().any(|i| {
-            i.state() == fleetmesh_decide::State::PendingApproval
-                && i.policy().and_then(|p| p.matrix.as_ref()).is_some_and(|m| m.cell == fleetmesh_decide::risk::Cell::AskGo)
-        });
-        if !due {
+        let due = core.engine.go_on_due_ids();
+        if due.is_empty() {
             return;
         }
-        let world = self.snapshot();
         let oracle = self.terrain.oracle();
-        match core.engine.go_on_due(&world, &oracle) {
-            Ok(sent) => {
-                for id in sent {
+        for id in due {
+            let world = self.snapshot();
+            match core.engine.go_on(id, &world, &oracle) {
+                Ok(true) => {
                     if let Err(e) = self.after_decision(core, id) {
                         eprintln!("decision: {id} went on at its deadline, not sent: {}", e.detail);
                     }
                 }
+                Ok(false) => {}
+                Err(e) => eprintln!("decision: {id}: go on at the deadline: {e}"),
             }
-            Err(e) => eprintln!("decision: go on at the deadline: {e}"),
         }
     }
 

@@ -381,6 +381,16 @@ pub struct TrafficFact {
     pub cruise_mps: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cruise_alt_m: Option<f64>,
+    /// Rules 16 ([`crate::rules::CLIMB_OUT_SINCE`]): an aircraft of ours climbs to its cruise at
+    /// its platform's climb rate, m/s (the catalog's `climb_mps`), and one on the ground first rises
+    /// where it stands to its takeoff height, m above its stand (`takeoff_m`: its mission's takeoff
+    /// item, 30 m for a copter; none for a plane, which climbs out along its way), before it sets off
+    /// along its route. The bridge fills them from rules 16, the order's own vehicle's too, and the
+    /// separation rule predicts each one's climb-out from them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub climb_mps: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub takeoff_m: Option<f64>,
 }
 
 /// Rules 3 ([`crate::rules::TRAFFIC_SEPARATION_SINCE`]): the company's picture of the traffic it

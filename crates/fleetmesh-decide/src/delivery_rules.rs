@@ -1179,6 +1179,8 @@ pub fn separation(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -
                                 queued_to: Vec::new(),
                                 cruise_mps: None,
                                 cruise_alt_m: None,
+                                climb_mps: None,
+                                takeoff_m: None,
                             },
                         )
                     })
@@ -1187,9 +1189,19 @@ pub fn separation(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -
         } else {
             Vec::new()
         };
+        // rules 16: this order's own aircraft climbs out from where it is (its own traffic fact):
+        // on the ground it rises on its stand before it sets off; under older rules, or without
+        // the facts, it is at its cruise from now
+        let climb = cfg.at_least(crate::rules::CLIMB_OUT_SINCE);
+        let my_climb = if climb && platform.domain == Domain::Air {
+            di.traffic.get(uid).and_then(|me| ClimbOut::of(me.alt_m, my_alt, me.climb_mps, me.takeoff_m))
+        } else {
+            None
+        };
+        let my_lift_s = my_climb.map_or(0.0, |c| c.lift_s);
         // rules 14: this order's own vehicle is parked on its stand from when it arrives
         let my_arrival_s = (queue && pts.last().is_some_and(|end| di.places.hubs.values().any(|hb| haversine_m(*end, hb.at()) <= hb.radius_m)))
-            .then(|| polyline_m(&pts) / speed);
+            .then(|| my_lift_s + polyline_m(&pts) / speed);
         // rules 15: another aircraft of ours flies at its own cruise speed and height, as logged
         // with its traffic fact (the world here holds only this order's vehicles)
         let cruise = cfg.at_least(crate::rules::FLEET_CRUISE_SINCE);
@@ -1292,15 +1304,22 @@ pub fn separation(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -
                 (true, Domain::Air, Some(cruise)) => Some(tf.alt_m.unwrap_or(0.0).max(cruise)),
                 _ => tf.alt_m,
             };
+            // rules 16: an aircraft of ours with a route to fly climbs out to its cruise from where it
+            // is (on the ground it rises on its stand before it sets off), as its fact logs it
+            let their_climb = match (climb && flies && tf.domain == Domain::Air, other_cruise_alt) {
+                (true, Some(cruise)) => ClimbOut::of(tf.alt_m, cruise, tf.climb_mps, tf.takeoff_m),
+                _ => None,
+            };
+            let their_lift_s = their_climb.map_or(0.0, |c| c.lift_s);
             // rules 5: the uncertainty grows while either of the two moves; once both are at rest (this
             // order's vehicle at its route's end, the other still or at its own route's end) neither
             // drifts towards the other any more
             let moving_s = if seq {
-                let mine = polyline_m(&pts) / speed;
+                let mine = my_lift_s + polyline_m(&pts) / speed;
                 let theirs = if still {
                     0.0
                 } else if !tf.route.is_empty() {
-                    route_m / other_speed.max(0.1)
+                    their_lift_s + route_m / other_speed.max(0.1)
                 } else {
                     f64::INFINITY
                 };
@@ -1313,7 +1332,7 @@ pub fn separation(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -
             let arrives_at = flies
                 .then(|| tf.route.last().and_then(|end| di.places.hubs.values().find(|hb| haversine_m(*end, hb.at()) <= hb.radius_m)))
                 .flatten();
-            let arrived_s = route_m / other_speed.max(0.1);
+            let arrived_s = their_lift_s + route_m / other_speed.max(0.1);
             // rules 15: an aircraft of ours bound for a drop zone comes down there to release once
             // it has arrived (to the air-over-ground band, at most): one passing over that zone at
             // its cruise is clear of it by height, as one bound for the same zone is not (below)
@@ -1345,7 +1364,9 @@ pub fn separation(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -
                 if from_t.is_some_and(|t_open| t < t_open) || my_arrival_s.is_some_and(|at| t > at) {
                     continue;
                 }
-                let a = along_poly(&pts, speed, t);
+                // rules 16: each where its climb-out has taken it by then (along its route once it
+                // has risen from its stand)
+                let a = along_poly(&pts, speed, my_climb.map_or(t, |c| c.along_s(t)));
                 let the_hubs = |hb: &crate::delivery::Hub| haversine_m(a, hb.at()) <= hb.radius_m || leaves_or_reaches(hb);
                 if parked_at.is_some_and(the_hubs) || arrives_at.is_some_and(|hb| t >= arrived_s && the_hubs(hb)) {
                     continue;
@@ -1353,13 +1374,16 @@ pub fn separation(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -
                 let b = if tf.route.is_empty() && tf.velocity_mps.is_some() && !still {
                     along_poly(&other_pts, other_speed.max(0.001), t)
                 } else {
-                    along_poly(&other_pts, other_speed, t)
+                    along_poly(&other_pts, other_speed, their_climb.map_or(t, |c| c.along_s(t)))
                 };
                 let h = haversine_m(a, b);
                 let drift = k.drift_mps * t.min(moving_s);
                 // rules 15: both of ours at the zone this order comes down to: their heights now
                 // do not separate them there (each descends to its release height)
                 let at_dz = min_v.is_some() && my_zone.is_some_and(|z| haversine_m(a, z.at()) <= min_h && haversine_m(b, z.at()) <= min_h);
+                // rules 16: each at the height its climb-out has reached by then
+                let my_alt = my_climb.map_or(my_alt, |c| c.alt(t));
+                let other_alt = their_climb.map_or(other_alt, |c| Some(c.alt(t)));
                 let other_alt = if comes_down && t >= arrived_s { other_alt.map(|h| h.min(k.air_over_ground_m)) } else { other_alt };
                 let v_ok = at_dz
                     || match (min_v, other_alt) {
@@ -1581,6 +1605,48 @@ fn leaves(pts: &[LonLat], speed: f64, at: LonLat, within: f64, min_h: f64, k: &c
     let metres = (speed * t_open).ceil() as usize;
     let nearest = (0..=metres).map(|m| haversine_m(along_poly(pts, speed, m as f64 / speed), at)).fold(f64::INFINITY, f64::min);
     (nearest >= 0.75 * now).then_some(t_open)
+}
+
+/// Rules 16 ([`crate::rules::CLIMB_OUT_SINCE`]): how one of our aircraft climbs out to its cruise
+/// along a route. Its height rises from where it is at its climb rate until it is at its cruise;
+/// one on the ground (at most [`LANDED_M`] up) first rises where it stands to its takeoff height (at
+/// most its cruise) and only then sets off along the route, still climbing: a copter's mission is
+/// a takeoff straight up and then its waypoints at its cruise. One in the air sets off at once.
+#[derive(Clone, Copy, Debug)]
+struct ClimbOut {
+    from_m: f64,
+    cruise_m: f64,
+    rate_mps: f64,
+    /// How long it rises where it stands before it sets off, s.
+    lift_s: f64,
+}
+
+impl ClimbOut {
+    /// The climb-out of one of ours at `alt_m` (its traffic fact's) to `cruise_m`, with its logged
+    /// climb rate and takeoff height. None, taken at its cruise as before: no climb rate or height
+    /// logged, or at its cruise or above it already.
+    fn of(alt_m: Option<f64>, cruise_m: f64, climb_mps: Option<f64>, takeoff_m: Option<f64>) -> Option<ClimbOut> {
+        let rate_mps = climb_mps.filter(|r| r.is_finite() && *r > 0.0)?;
+        let from_m = alt_m.filter(|a| a.is_finite())?.max(0.0);
+        if from_m >= cruise_m {
+            return None;
+        }
+        let lift_s = match takeoff_m {
+            Some(to) if from_m <= LANDED_M => (to.min(cruise_m) - from_m).max(0.0) / rate_mps,
+            _ => 0.0,
+        };
+        Some(ClimbOut { from_m, cruise_m, rate_mps, lift_s })
+    }
+
+    /// Its height at `t` s from now, m.
+    fn alt(&self, t: f64) -> f64 {
+        (self.from_m + self.rate_mps * t).min(self.cruise_m)
+    }
+
+    /// How long it has flown along its route by `t` s from now, s.
+    fn along_s(&self, t: f64) -> f64 {
+        (t - self.lift_s).max(0.0)
+    }
 }
 
 /// Rules 14: how far `p` is from the segment `a` to `b`, m.

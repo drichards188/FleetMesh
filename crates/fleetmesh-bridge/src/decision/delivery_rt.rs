@@ -60,6 +60,7 @@ use fleetmesh_decide::delivery::{
     DzObservation, LinkAlong, NavTrust, ObservedState, ParcelFact, ParcelState, WxFact,
 };
 use fleetmesh_decide::dispatch::{AssignInput, Candidate, DispatchParams, OpenParcel};
+use fleetmesh_decide::geo::haversine_m;
 use fleetmesh_decide::{AgentId, IntentId, LonLat, State, Time, Uid as DUid};
 use serde::Deserialize;
 use fleetmesh_decide::Clock as _;
@@ -1007,6 +1008,10 @@ pub struct Runtime {
     pub traffic_waits: BTreeMap<DUid, TrafficWait>,
     /// Rules 3: when the traffic monitor last looked.
     last_traffic_ms: i64,
+    /// When the fleet's own watch under way last looked (`watch_fleet`).
+    last_fleet_ms: i64,
+    /// Since when that watch has seen each of ours holding still in the air (ms).
+    still_since: BTreeMap<DUid, i64>,
     /// Rules 3: where each non-cooperative aircraft's issue last saw it, and when (ms).
     noncoop_seen: BTreeMap<String, (LonLat, i64)>,
     /// Rules 3: when each non-cooperative track was first near a drone (ms).
@@ -1182,6 +1187,8 @@ impl Decision {
         self.watch_navigation(now).await;
         // rules 3: other traffic (the monitor under way, and the picture's own issues)
         self.watch_traffic(now).await;
+        // one of ours stopped on another's way ahead
+        self.watch_fleet(now).await;
         self.recharge(now);
         self.dispatch_parcels(now).await;
         self.publish_parcels();
@@ -3603,8 +3610,10 @@ impl Decision {
         let escalated = job.as_ref().is_some_and(|j| j.escalated);
         // the look before departure: a zone that does not look clear makes the loaded vehicle
         // wait at the hub and look again; after depart_wait_s the parcel stays there for later
-        // (one under way, held for other traffic, looks again over the zone)
-        let at_hub = self.vehicle_hub(uid).is_some();
+        // (one under way, held for other traffic or the fleet, looks again over the zone). On the
+        // ground at the hub only: one in the air near it (held there for one of ours ahead, bd
+        // fleetmesh-sff) is under way, and keeping its parcel "at the hub" left it hovering there
+        let at_hub = self.on_ground_at_hub(uid).is_some();
         if at_hub && let Err(why) = self.zone_look(&zone, now, false) {
             let since = since.unwrap_or(now.0);
             if (now.0 - since) as f64 / 1000.0 >= a.depart_wait_s {
@@ -4817,6 +4826,144 @@ impl Decision {
         }
     }
 
+    /// Every 2 s: one of ours under way on a delivery or a return whose way ahead closes on another
+    /// of ours holding still in the air (held where it is for other traffic, the weather, a person
+    /// or the fleet) is held where it is too (a `hold`, which goes at once), and its order is
+    /// proposed again after `hold_retry_s`: the separation rule then routes it round the one holding
+    /// (rules 13) or waits it out (bd fleetmesh-sff). An order's route is checked against the fleet
+    /// when it is sent, with the others' routes as they were then; one of ours stopped on that way
+    /// later was not looked at again, and in harbour-city a drone flew into one held for an
+    /// aircraft 48 s before (3 m apart). Only one that stopped after the order was decided (one
+    /// holding then was the rule's to go round or wait for), within the traffic horizon, within the
+    /// vertical minimum of the heights it flies at, and within the air minimum of its way (the
+    /// marginal band held half as many again in harbour-city, with more losses of separation, not
+    /// fewer). One holding within a hub's zone is the hub's to sequence (its queue, rules 14), one
+    /// over a hub's stands is not held there (it would hover in every departure's way), and a way
+    /// that leaves one it is already near is not held (as rules 13 lets it leave). Bridge
+    /// behaviour: it issues ordinary orders, each decided as any is.
+    async fn watch_fleet(&self, now: Time) {
+        if !self.rules.at_least(fleetmesh_decide::HUB_SEQUENCING_SINCE) {
+            return;
+        }
+        {
+            let mut rt = self.rt();
+            if now.0 - rt.last_fleet_ms < 2_000 {
+                return;
+            }
+            rt.last_fleet_ms = now.0;
+        }
+        let world = self.snapshot();
+        let Some(di) = world.delivery.as_ref() else { return };
+        let d = self.rules.delivery_rules();
+        let k = &d.separation;
+        let horizon = k.traffic_knobs().horizon_s;
+        let minimum = k.air_air_h_m;
+        let length = |pts: &[LonLat]| pts.windows(2).map(|w| haversine_m(w[0], w[1])).sum::<f64>();
+        // ours holding still in the air (no way left to fly), seen lately, and since when this
+        // watch has seen each so
+        let still: Vec<(DUid, LonLat, f64)> = di
+            .traffic
+            .iter()
+            .filter(|(_, tf)| tf.domain == fleetmesh_decide::Domain::Air && world.t.ms_since(tf.position.t) as f64 <= k.max_age_s * 1000.0)
+            .filter(|(_, tf)| tf.speed_mps.or_else(|| tf.velocity_mps.map(|[e, n]| e.hypot(n))).unwrap_or(0.0) < fleetmesh_decide::rules::STILL_MPS)
+            .filter(|(_, tf)| length(&std::iter::once(tf.position.value).chain(tf.route.iter().copied()).collect::<Vec<_>>()) < 10.0)
+            .filter_map(|(u, tf)| Some((u.clone(), tf.position.value, tf.alt_m.filter(|a| *a > 2.0)?)))
+            .collect();
+        let since: BTreeMap<DUid, i64> = {
+            let mut rt = self.rt();
+            rt.still_since.retain(|u, _| still.iter().any(|(s, ..)| s == u));
+            for (u, ..) in &still {
+                rt.still_since.entry(u.clone()).or_insert(now.0);
+            }
+            rt.still_since.clone()
+        };
+        // ... away from the hubs (a hub sequences its own)
+        let holders: Vec<(DUid, LonLat, f64, i64)> = still
+            .into_iter()
+            .filter(|(_, at, _)| !di.places.hubs.values().any(|hb| haversine_m(*at, hb.at()) <= k.hub_zone_m))
+            .map(|(u, at, h)| {
+                let s = since.get(&u).copied().unwrap_or(now.0);
+                (u, at, h, s)
+            })
+            .collect();
+        if holders.is_empty() {
+            return;
+        }
+        let a = self.auto();
+        let running: Vec<(DUid, Job, IntentId)> = self
+            .rt()
+            .jobs
+            .iter()
+            .filter(|(_, j)| matches!(j.stage, Stage::Deliver | Stage::Return))
+            .filter_map(|(u, j)| Some((u.clone(), j.clone(), j.intent?)))
+            .collect();
+        for (uid, job, id) in running {
+            let Some(b_uid) = bridge_uid(&uid) else { continue };
+            // when its order was decided
+            let decided_ms = {
+                let core = self.lock();
+                match core.engine.intent(id) {
+                    Some(i) if i.state() == State::Dispatched => i.spec().created_t.0,
+                    _ => continue,
+                }
+            };
+            let Some(me) = di.traffic.get(&uid) else { continue };
+            let Some(alt) = me.alt_m else { continue };
+            // over a hub's stands (rising off its own, or coming down to it) it is the hub's to
+            // sequence: held there it would hover over the stands, in every departure's way
+            let pos = me.position.value;
+            let over_stands = di.places.hubs.values().any(|hb| haversine_m(pos, hb.at()) <= hb.radius_m);
+            if me.domain != fleetmesh_decide::Domain::Air || alt <= 2.0 || me.route.is_empty() || over_stands {
+                continue;
+            }
+            // the way it flies from here (the fleet's routes: its planned waypoints included)
+            let ahead: Vec<LonLat> = std::iter::once(pos).chain(me.route.iter().copied()).collect();
+            let speed = me.cruise_mps.or_else(|| world.vehicles.get(&uid).and_then(|v| v.platform.as_ref()).and_then(|p| p.cruise_mps)).unwrap_or(0.0).max(0.1);
+            // the heights it flies at from here: where it is, and its cruise
+            let cruise = me.cruise_alt_m.unwrap_or(alt);
+            let (lo, hi) = (alt.min(cruise) - k.air_air_v_m, alt.max(cruise) + k.air_air_v_m);
+            // only one that stopped after this order was decided: one holding then was the rule's
+            // to go round or wait for
+            let Some((other, near)) = holders
+                .iter()
+                .filter(|(o, _, h, s)| *o != uid && *h > lo && *h < hi && *s > decided_ms)
+                .filter_map(|(o, at, _, _)| {
+                    let near = near_way_m(&ahead, speed * horizon, *at);
+                    // closing on it (not one it is leaving), within the air minimum
+                    (near < minimum && near < 0.75 * haversine_m(pos, *at)).then(|| (o.clone(), near))
+                })
+                .min_by(|x, y| x.1.total_cmp(&y.1))
+            else {
+                continue;
+            };
+            let req = IntentRequest {
+                task: "hold".into(),
+                uids: vec![b_uid],
+                params: TaskParams::default(),
+                constraints: Default::default(),
+                rationale: Some(format!("dispatcher: {other} holds {near:.0} m off {uid}'s way ahead: {uid} holds where it is until its way is clear")),
+                group: None,
+            };
+            let Some(hold) = self.propose(DISPATCHER, req, "hold").await else { continue };
+            {
+                let mut rt = self.rt();
+                if let Some(j) = rt.jobs.get_mut(&uid) {
+                    j.intent = None;
+                    j.waiting_since_ms = Some(now.0);
+                    j.waiting_on = vec![ROUTE_CONFLICT.to_string()];
+                    j.not_before_ms = now.0 + (a.hold_retry_s * 1000.0) as i64;
+                }
+            }
+            self.log_delivery(
+                "fleet",
+                Some(&uid),
+                job.parcel.as_deref(),
+                &format!("{uid} under way: {other} holds {near:.0} m off its way ahead: {uid} holds where it is (i{}) and tries its order again in {:.0} s", hold.0, a.hold_retry_s),
+                json!({ "response": "hold", "hold": hold.0, "other": other.to_string(), "near_m": near, "code": ROUTE_CONFLICT }),
+            );
+        }
+    }
+
     /// Rules 3: the issues the picture itself raises, each while it lasts (and a minute after).
     fn picture_issues(&self, b: &super::traffic::Built, world: &fleetmesh_decide::WorldSnapshot, now: Time) {
         let d = self.rules.delivery_rules();
@@ -5285,15 +5432,70 @@ fn tracks_named(text: &str) -> Vec<String> {
 }
 
 /// Rules 5: each vehicle's dispatched route (a pickup, delivery, return, reroute or transit), from
-/// the engine's intents.
+/// the engine's intents: the transit waypoints the engine routed for it first (round land, a no-go
+/// area or one of ours holding: the way it flies, bd fleetmesh-sff), then its task's points.
+/// Without the waypoints a drone sent round one of ours holding beside its hub was taken to fly
+/// straight, and one leaving after it on nearly the same way caught it up.
 fn dispatched_routes(core: &super::Core) -> BTreeMap<DUid, Vec<LonLat>> {
     use fleetmesh_decide::TaskKind as K;
-    core.engine
+    let mut out = BTreeMap::new();
+    let intents = core
+        .engine
         .intents()
-        .filter(|i| i.state() == State::Dispatched && matches!(i.spec().kind(), K::Pickup | K::Deliver | K::ReturnToHub | K::Reroute | K::Transit))
-        .filter_map(|i| Some((i.spec().uids.clone(), i.spec().task.path()?.points)))
-        .flat_map(|(uids, pts)| uids.into_iter().map(move |u| (u, pts.clone())))
-        .collect()
+        .filter(|i| i.state() == State::Dispatched && matches!(i.spec().kind(), K::Pickup | K::Deliver | K::ReturnToHub | K::Reroute | K::Transit));
+    for i in intents {
+        let Some(path) = i.spec().task.path() else { continue };
+        let via = core.taskings.get(&i.id()).and_then(|t| t.params.via.as_ref());
+        for u in &i.spec().uids {
+            let first = via.and_then(|v| bridge_uid(u).and_then(|b| v.get(&b))).into_iter().flatten().map(|[lon, lat]| LonLat::new(*lon, *lat));
+            out.insert(u.clone(), first.chain(path.points.iter().copied()).collect());
+        }
+    }
+    out
+}
+
+/// The way ahead of a vehicle at `pos` flying `pts` (its order's transit waypoints and its task's
+/// points, without where it set off from): from `pos` to the far end of the leg it is nearest,
+/// then on; when it has not reached that leg's start yet (or `pts` is one point), that start too.
+/// [`remaining_route`] (for a way from where it set off) cut the first point of such a way when it
+/// had not reached it: a planned waypoint, or a car's first stop (bd fleetmesh-sff).
+pub fn way_ahead(pos: LonLat, pts: &[LonLat]) -> Vec<LonLat> {
+    let mut best = (f64::INFINITY, 0usize, 0.0);
+    for (i, w) in pts.windows(2).enumerate() {
+        let (ax, ay) = fleetmesh_decide::geo::enu(pos, w[0]);
+        let (bx, by) = fleetmesh_decide::geo::enu(pos, w[1]);
+        let (dx, dy) = (bx - ax, by - ay);
+        let len2 = dx * dx + dy * dy;
+        let f = if len2 > 0.0 { (-(ax * dx + ay * dy) / len2).clamp(0.0, 1.0) } else { 0.0 };
+        let d = (ax + f * dx).hypot(ay + f * dy);
+        if d < best.0 {
+            best = (d, i, f);
+        }
+    }
+    let (_, i, f) = best;
+    let from = if pts.len() < 2 || f <= 0.0 { i } else { i + 1 };
+    std::iter::once(pos).chain(pts.iter().skip(from).copied()).collect()
+}
+
+/// How near `p` comes to the first `within_m` metres of the way `pts`, m (`watch_fleet`).
+fn near_way_m(pts: &[LonLat], within_m: f64, p: LonLat) -> f64 {
+    let Some(first) = pts.first() else { return f64::INFINITY };
+    let mut near = haversine_m(*first, p);
+    let mut left = within_m;
+    for w in pts.windows(2) {
+        if left <= 0.0 {
+            break;
+        }
+        let len = haversine_m(w[0], w[1]);
+        let (be, bn) = fleetmesh_decide::geo::enu(w[0], w[1]);
+        let (pe, pn) = fleetmesh_decide::geo::enu(w[0], p);
+        let f_max = if len > 0.0 { (left / len).min(1.0) } else { 0.0 };
+        let len2 = be * be + bn * bn;
+        let f = if len2 > 0.0 { ((pe * be + pn * bn) / len2).clamp(0.0, f_max) } else { 0.0 };
+        near = near.min((pe - f * be).hypot(pn - f * bn));
+        left -= len;
+    }
+    near
 }
 
 /// The rest of a route `pts` from `pos`: from where the vehicle is to the far end of the leg it
@@ -5393,6 +5595,33 @@ mod sequencing_tests {
         assert!(!weather_refusal(&codes(&["DZ_GUST_AT_ZONE", "PAYLOAD_OVER_MAX"])), "a refusal of the order itself is final");
         assert!(!weather_refusal(&codes(&["SEP_ROUTE_CONFLICT"])), "sequencing alone is not the weather's");
         assert!(!weather_refusal(&[]));
+    }
+
+    /// bd fleetmesh-sff: the fleet's watch under way reads the way a vehicle flies from where it is,
+    /// the planner's waypoints round one of ours holding included, and how near another of ours
+    /// holding comes to its next stretch of it.
+    #[test]
+    fn the_fleet_watch_reads_the_way_ahead_with_its_waypoints_and_how_near_one_holding_is() {
+        let o = LonLat::new(-122.43, 37.80);
+        let at = |e: f64, n: f64| fleetmesh_decide::geo::offset(o, e, n);
+        // a waypoint 100 m north of the straight way east, then the zone 1 km east
+        let (wp, zone) = (at(500.0, 100.0), at(1000.0, 0.0));
+        // just set off: the waypoint is still ahead (remaining_route, made for a way from where it
+        // set off, would cut it)
+        let ahead = way_ahead(o, &[wp, zone]);
+        assert_eq!(ahead, vec![o, wp, zone]);
+        // past it: from where it is to the zone
+        let past = at(700.0, 60.0);
+        assert_eq!(way_ahead(past, &[wp, zone]), vec![past, zone]);
+        // one point (a return home): from where it is to it
+        assert_eq!(way_ahead(o, &[zone]), vec![o, zone]);
+        // one holding on the straight way, 500 m east: the waypoint keeps it 100 m off
+        let holder = at(500.0, 0.0);
+        let near = near_way_m(&ahead, 2000.0, holder);
+        assert!((near - 100.0).abs() < 3.0, "{near}");
+        assert!(near_way_m(&[o, zone], 2000.0, holder) < 1.0, "straight, it flies over it");
+        // only the stretch it reaches within the horizon: 300 m of it does not reach the holder
+        assert!(near_way_m(&[o, zone], 300.0, holder) > 190.0);
     }
 }
 

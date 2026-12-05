@@ -1234,6 +1234,8 @@ fn other(at: LonLat, t: Time, alt: Option<f64>, domain: Domain) -> TrafficFact {
         queued_to: Vec::new(),
         cruise_mps: None,
         cruise_alt_m: None,
+        climb_mps: None,
+        takeoff_m: None,
     }
 }
 
@@ -3382,6 +3384,106 @@ fn a_rules_15_cruise_replays_and_given_a_rules_14_header_is_found() {
     let opts = fleetmesh_decide::replay::ReplayOptions { rules: fleetmesh_decide::replay::RulesAccepted::AtLeast(1), ..Default::default() };
     let rep = fleetmesh_decide::replay::replay_with(&events, &opts);
     assert!(rep.mismatches.iter().any(|m| m.what.contains("rules markers") && m.logged.contains("traffic.cruise_mps")), "{:?}", rep.mismatches);
+}
+
+// ---- rules 16: each of our aircraft climbs out to its cruise -----------------------------------
+
+/// One of ours with its climb-out logged (rules 16: the bridge's traffic fact carries its
+/// platform's climb rate and the height a copter's takeoff rises to where it stands), at `alt`.
+fn climbing(mut tf: TrafficFact, alt: f64) -> TrafficFact {
+    tf.alt_m = Some(alt);
+    tf.climb_mps = Some(2.5);
+    tf.takeoff_m = Some(30.0);
+    cruising(tf)
+}
+
+/// sky-1 on its stand at the hub, its own climb-out logged.
+fn on_its_stand(w: &mut WorldSnapshot) {
+    di(w).traffic.insert(sky(), climbing(other(hub(), t0(), Some(0.0), Domain::Air), 0.0));
+}
+
+/// sky-2 just off the stand 4 m north of sky-1's, at `alt`, its delivery dispatched to a point
+/// 3 km away on `bearing_deg`.
+fn just_launched(alt: f64, bearing_deg: f64) -> TrafficFact {
+    let stand = east_north(0.0, 4.0);
+    let (s, c) = bearing_deg.to_radians().sin_cos();
+    let mut tf = climbing(other(stand, t0(), Some(alt), Domain::Air), alt);
+    tf.route = vec![fleetmesh_decide::geo::offset(stand, 3000.0 * s, 3000.0 * c)];
+    tf
+}
+
+#[test]
+fn from_rules_16_a_drone_leaves_its_stand_once_the_one_before_it_is_clear_above_it() {
+    // sky-1 on its stand for dz-harbour-17 (east); sky-2 left the stand beside it 14 s ago and is
+    // 32 m up, bound north
+    let mut w = world();
+    on_its_stand(&mut w);
+    di(&mut w).traffic.insert(Uid::new("sky-2"), just_launched(32.0, 0.0));
+    // rules 15 took both at their cruise from now, 4 m apart: the hub held sky-1
+    let rs = run_with(deliver(), &w, &under(FLEET_CRUISE_SINCE));
+    expect(&rs, RuleId::Separation, Outcome::Hold, Some("SEP_HUB_ZONE"));
+    assert!(result(&rs, RuleId::Separation).detail.contains("at +0 s"), "{}", result(&rs, RuleId::Separation).detail);
+    // rules 16: sky-2 stays more than the vertical minimum above sky-1 while both climb, and is far
+    // off on its own way by the time sky-1 nears its height
+    expect_pass(&run_with(deliver(), &w, &under(CLIMB_OUT_SINCE)), RuleId::Separation);
+    // only 10 m up, it is within the vertical minimum of sky-1 rising beside it: the hub holds sky-1
+    di(&mut w).traffic.insert(Uid::new("sky-2"), just_launched(10.0, 0.0));
+    expect(&run_with(deliver(), &w, &under(CLIMB_OUT_SINCE)), RuleId::Separation, Outcome::Hold, Some("SEP_HUB_ZONE"));
+    // on the same way as sky-1, 32 m up: it is ahead by the time sky-1 is at its height, but the
+    // uncertainty that grows on the way closes on that lead: refused, a short delay its fix
+    di(&mut w).traffic.insert(Uid::new("sky-2"), just_launched(32.0, 83.0));
+    expect(&run_with(deliver(), &w, &under(CLIMB_OUT_SINCE)), RuleId::Separation, Outcome::Fail, Some("SEP_ROUTE_CONFLICT"));
+    // a log made before rules 16 carries no climb-out: decided as rules 15 decided
+    let mut old = world();
+    di(&mut old).traffic.insert(Uid::new("sky-2"), cruising(just_launched(32.0, 0.0)));
+    for tf in di(&mut old).traffic.values_mut() {
+        tf.climb_mps = None;
+        tf.takeoff_m = None;
+    }
+    expect(&run_with(deliver(), &old, &under(CLIMB_OUT_SINCE)), RuleId::Separation, Outcome::Hold, Some("SEP_HUB_ZONE"));
+}
+
+#[test]
+fn from_rules_16_a_drone_rising_from_its_stand_meets_one_hovering_low_beside_it() {
+    // sky-2 hovering still 20 m up, 10 m north of sky-1's stand (no route: held where it is)
+    let mut w = world();
+    on_its_stand(&mut w);
+    di(&mut w).traffic.insert(Uid::new("sky-2"), climbing(other(east_north(0.0, 10.0), t0(), Some(20.0), Domain::Air), 20.0));
+    // rules 15 took sky-1 at its cruise from now, 60 m above sky-2: it passed
+    expect_pass(&run_with(deliver(), &w, &under(FLEET_CRUISE_SINCE)), RuleId::Separation);
+    // rules 16: sky-1 rises through sky-2's height beside it
+    let rs = run_with(deliver(), &w, &under(CLIMB_OUT_SINCE));
+    expect(&rs, RuleId::Separation, Outcome::Hold, Some("SEP_HUB_ZONE"));
+    assert!(result(&rs, RuleId::Separation).detail.contains("sky-2 and sky-1 meet within 100 m of a hub at +"), "{}", result(&rs, RuleId::Separation).detail);
+    // sky-1 already at its cruise in the air sets off at once and keeps its height: as before
+    let mut aloft = w.clone();
+    di(&mut aloft).traffic.insert(sky(), climbing(other(hub(), t0(), Some(80.0), Domain::Air), 80.0));
+    expect_pass(&run_with(deliver(), &aloft, &under(CLIMB_OUT_SINCE)), RuleId::Separation);
+}
+
+#[test]
+fn a_rules_16_climb_out_replays_and_given_a_rules_15_header_is_found() {
+    let mut r = Rig::new();
+    let t = r.world.t;
+    let stand = fleetmesh_decide::geo::offset(hub(), 0.0, 4.0);
+    let mut sky2 = climbing(other(stand, t, Some(32.0), Domain::Air), 32.0);
+    sky2.route = vec![fleetmesh_decide::geo::offset(stand, 0.0, 3000.0)];
+    di(&mut r.world).traffic.insert(Uid::new("sky-2"), sky2);
+    di(&mut r.world).traffic.insert(sky(), climbing(other(hub(), t, Some(0.0), Domain::Air), 0.0));
+    let id = r.agent(deliver());
+    let _ = r.codes(id);
+    let text = r.log.text();
+    assert!(text.contains("\"climb_mps\"") && text.contains("\"takeoff_m\""), "the climb-out is logged with the decision");
+    let report = r.replays();
+    assert!(report.rules_version >= CLIMB_OUT_SINCE, "{}", report.rules_version);
+    let mut events = fleetmesh_decide::audit::parse_log(&text).expect("parses");
+    let Some(EventBody::RunStarted { rules_version, .. }) = events.first_mut().map(|e| &mut e.body) else {
+        panic!("a log starts with run.started");
+    };
+    *rules_version = Some(FLEET_CRUISE_SINCE);
+    let opts = fleetmesh_decide::replay::ReplayOptions { rules: fleetmesh_decide::replay::RulesAccepted::AtLeast(1), ..Default::default() };
+    let rep = fleetmesh_decide::replay::replay_with(&events, &opts);
+    assert!(rep.mismatches.iter().any(|m| m.what.contains("rules markers") && m.logged.contains("traffic.climb_mps")), "{:?}", rep.mismatches);
 }
 
 // ---- rules 15: a surface vehicle's whole route keeps to its surface ------------------------------
