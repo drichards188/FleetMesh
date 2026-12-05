@@ -5741,6 +5741,26 @@ fn check_markers(r: &mut ReplayReport, e: &Event, id: IntentId, w: &WorldSnapsho
             );
         }
     }
+    // rules 15: the fleet's own vehicles' cruise speed and height in the separation rule's inputs
+    if !rules.at_least(crate::rules::FLEET_CRUISE_SINCE) {
+        let cruising: Vec<String> = w
+            .delivery
+            .iter()
+            .flat_map(|d| d.traffic.iter())
+            .filter(|(_, t)| t.cruise_mps.is_some() || t.cruise_alt_m.is_some())
+            .map(|(u, _)| u.to_string())
+            .collect();
+        if !cruising.is_empty() {
+            bad(
+                r,
+                e,
+                Some(id),
+                "a field newer than the log's rules version (rules markers)",
+                format!("check.result.inputs.delivery.traffic.cruise_mps on {}", cruising.join(", ")),
+                format!("absent before rules {}", crate::rules::FLEET_CRUISE_SINCE),
+            );
+        }
+    }
     // rules 13: a leg routed round the fleet's own aircraft holding on it
     if !rules.at_least(crate::rules::FLEET_DETOUR_SINCE) {
         let detoured: Vec<String> = w

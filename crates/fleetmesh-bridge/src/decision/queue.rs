@@ -228,6 +228,8 @@ impl Decision {
             },
         );
         self.supersede(core, id, &released.uids);
+        // rules 5: its route is the fleet's at once, for the next order decided
+        self.route_dispatched(core);
     }
 
     /// A newer order queued for these vehicles: older queued ones on them are voided, and an

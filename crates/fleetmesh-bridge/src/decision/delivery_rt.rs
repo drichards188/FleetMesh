@@ -309,6 +309,10 @@ fn for_traffic(codes: &[String]) -> bool {
     codes.iter().any(|c| TRAFFIC_CODES.contains(&c.as_str()))
 }
 
+/// bd fleetmesh-7ad: the energy check's codes that say a delivery's battery no longer covers it
+/// with margin (refused, or the margin thin: going).
+const ENERGY_SHORT: &[&str] = &["ENERGY_INSUFFICIENT", "ENERGY_MARGIN_THIN"];
+
 /// The holds that are the drop zone's look (waited out at the hub up to `depart_wait_s`).
 const LOOK_CODES: &[&str] = &["DZ_PEOPLE_NEAR", "DZ_OBSERVATION_STALE"];
 
@@ -763,6 +767,11 @@ pub struct ParcelRec {
     pub ends: Vec<TryEnd>,
     /// Why it failed: the end that made automation give it up (none while it has not failed).
     pub failure: Option<TryEnd>,
+    /// Times it was brought home or taken off at its hub because its vehicle's battery no longer
+    /// covered its delivery with margin (not tries; at most [`PACK_RETURNS_MAX`]).
+    pub pack_returns: u32,
+    /// Times a person rejected one of its held orders (each a try: counted in `returns`).
+    pub person_rejections: u32,
 }
 
 impl ParcelRec {
@@ -779,6 +788,8 @@ impl ParcelRec {
             not_before_ms: 0,
             ends: Vec::new(),
             failure: None,
+            pack_returns: 0,
+            person_rejections: 0,
         }
     }
 
@@ -812,9 +823,11 @@ const ENDS_KEPT: usize = 6;
 pub struct TryEnd {
     /// `pickup`, `deliver`, `look` (the look before departure or over the zone kept it) or `return`
     pub stage: &'static str,
-    /// how it ended: `rejected` (a check refused it), `failed` (the vehicle or the task layer),
-    /// `expired` (nobody decided in time), `voided`, `aborted`, `kept` (the look kept it aboard
-    /// or at the hub), or `recalled` (a person's ground stop brought it home, rules 9)
+    /// how it ended: `rejected` (a check refused it, or a person did: its words say which),
+    /// `failed` (the vehicle or the task layer), `expired` (nobody decided in time), `voided`,
+    /// `aborted`, `kept` (the look kept it aboard or at the hub), `recalled` (a person's ground
+    /// stop brought it home, rules 9), or `pack` (its vehicle's battery no longer covered the
+    /// delivery with margin: brought home or taken off at the hub for a fresh pack, not a try)
     pub ended: &'static str,
     /// the reason codes of the checks that refused or held it (none for a task-layer failure)
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -865,6 +878,9 @@ struct Job {
     by_play: bool,
     /// Rules 14: where a return waiting for the hub's sequencing waits to fly (its stand).
     wants: Vec<LonLat>,
+    /// bd fleetmesh-7ad: when the energy margin of its delivery held for a person was last looked
+    /// at, its vehicle waiting in the air (ms).
+    margin_looked_ms: i64,
 }
 
 impl Job {
@@ -884,6 +900,7 @@ impl Job {
             turned_down: false,
             by_play: false,
             wants: Vec::new(),
+            margin_looked_ms: 0,
         }
     }
 }
@@ -989,6 +1006,15 @@ pub struct Runtime {
     /// waited (ms), and the ones whose wait was logged.
     short_since: BTreeMap<String, i64>,
     short_said: BTreeSet<String>,
+    /// The parcels whose wait for their drop zone (another parcel for it offered first) was logged.
+    zone_wait_said: BTreeSet<String>,
+    /// Parcels a vehicle is bringing home for a fresh pack, its battery no longer covering their
+    /// delivery with margin (bd fleetmesh-7ad): not a try; offered again once it is home.
+    energy_home: BTreeSet<String>,
+    /// Vehicles to give a fresh pack at their hub whatever their battery: one that came home or
+    /// unloaded because its battery no longer covered a delivery, or one too low for a parcel left
+    /// waiting.
+    want_pack: BTreeSet<DUid>,
 }
 
 /// Rules 3: a vehicle automation keeps clear of other traffic.
@@ -1022,6 +1048,15 @@ const NO_ROOM_ISSUE_S: f64 = 600.0;
 /// A vehicle at a hub with its battery under this, percent, gets a battery swap before its next
 /// parcel (and the fleet view counts it as charging).
 pub const SWAP_BELOW_PCT: f64 = 45.0;
+
+/// A vehicle with at least this battery, percent, has a pack as full as a swap gives: a delivery
+/// its battery does not cover is the trip's, not the pack's, and it is not brought home for
+/// another (bd fleetmesh-7ad).
+const FRESH_PACK_PCT: f64 = 95.0;
+
+/// A parcel is brought home, or taken off at its hub, for its vehicle's fresh pack at most this
+/// many times (none of them a try); after that its delivery is proposed as it is.
+const PACK_RETURNS_MAX: u32 = 3;
 
 /// Rules 4: a vehicle idle this long at a hub other than its home base, with no parcel waiting
 /// there, is sent home, s (Zipline's software sends each aircraft to the dock that suits it).
@@ -1279,16 +1314,7 @@ impl Decision {
         if !self.rules.at_least(fleetmesh_decide::HUB_SEQUENCING_SINCE) {
             return;
         }
-        use fleetmesh_decide::TaskKind as K;
-        let routes: BTreeMap<DUid, Vec<LonLat>> = {
-            let core = self.lock();
-            core.engine
-                .intents()
-                .filter(|i| i.state() == State::Dispatched && matches!(i.spec().kind(), K::Pickup | K::Deliver | K::ReturnToHub | K::Reroute | K::Transit))
-                .filter_map(|i| Some((i.spec().uids.clone(), i.spec().task.path()?.points)))
-                .flat_map(|(uids, pts)| uids.into_iter().map(move |u| (u, pts.clone())))
-                .collect()
-        };
+        let routes = dispatched_routes(&self.lock());
         self.feed().routes = routes;
         // rules 14: each return waiting only on the fleet's own sequencing keeps its place
         if self.rules.at_least(fleetmesh_decide::HUB_QUEUE_SINCE) {
@@ -1301,6 +1327,18 @@ impl Decision {
                 .filter_map(|(u, j)| Some((u.clone(), (j.waiting_since_ms?, j.wants.clone()))))
                 .collect();
             self.feed().queue = queue;
+        }
+    }
+
+    /// Rules 5: an order the engine has just dispatched is among the fleet's routes the separation
+    /// rule reads at once (bd fleetmesh-fzi). The routes were read once a step, so an order decided
+    /// later in the same step (a second delivery retried in the same second) was checked against a
+    /// vehicle still parked on its stand with no route, and two drones left one hub side by side
+    /// for one drop zone. Called with the engine's lock held, as the dispatch is.
+    pub(super) fn route_dispatched(&self, core: &super::Core) {
+        if self.rules.at_least(fleetmesh_decide::HUB_SEQUENCING_SINCE) {
+            let routes = dispatched_routes(core);
+            self.feed().routes = routes;
         }
     }
 
@@ -1676,6 +1714,11 @@ impl Decision {
                     continue;
                 }
             }
+            // bd fleetmesh-7ad: a delivery held for a person while its vehicle waits in the air: once
+            // its battery no longer covers it with margin, home for a fresh pack
+            if state == State::PendingApproval && job.stage == Stage::Deliver && self.watch_held_margin(&uid, &job, id, now).await {
+                continue;
+            }
             // a held order that nobody has decided for too long is withdrawn, and the parcel
             // goes back to the assigner
             if state == State::PendingApproval && matches!(job.stage, Stage::Pickup | Stage::Deliver) {
@@ -1936,6 +1979,51 @@ impl Decision {
         self.rt().jobs.get(&DUid::new(uid)).map(|j| j.turned_down)
     }
 
+    /// The runtime's following of its jobs, one step, for the tests.
+    #[cfg(test)]
+    pub(super) async fn test_follow(&self) {
+        let now = self.clock.now();
+        self.follow_jobs(now).await;
+    }
+
+    /// The tests' view of a parcel: its state, its tries back at the hub (`returns`), how many a
+    /// person turned down, how many times it went home for a pack, whether it waits past now, and
+    /// its failure's words.
+    #[cfg(test)]
+    #[allow(clippy::type_complexity)]
+    pub(super) fn test_parcel_view(&self, id: &str) -> Option<(&'static str, u32, u32, u32, bool, Option<String>)> {
+        let now = self.clock.now();
+        self.rt().parcels.get(id).map(|r| (r.state.name(), r.returns, r.person_rejections, r.pack_returns, r.not_before_ms > now.0, r.failure.as_ref().map(|f| f.detail.clone())))
+    }
+
+    /// Whether the tests' parcel is on its way home for its vehicle's fresh pack, and whether the
+    /// vehicle wants one.
+    #[cfg(test)]
+    pub(super) fn test_pack(&self, parcel: &str, uid: &str) -> (bool, bool) {
+        let rt = self.rt();
+        (rt.energy_home.contains(parcel), rt.want_pack.contains(&DUid::new(uid)))
+    }
+
+    /// The tests' parcel back at `hub` from its vehicle's return.
+    #[cfg(test)]
+    pub(super) fn test_parcel_back(&self, parcel: &str, hub: &str) {
+        let now = self.clock.now();
+        self.parcel_back(parcel, Some(hub), now, "brought back");
+    }
+
+    /// The tests' plan input: the open parcels grouped for one zone at a time, as the dispatcher
+    /// would offer them (each parcel's id, by group).
+    #[cfg(test)]
+    pub(super) fn test_one_per_zone(&self, parcels: &[(&str, &str, u8)]) -> Vec<String> {
+        let ps: Vec<OpenParcel> = parcels
+            .iter()
+            .map(|(id, zone, priority)| OpenParcel { id: (*id).into(), hub: "hub-presidio".into(), zone: (*zone).into(), mass_kg: 1.0, class: "normal".into(), priority: *priority, due: Time(0) })
+            .collect();
+        let mut out: Vec<String> = self.one_per_zone(vec![(Vec::new(), ps)]).into_iter().flat_map(|(_, ps)| ps.into_iter().map(|p| p.id)).collect();
+        out.sort();
+        out
+    }
+
     async fn job_ended(&self, uid: &DUid, job: &Job, id: IntentId, state: State, now: Time) {
         let ok = state == State::Done;
         match job.stage {
@@ -1953,6 +2041,11 @@ impl Decision {
                     }
                     self.log_delivery("parcel", Some(uid), Some(&p), &format!("parcel {p} loaded on {uid}"), json!({ "state": "loaded", "payload": payload }));
                     self.propose_deliver(uid, &p, now).await;
+                } else if state == State::Rejected
+                    && let Some(by) = self.rejected_by(id)
+                {
+                    // bd fleetmesh-n15.9: a person's reject: not now, a try, offered again later
+                    self.person_turned_down(uid, Stage::Pickup, id, &p, &by, now).await;
                 } else {
                     let end = self.order_end("pickup", uid, id, state, now);
                     {
@@ -2030,6 +2123,30 @@ impl Decision {
                             track_ids: Vec::new(),
                         },
                     );
+                    return;
+                }
+                // bd fleetmesh-n15.9: a person's reject is "not this order now": the parcel stays at
+                // the hub or comes back, and is offered again later, a try (not a failure outright)
+                if state == State::Rejected
+                    && let Some(by) = self.rejected_by(id)
+                {
+                    self.person_turned_down(uid, Stage::Deliver, id, &p, &by, now).await;
+                    return;
+                }
+                // bd fleetmesh-7ad: refused because its battery no longer covers it (its dry run
+                // passed a moment before): home for a fresh pack, not a failure
+                if state == State::Rejected
+                    && self.refusal_codes(id).iter().any(|c| c == "ENERGY_INSUFFICIENT")
+                    && self.pack_would_help(uid, &p)
+                {
+                    let why = {
+                        let core = self.lock();
+                        core.engine
+                            .intent(id)
+                            .map(|i| i.checks().iter().filter(|c| c.rule == fleetmesh_decide::RuleId::Energy).map(|c| c.detail.clone()).collect::<Vec<_>>().join("; "))
+                            .unwrap_or_default()
+                    };
+                    self.home_for_pack(uid, &p, vec!["ENERGY_INSUFFICIENT".into()], &why, now).await;
                     return;
                 }
                 // not released: try again twice, then bring it home. A refusal is final, except
@@ -2172,9 +2289,13 @@ impl Decision {
                     self.log_delivery("parcel", Some(uid), Some(&p), &format!("parcel {p} delivered by {uid} before the recall reached it"), json!({ "state": "delivered", "recalled": true }));
                     return;
                 }
-                // a parcel it brought back: off the vehicle at the hub, tried again later
+                // a parcel it brought back: off the vehicle at the hub, tried again later (one it
+                // brought home for a fresh pack: at once, and the vehicle gets the pack)
                 if let Some(p) = job.parcel.clone() {
                     let hub = self.vehicle_hub(uid);
+                    if self.rt().energy_home.contains(&p) {
+                        self.rt().want_pack.insert(uid.clone());
+                    }
                     self.parcel_back(&p, hub.as_deref(), now, "brought back");
                 }
             }
@@ -2205,6 +2326,23 @@ impl Decision {
             self.log_delivery("parcel", None, Some(p), &format!("parcel {p} {how}{at} by play {play}'s recall: offered again once the play lets it go (not a try)"), json!({ "state": "ready", "play": play }));
             return;
         }
+        // bd fleetmesh-7ad: one brought home for its vehicle's fresh pack is not a try: offered
+        // again at once
+        if self.rt().energy_home.remove(p) {
+            {
+                let mut rt = self.rt();
+                let Some(r) = rt.parcels.get_mut(p) else { return };
+                r.vehicle = None;
+                if let Some(h) = hub {
+                    r.spec.from = h.to_string();
+                }
+                r.state = PState::Ready;
+                r.not_before_ms = now.0;
+            }
+            let at = hub.map_or(String::new(), |h| format!(" at {h}"));
+            self.log_delivery("parcel", None, Some(p), &format!("parcel {p} {how}{at} for its vehicle's fresh pack: offered again at once (not a try)"), json!({ "state": "ready", "pack": true }));
+            return;
+        }
         let failed = {
             let mut rt = self.rt();
             let Some(r) = rt.parcels.get_mut(p) else { return };
@@ -2214,7 +2352,7 @@ impl Decision {
                 r.spec.from = h.to_string();
             }
             if r.returns >= a.max_tries {
-                let end = r.ends.last().cloned().unwrap_or_else(|| TryEnd {
+                let mut end = r.ends.last().cloned().unwrap_or_else(|| TryEnd {
                     stage: "return",
                     ended: "kept",
                     codes: Vec::new(),
@@ -2223,6 +2361,11 @@ impl Decision {
                     intent: None,
                     at_s: 0.0,
                 });
+                // bd fleetmesh-n15.9: whether a person turned it down each time
+                if r.person_rejections > 0 {
+                    let each = if r.person_rejections >= r.returns { "each time".to_string() } else { format!("{} of {} times", r.person_rejections, r.returns) };
+                    end.detail = format!("a person turned it down {each}; the last: {}", end.detail);
+                }
                 r.fail(end);
                 true
             } else {
@@ -2819,7 +2962,9 @@ impl Decision {
         // carried across the site); none: it waits, and if no vehicle of its site could carry it
         // within the margin at all, the person hears of it once (an issue), never as a pickup to
         // approve. The heaviest go first, to the few that can take them; each group is its own plan
-        let mut groups = self.payload_groups(open, &vehicles, &world, &places, now);
+        let groups = self.payload_groups(open, &vehicles, &world, &places, now);
+        // one arrival at a drop zone at a time: one parcel per zone in a plan
+        let mut groups = self.one_per_zone(groups);
         groups.sort_by(|a, b| a.0.len().cmp(&b.0.len()).then_with(|| a.0.cmp(&b.0)));
         let mut taken: BTreeSet<DUid> = BTreeSet::new();
         let mut plans: Vec<(AssignInput, fleetmesh_decide::dispatch::Plan)> = Vec::new();
@@ -2837,6 +2982,9 @@ impl Decision {
             taken.extend(plan.assignments.iter().map(|a| a.vehicle.clone()));
             plans.push((input, plan));
         }
+        // bd fleetmesh-7ad: a parcel no free vehicle's battery covers is not left waiting for one to
+        // come home fresh: the fullest that could carry it gets a fresh pack
+        self.packs_for_waiting(&plans);
         if plans.iter().all(|(_, p)| p.assignments.is_empty() && p.unassigned.is_empty()) {
             return;
         }
@@ -3028,6 +3176,83 @@ impl Decision {
         );
     }
 
+    /// bd fleetmesh-7ad: for each parcel the plan left waiting because no free vehicle's battery
+    /// covers it (`ENERGY_INSUFFICIENT`, the energy rule's margin from rules 15), the fullest free
+    /// vehicle at its hub that could carry it, short of a full pack, is given a fresh one (one
+    /// such swap at a hub at a time), rather than the parcel waiting for a vehicle to come home.
+    fn packs_for_waiting(&self, plans: &[(AssignInput, fleetmesh_decide::dispatch::Plan)]) {
+        let assigned: BTreeSet<DUid> = plans.iter().flat_map(|(_, p)| p.assignments.iter().map(|a| a.vehicle.clone())).collect();
+        let (swapping, wanting): (Vec<DUid>, Vec<DUid>) = {
+            let rt = self.rt();
+            (rt.jobs.iter().filter(|(_, j)| j.stage == Stage::Swap).map(|(u, _)| u.clone()).collect(), rt.want_pack.iter().cloned().collect())
+        };
+        let mut busy_hubs: BTreeSet<String> = swapping.iter().chain(wanting.iter()).filter_map(|u| self.vehicle_hub(u)).collect();
+        for (input, plan) in plans {
+            for (pid, reasons) in &plan.unassigned {
+                if !reasons.iter().any(|r| r == "ENERGY_INSUFFICIENT") {
+                    continue;
+                }
+                let Some(p) = input.parcels.iter().find(|p| &p.id == pid) else { continue };
+                if busy_hubs.contains(&p.hub) {
+                    continue;
+                }
+                let best = input
+                    .vehicles
+                    .iter()
+                    .filter(|v| v.hub == p.hub && !assigned.contains(&v.uid) && v.battery_pct < FRESH_PACK_PCT && v.platform.payload_kg.is_some_and(|m| m >= p.mass_kg))
+                    .max_by(|a, b| a.battery_pct.total_cmp(&b.battery_pct).then_with(|| b.uid.cmp(&a.uid)));
+                if let Some(v) = best {
+                    self.rt().want_pack.insert(v.uid.clone());
+                    busy_hubs.insert(p.hub.clone());
+                }
+            }
+        }
+    }
+
+    /// One arrival at a drop zone at a time (bd fleetmesh-fzi): of the parcels one plan offers for
+    /// one zone only the first in the assigner's own order (priority, then due time, then id) is
+    /// offered; the rest wait for a later plan, logged once each (`DZ_IN_USE`). Before, each parcel
+    /// was planned on its own: two drones loaded in one second for one zone left their hub side by
+    /// side and came down on the zone together, metres apart. A parcel offered while another
+    /// delivery is bound for its zone is loaded and its delivery waits at its hub until the zone is
+    /// free (the separation rule from rules 15, [`fleetmesh_decide::DROP_ZONE_TURNS_SINCE`]: a
+    /// refusal the dispatcher waits out, not a try), as an arrival waits its turn at a hub. What
+    /// the plan is given is logged with it, so replay re-runs the assigner on the same parcels.
+    fn one_per_zone(&self, groups: Vec<(Vec<DUid>, Vec<OpenParcel>)>) -> Vec<(Vec<DUid>, Vec<OpenParcel>)> {
+        let mut all: Vec<&OpenParcel> = groups.iter().flat_map(|(_, ps)| ps.iter()).collect();
+        all.sort_by(|a, b| b.priority.cmp(&a.priority).then(a.due.cmp(&b.due)).then_with(|| a.id.cmp(&b.id)));
+        let mut first: BTreeMap<String, String> = BTreeMap::new();
+        let mut offered: BTreeSet<String> = BTreeSet::new();
+        let mut waits: Vec<(String, String, String)> = Vec::new();
+        for p in all {
+            match first.get(&p.zone) {
+                Some(other) => waits.push((p.id.clone(), p.zone.clone(), other.clone())),
+                None => {
+                    first.insert(p.zone.clone(), p.id.clone());
+                    offered.insert(p.id.clone());
+                }
+            }
+        }
+        for (p, zone, other) in waits {
+            if self.rt().zone_wait_said.insert(p.clone()) {
+                self.log_delivery(
+                    "wait",
+                    None,
+                    Some(&p),
+                    &format!("{p} waits at its hub: {other} goes to {zone} first, which takes one arrival at a time; {p} is offered in a later plan"),
+                    json!({ "codes": ["DZ_IN_USE"], "order": "assign", "zone": zone, "behind": other }),
+                );
+            }
+        }
+        // a parcel offered again may wait again later, and is logged again then
+        self.rt().zone_wait_said.retain(|p| !offered.contains(p));
+        groups
+            .into_iter()
+            .map(|(key, ps)| (key, ps.into_iter().filter(|p| offered.contains(&p.id)).collect::<Vec<_>>()))
+            .filter(|(_, ps)| !ps.is_empty())
+            .collect()
+    }
+
     fn t0_ms(&self, rt: &Runtime) -> i64 {
         rt.t0.map_or(0, |t| t.0)
     }
@@ -3140,7 +3365,9 @@ impl Decision {
     }
 
     async fn propose_deliver(&self, uid: &DUid, parcel: &str, now: Time) {
-        let Some(b) = bridge_uid(uid) else { return };
+        if bridge_uid(uid).is_none() {
+            return;
+        }
         // rules 8: a person's play holds it back: it waits at the hub, loaded, until the play ends
         let held = self.rt().parcels.get(parcel).map(|p| p.spec.clone()).and_then(|p| self.play_holding(&self.plays_in_force(), &p.from, &p.to, p.mass_kg, p.priority));
         if held.is_some() {
@@ -3172,13 +3399,7 @@ impl Decision {
             j.not_before_ms = now.0 + 15_000;
             return;
         }
-        let (zone, due_ms) = {
-            let rt = self.rt();
-            match rt.parcels.get(parcel) {
-                Some(p) => (p.spec.to.clone(), self.t0_ms(&rt) + (p.spec.due_s * 1000.0) as i64),
-                None => return,
-            }
-        };
+        let Some(zone) = self.rt().parcels.get(parcel).map(|p| p.spec.to.clone()) else { return };
         {
             let mut rt = self.rt();
             rt.jobs.entry(uid.clone()).or_insert_with(|| Job::new(Some(parcel.into()), Stage::Deliver, None, now.0)).stage = Stage::Deliver;
@@ -3244,42 +3465,20 @@ impl Decision {
             self.say_wait(uid, Some(parcel), format!("{zone} does not look clear ({why}): {uid} waits at the hub with {parcel} and looks again"), json!({ "zone": zone, "look": why }));
             return;
         }
-        let release = self
-            .world
-            .vehicles()
-            .into_iter()
-            .find(|c| c.uid == b)
-            .and_then(|c| c.read(|v| v.kind))
-            .map_or("land", |k| match k {
-                crate::mav::Kind::Copter | crate::mav::Kind::Blimp => "winch",
-                crate::mav::Kind::Plane | crate::mav::Kind::Vtol => "slip",
-                crate::mav::Kind::Boat => "dock",
-                _ => "slip",
-            });
         let via = job.as_ref().map(|j| j.via.clone()).unwrap_or_default();
-        let params = TaskParams {
-            parcel: Some(parcel.into()),
-            drop_zone: Some(zone.clone()),
-            release: Some(release.into()),
-            window_end: Some(rfc3339(due_ms + 3_600_000)),
-            route: (!via.is_empty()).then(|| via.iter().map(|p| [p.lon, p.lat]).collect()),
-            ..TaskParams::default()
-        };
-        let req = IntentRequest {
-            task: "deliver".into(),
-            uids: vec![b],
-            params,
-            constraints: Default::default(),
-            rationale: Some(if via.is_empty() {
-                format!("dispatcher: {parcel} is aboard {uid}: take it to {zone}")
-            } else {
-                format!("dispatcher: {parcel} is aboard {uid}: take it to {zone} by a route round other traffic")
-            }),
-            group: None,
-        };
+        let Some(req) = self.deliver_request(uid, parcel, &via) else { return };
         // a hold automation waits out: the vehicle waits at the hub with the parcel and tries
         // again; after hold_retry_max_s the order goes as it is and a person decides
         self.publish_parcels();
+        // bd fleetmesh-7ad: its battery no longer covers the delivery with margin (it waited with
+        // the parcel aboard, or was given it short): home for a fresh pack, or off at the hub for
+        // one, and the parcel offered again, not a try, rather than a refusal that fails it
+        if let Some((codes, why)) = self.energy_short_why(&req).await
+            && self.pack_would_help(uid, parcel)
+        {
+            self.home_for_pack(uid, parcel, codes, &why, now).await;
+            return;
+        }
         // the weather refuses it now (the gust at its zone over the descent limit, or over the
         // platform's): a loaded vehicle at the hub waits there with its parcel and tries again,
         // rather than its parcel failing on a refusal the wind will lift. Nothing is proposed, so
@@ -3363,6 +3562,261 @@ impl Decision {
         if id.is_none() {
             job.not_before_ms = now.0 + 30_000;
         }
+    }
+
+    /// The dispatcher's `deliver` of `parcel` by `uid` (by `via`, a route round other traffic, when
+    /// it has one), as it proposes and dry-runs it.
+    fn deliver_request(&self, uid: &DUid, parcel: &str, via: &[LonLat]) -> Option<IntentRequest> {
+        let b = bridge_uid(uid)?;
+        let (zone, due_ms) = {
+            let rt = self.rt();
+            let p = rt.parcels.get(parcel)?;
+            (p.spec.to.clone(), self.t0_ms(&rt) + (p.spec.due_s * 1000.0) as i64)
+        };
+        let release = self
+            .world
+            .vehicles()
+            .into_iter()
+            .find(|c| c.uid == b)
+            .and_then(|c| c.read(|v| v.kind))
+            .map_or("land", |k| match k {
+                crate::mav::Kind::Copter | crate::mav::Kind::Blimp => "winch",
+                crate::mav::Kind::Plane | crate::mav::Kind::Vtol => "slip",
+                crate::mav::Kind::Boat => "dock",
+                _ => "slip",
+            });
+        let params = TaskParams {
+            parcel: Some(parcel.into()),
+            drop_zone: Some(zone.clone()),
+            release: Some(release.into()),
+            window_end: Some(rfc3339(due_ms + 3_600_000)),
+            route: (!via.is_empty()).then(|| via.iter().map(|p| [p.lon, p.lat]).collect()),
+            ..TaskParams::default()
+        };
+        Some(IntentRequest {
+            task: "deliver".into(),
+            uids: vec![b],
+            params,
+            constraints: Default::default(),
+            rationale: Some(if via.is_empty() {
+                format!("dispatcher: {parcel} is aboard {uid}: take it to {zone}")
+            } else {
+                format!("dispatcher: {parcel} is aboard {uid}: take it to {zone} by a route round other traffic")
+            }),
+            group: None,
+        })
+    }
+
+    /// bd fleetmesh-7ad: what a dispatcher's delivery would get from the energy check now, dry run,
+    /// when its battery no longer covers it with margin (`ENERGY_INSUFFICIENT`, or
+    /// `ENERGY_MARGIN_THIN`: the margin going): those codes and what the check said.
+    async fn energy_short_why(&self, req: &IntentRequest) -> Option<(Vec<String>, String)> {
+        let p = self.agent_dry_run(&AgentId::new(DISPATCHER), req).await.ok()?;
+        let short: Vec<&fleetmesh_decide::CheckResult> = p
+            .checks
+            .iter()
+            .filter(|c| c.rule == fleetmesh_decide::RuleId::Energy && c.codes.iter().any(|x| ENERGY_SHORT.contains(&x.as_str())))
+            .collect();
+        if short.is_empty() {
+            return None;
+        }
+        let mut codes: Vec<String> = Vec::new();
+        for c in short.iter().flat_map(|c| c.codes.iter()).filter(|x| ENERGY_SHORT.contains(&x.as_str())) {
+            if !codes.contains(c) {
+                codes.push(c.clone());
+            }
+        }
+        Some((codes, short.iter().map(|c| c.detail.clone()).collect::<Vec<_>>().join("; ")))
+    }
+
+    /// A vehicle's battery now, percent, as it last reported it.
+    fn battery_now(&self, uid: &DUid) -> Option<f64> {
+        let b = bridge_uid(uid)?;
+        self.world.vehicles().into_iter().find(|c| c.uid == b).and_then(|c| c.read(|v| v.battery_pct)).map(f64::from)
+    }
+
+    /// The hub `uid` is on the ground at, if it is on the ground at one (not in the air over it).
+    fn on_ground_at_hub(&self, uid: &DUid) -> Option<String> {
+        let b = bridge_uid(uid)?;
+        let flying = self.world.vehicles().into_iter().find(|c| c.uid == b).is_some_and(|c| c.read(|v| v.airborne()));
+        if flying {
+            return None;
+        }
+        self.vehicle_hub(uid)
+    }
+
+    /// bd fleetmesh-7ad: whether a fresh pack would make `parcel`'s delivery by `uid` go: its
+    /// battery is short of a full pack's, and the parcel has not been brought home for one
+    /// [`PACK_RETURNS_MAX`] times already.
+    fn pack_would_help(&self, uid: &DUid, parcel: &str) -> bool {
+        self.battery_now(uid).is_some_and(|b| b < FRESH_PACK_PCT) && self.rt().parcels.get(parcel).is_some_and(|r| r.pack_returns < PACK_RETURNS_MAX)
+    }
+
+    /// bd fleetmesh-7ad: `uid`'s battery no longer covers `parcel`'s delivery with margin
+    /// (`codes`, `why`: the energy check's): automation does the safe thing before the margin is
+    /// gone. On the ground at a hub the parcel comes off there and is offered again at once; in the
+    /// air the vehicle comes home with it (a return, decided as any return) and it is offered again
+    /// once it is there. Either way the vehicle gets a fresh pack and it is not a try against the
+    /// parcel (`pack` on its record). Before, the vehicle waited on (or was proposed the delivery
+    /// regardless), the energy check refused it, and the refusal failed the parcel.
+    async fn home_for_pack(&self, uid: &DUid, parcel: &str, codes: Vec<String>, why: &str, now: Time) {
+        let at_s = self.elapsed(&self.rt(), now);
+        let battery = self.battery_now(uid).map_or(String::new(), |b| format!(" ({b:.0}%)"));
+        let hub = self.on_ground_at_hub(uid);
+        let did = match &hub {
+            Some(h) => format!("{parcel} comes off at {h} and is offered again at once; {uid} gets a fresh pack"),
+            None => format!("{uid} comes home with {parcel} for a fresh pack, and {parcel} is offered again once it is there"),
+        };
+        let intent = self.rt().jobs.get(uid).and_then(|j| j.intent).map(|i| i.0);
+        {
+            let mut rt = self.rt();
+            rt.jobs.remove(uid);
+            rt.waits_said.remove(uid);
+            rt.traffic_waits.remove(uid);
+            if let Some(r) = rt.parcels.get_mut(parcel) {
+                r.pack_returns += 1;
+                r.ended(TryEnd {
+                    stage: "deliver",
+                    ended: "pack",
+                    codes: codes.clone(),
+                    detail: format!("{uid}'s battery{battery} no longer covers the delivery with margin ({why}): {did} (not a try)"),
+                    vehicle: Some(uid.to_string()),
+                    intent,
+                    at_s,
+                });
+            }
+        }
+        self.log_delivery(
+            "wait",
+            Some(uid),
+            Some(parcel),
+            &format!("{uid}'s battery{battery} no longer covers {parcel}'s delivery with margin ({}): {did} (not a try)", codes.join(", ")),
+            json!({ "codes": codes, "order": "deliver", "energy": true, "home": hub.is_none(), "why": why }),
+        );
+        match hub {
+            Some(h) => {
+                {
+                    let mut rt = self.rt();
+                    if let Some(r) = rt.parcels.get_mut(parcel) {
+                        r.state = PState::Ready;
+                        r.vehicle = None;
+                        r.spec.from = h.clone();
+                        r.not_before_ms = now.0;
+                    }
+                    rt.want_pack.insert(uid.clone());
+                }
+                self.log_delivery("parcel", None, Some(parcel), &format!("parcel {parcel} off {uid} at {h} for its fresh pack: offered again at once (not a try)"), json!({ "state": "ready", "pack": true }));
+            }
+            None => {
+                self.rt().energy_home.insert(parcel.to_string());
+                self.propose_return(uid, now, Some(parcel)).await;
+            }
+        }
+    }
+
+    /// bd fleetmesh-7ad: a delivery the dispatcher holds for a person while its vehicle waits in
+    /// the air with the parcel aboard is looked at again every `hold_retry_s`: once its battery no
+    /// longer covers it with margin, automation withdraws it and brings the vehicle home for a
+    /// fresh pack (a person's answer after that would fly it on a margin that is gone; nobody's
+    /// answer, an expiry, left it to be refused for energy and its parcel failed).
+    async fn watch_held_margin(&self, uid: &DUid, job: &Job, id: IntentId, now: Time) -> bool {
+        let a = self.auto();
+        if now.0 - job.margin_looked_ms < (a.hold_retry_s * 1000.0) as i64 || self.on_ground_at_hub(uid).is_some() {
+            return false;
+        }
+        if let Some(j) = self.rt().jobs.get_mut(uid) {
+            j.margin_looked_ms = now.0;
+        }
+        let Some(parcel) = job.parcel.clone() else { return false };
+        let Some(req) = self.deliver_request(uid, &parcel, &job.via) else { return false };
+        self.publish_parcels();
+        let Some((codes, why)) = self.energy_short_why(&req).await else { return false };
+        if !self.pack_would_help(uid, &parcel) {
+            return false;
+        }
+        let reason = format!("its battery no longer covers the delivery with margin ({}): automation brings {uid} home for a fresh pack", codes.join(", "));
+        if self.agent_withdraw(&AgentId::new(DISPATCHER), id.0, &reason, Some("pending_approval")).is_err() {
+            return false;
+        }
+        self.log_delivery("withdrawn", Some(uid), Some(&parcel), &format!("{id} withdrawn: {reason}"), json!({ "intent": id.0, "codes": codes, "energy": true }));
+        self.home_for_pack(uid, &parcel, codes, &why, now).await;
+        true
+    }
+
+    /// bd fleetmesh-n15.9: the operator `by` rejected `uid`'s held `pickup` or `deliver` (`id`) of
+    /// `parcel`. A reject is "not this order now": the parcel stays at its hub (a pickup's never
+    /// left; a vehicle on the ground there leaves it there), or its vehicle in the air brings it
+    /// back by a return decided as any return, and it is offered again after `retry_after_s`,
+    /// counted as a try: a parcel rejected `max_tries` times fails, its reason saying a person
+    /// turned it down each time. Before, a rejected delivery failed its parcel outright and a
+    /// rejected pickup offered it again at once.
+    async fn person_turned_down(&self, uid: &DUid, stage: Stage, id: IntentId, parcel: &str, by: &str, now: Time) {
+        let a = self.auto();
+        let at_s = self.elapsed(&self.rt(), now);
+        let what = if stage == Stage::Pickup { "pickup" } else { "delivery" };
+        let (codes, words, note) = {
+            let core = self.lock();
+            core.engine.intent(id).map_or_else(Default::default, |i| {
+                let held: Vec<&fleetmesh_decide::CheckResult> = i.checks().iter().filter(|c| c.outcome != fleetmesh_decide::Outcome::Pass).collect();
+                let mut codes: Vec<String> = Vec::new();
+                for c in held.iter().flat_map(|c| c.codes.iter()) {
+                    if !codes.contains(c) {
+                        codes.push(c.clone());
+                    }
+                }
+                let words = held.iter().map(|c| c.detail.clone()).filter(|d| !d.is_empty()).collect::<Vec<_>>().join("; ");
+                (codes, words, i.history().last().map(|h| h.reason.clone()).unwrap_or_default())
+            })
+        };
+        let n = {
+            let mut rt = self.rt();
+            rt.jobs.remove(uid);
+            rt.waits_said.remove(uid);
+            let Some(r) = rt.parcels.get_mut(parcel) else { return };
+            r.person_rejections += 1;
+            r.ended(TryEnd {
+                stage: if stage == Stage::Pickup { "pickup" } else { "deliver" },
+                ended: "rejected",
+                codes: codes.clone(),
+                detail: format!("{note}: a person turned its {what} down{}", if words.is_empty() { String::new() } else { format!(" (it was held for: {words})") }),
+                vehicle: Some(uid.to_string()),
+                intent: Some(id.0),
+                at_s,
+            });
+            r.person_rejections
+        };
+        let hub = if stage == Stage::Pickup { None } else { self.on_ground_at_hub(uid) };
+        let back = stage == Stage::Pickup || hub.is_some();
+        self.log_delivery(
+            "turned_down",
+            Some(uid),
+            Some(parcel),
+            &format!(
+                "{by} rejected {uid}'s {what} of {parcel} ({id}): not this order now; {}; offered again in {:.0} min, a try ({n} turned down by a person so far)",
+                if back { format!("{parcel} stays at its hub") } else { format!("{uid} brings {parcel} back") },
+                a.retry_after_s / 60.0
+            ),
+            json!({ "intent": id.0, "by": by, "order": if stage == Stage::Pickup { "pickup" } else { "deliver" }, "codes": codes, "home": !back }),
+        );
+        if back {
+            self.parcel_back(parcel, hub.as_deref(), now, &format!("kept at its hub: {by} rejected its {what}"));
+        } else {
+            // the try is counted when it is back (`parcel_back`), as for a parcel kept by the look
+            self.propose_return(uid, now, Some(parcel)).await;
+        }
+    }
+
+    /// bd fleetmesh-n15.9: the operator who rejected `id` while it waited for a person (a refusal
+    /// by the checks is not one), from its decision trail.
+    fn rejected_by(&self, id: IntentId) -> Option<String> {
+        let core = self.lock();
+        let i = core.engine.intent(id)?;
+        let h = i.history();
+        let n = h.len();
+        if n < 2 || i.state() != State::Rejected || h[n - 2].state != State::PendingApproval {
+            return None;
+        }
+        Some(h[n - 1].reason.trim_start_matches("rejected by ").to_string())
     }
 
     /// Send a vehicle back to a hub: from rules 4 its home base ([`Self::return_target`]), before
@@ -3654,6 +4108,8 @@ impl Decision {
     /// A vehicle at a hub with its battery under `below` gets a swap, if the hub has a pack (a
     /// hub with none: the vehicle waits there for one to charge, with no one asked).
     async fn propose_swaps(&self, world: &fleetmesh_decide::WorldSnapshot, busy: &BTreeSet<DUid>, below: f64, now: Time) {
+        // bd fleetmesh-7ad: and one that wants a fresh pack for a delivery, whatever its battery
+        let want = self.rt().want_pack.clone();
         let low: Vec<(DUid, String)> = world
             .vehicles
             .iter()
@@ -3661,7 +4117,7 @@ impl Decision {
             .filter_map(|(u, v)| {
                 let (pos, batt) = (v.position.as_ref()?.value, v.battery_pct.as_ref()?);
                 let (hub, d) = self.places.nearest_hub(pos)?;
-                (batt.value < below && d <= hub.radius_m * 1.5 + 30.0).then(|| (u.clone(), hub.id.clone()))
+                ((batt.value < below || want.contains(u)) && d <= hub.radius_m * 1.5 + 30.0).then(|| (u.clone(), hub.id.clone()))
             })
             .collect();
         for (uid, hub) in low {
@@ -3677,11 +4133,16 @@ impl Decision {
                 uids: vec![b],
                 params,
                 constraints: Default::default(),
-                rationale: Some(format!("dispatcher: {uid} is under {below:.0}% at {hub}: swap its battery")),
+                rationale: Some(if want.contains(&uid) {
+                    format!("dispatcher: {uid}'s battery does not cover the delivery waiting for it at {hub}: a fresh pack")
+                } else {
+                    format!("dispatcher: {uid} is under {below:.0}% at {hub}: swap its battery")
+                }),
                 group: None,
             };
             let id = self.propose(DISPATCHER, req, "swap_battery").await;
             self.rt().waits_said.remove(&uid);
+            self.rt().want_pack.remove(&uid);
             if let Some(id) = id {
                 self.rt().jobs.insert(uid.clone(), Job::new(None, Stage::Swap, Some(id), now.0));
             }
@@ -4552,6 +5013,18 @@ fn tracks_named(text: &str) -> Vec<String> {
         }
     }
     out
+}
+
+/// Rules 5: each vehicle's dispatched route (a pickup, delivery, return, reroute or transit), from
+/// the engine's intents.
+fn dispatched_routes(core: &super::Core) -> BTreeMap<DUid, Vec<LonLat>> {
+    use fleetmesh_decide::TaskKind as K;
+    core.engine
+        .intents()
+        .filter(|i| i.state() == State::Dispatched && matches!(i.spec().kind(), K::Pickup | K::Deliver | K::ReturnToHub | K::Reroute | K::Transit))
+        .filter_map(|i| Some((i.spec().uids.clone(), i.spec().task.path()?.points)))
+        .flat_map(|(uids, pts)| uids.into_iter().map(move |u| (u, pts.clone())))
+        .collect()
 }
 
 /// The rest of a route `pts` from `pos`: from where the vehicle is to the far end of the leg it

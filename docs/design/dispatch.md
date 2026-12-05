@@ -201,6 +201,37 @@ visitor; the dispatcher sends a vehicle home after a delivery (the nearest hub o
 home would not go at once), and sends a visitor idle for 60 s at another hub home. Before rules 4
 the way back, and the return, went to the hub nearest the vehicle.
 
+**One arrival at a drop zone at a time (2026-12-04, bd fleetmesh-fzi).** The first measured runs
+had two drones loaded in one second for one zone leave their hub side by side and come down on the
+zone metres apart. Each plan now offers one parcel per drop zone, the first in the assigner's own
+order (priority, then due time, then id); the others wait for a later plan, logged once each (a
+`wait` event, `DZ_IN_USE`). A parcel offered while another delivery is bound for its zone is loaded
+and its delivery waits at its hub (the separation rule from rules 15 refuses the meeting at the
+zone, a delay its fix, which the dispatcher waits out: no try), as an arrival waits its turn at a
+hub. The fleet's routes are also the fleet's at once when an order is dispatched (they were read
+once a step, so a second delivery checked in the same step did not see the first's route). Bridge
+behaviour: what each plan is given is logged with it, and replay re-runs the assigner on it.
+
+**A trip's margin in the assigner (rules 15, `ASSIGN_MARGIN_SINCE`, bd fleetmesh-7ad).** A vehicle
+is offered a parcel only when its battery covers the trip with the margin the energy rule asks
+(`delivery_rules::battery_covers`: the trip's energy grown by `energy.wind_margin`, and the reserve
+plus `energy.hold_band_pct`), as the payload room above copies the payload rule. Before, the
+assigner asked only energy plus reserve, so a drone given a parcel was refused
+`ENERGY_INSUFFICIENT` by the delivery's own checks a second after it loaded (five of sixteen failed
+parcels in a silent harbour-city hour).
+
+**Home for a pack, not a try (2026-12-04, bd fleetmesh-7ad).** When a loaded vehicle's battery no
+longer covers its delivery (the dry run answers `ENERGY_INSUFFICIENT` or `ENERGY_MARGIN_THIN`) and
+a fresh pack would (a pack at `FRESH_PACK_PCT`, 95%), the dispatcher does not propose the delivery
+to be refused: on the ground at a hub the parcel comes off there at once, ready for another vehicle,
+and the vehicle is given a battery swap; in the air the vehicle comes home with it, and the parcel
+is offered again as soon as it is back. A delivery held for a person whose vehicle waits in the air
+is watched every `hold_retry_s` and withdrawn for the same once its margin goes, and a delivery the
+checks refuse for energy goes the same way. None of these counts as a try (a `TryEnd` of `pack`,
+at most `PACK_RETURNS_MAX`, 3, per parcel); a parcel left unassigned for `ENERGY_INSUFFICIENT`
+asks the fullest free vehicle at its hub that could carry it for a swap. Before, an energy refusal
+after a wait in the air failed the parcel at once. Bridge behaviour, not a rule.
+
 ## 5. What is deterministic and logged
 
 `assign` is deterministic: all sorting is stable, ties break by id, no randomness, no wall clock,

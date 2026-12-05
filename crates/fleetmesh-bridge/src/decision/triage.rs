@@ -82,6 +82,19 @@ impl Record {
         }
     }
 
+    /// What the officer's own view of the Inbox says of an item the person does not see: its
+    /// stage (`with_officer`, `handled`, `turned_down`) and the stage's deadline or note.
+    fn officer_note(&self) -> Value {
+        let all = self.json();
+        let mut n = json!({ "stage": all["stage"] });
+        for k in ["deadline_t", "note", "at_t"] {
+            if let Some(v) = all.get(k).filter(|v| !v.is_null()) {
+                n[k] = v.clone();
+            }
+        }
+        n
+    }
+
     pub fn json(&self) -> Value {
         let (stage, extra) = match &self.stage {
             Stage::Officer { deadline } => ("with_officer", json!({ "deadline_t": deadline.0 as f64 / 1000.0 })),
@@ -264,7 +277,10 @@ impl Triage {
         match self.active.get(key) {
             None if self.on_watch && !self.before_watch.contains(key) => (false, Some(json!({ "stage": "arriving" }))),
             None => (true, None),
-            Some(r) => (r.shown(), r.note()),
+            // one the person does not see: the stage it is really in, with the officer's note
+            // and deadline (bd fleetmesh-ic4.7: one it had handled or turned down read
+            // `with_officer`, and the officer triaged it again and was refused)
+            Some(r) => (r.shown(), r.note().or_else(|| (!r.shown()).then(|| r.officer_note()))),
         }
     }
 

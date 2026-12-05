@@ -284,6 +284,19 @@ pub struct TripLeg {
     pub t1: f64,
 }
 
+/// Whether a battery of `battery_pct` covers a trip costing `energy_pct` (out and back) over the
+/// `reserve_pct`, as the assigner asks before it gives a vehicle a parcel: from rules 15
+/// ([`crate::rules::ASSIGN_MARGIN_SINCE`]) as the energy rule judges a delivery, the trip times
+/// `1 + wind_margin` and the hold band over the reserve, so a vehicle given a parcel is not refused
+/// or held thin for it once loaded; under rules 14 the trip alone over the reserve.
+pub fn battery_covers(battery_pct: f64, energy_pct: f64, reserve_pct: f64, k: &crate::delivery::EnergyKnobs, cfg: &RulesConfig) -> bool {
+    if cfg.at_least(crate::rules::ASSIGN_MARGIN_SINCE) {
+        battery_pct - energy_pct * (1.0 + k.wind_margin) >= reserve_pct + k.hold_band_pct
+    } else {
+        battery_pct - energy_pct >= reserve_pct
+    }
+}
+
 /// The legs of a trip along `pts` by `platform` through the flow `wx` gives (the energy rule's
 /// own model, which dispatch costs a candidate with).
 pub fn trip_legs(pts: &[LonLat], platform: &PlatformFacts, wx: &[&WxFact], min_frac: f64) -> Vec<TripLeg> {
@@ -1164,6 +1177,8 @@ pub fn separation(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -
                                 domain: tf.domain,
                                 queued_since: None,
                                 queued_to: Vec::new(),
+                                cruise_mps: None,
+                                cruise_alt_m: None,
                             },
                         )
                     })
@@ -1175,6 +1190,17 @@ pub fn separation(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -
         // rules 14: this order's own vehicle is parked on its stand from when it arrives
         let my_arrival_s = (queue && pts.last().is_some_and(|end| di.places.hubs.values().any(|hb| haversine_m(*end, hb.at()) <= hb.radius_m)))
             .then(|| polyline_m(&pts) / speed);
+        // rules 15: another aircraft of ours flies at its own cruise speed and height, as logged
+        // with its traffic fact (the world here holds only this order's vehicles)
+        let cruise = cfg.at_least(crate::rules::FLEET_CRUISE_SINCE);
+        // rules 15: the drop zone this order's aircraft comes down to: one of ours at it, or bound
+        // for it, meets it there whatever its height now
+        let my_zone: Option<&crate::delivery::DropZone> = match &spec.task {
+            Task::Deliver { drop_zone, .. } if cfg.at_least(crate::rules::DROP_ZONE_TURNS_SINCE) && platform.domain == Domain::Air => {
+                di.places.drop_zones.get(drop_zone)
+            }
+            _ => None,
+        };
         for (other, tf) in di.traffic.iter().chain(queued.iter().map(|(u, t)| (u, t))) {
             if spec.uids.contains(other) {
                 continue;
@@ -1200,7 +1226,9 @@ pub fn separation(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -
                 (Domain::Air, _) | (_, Domain::Air) => {
                     // rules 5: an aircraft of ours with a route to fly is taken at the height it
                     // will fly it (its cruise), not the height it is leaving its stand at
-                    let theirs = match world.vehicles.get(other).and_then(platform_of).and_then(|p| p.typical_alt_m) {
+                    let their_cruise = world.vehicles.get(other).and_then(platform_of).and_then(|p| p.typical_alt_m);
+                    let their_cruise = if cruise { tf.cruise_alt_m.or(their_cruise) } else { their_cruise };
+                    let theirs = match their_cruise {
                         Some(cruise)
                             if seq
                                 && tf.domain == Domain::Air
@@ -1226,6 +1254,12 @@ pub fn separation(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -
             // hub's while this order's vehicle is on the same hub's stands: the hub's layout and
             // sequencing keep a vehicle leaving or reaching its stand clear of the parked ones
             let other_platform = world.vehicles.get(other).and_then(platform_of);
+            // rules 15: its cruise from its traffic fact (under older rules its platform, which the
+            // world here does not hold for another vehicle)
+            let other_cruise_mps = other_platform.and_then(|p| p.cruise_mps);
+            let other_cruise_mps = if cruise { tf.cruise_mps.or(other_cruise_mps) } else { other_cruise_mps };
+            let other_cruise_alt = other_platform.and_then(|p| p.typical_alt_m);
+            let other_cruise_alt = if cruise { tf.cruise_alt_m.or(other_cruise_alt) } else { other_cruise_alt };
             let landed = tf.domain == Domain::Air && tf.alt_m.is_some_and(|a| a <= LANDED_M);
             let route_m = polyline_m(&std::iter::once(tf.position.value).chain(tf.route.iter().copied()).collect::<Vec<_>>());
             let flies = seq && route_m >= PICKUP_IN_PLACE_M;
@@ -1247,14 +1281,14 @@ pub fn separation(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -
                 std::iter::once(tf.position.value).chain(tf.route.iter().copied()).collect()
             };
             let other_speed = if flies {
-                other_speed.max(other_platform.and_then(|p| p.cruise_mps).unwrap_or(0.0))
+                other_speed.max(other_cruise_mps.unwrap_or(0.0))
             } else if tf.route.is_empty() && tf.velocity_mps.is_some() {
                 other_speed
             } else {
                 other_speed.max(0.0)
             };
             // ... at its cruise height when it flies a route (it climbs to it), else where it is
-            let other_alt = match (flies, tf.domain, other_platform.and_then(|p| p.typical_alt_m)) {
+            let other_alt = match (flies, tf.domain, other_cruise_alt) {
                 (true, Domain::Air, Some(cruise)) => Some(tf.alt_m.unwrap_or(0.0).max(cruise)),
                 _ => tf.alt_m,
             };
@@ -1280,6 +1314,15 @@ pub fn separation(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -
                 .then(|| tf.route.last().and_then(|end| di.places.hubs.values().find(|hb| haversine_m(*end, hb.at()) <= hb.radius_m)))
                 .flatten();
             let arrived_s = route_m / other_speed.max(0.1);
+            // rules 15: an aircraft of ours bound for a drop zone comes down there to release once
+            // it has arrived (to the air-over-ground band, at most): one passing over that zone at
+            // its cruise is clear of it by height, as one bound for the same zone is not (below)
+            let comes_down = cfg.at_least(crate::rules::DROP_ZONE_TURNS_SINCE)
+                && flies
+                && tf.domain == Domain::Air
+                && tf.route.last().is_some_and(|end| {
+                    di.places.drop_zones.values().any(|z| z.hub.is_none() && haversine_m(*end, z.at()) <= z.radius_m.max(PICKUP_IN_PLACE_M))
+                });
             let steps = (k.horizon_s / k.step_s).floor() as usize;
             // rules 13: one of ours holding still that this vehicle is already within the
             // minimum of (two braked side by side; from rules 14 within its marginal band) is not
@@ -1296,7 +1339,7 @@ pub fn separation(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -
                 let how = if haversine_m(pts[0], tf.position.value) < min_h { format!("within the {min_h:.0} m minimum") } else { format!("within the marginal band of the {min_h:.0} m minimum") };
                 left.push(format!("; {other} is {how} of it now and this route leaves it, clear by +{t_open:.0} s"));
             }
-            let mut worst: Option<(f64, f64, bool, f64, f64)> = None; // ratio, time, in hub zone, distance, widened minimum
+            let mut worst: Option<(f64, f64, bool, f64, f64, bool)> = None; // ratio, time, in hub zone, distance, widened minimum, at this order's drop zone
             for i in 0..=steps {
                 let t = i as f64 * k.step_s;
                 if from_t.is_some_and(|t_open| t < t_open) || my_arrival_s.is_some_and(|at| t > at) {
@@ -1314,11 +1357,16 @@ pub fn separation(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -
                 };
                 let h = haversine_m(a, b);
                 let drift = k.drift_mps * t.min(moving_s);
-                let v_ok = match (min_v, other_alt) {
-                    (Some(mv), Some(alt)) => (my_alt - alt).abs() < mv,
-                    (Some(_), None) => true,
-                    _ => true,
-                };
+                // rules 15: both of ours at the zone this order comes down to: their heights now
+                // do not separate them there (each descends to its release height)
+                let at_dz = min_v.is_some() && my_zone.is_some_and(|z| haversine_m(a, z.at()) <= min_h && haversine_m(b, z.at()) <= min_h);
+                let other_alt = if comes_down && t >= arrived_s { other_alt.map(|h| h.min(k.air_over_ground_m)) } else { other_alt };
+                let v_ok = at_dz
+                    || match (min_v, other_alt) {
+                        (Some(mv), Some(alt)) => (my_alt - alt).abs() < mv,
+                        (Some(_), None) => true,
+                        _ => true,
+                    };
                 if !v_ok {
                     continue;
                 }
@@ -1327,10 +1375,10 @@ pub fn separation(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -
                     let hub_zone = di.places.hubs.values().any(|hb| {
                         haversine_m(a, hb.at()) <= k.hub_zone_m && haversine_m(b, hb.at()) <= k.hub_zone_m
                     });
-                    worst = Some((ratio, t, hub_zone, h, min_h + drift));
+                    worst = Some((ratio, t, hub_zone, h, min_h + drift, at_dz));
                 }
             }
-            if let Some((ratio, t, hub_zone, h, widened)) = worst {
+            if let Some((ratio, t, hub_zone, h, widened, at_dz)) = worst {
                 let text = format!("{other}: closest approach {:.2} of the {min_h:.0} m minimum at +{t:.0} s", ratio);
                 // rules 10: how close, against the minimum widened by the uncertainty then
                 let approach = |code: &str| {
@@ -1357,6 +1405,13 @@ pub fn separation(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -
                             "SEP_HUB_ZONE",
                             format!("{other} and {uid} meet within {:.0} m of a hub at +{t:.0} s: a person decides who waits", k.hub_zone_m),
                             approach("SEP_HUB_ZONE"),
+                        );
+                    } else if at_dz && let Some(z) = my_zone {
+                        // rules 15: the zone takes one of ours at a time: this one waits for it
+                        x.refuse_with(
+                            "SEP_ROUTE_CONFLICT",
+                            format!("{other}: both at drop zone {} at +{t:.0} s, where each comes down to release: the zone takes one at a time (delay until {other} is clear of it)", z.id),
+                            approach("SEP_ROUTE_CONFLICT"),
                         );
                     } else {
                         x.refuse_with(

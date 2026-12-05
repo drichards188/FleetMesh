@@ -1232,6 +1232,8 @@ fn other(at: LonLat, t: Time, alt: Option<f64>, domain: Domain) -> TrafficFact {
         domain,
         queued_since: None,
         queued_to: Vec::new(),
+        cruise_mps: None,
+        cruise_alt_m: None,
     }
 }
 
@@ -3267,4 +3269,117 @@ fn under_rules_14_a_queue_place_is_not_kept_against_one_already_in_its_way() {
     let rs = run_with(home, &w, &under(HUB_QUEUE_SINCE));
     expect_pass(&rs, RuleId::Separation);
     assert!(!result(&rs, RuleId::Separation).detail.contains("(queued)"), "{}", result(&rs, RuleId::Separation).detail);
+}
+
+// ---- rules 15: the fleet's own aircraft at their cruise, and a drop zone one at a time ---------
+
+/// One of ours with `cruise` logged (rules 15: the bridge's traffic fact carries its platform's
+/// cruise speed and height).
+fn cruising(mut tf: TrafficFact) -> TrafficFact {
+    tf.cruise_mps = Some(12.0);
+    tf.cruise_alt_m = Some(80.0);
+    tf
+}
+
+/// The point `m` metres along the straight way from the hub to dz-harbour-17.
+fn along_to_harbour(m: f64) -> LonLat {
+    let (a, b) = (hub(), places().drop_zones["dz-harbour-17"].at());
+    let f = m / fleetmesh_decide::geo::haversine_m(a, b);
+    LonLat::new(a.lon + (b.lon - a.lon) * f, a.lat + (b.lat - a.lat) * f)
+}
+
+#[test]
+fn from_rules_15_another_drone_leaving_the_ground_flies_its_route_at_its_cruise_speed_and_height() {
+    // sky-2 on the ground 1.2 km north of sky-1's way, its delivery dispatched south across it:
+    // both reach the crossing 100 s from now at 12 m/s, at the same cruise height
+    let cross = along_to_harbour(1200.0);
+    let mut sky2 = other(fleetmesh_decide::geo::offset(cross, 0.0, 1200.0), t0(), Some(0.0), Domain::Air);
+    sky2.route = vec![fleetmesh_decide::geo::offset(cross, 0.0, -1200.0)];
+    let mut w = world();
+    di(&mut w).traffic.insert(Uid::new("sky-2"), cruising(sky2.clone()));
+    // rules 14 read its cruise from the world the check is given, which holds only sky-1: sky-2
+    // was taken still and on the ground, below the vertical minimum, and passed unseen
+    expect_pass(&run_with(deliver(), &w, &under(HUB_QUEUE_SINCE)), RuleId::Separation);
+    // rules 15 flies it at its logged cruise: they meet at the crossing
+    let rs = run_with(deliver(), &w, &under(FLEET_CRUISE_SINCE));
+    expect(&rs, RuleId::Separation, Outcome::Fail, Some("SEP_ROUTE_CONFLICT"));
+    let detail = &result(&rs, RuleId::Separation).detail;
+    assert!(detail.contains("sky-2: predicted loss of separation at +"), "{detail}");
+    // a log made before rules 15 carries no cruise: decided as rules 14 decided
+    di(&mut w).traffic.insert(Uid::new("sky-2"), sky2);
+    expect_pass(&run_with(deliver(), &w, &under(FLEET_CRUISE_SINCE)), RuleId::Separation);
+}
+
+#[test]
+fn from_rules_15_a_drop_zone_takes_one_of_ours_at_a_time_whatever_their_heights() {
+    // sky-1 600 m short of dz-harbour-17 on its way there; sky-2 over the zone at its 10 m release
+    // hover, still: 70 m below sky-1's cruise
+    let dz = places().drop_zones["dz-harbour-17"].at();
+    let mut w = world();
+    w.vehicles.get_mut(&sky()).expect("sky-1").position = Some(Fact::new(fleetmesh_decide::geo::offset(dz, -600.0, 0.0), t0()));
+    di(&mut w).traffic.insert(Uid::new("sky-2"), cruising(other(dz, t0(), Some(10.0), Domain::Air)));
+    // rules 14: the height told them apart, and sky-1 came down onto sky-2
+    expect_pass(&run_with(deliver(), &w, &under(HUB_QUEUE_SINCE)), RuleId::Separation);
+    // rules 15: both at the zone, where each comes down to release: refused, a short delay its fix
+    let rs = run_with(deliver(), &w, &under(DROP_ZONE_TURNS_SINCE));
+    expect(&rs, RuleId::Separation, Outcome::Fail, Some("SEP_ROUTE_CONFLICT"));
+    let detail = &result(&rs, RuleId::Separation).detail;
+    assert!(detail.contains("both at drop zone dz-harbour-17") && detail.contains("the zone takes one at a time"), "{detail}");
+    // one bound for the zone too: its delivery dispatched, it will be at rest there before sky-1 leaves
+    let mut bound = cruising(other(fleetmesh_decide::geo::offset(dz, 0.0, 900.0), t0(), Some(80.0), Domain::Air));
+    bound.route = vec![dz];
+    bound.speed_mps = Some(12.0);
+    di(&mut w).traffic.insert(Uid::new("sky-2"), bound);
+    expect(&run_with(deliver(), &w, &under(DROP_ZONE_TURNS_SINCE)), RuleId::Separation, Outcome::Fail, Some("SEP_ROUTE_CONFLICT"));
+    // away from the zone the height still separates: sky-2 low under sky-1's way, 300 m short of it
+    di(&mut w).traffic.insert(Uid::new("sky-2"), cruising(other(fleetmesh_decide::geo::offset(dz, -300.0, 0.0), t0(), Some(10.0), Domain::Air)));
+    expect_pass(&run_with(deliver(), &w, &under(DROP_ZONE_TURNS_SINCE)), RuleId::Separation);
+    // and a return leaving the zone is not held by one coming down to it after it has gone
+    let mut leaving = w.clone();
+    leaving.vehicles.get_mut(&sky()).expect("sky-1").position = Some(Fact::new(dz, t0()));
+    let mut late = cruising(other(fleetmesh_decide::geo::offset(dz, 0.0, 2500.0), t0(), Some(80.0), Domain::Air));
+    late.route = vec![dz];
+    late.speed_mps = Some(12.0);
+    di(&mut leaving).traffic.insert(Uid::new("sky-2"), late);
+    expect_pass(&run_with(Task::ReturnToHub { hub: Some(presidio_at(hub())) }, &leaving, &under(DROP_ZONE_TURNS_SINCE)), RuleId::Separation);
+    // one bound for another zone that this route passes over: once it has arrived it comes down
+    // there, under this one's cruise (rules 15's cruise heights alone held it at 80 m for good)
+    let other_zone = fleetmesh_decide::geo::offset(dz, -300.0, 0.0);
+    let mut below = cruising(other(fleetmesh_decide::geo::offset(other_zone, 0.0, -100.0), t0(), Some(80.0), Domain::Air));
+    below.route = vec![other_zone];
+    below.speed_mps = Some(12.0);
+    let mut over = w.clone();
+    di(&mut over).places.drop_zones.insert(
+        "dz-test-under".into(),
+        fleetmesh_decide::delivery::DropZone { id: "dz-test-under".into(), lon: other_zone.lon, lat: other_zone.lat, ..places().drop_zones["dz-harbour-17"].clone() },
+    );
+    di(&mut over).traffic.insert(Uid::new("sky-2"), below.clone());
+    expect_pass(&run_with(deliver(), &over, &under(DROP_ZONE_TURNS_SINCE)), RuleId::Separation);
+    // the same one bound for no drop zone stays at its cruise there, in this one's way
+    let mut no_zone = w.clone();
+    di(&mut no_zone).traffic.insert(Uid::new("sky-2"), below);
+    expect(&run_with(deliver(), &no_zone, &under(DROP_ZONE_TURNS_SINCE)), RuleId::Separation, Outcome::Fail, Some("SEP_ROUTE_CONFLICT"));
+}
+
+#[test]
+fn a_rules_15_cruise_replays_and_given_a_rules_14_header_is_found() {
+    use fleetmesh_decide::rules::{ASSIGN_MARGIN_SINCE, DROP_ZONE_TURNS_SINCE as TURNS};
+    let mut r = Rig::new();
+    let t = r.world.t;
+    let dz = places().drop_zones["dz-harbour-17"].at();
+    di(&mut r.world).traffic.insert(Uid::new("sky-2"), cruising(other(dz, t, Some(10.0), Domain::Air)));
+    let id = r.agent(deliver());
+    let _ = r.codes(id);
+    let text = r.log.text();
+    assert!(text.contains("\"cruise_mps\""), "the cruise is logged with the decision");
+    let report = r.replays();
+    assert!(report.rules_version >= FLEET_CRUISE_SINCE && report.rules_version >= TURNS && report.rules_version >= ASSIGN_MARGIN_SINCE, "{}", report.rules_version);
+    let mut events = fleetmesh_decide::audit::parse_log(&text).expect("parses");
+    let Some(EventBody::RunStarted { rules_version, .. }) = events.first_mut().map(|e| &mut e.body) else {
+        panic!("a log starts with run.started");
+    };
+    *rules_version = Some(HUB_QUEUE_SINCE);
+    let opts = fleetmesh_decide::replay::ReplayOptions { rules: fleetmesh_decide::replay::RulesAccepted::AtLeast(1), ..Default::default() };
+    let rep = fleetmesh_decide::replay::replay_with(&events, &opts);
+    assert!(rep.mismatches.iter().any(|m| m.what.contains("rules markers") && m.logged.contains("traffic.cruise_mps")), "{:?}", rep.mismatches);
 }

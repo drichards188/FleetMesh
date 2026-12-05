@@ -437,6 +437,37 @@ holding still applies from within its marginal band too (1.5 x the minimum), not
 the minimum: two braked 65 m apart held each other, one marginal at +0 s and the other's way
 through it. No minimum, threshold, outcome or policy key changed.
 
+**From rules 15 (`FLEET_CRUISE_SINCE`, `DROP_ZONE_TURNS_SINCE`, bd fleetmesh-fzi, 2026-12-04): our
+own aircraft at their cruise, and a drop zone one at a time.** The first measured runs showed two
+of our drones over one drop zone metres apart (three times in a silent harbour-city hour) and our
+aircraft below the minimum away from the hubs about 26 times an hour. Three causes, in the rule's
+inputs and in the rule:
+
+- Rules 5's prediction of another of ours "at its platform's cruise speed and height" read that
+  platform from the world an order's checks are given, which holds only the order's own vehicles.
+  Another aircraft of ours was therefore taken at the speed and height it had at the moment: one
+  just dispatched, on its stand or climbing off it, was still and below the vertical minimum of the
+  order's cruise, and passed unseen (two drones left the Marina in one second for dz-city-05 and
+  flew it side by side). From rules 15 the bridge logs each of ours' cruise speed and height with
+  its traffic fact (`cruise_mps`, `cruise_alt_m`) and the rule reads them.
+- An aircraft comes down over its zone to its release height (a drone's look hover is 10 m), so
+  the height another of ours has now does not separate them there: one hovering low over the zone
+  was 70 m under the order's cruise and passed, and the second came down onto it. From rules 15 an
+  order whose route ends at a drop zone meets another of ours at that zone, or bound for it, while
+  both are within the air minimum of it, whatever their heights; the meeting is refused
+  `SEP_ROUTE_CONFLICT` with the zone named ("the zone takes one at a time"), a short delay its fix,
+  so the dispatcher waits it out at the hub (not a try), as an arrival waits its turn at a hub.
+  The other side of the same fact: another of ours bound for a drop zone is taken, once it has
+  arrived there, at no more than `air_over_ground_m` (20 m), not at its cruise, so an order passing
+  over that zone at its own cruise is clear of it by height (the cruise heights alone held every
+  route within 50 m of a zone where one of ours was bound, for as long as it was there).
+- (The bridge, not the rule.) The fleet's routes were read once a step, so a second delivery
+  proposed in the same step was checked against a vehicle that had just been sent and still had no
+  route. Now a dispatched order's route is the fleet's at once. And one plan offers one parcel per
+  drop zone (dispatch.md).
+
+No minimum, threshold or policy key changed; the policy schema stays 6.
+
 ## 9. Navigation integrity (`nav_integrity`)
 
 A vehicle whose position fix is wrong is a vehicle that does not know where it is. The rule keeps

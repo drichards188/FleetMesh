@@ -213,7 +213,11 @@ pub fn build(
 /// against where its velocity put it) and, for the separation rule, where every vehicle is now.
 /// Wrong-surface and range checks, a vehicle's route and the hysteresis of its trust state are
 /// not tracked here yet: those inputs stay absent, and the rules say so.
-pub fn delivery_vehicle_inputs(world: &World, catalog: &Catalog, di: &mut fleetmesh_decide::delivery::DeliveryInputs) {
+///
+/// From rules 15 (`cruise`, [`fleetmesh_decide::FLEET_CRUISE_SINCE`]) each traffic fact carries its
+/// platform's cruise speed and (an aircraft's) cruise height, which the separation rule predicts a
+/// route of ours flown at: the world an order's checks are given holds only its own vehicles.
+pub fn delivery_vehicle_inputs(world: &World, catalog: &Catalog, di: &mut fleetmesh_decide::delivery::DeliveryInputs, cruise: bool) {
     use fleetmesh_decide::delivery::{NavFacts, TrafficFact};
     let now = clock::mono();
     for cell in world.vehicles() {
@@ -232,6 +236,10 @@ pub fn delivery_vehicle_inputs(world: &World, catalog: &Catalog, di: &mut fleetm
         let facts = cell.read(|v| vehicle_facts(v, catalog, now, interval, None));
         if let Some(pos) = facts.position {
             let domain = facts.platform.as_ref().map(|p| p.domain);
+            let (cruise_mps, cruise_alt_m) = match facts.platform.as_ref() {
+                Some(p) if cruise => (p.cruise_mps, p.typical_alt_m.filter(|_| p.domain == fleetmesh_decide::Domain::Air)),
+                _ => (None, None),
+            };
             if let Some(domain) = domain {
                 di.traffic.insert(
                     uid,
@@ -244,6 +252,8 @@ pub fn delivery_vehicle_inputs(world: &World, catalog: &Catalog, di: &mut fleetm
                         domain,
                         queued_since: None,
                         queued_to: Vec::new(),
+                        cruise_mps,
+                        cruise_alt_m,
                     },
                 );
             }

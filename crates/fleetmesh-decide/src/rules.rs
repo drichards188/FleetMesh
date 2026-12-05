@@ -289,7 +289,7 @@ pub enum UnknownEndurance {
 /// with the rules it was produced under. `run.started` records it. FleetMesh starts at 1;
 /// new behaviour is gated on a named `*_SINCE` constant set to the version that adds it
 /// (never a literal), and replay is taught the same gate in the same change.
-pub const RULES_VERSION: u32 = HUB_QUEUE_SINCE;
+pub const RULES_VERSION: u32 = ASSIGN_MARGIN_SINCE;
 
 /// Rules 2: delivery points are approved ahead of time and a person is asked only about an
 /// exception (docs/DECISIONS.md, 2026-11-25, "Routine deliveries need no person"). A drop zone
@@ -475,6 +475,42 @@ pub const FLEET_DETOUR_SINCE: u32 = 13;
 /// schema stays 6.
 pub const HUB_QUEUE_SINCE: u32 = 14;
 
+/// Rules 15: the separation rule predicts each other aircraft of ours at its own cruise speed and
+/// height (bd fleetmesh-fzi). Rules 5 said one with a dispatched route flies it at its platform's
+/// cruise speed and height, but the rule read that platform from the world an order's checks are
+/// given, which holds only the order's own vehicles: another aircraft of ours was taken at the
+/// speed and height it had at the moment (a drone on its stand or climbing off it: still, and
+/// below the vertical minimum of the order's cruise), and passed unseen. In harbour-city two drones
+/// leaving the Marina together for one drop zone, and others crossing at one height, came within
+/// metres. From rules 15 the bridge logs each of ours' cruise speed and height with its traffic
+/// fact (`TrafficFact::cruise_mps`, `cruise_alt_m`) and the rule reads them. No minimum, threshold
+/// or policy key changed; the policy schema stays 6.
+pub const FLEET_CRUISE_SINCE: u32 = 15;
+
+/// Rules 15: a drop zone takes one of ours at a time (bd fleetmesh-fzi). An aircraft comes down to
+/// its release height over its zone, so the height two of ours have now does not separate them
+/// there: from rules 15, an order whose route ends at a drop zone meets another of ours that is at
+/// that zone, or bound for it, whatever their heights (the vertical minimum is not credited while
+/// both are within the air minimum of the zone), and the meeting is refused `SEP_ROUTE_CONFLICT`
+/// with the zone named, a short delay its fix: the dispatcher waits it out and its parcel loses no
+/// try. Under rules 14 a drone over its zone at its 10 m release hover was 70 m below another's
+/// cruise and passed, and the second came down onto the first. The other side of the same fact:
+/// another of ours bound for a drop zone is taken, once it has arrived there, at no more than the
+/// air-over-ground height (`air_over_ground_m`), not at its cruise, so an order passing over that
+/// zone at its own cruise is clear of it by height (rules 15's cruise heights alone held every
+/// route within the air minimum of a zone where one of ours was bound). No minimum, threshold or
+/// policy key changed.
+pub const DROP_ZONE_TURNS_SINCE: u32 = 15;
+
+/// Rules 15: the assigner gives a vehicle a parcel only when its battery covers the trip as the
+/// energy rule judges it, wind margin and hold band included (bd fleetmesh-7ad). Under rules 14 it
+/// asked only that the battery less the trip's energy leave the reserve, so a drone was given a
+/// parcel the energy rule then refused or held thin the moment it was loaded (in a silent
+/// harbour-city hour five parcels failed that way, refused a second after loading). The fit is now
+/// `battery - energy x (1 + wind_margin) >= reserve + hold_band_pct`, the trip costed as before.
+/// No check, threshold or policy key changed; replay re-runs the assigner under the log's rules.
+pub const ASSIGN_MARGIN_SINCE: u32 = 15;
+
 /// The fields each rules version added to what a log carries: (the version that added it, where
 /// it is). Replay flags a log whose `run.started` claims an older version but that carries one of
 /// them (an event that could not have existed then: a newer log given an older header).
@@ -500,6 +536,7 @@ pub const RULES_MARKERS: &[(u32, &str)] = &[
     (RISK_MATRIX_SINCE, "approval.went_on"),
     (FLEET_DETOUR_SINCE, "check.result.inputs.route_plans.met fleet"),
     (HUB_QUEUE_SINCE, "check.result.inputs.delivery.traffic.queued_since"),
+    (FLEET_CRUISE_SINCE, "check.result.inputs.delivery.traffic.cruise_mps"),
 ];
 
 /// The newest decision rules this build can decide under and replay: [`RULES_VERSION`] itself,

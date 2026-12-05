@@ -1680,7 +1680,8 @@ impl Decision {
                 h.packs = *n;
             }
         }
-        snapshot::delivery_vehicle_inputs(&self.world, self.facts_catalog(), &mut di);
+        // rules 15: with each of ours' cruise speed and height
+        snapshot::delivery_vehicle_inputs(&self.world, self.facts_catalog(), &mut di, self.rules.at_least(fleetmesh_decide::FLEET_CRUISE_SINCE));
         // rules 5: the fleet's own vehicles' routes still ahead of them, for the separation rule
         if self.rules.at_least(fleetmesh_decide::HUB_SEQUENCING_SINCE) {
             for (uid, path) in &feed.routes {

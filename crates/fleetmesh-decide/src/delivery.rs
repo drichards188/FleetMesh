@@ -373,6 +373,14 @@ pub struct TrafficFact {
     pub queued_since: Option<crate::time::Time>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub queued_to: Vec<LonLat>,
+    /// Rules 15 ([`crate::rules::FLEET_CRUISE_SINCE`]): its platform's cruise speed, m/s, and
+    /// cruise height above the ground, m (an aircraft's), which the separation rule predicts a
+    /// route of ours flown at. The bridge fills them from rules 15 (the world an order's checks are
+    /// given holds only its own vehicles, so the rule cannot read another's platform there).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cruise_mps: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cruise_alt_m: Option<f64>,
 }
 
 /// Rules 3 ([`crate::rules::TRAFFIC_SEPARATION_SINCE`]): the company's picture of the traffic it

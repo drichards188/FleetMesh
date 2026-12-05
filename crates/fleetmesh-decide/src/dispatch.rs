@@ -27,6 +27,12 @@
 //! dearer than one based where the parcel waits, unless the parcel lies on its way home. Under
 //! rules 3 the way back went to the hub nearest the zone always ([`assign_under`] decides under
 //! the rules it is given; replay gives it the log's).
+//!
+//! Rules 15 ([`crate::rules::ASSIGN_MARGIN_SINCE`],
+//! [`crate::delivery_rules::battery_covers`]): a trip fits a candidate's battery as the energy rule judges
+//! a delivery, `battery - energy x (1 + wind_margin) >= reserve + hold_band_pct`, so a vehicle is
+//! never given a parcel the energy check would refuse or hold thin as soon as it is loaded. Under
+//! rules 14 the fit was `battery - energy >= reserve`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -254,7 +260,11 @@ pub fn assign_under(inp: &AssignInput, rules: &RulesConfig) -> Plan {
                 continue;
             }
             let reserve = inp.energy.reserve_pct.get(v.kind);
-            let fits = |energy: f64| energy <= inp.params.max_range_frac * 100.0 && v.battery_pct - energy >= reserve;
+            // rules 15: the battery covers the trip as the energy rule judges it, its wind margin
+            // and hold band included (under rules 14 the reserve alone)
+            let fits = |energy: f64| {
+                energy <= inp.params.max_range_frac * 100.0 && crate::delivery_rules::battery_covers(v.battery_pct, energy, reserve, &inp.energy, rules)
+            };
             let nearest = nearest_back(inp, zone, hub.at());
             let home = if home_base {
                 v.home.as_ref().and_then(|h| inp.places.hubs.get(h)).filter(|h| h.open).map(|h| h.at())
@@ -520,6 +530,31 @@ mod tests {
         let plan = assign_under(&inp, &rules(HOME_BASE_SINCE));
         assert_eq!(plan.assignments.len(), 1, "{plan:?}");
         assert_eq!(plan.assignments[0].terms.energy_pct, to_nearest, "costed back to the nearest hub");
+    }
+
+    #[test]
+    fn from_rules_15_a_battery_fits_a_trip_only_with_the_energy_rules_margin() {
+        // a drone whose battery covers the trip over its reserve, but not the trip times the wind
+        // margin over the reserve and the hold band: rules 14 gave it the parcel (the energy rule
+        // then refused or held it once it was loaded); rules 15 does not
+        let d = platform("drone", Domain::Air, 12.0, 2.5);
+        let mut inp = input(vec![parcel("p", "near", 1.0, 1, 3000)], vec![cand("1", d, 95.0)]);
+        let energy = assign_under(&inp, &rules(HOME_BASE_SINCE)).assignments[0].terms.energy_pct;
+        let k = EnergyKnobs::default();
+        let reserve = k.reserve_pct.get(AutopilotKind::Copter);
+        let rule_needs = energy * (1.0 + k.wind_margin) + reserve + k.hold_band_pct;
+        inp.vehicles[0].battery_pct = (reserve + energy + rule_needs) / 2.0;
+        let old = assign_under(&inp, &rules(crate::rules::HUB_QUEUE_SINCE));
+        assert_eq!(old.assignments.len(), 1, "rules 14 assigns it: {old:?}");
+        let new = assign_under(&inp, &rules(crate::rules::ASSIGN_MARGIN_SINCE));
+        assert!(new.assignments.is_empty(), "rules 15 does not: {new:?}");
+        assert_eq!(new.unassigned[0].1, vec!["ENERGY_INSUFFICIENT".to_string()]);
+        assert_eq!(assign(&inp), new, "this build decides under rules 15");
+        // with the margin covered it is assigned as before, at the same cost
+        inp.vehicles[0].battery_pct = rule_needs + 0.5;
+        let fits = assign_under(&inp, &rules(crate::rules::ASSIGN_MARGIN_SINCE));
+        assert_eq!(fits.assignments.len(), 1, "{fits:?}");
+        assert_eq!(fits.assignments[0].cost, assign_under(&inp, &rules(crate::rules::HUB_QUEUE_SINCE)).assignments[0].cost);
     }
 
     #[test]

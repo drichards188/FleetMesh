@@ -60,6 +60,11 @@ async fn an_alert_goes_to_the_officer_first_and_reaches_the_person_only_as_it_sa
     r.d.triage_verdict(&officer(), "alert:delivery:p-9", v).expect("the policy lets it handle a drop_not_clear");
     assert!(person_sees(&r, "delivery:p-9").is_none());
     assert_eq!(r.d.triage_json()["counts"]["handled"], 1);
+    // while it is still raised the officer's Inbox says it is handled, not with it (bd
+    // fleetmesh-ic4.7: it read with_officer, and the officer triaged it again and was refused)
+    let mine = officer_sees(&r, "delivery:p-9").expect("still raised: the officer sees it");
+    assert_eq!((mine["triage"]["stage"].as_str(), mine["triage"]["item"].as_str()), (Some("handled"), Some("alert:delivery:p-9")));
+    assert!(mine["triage"]["note"].as_str().is_some_and(|n| n.contains("tried again in 10 min")), "{mine}");
     // one it may not handle; then one it leaves: the deadline sends it to the person
     issue(&r, "nav_monitor", "nav:7");
     r.d.tick();

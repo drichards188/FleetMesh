@@ -180,6 +180,15 @@ Fly, drive or sail to a drop zone and release the parcel.
   - that outcome raises an issue alert to the person (`drop_not_clear`): what happened, what
     automation did, what the person might do (nothing, or have the customer choose another spot,
     which as a new delivery point needs the person's approval). It is never an approval request.
+  - a person's reject of a held delivery (or pickup) means "not this order now" (2026-12-04, bd
+    fleetmesh-n15.9): the vehicle keeps the parcel, on the ground at a hub it comes off there, in
+    the air the vehicle brings it back, and the dispatcher offers it again after `retry_after_s`,
+    a try. A parcel a person turns down `max_tries` times fails, its reason saying a person turned
+    it down each time (or k of n times) with the last rejection's words. The attempt is kept as a
+    `TryEnd` ended `rejected` with the hold's codes and the operator, and a `turned_down` delivery
+    event names who and why. Before, a person's reject failed the parcel outright. Bridge
+    behaviour: the engine's decision (the reject) is unchanged, and replay does not read delivery
+    events.
 - Default routing: **auto** when every check allows and the drop zone is an approved delivery point
   (rules 2: a standing approval, a hub pad, or a point a person approved once; the strict
   procedure: a zone confirmed within `dropzone.confirm_valid_s`, default 3600 s, or a hub pad).

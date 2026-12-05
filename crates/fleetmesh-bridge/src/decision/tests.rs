@@ -801,3 +801,9 @@ mod operator_stores;
 /// dispatcher's own withdrawal (`tests/triage.rs`).
 mod triage;
 mod plays;
+
+/// bd fleetmesh-n15.9, fleetmesh-7ad, fleetmesh-fzi: a person's reject is "not this order now" (a
+/// try, never a failure outright), a battery that no longer covers a delivery brings the vehicle
+/// home for a pack (not a try), and one plan offers one parcel per drop zone
+/// (`tests/dispatch_rt.rs`).
+mod dispatch_rt;
