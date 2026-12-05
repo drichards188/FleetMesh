@@ -164,13 +164,14 @@ class OfficerConfig:
     strong_effort: str = "high"
     escalation: bool = True
     poll_s: float = 2.0
-    max_wakes: int = 400
+    # the live officer's own defaults (agents/watch/wake.py Budgets), so both drivers wake alike
+    max_wakes: int = Budgets.max_wakes
     max_wakes_per_hour: int = Budgets.max_wakes_per_hour
-    max_turns_per_wake: int = 12
-    max_escalations: int = 6
-    heartbeat_s: float = 300.0
-    coalesce_s: float = 3.0
-    min_gap_s: float = 10.0
+    max_turns_per_wake: int = Budgets.max_turns_per_wake
+    max_escalations: int = Budgets.max_escalations
+    heartbeat_s: float = Budgets.heartbeat_s
+    coalesce_s: float = Budgets.coalesce_s
+    min_gap_s: float = Budgets.min_gap_s
     max_tokens: int = 40_000_000
     max_usd: float | None = None
     turn_timeout_s: float = 900.0  # wall seconds; the runner's own waits are inside it

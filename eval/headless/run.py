@@ -539,7 +539,7 @@ class RunConfig:
     officer_strong_model: str | None = None
     officer_escalation: bool = True
     officer_poll_s: float = 2.0
-    officer_max_wakes: int = 400
+    officer_max_wakes: int = Budgets.max_wakes
     officer_max_wakes_per_hour: int = Budgets.max_wakes_per_hour
     officer_max_tokens: int = 40_000_000
     officer_max_usd: float | None = None

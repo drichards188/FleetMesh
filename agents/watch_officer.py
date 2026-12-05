@@ -1016,16 +1016,18 @@ def parse_args(argv: list[str] | None = None):
     g = ap.add_argument_group("budgets")
     g.add_argument("--max-wakes-per-hour", type=int, default=Budgets.max_wakes_per_hour,
                    help="default 90: sized on the busiest headless hour with batched triage (agents/watch/wake.py)")
-    g.add_argument("--max-turns-per-wake", type=int, default=12, help="tool turns the model gets per update")
-    g.add_argument("--max-escalations", type=int, default=6, help="consults of the stronger model per run")
-    g.add_argument("--max-wakes", type=int, default=400, help="wakes per run, all told")
+    g.add_argument("--max-turns-per-wake", type=int, default=Budgets.max_turns_per_wake,
+                   help="tool turns the model gets per update")
+    g.add_argument("--max-escalations", type=int, default=Budgets.max_escalations,
+                   help="consults of the stronger model per run")
+    g.add_argument("--max-wakes", type=int, default=Budgets.max_wakes, help="wakes per run, all told")
     g.add_argument("--max-budget-usd", type=float, help="claude: stop when the CLI's own cost estimate reaches this")
     g.add_argument("--heartbeat-s", type=float, default=Budgets.heartbeat_s,
                    help="wake this often with no trigger (0: never; default 300 s, the summary's cadence: a busy "
                         "fleet always has news, so a shorter one spends the hour's wakes on nothing to triage)")
     g.add_argument("--poll-s", type=float, default=2.0)
-    g.add_argument("--coalesce-s", type=float, default=3.0)
-    g.add_argument("--min-gap-s", type=float, default=10.0)
+    g.add_argument("--coalesce-s", type=float, default=Budgets.coalesce_s)
+    g.add_argument("--min-gap-s", type=float, default=Budgets.min_gap_s)
     g.add_argument("--triage-batch-s", type=float, default=Budgets.triage_batch_s,
                    help="a held order waiting for a verdict wakes the model after this long, so others join it "
                         "(agents/watch/wake.py)")
