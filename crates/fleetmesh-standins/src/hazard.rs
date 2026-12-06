@@ -1012,11 +1012,13 @@ struct Stream {
     /// The strike's thinning draw and its values' seed, drawn with its time.
     u: f64,
     values: u64,
+    /// Put right by an inspection (a release's or batch's hazard): no more strikes, no exposure.
+    cleared: bool,
 }
 
 impl Stream {
     fn new(hazard: usize, seed: u64, id: &str, uid: u32, per_s: f64) -> Stream {
-        let mut s = Stream { hazard, rng: Rng(key(seed, &["hazard", id, &uid.to_string()])), per_s, next_at: f64::INFINITY, u: 0.0, values: 0 };
+        let mut s = Stream { hazard, rng: Rng(key(seed, &["hazard", id, &uid.to_string()])), per_s, next_at: f64::INFINITY, u: 0.0, values: 0, cleared: false };
         s.advance(0.0);
         s
     }
@@ -1157,7 +1159,7 @@ impl VehicleHazards {
         for k in 0..self.streams.len() {
             let h = &self.cat.hazards[self.streams[k].hazard];
             let in_state = s.in_flight || (h.per == Per::VehicleHour && !h.effect.needs_flight());
-            if !in_state {
+            if !in_state || self.streams[k].cleared {
                 continue;
             }
             let factor = if h.when == When::Always {
@@ -1339,7 +1341,10 @@ impl VehicleHazards {
     /// Inspected on the ground (2026-12-06): the placed faults still waiting on this vehicle that
     /// its release or airframe batch carries (a software or build fault: rolled back or put right
     /// by the inspection) are cleared and recorded (`phase = "inspected"`); a pack lot's is not (a
-    /// swap or a recovery fits another pack of the lot). Returns the ids cleared.
+    /// swap or a recovery fits another pack of the lot). From 2026-12-07 a drawn hazard its release
+    /// or batch carries is put right the same way: its stream on this vehicle draws no more and
+    /// accrues no more exposure. A hazard every vehicle carries (a part's own random failure) is
+    /// not: no inspection finds the next one. Returns the ids cleared.
     pub fn inspected(&mut self, now: f64, callsign: &str) -> Vec<String> {
         let cat = self.cat.clone();
         let mut cleared = Vec::new();
@@ -1356,6 +1361,21 @@ impl VehicleHazards {
             self.records.push(json!({
                 "id": id, "type": f.kind, "source": "placed", "where": "vehicle", "phase": "inspected",
                 "t_s": (now * 10.0).round() / 10.0, "uid": self.uid, "callsign": callsign, "cause": f.cause,
+                "effect": { "cleared": "inspected on the ground: what its release or batch carried is put right" },
+            }));
+        }
+        for st in &mut self.streams {
+            let h = &cat.hazards[st.hazard];
+            if st.cleared || !(h.tags.release.is_some() || h.tags.batch.is_some()) {
+                continue;
+            }
+            st.cleared = true;
+            st.next_at = f64::INFINITY;
+            cleared.push(h.id.clone());
+            self.records.push(json!({
+                "id": h.id, "type": h.kind, "source": "drawn", "where": "vehicle", "phase": "inspected",
+                "t_s": (now * 10.0).round() / 10.0, "uid": self.uid, "callsign": callsign,
+                "carried_by": h.tags.json(),
                 "effect": { "cleared": "inspected on the ground: what its release or batch carried is put right" },
             }));
         }
@@ -1652,6 +1672,16 @@ from_s = 0
         assert_eq!(inspected.inspected(240.0, "DRONE 4"), vec!["cm".to_string()]);
         assert!(!inspected.tick(400.0, &flying(0.1)).iter().any(|s| matches!(s, Event::Effect(Effect::FalseLanding, _))), "put right");
         assert!(inspected.take_records().iter().any(|r| r["phase"] == "inspected" && r["id"] == "cm"));
+        // 2026-12-07: a drawn hazard of a release or batch is put right too, a pack lot's is not
+        let text = "[[hazard]]\nid = \"rel\"\nrelease = \"4.2.1\"\nper = \"flight_hour\"\nrate = 1.0\neffect = { vehicle = \"false_landing\" }\n\
+                    [[hazard]]\nid = \"lot\"\npack_batch = \"PB-1\"\nper = \"flight_hour\"\nrate = 1.0\neffect = { vehicle = \"battery_gap\", health = 0.5 }\n";
+        let drawn = Arc::new(Catalog::parse(text).expect("parses").with_fleet(&fleet));
+        let mut one = VehicleHazards::new(drawn, 1, 1, "delivery_drone", 12.0).expect("a carrier of both");
+        assert_eq!(one.inspected(10.0, "DRONE 1"), vec!["rel".to_string()]);
+        one.tick(36_000.0, &flying(1.0));
+        let x: Vec<(&str, f64)> = one.exposure();
+        assert_eq!(x.iter().find(|(id, _)| *id == "rel").map(|(_, v)| *v), Some(0.0), "no exposure once put right");
+        assert!(x.iter().find(|(id, _)| *id == "lot").is_some_and(|(_, v)| *v > 0.0), "the lot's still accrues");
         // vehicle 3 carries no PB-1 pack: the lot's hazard draws nothing for it
         let three = VehicleHazards::new(cat, 1, 3, "delivery_drone", 12.0).expect("the fault's");
         assert!(three.streams.is_empty());
