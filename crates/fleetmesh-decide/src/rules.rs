@@ -931,6 +931,14 @@ pub const PARCEL_MOVES_SINCE: u32 = 28;
 /// as the hub sequences them). The engine's.
 pub const QUEUE_BEHIND_SINCE: u32 = 28;
 
+/// Rules 28: a delivery refused only because the vehicle's facts were too old to judge (`cannot
+/// evaluate: ... s old`: a link gap) is not a try. A refusal was final, so a delivery proposed as a
+/// link gap began failed its parcel at once and sent the vehicle home: on harbour-city-day seed 21
+/// twelve parcels (97.5 $ of 143 lost) ended "rejected (cannot evaluate: navigation status is
+/// 35.8 s old (limit 10 s))". From rules 28 the dispatcher waits `hold_retry_s` and proposes it
+/// again, as it does after a refusal for the vehicle's navigation. The bridge's.
+pub const STALE_FACTS_WAIT_SINCE: u32 = 28;
+
 /// Rules 28: how far from the order's points a visibility sample still counts, m: the weather
 /// grid's spacing (sim/scenarios' `[terrain]`, about a kilometre), so the cell an order crosses is
 /// read and no other.
@@ -1272,6 +1280,12 @@ impl RulesConfig {
     /// that reaches its drop ([`PARCEL_MOVES_SINCE`]).
     pub fn parcel_moves(&self) -> bool {
         self.at_least(PARCEL_MOVES_SINCE)
+    }
+
+    /// Rules 28: whether a refusal only for facts too old to judge is waited out
+    /// ([`STALE_FACTS_WAIT_SINCE`]).
+    pub fn stale_facts_wait(&self) -> bool {
+        self.at_least(STALE_FACTS_WAIT_SINCE)
     }
 }
 

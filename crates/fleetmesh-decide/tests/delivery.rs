@@ -2907,6 +2907,9 @@ mod plays {
         // PARCEL_MOVES_SINCE is the bridge's: a parcel moves between a site's bases once, when it must
         assert!(RulesConfig::default().parcel_moves());
         assert!(!RulesConfig { rules_version: fleetmesh_decide::PARCEL_MOVES_SINCE - 1, ..RulesConfig::default() }.parcel_moves());
+        // STALE_FACTS_WAIT_SINCE is the bridge's: a refusal only for facts too old to judge is waited out
+        assert!(RulesConfig::default().stale_facts_wait());
+        assert!(!RulesConfig { rules_version: fleetmesh_decide::STALE_FACTS_WAIT_SINCE - 1, ..RulesConfig::default() }.stale_facts_wait());
         // ZONE_TURN_YIELD_SINCE is the bridge's: a parcel a plan could not place yields its zone's turn
         assert!(RulesConfig::default().at_least(fleetmesh_decide::ZONE_TURN_YIELD_SINCE));
         // LANDED_STATE_SINCE is the bridge's: an aircraft's own land detector decides landed_away

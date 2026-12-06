@@ -894,6 +894,13 @@ holding for one hub waited on each other to the end of the hour (the runner's tw
 whose vehicle holds a place in a hub's queue now passes over the aircraft of ours holding for the
 same hub behind it; they hold until it is down, as the hub sequences them.
 
+**A refusal for facts too old to judge is not a try** (`STALE_FACTS_WAIT_SINCE`). A refusal was
+final, so a delivery proposed as a link gap began (the vehicle's navigation status older than the
+10 s the readiness rule allows) failed its parcel at once and sent the vehicle home: on
+harbour-city-day seed 21 at one site twelve parcels (97.5 $ of the 143 $ lost) ended that way. The
+dispatcher now waits `hold_retry_s` and proposes it again, as after a refusal for the vehicle's
+navigation.
+
 **Our own drone in a link gap is not traffic** (`OWN_IN_GAPS_SINCE`; the audit's B1, the "ghost"
 non-cooperative tracks). The cause was the bridge's: the tracker drops sensors' detections of our
 own vehicles against where the bridge knows them, if that is under five seconds old, and in a

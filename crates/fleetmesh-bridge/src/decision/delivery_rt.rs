@@ -2137,6 +2137,16 @@ impl Decision {
             .unwrap_or_default()
     }
 
+    /// Rules 28 ([`fleetmesh_decide::STALE_FACTS_WAIT_SINCE`]): whether every check that refused
+    /// `id` did so only because a fact of the vehicle's was too old to judge (a link gap).
+    fn stale_refusal(&self, id: IntentId) -> bool {
+        let core = self.lock();
+        core.engine.intent(id).is_some_and(|i| {
+            let failed: Vec<_> = i.checks().iter().filter(|c| c.outcome == fleetmesh_decide::Outcome::Fail).collect();
+            !failed.is_empty() && failed.iter().all(|c| c.codes.is_empty() && c.detail.starts_with("cannot evaluate:") && c.detail.contains(" s old (limit "))
+        })
+    }
+
     pub(super) fn vehicle_payload(&self, uid: &DUid) -> Option<&'static str> {
         let b = bridge_uid(uid)?;
         self.world.vehicles().into_iter().find(|c| c.uid == b).and_then(|c| c.read(|v| v.payload()))
@@ -2749,6 +2759,8 @@ impl Decision {
                 // not yet trusted) is not a try either: the next proposal waits for the navigation
                 // to be trusted (runtime only)
                 let navigation = state == State::Rejected && navigation_refusal(&refused);
+                // rules 28: nor one only for facts too old to judge (a link gap): proposed again
+                let navigation = navigation || (state == State::Rejected && self.rules.stale_facts_wait() && self.stale_refusal(id));
                 let sequencing = sequencing || navigation;
                 // rules 5: a refusal only for another of the fleet's vehicles' route is sequencing,
                 // not a try: the next proposal waits it out (its dry run)
