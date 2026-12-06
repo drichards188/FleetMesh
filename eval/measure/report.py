@@ -602,6 +602,11 @@ def text_compare(c: dict[str, Any]) -> str:
         L.append(f"TRIAGE, {s_}: what reached the person with and without the watch officer (mean per run; an hour of orders)")
         hd, rows = triage_compare_table(gs)
         L += table(hd, rows)
+    from .compare import officer_line
+    for s_, gs in (c.get("officer_did") or {}).items():
+        L.append("")
+        L.append(f"WHAT THE OFFICER DID, {s_} (mean per run; recall over the important calls it had in hand, summed)")
+        L += [f"  {officer_line(g, x)}" for g, x in gs.items()]
     for s_, gs in (c.get("flood") or {}).items():
         L.append("")
         L.append(f"THE PERSON'S LOAD, THROUGHPUT AND RISK, {s_} (mean per run; METRICS.md sections 3.9 and 3.10)")
@@ -906,6 +911,11 @@ def html_compare(c: dict[str, Any]) -> str:
                  "shows what appeared, all of which reached the person.</p>")
         hd, rows = triage_compare_table(gs)
         P.append(_tbl(hd, [[_e(x) for x in r] for r in rows]))
+    from .compare import officer_line
+    for s_, gs in (c.get("officer_did") or {}).items():
+        P.append(f"<h2>What the officer did: {_e(s_)}</h2><p class='muted'>The mean per run; the recall is over the "
+                 "important calls it had in hand, summed over the runs (measure-15).</p><ul>"
+                 + "".join(f"<li>{_e(officer_line(g, x))}</li>" for g, x in gs.items()) + "</ul>")
     for s_, gs in (c.get("flood") or {}).items():
         P.append(f"<h2>The person's load, throughput and risk: {_e(s_)}</h2><p class='muted'>Alerts and holds raised, "
                  "what the watch officer settled, the cards that reached the person (an incident's pattern card folds its "

@@ -808,6 +808,8 @@ def compute_important(m: Model, run: dict[str, Any], tr: dict[str, Any], outcome
         calls.append({"call": c, "item": key, "kind": first.kind, "codes": first.codes, "cell": first.cell,
                       "t_s": round(first.t_s, 1), "raised": len(its), "reached": ok, "seen": ok,
                       "answered": how is not None, "answered_how": how, "officer": first.officer,
+                      # measure-15: routed to the watch officer (what it had in hand), for its line
+                      "to_officer": any(i.tri is not None and i.tri.route == "officer" for i in live),
                       "missed_with_officer": with_officer,
                       "released_untriaged": how is None and any(i.officer == "released" for i in live),
                       "policy_reserves": reserved(first, m, off) if off else None,
@@ -962,6 +964,7 @@ def compute_important(m: Model, run: dict[str, Any], tr: dict[str, Any], outcome
                       "cell": first.cell, "t_s": round(first.t_s, 1), "raised": len(warn), "reached": ok, "seen": ok,
                       "answered": how is not None, "answered_how": how,
                       "officer": first.officer, "missed_with_officer": with_officer,
+                      "to_officer": any(i.tri is not None and i.tri.route == "officer" for i, _ in warn),
                       "released_untriaged": how is None and any(i.officer == "released" for i, _ in warn),
                       "policy_reserves": None, "harm_followed": [what],
                       "warnings": [f"{_base(i.key)} ({i.kind}, {a})" for i, a in warn][:10],
@@ -1008,6 +1011,7 @@ def compute_important(m: Model, run: dict[str, Any], tr: dict[str, Any], outcome
     settled = [i for i in routed if i.officer in ("handled", "turned_down")]
     wrong = [i for i in settled if i.key in warned_keys]
     misses = [c for c in calls if not c["answered"]]
+    oc = [c for c in calls if c.get("to_officer")]
     out: dict[str, Any] = {
         "available": True,
         "definition": ("an important call is frozen in eval/measure/important.toml (never read from the run's policy): "
@@ -1053,6 +1057,16 @@ def compute_important(m: Model, run: dict[str, Any], tr: dict[str, Any], outcome
                                            "policy_reserves", "harm_followed", "warnings", "missed_with_officer",
                                            "released_untriaged", "note")} for c in misses][:50],
         "escalated": sum(1 for i in routed if i.officer == "escalated"),
+        # measure-15: the important calls the officer had in hand (routed to it), and of them those
+        # answered in time: an officer that settles or turns down what the person had to answer
+        # leaves them unanswered, whatever its bottom line
+        "officer_calls": {"calls": len(oc),
+                          "answered": sum(1 for c in oc if c["answered"]),
+                          "recall": round(sum(1 for c in oc if c["answered"]) / len(oc), 4) if oc else None,
+                          "by_class": {k: {"calls": sum(1 for c in oc if c["call"] == k),
+                                           "answered": sum(1 for c in oc if c["call"] == k and c["answered"])}
+                                       for k in (*CALL_CLASSES, "harm") if any(c["call"] == k for c in oc)},
+                          "settled_or_turned_down": sum(1 for c in oc if c["officer"] in ("handled", "turned_down"))},
         "discretionary": {"routed_to_officer": len(disc), "escalated": len(esc),
                           "escalated_share": round(len(esc) / len(disc), 4) if disc else None,
                           "escalated_that_warned_of_harm": sum(1 for i in esc if i.key in warned_keys)},

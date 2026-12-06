@@ -43,6 +43,10 @@ definition:
   meanwhile for a material share of its wait, is charged to `stand_down` by play, so the
   compression adjustment brings it to the real rate of the strike the stand-down answered, as its
   inspections are. measure-13 left it on `capacity`, at the compressed rate.
+- **What the officer did, on one line** (sections 3.10 and 6): compare gives, where the watch
+  officer was on the run, what it handled, turned down and escalated, the advice it gave, what was
+  released untriaged, and of the important calls it had in hand those answered in time. On
+  harbour-city-day seed 21 the settle-all officer had 5 calls in hand and none answered.
 - **A grounding is priced by what it needed** (section 8.6, sim/costs.toml [aground]): a tow only
   when one was needed (the world logged one, or the boat was still aground at the end; hard, three
   times a soft one, past 6 hours), the hull's share of capital growing an hour aground from 1% (at
@@ -1230,6 +1234,9 @@ the same way). Whether an answer was right is the money's to say (section 8.6), 
   with its class, kind, codes, cell, the officer's verdict, the harm it warned of and its
   warnings, the policy's reservation and the officer's note).
 - `harms_with_no_warning`, `moot`: counts, with their lists.
+- `officer_calls` (measure-15): the calls whose items were routed to the watch officer (what it had
+  in hand), those answered in time and their share (`recall`), by class, and how many of them it
+  settled or turned down. compare's "what the officer did" line reads it (section 6).
 - **Precision without rewarding escalating everything.** `precision` is over the officer's
   escalations of items it could have settled (in no call class): the share that warned of a harm
   (an item that was a harm call's warning). `discretionary` gives the items routed to it, those it
@@ -1554,6 +1561,13 @@ an error.
   minutes whatever the person did); a bottom line read without this split ranks arms by the weather.
   It is a floor, not a model of what was avoidable: an arm that flew less bore less, and the floor
   is set by the arm that bore least. None where the seed has one run.
+- **What the officer did** (measure-15, `officer_did`, compare.py `officer_line`): one line per
+  (scenario, group, size) where the watch officer was on the run, the mean per run of the items it
+  handled (settled), turned down and escalated, the advice it gave and the items released untriaged,
+  with the important calls it had in hand (`important.officer_calls`: the calls whose items were
+  routed to it) and of them those answered in time, a recall summed over the runs, and the mean
+  bottom line. An officer that settles or turns down what the person had to answer shows it here
+  as a low recall however its bottom line reads.
 - **Per-parcel counterfactual**: demand is seeded, so a (scenario, seed, scale, sites) has the same parcel
   ids in every run. For each parcel whose order reached the person in at least one run, its fate
   and earnings under each group and what became of its held orders there ("approve: on time

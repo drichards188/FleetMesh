@@ -541,6 +541,7 @@ def compare(run_dirs: list[Path | str], baseline: str | None = None, recompute: 
         "counterfactual": counterfactual(ms),
         "sweep": sweep(ms),
         "triage": triage_table(ms),
+        "officer_did": officer_did(ms),
         "flood": flood_table(ms),
         "spend": spend_table(ms),
         "cost_lists": sorted({f"{_g(m, 'header', 'cost_list', 'version')} {str(_g(m, 'header', 'cost_list', 'sha256'))[:12]}"
@@ -776,6 +777,46 @@ FLOOD_POINT: list[tuple[str, str, Callable[[dict[str, Any]], Any], int]] = [
     ("tier_1_without_proxy", "tier 1 harms (without it)", lambda m: _g(m, "harm", "harms", "tier_1", "total_without_contact_proxy", "count"), 2),
     ("tier_2", "tier 2 harms", lambda m: _g(m, "harm", "harms", "tier_2", "total", "count"), 2),
 ]
+
+
+def officer_did(ms: list[tuple[Path, dict[str, Any]]]) -> dict[str, Any]:
+    """measure-15: what the watch officer did, one line per (scenario, group, size) where it was on
+    the run, the mean per run: items it handled (settled), turned down and escalated, advice it gave,
+    items released untriaged, and of the important calls it had in hand those answered in time
+    (summed over the runs, never a mean of ratios)."""
+    by: dict[str, dict[str, list[dict[str, Any]]]] = defaultdict(lambda: defaultdict(list))
+    for _, m in ms:
+        if not _g(m, "triage", "officer_on_run"):
+            continue
+        k = _key_pair(m)
+        by[k[0]][f"{_key_group(m)} {size_label(k[2], k[3])}"].append(m)
+    out: dict[str, Any] = {}
+    for s, gs in sorted(by.items()):
+        out[s] = {}
+        for g, xs in sorted(gs.items()):
+            calls = sum(_num(_g(m, "important", "officer_calls", "calls")) or 0 for m in xs)
+            ans = sum(_num(_g(m, "important", "officer_calls", "answered")) or 0 for m in xs)
+            out[s][g] = {"runs": len(xs),
+                         **{k: _r(mean(_num(_g(m, "triage", *p)) for m in xs), 2) for k, p in (
+                             ("handled", ("verdicts", "handled", "total")),
+                             ("turned_down", ("verdicts", "turned_down", "total")),
+                             ("escalated", ("verdicts", "escalated", "total")),
+                             ("advice_given", ("advice", "given", "total")),
+                             ("released_untriaged", ("released_untriaged", "total")))},
+                         "calls_in_hand": _r(calls / len(xs), 2), "calls_answered": _r(ans / len(xs), 2),
+                         "recall_of_its_calls": _r(ans / calls, 3) if calls else None,
+                         "bottom_line_usd": _r(mean(_num(_g(m, "risk", "bottom_line", "usd")) for m in xs), 2)}
+    return out
+
+
+def officer_line(g: str, x: dict[str, Any]) -> str:
+    """One line of what the officer did (measure-15)."""
+    rec = x.get("recall_of_its_calls")
+    return (f"{g} (n={x['runs']}): handled {x.get('handled')}, turned down {x.get('turned_down')}, escalated "
+            f"{x.get('escalated')}, advice given {x.get('advice_given')}, released untriaged "
+            f"{x.get('released_untriaged')}; important calls in its hands {x.get('calls_in_hand')}, answered in time "
+            f"{x.get('calls_answered')} (recall {'-' if rec is None else f'{rec:.3f}'}); bottom line "
+            f"{x.get('bottom_line_usd')}")
 
 
 def _len(x: Any) -> int | None:
