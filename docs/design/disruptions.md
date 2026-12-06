@@ -523,7 +523,8 @@ may still recommend a control on its card. Changed on 2026-12-06 in bold.
 | `fleet_conflict`, `return_held` | one of ours waited minutes for another of ours, or a return for traffic | officer | the hub sequences them; nothing is sent to the person for it |
 | `traffic_conflict`, `traffic_noncooperative_near` | other traffic automation keeps clear of | officer | automation holds clear and tries again |
 | `nav_monitor` | the navigation monitor held or landed a vehicle | **officer** (was the person's) | its order is decided as any order is, and one away from a hub reaches the person as its own card |
-| `hold_energy` | automation put an aircraft first into its hub, and diverts it if it would not last | **officer** (was the person's) | a notice of what automation did; the vehicle that lands away is its own card |
+| `hold_energy` | automation put an aircraft first into its hub, and diverts it if it would not last; from rules 28 also one that waited in the air short of energy (held short of an area, sequenced at a drop zone), brought home | **officer** (was the person's) | a notice of what automation did; the vehicle that lands away is its own card |
+| `parcel_at_risk` (rules 28) | a parcel's earliest arrival by air is past its due time or cut-off less `[alerts] at_risk_margin_s` | officer when its card offers nothing (a notice); the person's when a courier can save it and its stake is worth one | the dispatcher already sends it first; a courier (`courier`) is the one control that changes the outcome |
 | `return_failed` | automation stopped bringing a vehicle home | **person** (was the officer's) | where it goes now is a new decision, and nothing else answers it |
 | `may_be_running` | an order the vehicle never confirmed may be running | person | what the vehicle is doing is unknown |
 | `spoof_suspected` | a healthy-looking fix that disagrees with dead reckoning; the vehicle is stopped | person | its position must be found by other means |
@@ -567,6 +568,7 @@ failed it.)
 | navigation (a spoof joins it, **rules 27**) | none: the checks refuse what an untrusted fix cannot fly; each held order and each spoof escalated | |
 | energy (an energy hold joins it, **rules 27**), airspace | none: turned down where the policy lets it | |
 | landed away, aground (**rules 27**) | none: each the person's, by why it happened | |
+| commitments (parcels at risk at one hub, **rules 28**) | none; the card's courier for each a courier can still bring in time, when the stakes are worth it | the card's controls |
 
 A hub's weather past its limits (`hub_weather`) is one alert per hub and stays its own card. One
 area-wide cause still reaches the person as one pattern per hub (8 to 9 at 4 sites): a play scoped
@@ -691,3 +693,42 @@ How to read it:
   careful-follows fails fault-failed-delivery's parcel: on its last try the officer, which has
   not read it, says it is the person's to weigh, and a follower with no stance leaves it to its
   deadline (the careful table sends it, inside the soft band).
+
+### 8.9 Rules 28: what went silent, and the loops that did not close (2026-12-06)
+
+The officer-chain audit of 2026-12-06 (B1 to B9, A2) found happenings that raised nothing,
+alerts whose only control was "Seen", and loops that never closed. Decision rules 28 answers them;
+each part has its own named constant (rules-versioning.md) and is the bridge's unless it says so.
+
+**What went silent** (`SILENT_SIGNALS_SINCE`; the policy's `[alerts]`, schema 12):
+
+- *A commitment about to be missed.* Every five seconds the bridge reckons each open parcel's
+  earliest arrival by air: from its hub (a minute to launch, `LAUNCH_S`) or from its vehicle, at the
+  fastest cruise of the platforms based there, and half a minute over the drop. One still waiting
+  for a vehicle after a dispatch round (`WAITED_S`, 60 s) whose earliest arrival leaves less than
+  `[alerts] at_risk_margin_s` (600 s, a judgement: room to call a courier or take a play) before
+  its due time or cut-off, or one a vehicle has (loading, or on its way) that will arrive after
+  it, is raised once (`parcel_at_risk`, id `at_risk:<parcel>`), grouped by its
+  hub into a pattern (`commitments`). Its severity says what can help: high when its lateness is a
+  harm, medium when a ground courier (a minute to come, 4.5 m/s) could still bring it in time
+  (its card offers `courier`, the pattern's card one courier for each it can save), and for
+  information when nothing can (a notice the officer settles). It clears once the parcel is
+  delivered, failed, handed over or on its way in time. A drone faster than a courier gains on
+  it, so a courier saves a parcel only on a drop within about 4.5 km.
+- *A parcel failed through its returns* (two rejections, turn-downs, lost-link returns or drops not
+  clear) raises `delivery_failed`, as a failure on the way does; the last drop not clear says so
+  as `delivery_failed`, never as the settleable `drop_not_clear`.
+- *A vehicle its battery failsafe brought home* to a hub is home: its return job ends once it is on
+  the ground there (under rules 27 the dispatcher no longer proposed the return, the job outlived
+  it, the vehicle stayed busy and was never given a pack), what it carried is offered again (not a
+  try), and it wants a fresh pack. A hub with no charged pack in stock charges a waiting vehicle's
+  own pack where it stands (`[rules.delivery.hub] charge_s` for a flat pack, less for one partly
+  charged) instead of leaving it powered on until one comes back.
+- *A vehicle waiting in the air* (held short of an area for the person, sequenced at a drop zone,
+  waiting out traffic) is checked every five seconds against its energy by the engine's model, as
+  an arrival hold is: one whose spare above its reserve and its way home would last less than
+  `[rules.delivery.hub] energy_lead_s` of hover is brought home with what it carries (not a try)
+  and the person told (`hold_energy`), before its battery failsafe would set it down where it is.
+- *The hub's queue lets a recall in first*: a return a person's recalling ground stop or
+  stand-down brought home takes its place in the queue the separation rule reads as if it had
+  queued from the run's start, ahead of the hub's routine traffic.

@@ -1323,6 +1323,17 @@ fn replay_inner<S: AsRef<str>>(
                         format!("absent before rules {}", crate::rules::PATTERN_LIMITS_SINCE),
                     );
                 }
+                // rules 28: the bridge's alert figures, a section rules 27 did not have
+                if !p.rules.at_least(crate::rules::SILENT_SIGNALS_SINCE) && p.alerts.is_some() {
+                    bad(
+                        &mut r,
+                        e,
+                        None,
+                        "a field newer than the log's rules version (rules markers)",
+                        "policy.alerts".into(),
+                        format!("absent before rules {}", crate::rules::SILENT_SIGNALS_SINCE),
+                    );
+                }
                 // rules 7: the watch officer's triage, a section rules 6 did not have
                 if !p.rules.at_least(crate::rules::OFFICER_TRIAGE_SINCE) && p.officer.is_some() {
                     bad(

@@ -2756,6 +2756,28 @@ mod plays {
         assert!(RulesConfig::default().pattern_limits());
     }
 
+    /// Rules 28 (SILENT_SIGNALS_SINCE): the bridge's signals for what went silent; the policy logs
+    /// its `[alerts]` figures (the standing ones where the file has none) from rules 28 only, a log
+    /// under it replays clean, and the same log given a rules 27 header is found by its marker.
+    #[test]
+    fn rules_28_logs_the_bridges_alert_figures_and_its_log_replays() {
+        let r = Rig::new();
+        r.replays();
+        assert!(r.log.text().contains("\"at_risk_margin_s\""), "the figures are logged with the policy");
+        let text = r.log.text().replacen(
+            &format!("\"rules_version\":{}", fleetmesh_decide::RULES_VERSION),
+            &format!("\"rules_version\":{}", fleetmesh_decide::SILENT_SIGNALS_SINCE - 1),
+            1,
+        );
+        let rep = super::replay_any(&text);
+        assert!(rep.mismatches.iter().any(|m| m.logged == "policy.alerts"), "{:?}", rep.mismatches);
+        let mut p = Policy::load(&root().join("sim/policy.toml")).expect("policy");
+        p.rules.rules_version = fleetmesh_decide::SILENT_SIGNALS_SINCE - 1;
+        let old = Rig::with_policy(p);
+        assert!(!old.log.text().contains("at_risk_margin_s"), "rules 27 never had them");
+        assert!(RulesConfig::default().silent_signals());
+    }
+
     #[test]
     fn a_limits_play_sends_what_it_answers_and_leaves_the_rest_to_a_person() {
         let mut r = Rig::new();

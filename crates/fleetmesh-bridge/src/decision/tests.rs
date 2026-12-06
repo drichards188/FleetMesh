@@ -813,3 +813,6 @@ mod plays;
 /// home for a pack (not a try), and one plan offers one parcel per drop zone
 /// (`tests/dispatch_rt.rs`).
 mod dispatch_rt;
+
+/// Rules 28: what went silent gets a signal (`tests/signals.rs`).
+mod signals;

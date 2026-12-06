@@ -318,6 +318,39 @@ pub struct Policy {
     /// Absent from logs of older rules.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub console: Option<ConsolePolicy>,
+    /// `[alerts]` (rules 28, policy schema 12): the figures of what the bridge watches for and
+    /// raises to the person ([`AlertsPolicy`]). Absent: the defaults. Absent from logs of older
+    /// rules.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alerts: Option<AlertsPolicy>,
+}
+
+/// `[alerts]` (rules 28, [`crate::rules::SILENT_SIGNALS_SINCE`]): the bridge's figures for what it
+/// raises (docs/design/disruptions.md section 8). No check reads them: they set when the bridge
+/// tells the person, and what its controls take. Logged with the policy, so a run says what it
+/// watched for.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AlertsPolicy {
+    /// A parcel is at risk (`parcel_at_risk`) once its earliest feasible arrival is later than its
+    /// due time, or its cut-off, less this, s: room to hand it to a courier or take a play.
+    pub at_risk_margin_s: f64,
+}
+
+impl Default for AlertsPolicy {
+    fn default() -> Self {
+        AlertsPolicy { at_risk_margin_s: 600.0 }
+    }
+}
+
+impl AlertsPolicy {
+    /// The bounds a policy file must meet.
+    pub fn validate(&self) -> Result<(), String> {
+        if !(self.at_risk_margin_s.is_finite() && (0.0..=7200.0).contains(&self.at_risk_margin_s)) {
+            return Err("alerts.at_risk_margin_s must be 0 to 7200".into());
+        }
+        Ok(())
+    }
 }
 
 /// `[console]` (rules 25, [`crate::rules::FAULT_DECISIONS_SINCE`]): settings of what the person
@@ -457,6 +490,13 @@ impl Policy {
         if !self.rules.at_least(crate::rules::FAULT_DECISIONS_SINCE) {
             self.console = None;
         }
+        // rules 28: the bridge's alert figures, which older rules never had (logged with the
+        // standing values where the file sets none)
+        if self.rules.at_least(crate::rules::SILENT_SIGNALS_SINCE) {
+            self.alerts.get_or_insert_with(AlertsPolicy::default);
+        } else {
+            self.alerts = None;
+        }
         // rules 12: the decision matrix, which older rules never had
         if !self.rules.at_least(crate::rules::RISK_MATRIX_SINCE) {
             self.risk = None;
@@ -521,6 +561,9 @@ impl Policy {
         }
         if let Some(r) = &p.risk {
             r.validate().map_err(PolicyError::Invalid)?;
+        }
+        if let Some(w) = &p.alerts {
+            w.validate().map_err(PolicyError::Invalid)?;
         }
         for (kind, k) in &p.approval.kind {
             if k.expire_s == Some(0) {

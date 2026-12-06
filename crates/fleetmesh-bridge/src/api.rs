@@ -93,7 +93,7 @@ pub fn router(app: App) -> Router {
         .route("/api/plays", get(plays_list).post(plays_adopt))
         .route("/api/plays/{id}/lift", post(plays_lift))
         .route("/api/vehicles/{uid}/{action}", post(vehicle_action))
-        .route("/api/alerts/{id}/ack", post(alert_ack))
+        .route("/api/alerts/{id}/{control}", post(alert_control))
         .route("/api/swarms", get(swarms))
         .route("/api/parcels", get(parcels))
         .route("/api/hubs", get(hubs))
@@ -550,20 +550,17 @@ struct ActionNote {
     note: Option<String>,
 }
 
-fn action_note(body: &Bytes) -> Result<ActionNote, Response> {
-    if body.iter().all(u8::is_ascii_whitespace) {
-        return Ok(ActionNote::default());
-    }
-    serde_json::from_slice::<ActionNote>(body).map_err(|e| error(StatusCode::UNPROCESSABLE_ENTITY, format!("an action's body: {e}")))
-}
-
 /// `POST /api/vehicles/{uid}/{deliver|hold|home}` (rules 25): a person's choice for a vehicle that
 /// waits for them (held short of an area, on the ground away from a hub). Logged as
 /// `operator.action` `vehicle.<action>`.
 async fn vehicle_action(State(app): State<App>, Path((uid, action)): Path<(crate::vehicle::Uid, String)>, headers: HeaderMap, body: Bytes) -> Response {
-    let note = match action_note(&body) {
-        Ok(n) => n,
-        Err(r) => return r,
+    let note = if body.iter().all(u8::is_ascii_whitespace) {
+        ActionNote::default()
+    } else {
+        match serde_json::from_slice::<ActionNote>(&body) {
+            Ok(n) => n,
+            Err(e) => return error(StatusCode::UNPROCESSABLE_ENTITY, format!("an action's body: {e}")),
+        }
     };
     let op = match app.auth.actor(&headers, false) {
         Ok(op) => op,
@@ -575,18 +572,23 @@ async fn vehicle_action(State(app): State<App>, Path((uid, action)): Path<(crate
     }
 }
 
-/// `POST /api/alerts/{id}/ack` (rules 25): a person has seen an alert and acts no further on it.
-/// Logged as `operator.action` `alert.ack`.
-async fn alert_ack(State(app): State<App>, Path(id): Path<String>, headers: HeaderMap, body: Bytes) -> Response {
-    let note = match action_note(&body) {
-        Ok(n) => n,
-        Err(r) => return r,
+/// `POST /api/alerts/{id}/{control}`: `ack` (rules 25): a person has seen an alert and acts no
+/// further on it, logged as `operator.action` `alert.ack`; from rules 28 any control the alert
+/// offers (its `controls`), logged as `operator.action` `alert.<control>`, naming the alert.
+async fn alert_control(State(app): State<App>, Path((id, control)): Path<(String, String)>, headers: HeaderMap, body: Bytes) -> Response {
+    let body: crate::decision::controls::ControlBody = if body.iter().all(u8::is_ascii_whitespace) {
+        Default::default()
+    } else {
+        match serde_json::from_slice(&body) {
+            Ok(b) => b,
+            Err(e) => return error(StatusCode::UNPROCESSABLE_ENTITY, format!("a control's body: {e}")),
+        }
     };
     let op = match app.auth.actor(&headers, false) {
         Ok(op) => op,
         Err(e) => return decision_error(e),
     };
-    match app.decision.ack_alert(&op, &id, note.note.as_deref()) {
+    match app.decision.alert_control(&op, &id, &control, body).await {
         Ok(v) => Json(v).into_response(),
         Err(e) => decision_error(e),
     }

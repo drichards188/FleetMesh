@@ -289,7 +289,7 @@ pub enum UnknownEndurance {
 /// with the rules it was produced under. `run.started` records it. FleetMesh starts at 1;
 /// new behaviour is gated on a named `*_SINCE` constant set to the version that adds it
 /// (never a literal), and replay is taught the same gate in the same change.
-pub const RULES_VERSION: u32 = PATTERN_LIMITS_SINCE;
+pub const RULES_VERSION: u32 = SILENT_SIGNALS_SINCE;
 
 /// Rules 2: delivery points are approved ahead of time and a person is asked only about an
 /// exception (docs/DECISIONS.md, 2026-11-25, "Routine deliveries need no person"). A drop zone
@@ -756,6 +756,25 @@ pub const FAULT_EVIDENCE_SINCE: u32 = 26;
 ///   policy under older rules and flagged by its marker.
 pub const PATTERN_LIMITS_SINCE: u32 = 27;
 
+/// Rules 28: what went silent gets a signal (docs/design/disruptions.md section 8, the officer-chain
+/// audit of 2026-12-06, B2). All the bridge's, each logged by value:
+///
+/// - **A commitment about to be missed** (`parcel_at_risk`): an open parcel whose earliest feasible
+///   arrival (from its hub or its vehicle, at the fastest cruise of the platforms based there) is
+///   past its due time or cut-off less `[alerts] at_risk_margin_s`, raised once a parcel and grouped
+///   by hub into a pattern; one a ground courier could still reach in time offers that control,
+///   one nothing can help any more is a notice. Under rules 27 nothing was raised.
+/// - **A parcel failed through its returns** (a person's rejections, the officer's turn-downs,
+///   lost-link returns, drops not clear) raises `delivery_failed` as any other failure; the last
+///   drop not clear says so as `delivery_failed`, never as the settleable `drop_not_clear`.
+/// - **Vehicles left to drain**: one its battery failsafe brought home to a hub gets a fresh pack
+///   (its return job no longer outlives the return); one idle at a hub under the swap threshold is
+///   swapped or charged; one held short of an area or hovering in the hub's sequencing is checked
+///   against its energy and raised (`hold_energy`, a new round) before its own failsafe would act;
+///   and the hub's sequencing lets a recalled vehicle, or one on a person's safety order, in first.
+pub const SILENT_SIGNALS_SINCE: u32 = 28;
+
+
 /// The fields each rules version added to what a log carries: (the version that added it, where
 /// it is). Replay flags a log whose `run.started` claims an older version but that carries one of
 /// them (an event that could not have existed then: a newer log given an older header).
@@ -798,6 +817,7 @@ pub const RULES_MARKERS: &[(u32, &str)] = &[
     (FAULT_DECISIONS_SINCE, "policy.console"),
     (FAULT_DECISIONS_SINCE, "play.adopted.play.kind closure, stand_down or divert"),
     (PATTERN_LIMITS_SINCE, "policy.plays.visibility_as_group"),
+    (SILENT_SIGNALS_SINCE, "policy.alerts"),
 ];
 
 /// The newest decision rules this build can decide under and replay: [`RULES_VERSION`] itself,
@@ -820,7 +840,10 @@ pub const PREPARED_SPACE_MAX_AGE_MS: i64 = 5_000;
 /// keys it does not log). Schema 2 (rules 2, [`STANDING_APPROVALS_SINCE`]) adds
 /// `[rules.delivery.dropzone] standing_approvals`; schema 3 (rules 3,
 /// [`TRAFFIC_SEPARATION_SINCE`]) adds `[rules.delivery.separation.traffic]`.
-pub const POLICY_SCHEMA: u32 = PATTERN_LIMITS_SCHEMA;
+pub const POLICY_SCHEMA: u32 = SILENT_SIGNALS_SCHEMA;
+
+/// The policy schema rules 28 logs: `[alerts]` ([`SILENT_SIGNALS_SINCE`]).
+pub const SILENT_SIGNALS_SCHEMA: u32 = 12;
 
 /// The policy schema rules 27 logs: `[plays] visibility_as_group` ([`PATTERN_LIMITS_SINCE`]).
 pub const PATTERN_LIMITS_SCHEMA: u32 = 11;
@@ -946,7 +969,9 @@ impl RulesConfig {
     /// (`[risk]`), 5 from rules 8 (`[plays]`), 4 from rules 7 (`[officer]`), 3 from rules 3 (the
     /// traffic figures), 2 from rules 2 (`standing_approvals`), 1 before.
     pub fn policy_schema(&self) -> u32 {
-        if self.at_least(PATTERN_LIMITS_SINCE) {
+        if self.at_least(SILENT_SIGNALS_SINCE) {
+            SILENT_SIGNALS_SCHEMA
+        } else if self.at_least(PATTERN_LIMITS_SINCE) {
             PATTERN_LIMITS_SCHEMA
         } else if self.at_least(FAULT_DECISIONS_SINCE) {
             FAULT_DECISIONS_SCHEMA
@@ -997,6 +1022,12 @@ impl RulesConfig {
     /// and whether a limits play answers its pattern whole (the bridge).
     pub fn pattern_limits(&self) -> bool {
         self.at_least(PATTERN_LIMITS_SINCE)
+    }
+
+    /// Rules 28: whether the bridge raises what went silent before ([`SILENT_SIGNALS_SINCE`]): a
+    /// parcel at risk, a parcel failed through its returns, a vehicle left to drain.
+    pub fn silent_signals(&self) -> bool {
+        self.at_least(SILENT_SIGNALS_SINCE)
     }
 }
 

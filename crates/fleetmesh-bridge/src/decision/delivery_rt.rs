@@ -1132,8 +1132,8 @@ pub(super) struct Job {
 /// Rules 17 ([`fleetmesh_decide::PAD_COLUMN_SINCE`]): an aircraft in the air waiting for its hub
 /// to take it (its return, or its delivery to the hub's pad, held for the fleet's own sequencing).
 #[derive(Clone, Debug)]
-struct HoldState {
-    hub: String,
+pub(super) struct HoldState {
+    pub(super) hub: String,
     /// Where it holds: one of the hub's holding positions, or where it was.
     at: LonLat,
     /// The holding layer at a holding position, m above home (none: where it was).
@@ -1201,6 +1201,12 @@ impl Job {
             margin_looked_ms: 0,
             waits_person: None,
         }
+    }
+
+    /// Rules 28: since when its vehicle has waited on this job (its wait's start, else when the
+    /// job's order was proposed), ms.
+    pub(super) fn since_ms(&self) -> i64 {
+        self.waiting_since_ms.unwrap_or(self.proposed_ms)
     }
 }
 
@@ -1279,7 +1285,7 @@ pub struct Runtime {
     last_unassigned: BTreeSet<String>,
     proposals: Vec<i64>,
     /// The swaps whose pack was taken (by intent), and the packs coming back: (ready ms, hub).
-    swaps_taken: BTreeSet<IntentId>,
+    pub(super) swaps_taken: BTreeSet<IntentId>,
     pub(super) charging: Vec<(i64, String)>,
     /// Each vehicle's navigation trust as last seen, and since when it has been better.
     pub nav: BTreeMap<DUid, NavSeen>,
@@ -1315,7 +1321,7 @@ pub struct Runtime {
     /// What the dispatcher last said it waits on for a vehicle (logged when it changes).
     waits_said: BTreeMap<DUid, String>,
     /// Rules 17: the arrival holds, by vehicle: each waits for its hub to take it.
-    holds: BTreeMap<DUid, HoldState>,
+    pub(super) holds: BTreeMap<DUid, HoldState>,
     /// Rules 18: the hubs bringing their waiting returns in first after a ground stop or a wind
     /// hold, each until when (ms) and why.
     releases: BTreeMap<String, (i64, String)>,
@@ -1352,7 +1358,7 @@ pub struct Runtime {
     /// Vehicles to give a fresh pack at their hub whatever their battery: one that came home or
     /// unloaded because its battery no longer covered a delivery, or one too low for a parcel left
     /// waiting.
-    want_pack: BTreeSet<DUid>,
+    pub(super) want_pack: BTreeSet<DUid>,
 }
 
 /// Rules 3: a vehicle automation keeps clear of other traffic.
@@ -1509,6 +1515,8 @@ impl Decision {
         self.disruption_step(now);
         // rules 25: the person's controls and the decisions the faults put to them
         self.controls_step(now).await;
+        // rules 28: what went silent gets a signal (a parcel at risk, a vehicle left to drain)
+        self.signals_step(now).await;
         // rules 18: a hub whose ground stop ended brings its returns in first
         self.watch_releases(now);
         self.refresh_routes();
@@ -1712,7 +1720,9 @@ impl Decision {
             return;
         }
         let r18 = self.rules.at_least(fleetmesh_decide::ENERGY_PRIORITY_SINCE);
+        let stood = if self.rules.silent_signals() { self.stood_down() } else { BTreeSet::new() };
         let rt = self.rt();
+        let t0 = self.t0_ms(&rt);
         let queue: BTreeMap<DUid, QueuePlace> = rt
             .jobs
             .iter()
@@ -1721,7 +1731,15 @@ impl Decision {
             .filter_map(|(u, j)| {
                 let hold = rt.holds.get(u);
                 let first = if r18 { hold.and_then(|h| energy_first_at(&rt, h)) } else { None };
-                let since = if !r18 && hold.is_some_and(|h| h.priority) { 0 } else { j.waiting_since_ms? };
+                // rules 28: a return a person's recall or stand-down brought home goes before the
+                // hub's routine traffic (its place as if it had queued from the run's start)
+                let since = if !r18 && hold.is_some_and(|h| h.priority) {
+                    0
+                } else if self.recalled_home(&rt, u, j.parcel.as_ref(), &stood) {
+                    t0.min(j.waiting_since_ms?)
+                } else {
+                    j.waiting_since_ms?
+                };
                 Some((u.clone(), (since, j.wants.clone(), first)))
             })
             .collect();
@@ -2616,10 +2634,13 @@ impl Decision {
                     let home = self.propose_return(uid, now, Some(&p)).await;
                     let a = self.auto();
                     let again = self.rt().parcels.get(&p).is_some_and(|r| r.returns + 1 < a.max_tries);
+                    // rules 28: the last drop not clear fails the parcel: it is said as the failure
+                    // it is, never as the settleable notice of a retry
+                    let last = !again && self.rules.silent_signals();
                     self.raise(
-                        format!("delivery:{p}"),
+                        if last { self.failed_id(&p) } else { format!("delivery:{p}") },
                         Issue {
-                            kind: "drop_not_clear",
+                            kind: if last { "delivery_failed" } else { "drop_not_clear" },
                             uid: Some(uid.clone()),
                             problem: format!("{p} was not delivered: over {zone}, {}", why.trim_start_matches("drop zone not clear: ")),
                             did: format!(
@@ -2921,6 +2942,29 @@ impl Decision {
             let reason = self.rt().parcels.get(p).and_then(|r| r.failure.clone());
             let why = reason.as_ref().map_or(String::new(), |e| format!(" (the last: {}{})", if e.codes.is_empty() { String::new() } else { format!("{}: ", e.codes.join(", ")) }, e.detail));
             self.log_delivery("parcel", None, Some(p), &format!("parcel {p} {how}{at}: tried {} times, not sent again{why}", a.max_tries), json!({ "state": "failed", "reason": reason }));
+            // rules 28: a parcel failed through its returns (a person's rejections, the officer's
+            // turn-downs, lost-link returns, drops not clear) is raised as any failure is; under
+            // older rules it was logged only
+            let id = self.failed_id(p);
+            let raised = self.rt().issues.get(&id).is_some_and(|i| i.kind == "delivery_failed");
+            if self.rules.silent_signals() && !raised {
+                let uid = reason.as_ref().and_then(|e| e.vehicle.clone()).map(DUid::new);
+                let last = reason.as_ref().map_or_else(|| how.to_string(), |e| format!("{}{}", if e.codes.is_empty() { String::new() } else { format!("{}: ", e.codes.join(", ")) }, e.detail));
+                self.raise(
+                    id,
+                    Issue {
+                        kind: "delivery_failed",
+                        uid,
+                        problem: format!("{p} was not delivered: it came back {} times and will not be sent again (the last: {last})", a.max_tries),
+                        did: format!("automation offered it again after each return, then gave it up; it waits{at}"),
+                        recommend: format!("order {p} again (by air, or by ground courier) if it should still go, or tell the customer"),
+                        at_wall_s: crate::clock::wall(),
+                        until_ms: Some(now.0 + (a.issue_show_s * 1000.0) as i64),
+                        intent: reason.as_ref().and_then(|e| e.intent).map(IntentId),
+                        track_ids: Vec::new(),
+                    },
+                );
+            }
         } else {
             self.log_delivery("parcel", None, Some(p), &format!("parcel {p} {how}{at}: tried again in {:.0} s", a.retry_after_s), json!({ "state": "ready", "retry_s": a.retry_after_s }));
         }
@@ -3744,10 +3788,13 @@ impl Decision {
     /// when each has waited, a holder put first ahead of all; from rules 18 those energy first
     /// ahead of all, the one short soonest first, as the separation rule orders them).
     fn queued_ahead(&self, uid: &DUid, hub: &str) -> usize {
+        let stood = if self.rules.silent_signals() { self.stood_down() } else { BTreeSet::new() };
         let rt = self.rt();
         let r18 = self.rules.at_least(fleetmesh_decide::ENERGY_PRIORITY_SINCE);
+        let t0 = self.t0_ms(&rt);
         let key = |u: &DUid, j: &Job| {
-            let since = j.waiting_since_ms.unwrap_or(i64::MAX);
+            // rules 28: a recalled return before routine traffic, as the queue's facts say
+            let since = j.waiting_since_ms.map_or(i64::MAX, |s| if self.recalled_home(&rt, u, j.parcel.as_ref(), &stood) { t0.min(s) } else { s });
             let k = match rt.holds.get(u) {
                 Some(h) if r18 => energy_first_at(&rt, h).map_or((1, since), |s| (0, s)),
                 Some(h) if h.priority => (0, 0),
@@ -3777,7 +3824,7 @@ impl Decision {
     /// aboard, then down to it at [`DESCENT_MPS`]) grown by the energy rule's wind margin. Returns
     /// (battery, reserve, spare, its hover draw a second), percent; none when the facts are not
     /// there (its draw then unknown).
-    fn spare_energy(&self, uid: &DUid, hub: &str) -> Option<(f64, f64, f64, f64)> {
+    pub(super) fn spare_energy(&self, uid: &DUid, hub: &str) -> Option<(f64, f64, f64, f64)> {
         let world = self.snapshot();
         let v = world.vehicles.get(uid)?;
         let ap = v.platform.as_ref()?.autopilot?;
@@ -4968,13 +5015,13 @@ impl Decision {
     }
 
     /// A vehicle's battery now, percent, as it last reported it.
-    fn battery_now(&self, uid: &DUid) -> Option<f64> {
+    pub(super) fn battery_now(&self, uid: &DUid) -> Option<f64> {
         let b = bridge_uid(uid)?;
         self.world.vehicles().into_iter().find(|c| c.uid == b).and_then(|c| c.read(|v| v.battery_pct)).map(f64::from)
     }
 
     /// The hub `uid` is on the ground at, if it is on the ground at one (not in the air over it).
-    fn on_ground_at_hub(&self, uid: &DUid) -> Option<String> {
+    pub(super) fn on_ground_at_hub(&self, uid: &DUid) -> Option<String> {
         let b = bridge_uid(uid)?;
         let flying = self.world.vehicles().into_iter().find(|c| c.uid == b).is_some_and(|c| c.read(|v| v.airborne()));
         if flying {
@@ -5502,6 +5549,12 @@ impl Decision {
             let Some(b) = bridge_uid(&uid) else { continue };
             let packs = self.feed().hub_packs.get(&hub).copied().unwrap_or_else(|| self.places.hubs.get(&hub).map_or(0, |h| h.packs));
             if packs == 0 {
+                // rules 28: the hub charges its own pack where it stands rather than leave it
+                // powered on idle until a charged pack comes back (it drained flat waiting)
+                if self.rules.silent_signals() && !self.hubs_closed().contains(&hub) && !self.rt().controls.power_out.contains(&hub) {
+                    self.charge_in_place(&uid, &hub, now);
+                    continue;
+                }
                 self.say_wait(&uid, None, format!("{uid} waits at {hub} for a charged pack (none in stock): automation swaps it when one is ready"), json!({ "hub": hub, "order": "swap_battery" }));
                 continue;
             }
@@ -6711,6 +6764,7 @@ impl Decision {
         let fleet = self.fleet();
         let mut rt = self.rt();
         rt.issues.retain(|_, i| i.until_ms.is_none_or(|u| now.0 < u));
+        let rt = &*rt;
         rt.issues
             .iter()
             .map(|(id, i)| {
@@ -6727,7 +6781,9 @@ impl Decision {
                         .map(str::to_string)
                         .or_else(|| (id == "traffic_picture").then(|| "traffic picture".to_string())),
                 };
+                // rules 28: a severity the issue carries of its own (a parcel at risk), else its kind's
                 let severity = match i.kind {
+                    _ if rt.controls.severity.contains_key(id) => rt.controls.severity[id],
                     "traffic_conflict" | "traffic_noncooperative_near" | "traffic_broadcast_disagrees" | "spoof_suspected" | "hub_outage" | "vehicle_down" | "restriction_ahead" | "landed_away" | "hub_weather" | "pack_suspect" => {
                         super::alerts::Severity::High
                     }

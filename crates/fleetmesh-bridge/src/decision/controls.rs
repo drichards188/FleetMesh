@@ -90,6 +90,20 @@ pub struct ControlsState {
     /// vehicles whose pack has been raised (`pack_suspect`, once each).
     pub pack_low: BTreeMap<DUid, i64>,
     pub pack_raised: BTreeSet<DUid>,
+    /// Rules 28: the parcels raised at risk of missing their commitment, and when they were last
+    /// looked at (ms).
+    pub at_risk: BTreeMap<String, super::signals::AtRisk>,
+    pub at_risk_checked_ms: i64,
+    /// Rules 28: an issue's severity where its kind does not set it (a parcel at risk: high when its
+    /// lateness is a harm, medium when a courier can save it, else for information).
+    pub severity: BTreeMap<String, super::alerts::Severity>,
+    /// Rules 28: when the vehicles waiting in the air were last looked at (ms), and the ones
+    /// brought home short of energy (until they are on the ground again).
+    pub air_wait_checked_ms: i64,
+    pub air_short: BTreeSet<DUid>,
+    /// Rules 28: vehicles whose own pack a hub with none in stock charges where they stand: when
+    /// it is ready (ms), and the hub.
+    pub charging_in_place: BTreeMap<DUid, (i64, String)>,
 }
 
 /// Rules 26: the notional pack every platform here carries (crates/fleetmesh-standins battery.rs,
@@ -106,6 +120,35 @@ pub const PACK_LOW_S: i64 = 10;
 /// Rules 26: the visibility at a drop point under which the drop-time look cannot tell whether it is
 /// clear (a camera looking down from the hover at 20 to 40 m and round the point: a judgement).
 pub const DROP_LOOK_MIN_VIS_M: f64 = 150.0;
+
+/// Rules 28: what a person may send with an alert's control: a note, and for a courier the parcels
+/// of the pattern it takes (none: the alert's own).
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ControlBody {
+    #[serde(default)]
+    pub note: Option<String>,
+    #[serde(default)]
+    pub parcels: Vec<String>,
+}
+
+/// An alert id as one segment of a request's path: `#` (a revised outage's `hub:<hub>#<n>`, a
+/// round), `%`, `/`, `?` and spaces escaped, so the id reaches the bridge whole (under rules 27 the
+/// `#` cut the path and an ack of a revised outage answered 404).
+pub fn path_segment(id: &str) -> String {
+    let mut out = String::with_capacity(id.len());
+    for c in id.chars() {
+        match c {
+            '#' => out.push_str("%23"),
+            '%' => out.push_str("%25"),
+            '/' => out.push_str("%2F"),
+            '?' => out.push_str("%3F"),
+            ' ' => out.push_str("%20"),
+            c => out.push(c),
+        }
+    }
+    out
+}
 
 /// What the gauge's charge (%) implies the notional pack reads under `amps`, V.
 pub fn pack_v_expected(pct: f64, amps: f64) -> f64 {
@@ -462,27 +505,7 @@ impl Decision {
         let from_at = self.places.hubs.get(hub).map(|h| h.at());
         for spec in moving {
             if to == "courier" {
-                let zone = self.places.drop_zones.get(&spec.to).map(|z| z.at());
-                let d = match (from_at, zone) {
-                    (Some(a), Some(b)) => haversine_m(a, b),
-                    _ => 2_000.0,
-                };
-                let eta_s = COURIER_HANDOFF_S + d / COURIER_MPS;
-                {
-                    let mut rt = self.rt();
-                    if let Some(r) = rt.parcels.get_mut(&spec.id) {
-                        r.state = PState::Assigned;
-                        r.assigned_ms = Some(now.0);
-                    }
-                    rt.controls.couriers.insert(spec.id.clone(), now.0 + (eta_s * 1000.0) as i64);
-                }
-                self.log_delivery(
-                    "parcel",
-                    None,
-                    Some(&spec.id),
-                    &format!("parcel {} handed to a ground courier at {} by play {}: delivered in about {:.0} min", spec.id, self.hub_name(hub), play.id, eta_s / 60.0),
-                    json!({ "state": "courier", "play": play.id, "eta_s": eta_s.round(), "from": hub }),
-                );
+                self.to_courier(&spec, hub, &format!("by play {}", play.id), json!({ "play": play.id }), now);
             } else {
                 let d = match (from_at, self.places.hubs.get(to).map(|h| h.at())) {
                     (Some(a), Some(b)) => haversine_m(a, b),
@@ -505,6 +528,40 @@ impl Decision {
                 );
             }
         }
+    }
+
+    /// A parcel waiting at `hub` handed to a ground courier (`how` in words, `extra` the record's
+    /// own fields): delivered after the courier's handoff and ride, logged as a `parcel` event of
+    /// state `courier` with its trip (one courier trip each).
+    pub(super) fn to_courier(&self, spec: &ParcelSpec, hub: &str, how: &str, extra: Value, now: Time) {
+        let from_at = self.places.hubs.get(hub).map(|h| h.at());
+        let zone = self.places.drop_zones.get(&spec.to).map(|z| z.at());
+        let d = match (from_at, zone) {
+            (Some(a), Some(b)) => haversine_m(a, b),
+            _ => 2_000.0,
+        };
+        let eta_s = COURIER_HANDOFF_S + d / COURIER_MPS;
+        {
+            let mut rt = self.rt();
+            if let Some(r) = rt.parcels.get_mut(&spec.id) {
+                r.state = PState::Assigned;
+                r.assigned_ms = Some(now.0);
+            }
+            rt.controls.couriers.insert(spec.id.clone(), now.0 + (eta_s * 1000.0) as i64);
+        }
+        let mut data = json!({ "state": "courier", "eta_s": eta_s.round(), "from": hub, "to": spec.to, "distance_m": d.round(), "trips": 1 });
+        if let (Some(o), Value::Object(e)) = (data.as_object_mut(), extra) {
+            o.extend(e);
+        }
+        self.log_delivery(
+            "parcel",
+            None,
+            Some(&spec.id),
+            &format!("parcel {} handed to a ground courier at {} {how}: delivered in about {:.0} min", spec.id, self.hub_name(hub), eta_s / 60.0),
+            data,
+        );
+        // rules 28: one at risk is not at risk any more
+        self.clear_at_risk(&spec.id, "handed to a ground courier");
     }
 
     /// Parcels waiting at a hub a divert empties (one a recall brought back, one whose try ended
@@ -1040,6 +1097,44 @@ impl Decision {
         Ok(json!({ "alert": id, "acked": true }))
     }
 
+    /// Rules 28: `POST /api/alerts/{id}/{control}`: a control an alert offers that acts on what the
+    /// alert is about (`ack` is [`Self::ack_alert`]): `courier` hands a parcel at risk (or each of
+    /// `parcels` of its pattern) to a ground courier. Logged as `operator.action` `alert.<control>`,
+    /// naming the alert.
+    pub async fn alert_control(&self, by: &Actor, id: &str, control: &str, body: ControlBody) -> Result<Value, DecisionError> {
+        if control == "ack" {
+            return self.ack_alert(by, id, body.note.as_deref());
+        }
+        if !self.rules.silent_signals() {
+            return Err(DecisionError::new(404, format!("{control}: these decision rules take no alert control but ack (rules {})", fleetmesh_decide::SILENT_SIGNALS_SINCE)));
+        }
+        let alerts = self.current_alerts();
+        let Some(a) = alerts.iter().find(|a| a.id == id) else {
+            return Err(DecisionError::new(404, format!("no alert {id} now")));
+        };
+        let now = self.clock.now();
+        match (a.kind, control) {
+            (super::signals::AT_RISK, "courier") => {
+                let own = id.strip_prefix("at_risk:").unwrap_or(id).to_string();
+                let asked = if body.parcels.is_empty() { vec![own] } else { body.parcels.clone() };
+                let ok = self.courier_can_save(&asked);
+                if ok.is_empty() {
+                    return Err(DecisionError::new(409, "no parcel asked for is one a ground courier can still bring in time".to_string()));
+                }
+                let detail = json!({ "alert": id, "kind": a.kind, "control": control, "parcels": ok, "note": body.note }).to_string();
+                self.record_action(by, "alert.courier", &detail)?;
+                for p in &ok {
+                    let Some(spec) = self.rt().parcels.get(p).map(|r| r.spec.clone()) else { continue };
+                    let hub = spec.from.clone();
+                    self.to_courier(&spec, &hub, &format!("by {}", by.operator()), json!({ "by": by.operator().as_str(), "alert": id }), now);
+                }
+                self.publish();
+                Ok(json!({ "alert": id, "control": control, "parcels": ok }))
+            }
+            _ => Err(DecisionError::new(404, format!("{control}: not a control the {} alert offers", a.kind))),
+        }
+    }
+
     // ---- what each alert offers ------------------------------------------------------------
 
     /// The controls that fit an alert: each a label in plain words, why, and the request that
@@ -1187,6 +1282,13 @@ impl Decision {
                 out.push(vehicle("home", "Fly it home", "back to its base with what it carries (not a try)"));
                 out.push(vehicle("hold", "Keep it for the recovery crew", "it stays where it is; what it carries waits with it"));
             }
+            // rules 28: a parcel a ground courier can still bring in time
+            super::signals::AT_RISK => {
+                let p = a.id.strip_prefix("at_risk:").unwrap_or_default().to_string();
+                if !self.courier_can_save(std::slice::from_ref(&p)).is_empty() {
+                    out.push(json!({ "id": "courier", "label": format!("Send {p} by ground courier"), "why": "a courier takes it from its hub now and arrives before its deadline (a courier's cost, not the drone's)", "method": "POST", "path": format!("/api/alerts/{}/courier", path_segment(&a.id)), "body": {} }));
+                }
+            }
             "lost_link" | "silent_long" => {
                 if let Some(hub) = self.home_hub(&u, None) {
                     out.push(play(
@@ -1215,10 +1317,18 @@ impl Decision {
                 _ => true,
             }
         });
-        if super::alerts::DECISION_KINDS.contains(&a.kind) {
-            out.push(json!({ "id": "ack", "label": "Seen: no action", "why": "you have read it and act no further", "method": "POST", "path": format!("/api/alerts/{}/ack", a.id), "body": {} }));
+        // rules 28: a parcel at risk a courier can save is a decision too
+        if super::alerts::DECISION_KINDS.contains(&a.kind) || (a.kind == super::signals::AT_RISK && !out.is_empty()) {
+            let id = if self.rules.silent_signals() { path_segment(&a.id) } else { a.id.clone() };
+            out.push(json!({ "id": "ack", "label": "Seen: no action", "why": "you have read it and act no further", "method": "POST", "path": format!("/api/alerts/{id}/ack"), "body": {} }));
         }
         out
+    }
+
+    /// Rules 28: whether an alert puts a decision to the person (its kind's, or a parcel at risk a
+    /// courier can still save).
+    pub(super) fn is_decision(&self, a: &super::alerts::Alert) -> bool {
+        super::alerts::DECISION_KINDS.contains(&a.kind) || (a.kind == super::signals::AT_RISK && self.rt().controls.at_risk.get(a.id.strip_prefix("at_risk:").unwrap_or_default()).is_some_and(|x| x.courier))
     }
 
     // ---- every alert, logged ----------------------------------------------------------------
@@ -1253,7 +1363,7 @@ impl Decision {
                 uid.as_ref(),
                 None,
                 &detail,
-                json!({ "phase": "raised", "id": a.id, "kind": a.kind, "severity": a.severity, "callsign": a.callsign, "t_s": el, "decision": super::alerts::DECISION_KINDS.contains(&a.kind), "issue": a.issue }),
+                json!({ "phase": "raised", "id": a.id, "kind": a.kind, "severity": a.severity, "callsign": a.callsign, "t_s": el, "decision": self.is_decision(&a), "issue": a.issue }),
             );
         }
         for (id, kind) in cleared {

@@ -74,7 +74,9 @@ Every alert kind, and what it is (`get_policy` says which you may settle):
   `traffic_noncooperative_near`; `nav_monitor` (the navigation monitor's hold or landing is
   decided as any order is, and one away from a hub reaches the person as its own card);
   `hold_energy` (automation has put the aircraft first into its hub and diverts it if it would not
-  last its turn).
+  last its turn, or has brought home one that waited in the air short of energy);
+  `parcel_at_risk` when its card offers no control (nothing can bring the parcel in time any
+  more: say so; the customer may be told).
 - The person's, passed on with your advice: `return_failed` (automation has stopped bringing the
   vehicle home: where it goes is theirs); `may_be_running` (an order the vehicle never confirmed
   may still be running: what it is doing is unknown); `spoof_suspected` (a healthy-looking fix
@@ -96,6 +98,15 @@ and again is a card the person reads and cannot act on. It becomes the person's 
 ours is inside the minimum and automation is not keeping clear, or when the traffic picture itself
 is in doubt (`traffic_broadcast_disagrees`, `traffic_picture_degraded`, which the policy keeps for
 the person anyway).
+
+**A commitment about to be missed** (`parcel_at_risk`): a parcel whose earliest arrival by air is
+past its due time or cut-off less the policy's margin (`[alerts] at_risk_margin_s`). The dispatcher
+already sends it first; when a ground courier could still bring it in time its card offers that
+(`courier`): escalate it with "[courier]" on line 1 when the stake is worth a courier (an urgent or
+medical parcel, a cut-off with a miss charge; a standard parcel's late charge is at most a few
+dollars, less than a courier), and settle it otherwise. One whose card offers nothing is a notice.
+Parcels at risk at one hub are one pattern (`family` `commitments`), whose card sends all those a
+courier can save at once: one line naming the pattern on each, and the urgent ones on their own.
 
 **A failed urgent parcel is never a notice.** A delivery that failed its tries (`delivery_failed`)
 or will miss its due time, for a parcel whose lateness is harm (`get_parcels`: its `priority` 3,
@@ -226,6 +237,8 @@ What fits each pattern family (`family`):
   advice: where the vehicle really is.
 - `energy`, `airspace`: no play; turn down what the policy lets you, naming the pattern.
 - `landed away`, `aground`: no play; each is the person's, by why it happened.
+- `commitments` (parcels at risk at one hub): no play; its card's courier control, when the stakes
+  are worth it (above); otherwise settle the notices and say the pattern once in your summary.
 
 A decision alert inside a pattern keeps its own recommendation (its controls); the pattern's line
 is for the items that have none.

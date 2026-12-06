@@ -221,6 +221,15 @@ weather rule reads it, for five minutes; a ground stop's codes are its lift's al
 alert kinds that grouped
 with nothing have a family (`pack_suspect` by its pack batch, two a pattern; `spoof_suspected`,
 `hold_energy`, `may_be_running`, `landed_away`, `aground`), a view that decides nothing.
+
+Rules 28 (2026-12-06, disruptions.md section 8.9) answers the officer-chain audit's silent
+happenings and open loops, one named constant for each part. `SILENT_SIGNALS_SINCE`: the bridge
+raises a parcel about to miss its commitment (`parcel_at_risk`, grouped by hub, with a courier
+where one still helps), a parcel failed through its returns, and a vehicle left to drain (one home
+on its battery failsafe gets a pack, one waiting in the air short of energy is brought home, a hub
+with no charged pack charges a waiting vehicle's own), and lets a recall in first at a hub. The
+policy grows `[alerts]` (schema 12), dropped under older rules and found by its marker
+(`policy.alerts`) under an older header; the rest is the bridge's, logged by value.
 Replay
 flags a log whose version is older than a
 marker it contains (an event that

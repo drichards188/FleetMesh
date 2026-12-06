@@ -90,6 +90,14 @@ visibility_as_group = true
 stake_on_weather_holds = true
 script_handling_s = { order = 10.0, alert = 20.0, pattern = 30.0, control = 15.0 }
 
+# Rules 28 (policy schema 12, docs/design/disruptions.md section 8): what the bridge watches for and
+# raises to the person, and what its controls take. No check reads these.
+#   at_risk_margin_s  a parcel is at risk (parcel_at_risk) once its earliest feasible arrival is
+#                     later than its due time or cut-off less this: 10 minutes, room for a courier
+#                     to be called and a play to be taken (a judgement)
+[alerts]
+at_risk_margin_s = 600.0
+
 # Rules 12 (docs/design/risk-matrix.md section 4): who is at risk sets how an order near its
 # vehicle's limit waits. Each order has a class (rules 11): cargo_only, people_near (crew aboard, a
 # street, a populated area on the route, dangerous goods) or passengers. An order held for one of
@@ -158,9 +166,13 @@ severity = []
 # Kept for the person (passed on with the officer's advice): may_be_running, spoof_suspected,
 # aground, nav_wait, traffic_picture_degraded, traffic_broadcast_disagrees, path_crosses_land and
 # the decision alerts (restriction_ahead, landed_away, hub_weather, pack_suspect).
+# 2026-12-06 (rules 28): parcel_at_risk added: a parcel about to miss its commitment; the officer
+# settles one nothing can help (its card offers no control) and passes on one a courier can save
+# when its stake is worth one (agents/watch/prompt.md).
 [officer.handle]
 alerts = ["drop_not_clear", "delivery_failed", "parcel_no_vehicle", "zone_not_approved", "fleet_conflict", "return_held", "traffic_conflict",
-          "lost_link", "not_moving", "left_task", "task_failed", "ack_timeout", "traffic_noncooperative_near", "nav_monitor", "hold_energy"]
+          "lost_link", "not_moving", "left_task", "task_failed", "ack_timeout", "traffic_noncooperative_near", "nav_monitor", "hold_energy",
+          "parcel_at_risk"]
 # the dispatcher's held pickups and deliveries it may turn down, when every holding code is one of
 # these, or from rules 23 our own spacing beside one of them (SEP_HUB_ZONE, SEP_MARGINAL,
 # SEP_ROUTE_CONFLICT: TURN_DOWN_SPACING_SINCE, which automation keeps whatever the order; never

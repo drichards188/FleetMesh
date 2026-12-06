@@ -72,6 +72,7 @@ pub mod disruptions;
 pub mod fleet;
 pub mod incidents;
 pub mod plays;
+pub mod signals;
 pub(crate) mod terrain;
 pub mod traffic;
 pub mod triage;
@@ -2703,6 +2704,20 @@ impl Decision {
                     let c = extra.get(&a.id).map(|(c, _)| c.clone()).unwrap_or_default();
                     if !c.is_empty() {
                         v["controls"] = json!(c);
+                    }
+                }
+                // rules 28: a pattern of parcels at risk at a hub offers one courier for each of
+                // them a courier can still bring in time
+                if i.family == "commitments" {
+                    let keys: Vec<&String> = i.items.iter().chain(i.waiting.iter()).collect();
+                    let parcels: Vec<String> = keys.iter().filter_map(|k| k.strip_prefix("alert:at_risk:")).map(str::to_string).collect();
+                    let save = self.courier_can_save(&parcels);
+                    if let Some(first) = keys.iter().find_map(|k| k.strip_prefix("alert:")).filter(|_| !save.is_empty()) {
+                        v["controls"] = json!([{
+                            "id": "courier", "label": format!("Send the {} parcel(s) at risk at {} by ground courier", save.len(), self.hub_name(&i.hub)),
+                            "why": "each goes by courier from the hub now and arrives before its deadline (a courier's cost each)",
+                            "method": "POST", "path": format!("/api/alerts/{}/courier", controls::path_segment(first)), "body": { "parcels": save },
+                        }]);
                     }
                 }
                 v

@@ -107,6 +107,10 @@ fn kind_family(kind: &str, under: Under) -> Option<&'static str> {
     // is energy's; an order nothing confirmed is the link's; aircraft set down away from a hub
     // and boats aground are their own. A hub's weather past its limits is one alert per hub, so
     // it stays its own card.
+    // rules 28: parcels at risk of missing their commitment, by the hub they wait at
+    if under.signals && kind == "parcel_at_risk" {
+        return Some("commitments");
+    }
     if under.more_kinds {
         match kind {
             "pack_suspect" => return Some("pack batch"),
@@ -147,6 +151,9 @@ pub struct Under {
     /// Rules 27 ([`fleetmesh_decide::PATTERN_LIMITS_SINCE`]): the alert kinds that grouped with
     /// nothing have a family ([`kind_family`]), and two suspect packs of one batch are a pattern.
     pub more_kinds: bool,
+    /// Rules 28 ([`fleetmesh_decide::SILENT_SIGNALS_SINCE`]): parcels at risk are a pattern of their
+    /// hub (`commitments`).
+    pub signals: bool,
 }
 
 impl Under {
@@ -155,6 +162,7 @@ impl Under {
             whole_cause: version >= fleetmesh_decide::TURN_DOWN_SPACING_SINCE,
             down_pair: version >= fleetmesh_decide::FAULT_RESPONSE_SINCE,
             more_kinds: version >= fleetmesh_decide::PATTERN_LIMITS_SINCE,
+            signals: version >= fleetmesh_decide::SILENT_SIGNALS_SINCE,
         }
     }
 }
@@ -275,6 +283,9 @@ impl super::Decision {
             // release, not of one hub; rules 27: suspect packs by their pack batch
             let hub = if r25 && a.kind == "vehicle_down" {
                 self.down_scope(a.uid).or_else(|| self.hub_of(a.uid))
+            } else if a.kind == super::signals::AT_RISK {
+                // rules 28: a parcel at risk is of the hub it waits at
+                self.rt().controls.at_risk.get(a.id.strip_prefix("at_risk:").unwrap_or_default()).map(|r| r.hub.clone()).or_else(|| self.hub_of(a.uid))
             } else if r27 && a.kind == "pack_suspect" {
                 self.pack_batch_of(&super::snapshot::duid(a.uid)).map(|b| format!("pack batch {b}")).or_else(|| self.hub_of(a.uid))
             } else {
