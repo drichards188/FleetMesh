@@ -222,3 +222,23 @@ def test_a_drained_run_scores_every_order_of_its_window(tmp_path):
     old = compute(run(tmp_path / "o", late_order), write=False)
     assert old["shortfall"]["scored"]["to_end_only"] is True and old["header"]["scored_to_end_only"] is True
     assert s["check"]["difference_usd"] == pytest.approx(0.0, abs=0.01)
+
+
+def test_an_order_declined_at_intake_is_a_lost_sale_on_its_own_line(tmp_path):
+    # decision rules 25: the bridge declined two orders at intake (a ground stop, the weather past a
+    # hard limit): no job, so outside the schedule, no penalty, never "not explained"
+    base = compute(run(tmp_path / "a"), write=False)["shortfall"]
+
+    def declined(log):
+        for t, pid, why, price in ((200, "p-20", "weather", 8.72), (210, "p-21", "ground_stop", 6.17)):
+            log.de(t, "parcel", parcel=pid, detail=f"order {pid} declined at intake", state="declined", reason=why,
+                   why="the hub is closed to new orders", would_be={"price_usd": price, "ordered_s": float(t)})
+    s = compute(run(tmp_path / "b", declined), write=False)["shortfall"]
+    d = s["declined_at_intake"]
+    assert d["label"] == "declined at intake"
+    assert (d["parcels"], d["usd"]) == (2, pytest.approx(14.89))
+    assert d["by_reason"] == {"ground_stop": {"parcels": 1, "usd": 6.17}, "weather": {"parcels": 1, "usd": 8.72}}
+    assert s["schedule_usd"] == pytest.approx(base["schedule_usd"]), "never a job: not in the schedule"
+    assert s["remainder_usd"] == pytest.approx(base["remainder_usd"]), "never not explained"
+    assert s["penalties_usd"] == pytest.approx(base["penalties_usd"])
+

@@ -9,7 +9,7 @@
 # change to the code. Changing this file changes the measures: its sha256 is in every run's
 # measures cache key and header.
 
-version = 4
+version = 5
 
 # The causes, in precedence order: when a parcel's history shows several, the first listed here
 # is charged (a failed parcel is first charged to what failed it: [[failure]] and [[ending]]
@@ -56,6 +56,18 @@ capacity = "capacity"
 in_progress = "late in service, or still on its way at the end"
 penalty = "a penalty for a missed or late commitment"
 unexplained = "not explained"
+# decision rules 25: an order the bridge declined at intake (its hub under a ground stop, the
+# weather past a hard limit, a closure). A lost sale outside the schedule: it was never a job, has
+# no commitment and no penalty, and is reported on its own line, never as "not explained"
+declined = "declined at intake"
+
+# Decision rules 25: what marks an order declined at intake (shortfall.py `declined_at_intake`):
+# a `parcel` delivery event whose state is `declined`, its reason and the job it would have been
+# (`would_be`, with its price) in the record.
+[declined]
+type = "delivery.event"
+kind = "parcel"
+state = "declined"
 
 # a word or two for a table's column
 [short]

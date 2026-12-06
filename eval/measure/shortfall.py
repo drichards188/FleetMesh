@@ -461,6 +461,33 @@ def _part(t: Table, causes: list[str], usd: dict[str, float], sole_sets: list[tu
             "penalties_usd": round(sum(pen_by_cause.get(c, 0.0) for c in causes), 2)}
 
 
+def declined_at_intake(t: Table, records: list[dict[str, Any]], window_s: float | None = None) -> dict[str, Any]:
+    """Orders the bridge declined at intake (decision rules 25), by reason: how many and the price
+    each would have had (`would_be.price_usd`), within the order window of a drained run. A lost
+    sale: no job, no commitment, no penalty; its own line beside the schedule's causes."""
+    spec = {"type": "delivery.event", "kind": "parcel", "state": "declined", **(getattr(t, "declined", None) or {})}
+    by: dict[str, dict[str, float]] = defaultdict(lambda: {"parcels": 0, "usd": 0.0})
+    for r in records:
+        if r.get("type") != spec["type"] or r.get("kind") != spec["kind"]:
+            continue
+        d = r.get("data") if isinstance(r.get("data"), dict) else {}
+        if d.get("state") != spec["state"]:
+            continue
+        would = d.get("would_be") if isinstance(d.get("would_be"), dict) else {}
+        ordered = would.get("ordered_s")
+        if window_s is not None and isinstance(ordered, (int, float)) and ordered > float(window_s) + 1e-6:
+            continue
+        price = would.get("price_usd")
+        b = by[str(d.get("reason") or "unknown")]
+        b["parcels"] += 1
+        b["usd"] += float(price) if isinstance(price, (int, float)) and not isinstance(price, bool) else 0.0
+    return {"label": t.labels.get("declined", "declined at intake"),
+            "parcels": int(sum(v["parcels"] for v in by.values())),
+            "usd": round(sum(v["usd"] for v in by.values()), 2),
+            "by_reason": {k: {"parcels": int(v["parcels"]), "usd": round(v["usd"], 2)} for k, v in sorted(by.items())},
+            "note": "lost sales outside the schedule: no job, no commitment, no penalty"}
+
+
 def compute_shortfall(m: Model, outcomes: dict[str, dict[str, Any]], records: list[dict[str, Any]] | None = None,
                       table: Table | None = None) -> dict[str, Any]:
     """The `shortfall` section (METRICS.md 2.9): the schedule (the value due of every order placed
@@ -618,6 +645,7 @@ def compute_shortfall(m: Model, outcomes: dict[str, dict[str, Any]], records: li
             "by_detail": {d: round(v, 2) for d, v in sorted(detail_usd[c].items(), key=lambda x: -x[1])},
         }
     attributed = sum(usd.values())
+    declined = declined_at_intake(t, records or [], window if drained else None)
     parcels.sort(key=lambda x: -x["lost"])
     stops = ground_stops(m)
     for s in stops:
@@ -661,6 +689,9 @@ def compute_shortfall(m: Model, outcomes: dict[str, dict[str, Any]], records: li
                                 "net_share_of_value_due": share(earned - f * pen_total),
                                 "net_usd_per_hour": m.per_hour(earned - f * pen_total)}
                             for k, f in PENALTY_SCALES.items()}},
+        # decision rules 25: orders declined at intake, a lost sale on its own line (never a job, so
+        # never in the schedule, never a penalty, never "not explained")
+        "declined_at_intake": declined,
         "beyond_schedule": {
             "ordered_after_window": {"parcels": after_window["parcels"], "usd": round(after_window["usd"], 2)},
             "delivered_ahead": {"parcels": ahead["parcels"], "usd": round(ahead["usd"], 2)},

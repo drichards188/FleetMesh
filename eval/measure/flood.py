@@ -254,7 +254,7 @@ def compute_flood(m: Model, run: dict[str, Any], snaps: list[dict[str, Any]] | N
 # our own spacing, which from rules 20 may stand beside a code the officer may turn an order down
 # for (crates/fleetmesh-decide officer.rs SPACING_CODES, rules.rs TURN_DOWN_SPACING_SINCE)
 SPACING_CODES = ("SEP_HUB_ZONE", "SEP_MARGINAL", "SEP_ROUTE_CONFLICT")
-TURN_DOWN_SPACING_SINCE = 20
+TURN_DOWN_SPACING_SINCE = 23
 
 
 def turn_down_codes(held: list[str], listed: list[str], rules_version: int | None) -> bool:

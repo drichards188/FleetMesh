@@ -148,9 +148,10 @@ def test_the_codes_an_order_may_be_turned_down_for_follow_the_logs_rules():
     spacing = re.search(r"pub const SPACING_CODES: \[&str; \d+\] = \[([^\]]*)\]", rust)
     assert spacing and tuple(re.findall(r'"([A-Z_]+)"', spacing.group(1))) == flood.SPACING_CODES, "the decide crate's"
     listed, both = ["GEOFENCE_RESTRICTED"], ["GEOFENCE_RESTRICTED", "SEP_HUB_ZONE"]
-    assert flood.turn_down_codes(both, listed, 20) and not flood.turn_down_codes(both, listed, 17)
-    assert not flood.turn_down_codes(["SEP_HUB_ZONE"], listed, 20), "spacing alone is the person's"
-    assert not flood.turn_down_codes(["GEOFENCE_RESTRICTED", "SEP_TRAFFIC_CONFLICT"], listed, 20)
+    # rules 23 (renumbered from 20 on 2026-12-06): a rules 22 log is commitments alone
+    assert flood.turn_down_codes(both, listed, 23) and not flood.turn_down_codes(both, listed, 22)
+    assert not flood.turn_down_codes(["SEP_HUB_ZONE"], listed, 23), "spacing alone is the person's"
+    assert not flood.turn_down_codes(["GEOFENCE_RESTRICTED", "SEP_TRAFFIC_CONFLICT"], listed, 23)
 
 
 def test_compare_carries_the_flood_table(tmp_path):
