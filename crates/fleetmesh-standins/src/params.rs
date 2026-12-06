@@ -45,6 +45,10 @@ pub struct Params {
     list: Vec<Param>,
 }
 
+/// An aircraft's voltage failsafe thresholds, V (params.rs `seed`).
+pub const BATT_LOW_VOLT_AIR: f32 = 40.6;
+pub const BATT_CRT_VOLT_AIR: f32 = 39.7;
+
 impl Params {
     pub fn len(&self) -> usize {
         self.list.len()
@@ -147,6 +151,17 @@ impl Params {
         p.put("BATT_LOW_MAH", F32, 2_000.0, false);
         p.put("BATT_CRT_MAH", F32, 1_000.0, false);
         p.put("BATT_LOW_TIMER", I8, 10.0, false);
+        // An aircraft's voltage failsafe as well (FleetMesh's choice; ArduPilot ships 0 = off): a
+        // pack that holds less than its rating runs its voltage down while the counted mAh still
+        // read charge, and an autopilot or a BMS acts on the voltage first. On the notional pack's
+        // curve (battery.rs: 12 cells, 3.3 V empty, 4.15 V full, sagging about 0.9 V at a
+        // delivery drone's hover), low at 3.38 V a cell under load (about 18% true charge), critical
+        // at 3.31 V (about 9%): first-draft values, set under the counted thresholds above so that
+        // a sound pack still meets those first.
+        if matches!(fw, Firmware::Copter | Firmware::Plane | Firmware::Blimp) {
+            p.put("BATT_LOW_VOLT", F32, BATT_LOW_VOLT_AIR, false);
+            p.put("BATT_CRT_VOLT", F32, BATT_CRT_VOLT_AIR, false);
+        }
         // no rally points or fence in Blimp or AntennaTracker
         if !matches!(fw, Firmware::Blimp | Firmware::Tracker) {
             p.put("RALLY_TOTAL", I8, 0.0, false);
