@@ -492,10 +492,10 @@ def text_compare(c: dict[str, Any]) -> str:
     fl = c["flags"]
     if fl["dev_runs"]:
         L.append(f"!! {fl['dev_runs']} dev run(s): never evidence")
-    for c in fl.get("compressed") or []:
-        L.append(f"!! COMPRESSED: {c} (a compressed hazard raises the prevalence of trouble)")
-    for c in fl.get("assumed_rates") or []:
-        L.append(f"!! AN ASSUMED RATE: {c} (no published count gives it)")
+    for what in fl.get("compressed") or []:
+        L.append(f"!! COMPRESSED: {what} (a compressed hazard raises the prevalence of trouble)")
+    for what in fl.get("assumed_rates") or []:
+        L.append(f"!! AN ASSUMED RATE: {what} (no published count gives it)")
     if fl["synthetic_jobs"]:
         L.append(f"!! {fl['synthetic_jobs']} run(s) with job events synthesised by the dev tool")
     L.append(f"groups: " + ", ".join(f"{g} ({n})" for g, n in c["groups"].items()))
