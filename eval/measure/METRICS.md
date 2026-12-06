@@ -198,6 +198,74 @@ decision exposes (evaluation.md 4.5) is not added: the last mile has none beyond
 jobs with `late_is_harm` in those states (section 4 counts them as harms). **Value lost to false
 rejections** is null: it needs the truth check, not built.
 
+### 2.7 Commitments: penalties and net value
+
+From prices version 2026-12-05 a job's `job` event carries its class's **commitment** by value
+(`commitment`: `name`, `cut_off`, `late_usd_per_min`, `late_cap_usd`, `miss_usd`, `miss_after_s`;
+sim/prices.toml says what each class's figures are and where they come from). A job logged without
+one (a run under an earlier price list, or a class with none) is charged nothing, so an earlier
+run measures exactly as it did: its penalties are 0 and its net value is its earned value.
+
+Each offered job's commitment charges one of two things:
+
+| the job | charged | `penalty_kind` |
+| --- | --- | --- |
+| failed | `miss_usd` | `missed` |
+| open past its due time at the end, its due time a cut-off | `miss_usd` | `missed` |
+| delivered, or open at the end, more than `miss_after_s` late (when given) | `miss_usd` | `missed` |
+| otherwise delivered late, or open past a due time that is no cut-off | `late_usd_per_min` a minute late (to the end for an open one), at most `late_cap_usd` | `late` |
+| on time, or carried | nothing | |
+
+A missed commitment is charged its miss and no lateness credit. The refund of the price is the
+price not earned (the decay, section 2.1): a connection's decay falls to 0 one second late, a
+booked window's at 61 s, so a late one earns nothing and its miss or refund is not counted twice.
+An open job past a due time that is no cut-off may yet be delivered after the run, so it is
+charged the lateness it has run up, not a miss (its earned value is 0 under the censoring rule,
+section 2.2, which is pessimistic already).
+
+- `penalties_usd`: the sum over offered jobs; `penalties_by_kind_usd` (`late`, `missed`).
+- `penalties_by_cause_usd`: each job's penalty goes to the causes its lost value went to (section
+  2.4), in the same shares; a job charged with no value lost (late within its decay's grace) to its
+  delay's causes, else `service`.
+- `net_value_usd` = `value_earned_usd` less `penalties_usd`; `net_value_per_hour_usd`,
+  `net_value_per_operator_hour_usd`, `net_capture_ratio` (net / offered, which may be negative).
+- `jobs_by_commitment`: each commitment's jobs by state, how many `missed` and `charged_late`,
+  value offered and earned, penalties and net (`none` for jobs with no commitment).
+- `commitments_logged`: whether any job carried a commitment (false for earlier runs).
+- Each parcel's outcome carries `commitment`, `cut_off`, `penalty`, `penalty_kind` and
+  `penalty_by_cause`.
+
+### 2.8 What decisions cost the schedule (`lost_to_decisions`)
+
+Over-caution must score as visibly as recklessness, so the schedule a decision lost is reported
+beside the harm on the other side:
+
+- `rejected_by_the_operator`, `waiting_for_a_person`: the jobs, value lost and penalties charged to
+  those causes (section 2.4: `rejected_operator`; `person`, which is waiting in the Inbox, an
+  expiry and a withdrawal unanswered, by the officer or for a play), with `total_usd` and
+  `commitments_missed`. `total_usd` at the top sums the two.
+- `ground_stops`: for each `play.adopted` of kind `ground_stop`, from its adoption to its
+  `play.ended` (or the run's end): its hub, minutes, `recall`, and the offered jobs from that hub,
+  still open when it began, that were due while it was in force or ordered during it and ended late,
+  failed or open past due (a job at or above its `except_priority` left out), with their value lost,
+  penalties, the commitments missed and the count by commitment. `ground_stops_total_usd` sums them.
+  The attribution is coarse: some of those jobs would have been late anyway (the weather that made
+  a person stop the hub held the departures too), and a stop's jobs may also be charged to a person
+  or to waiting for a vehicle above, so it is not added to `total_usd`.
+- `harm_beside`: the run's tier 1 harms (without the contact proxy) and tier 2 harms (section 4),
+  the held orders approved (or gone on at their deadline) and how many were followed by a harm of
+  any tier for their vehicles or parcel (`approved_then_a_harm_any_tier`, from section 5's impact
+  rows), and the held orders rejected and expired. `harm_avoided` is null: what a rejection or a
+  stop avoided cannot be seen in the run that made it; it needs the truth check (the engine run on
+  the true world), not built.
+
+For a cause-by-cause shortfall measure, a penalty for a missed commitment maps from: the `job`
+delivery event's `data.commitment` (`name`, `cut_off`, `miss_usd`, `miss_after_s`,
+`late_usd_per_min`, `late_cap_usd`) and `data.due_s`; the `parcel` delivery events `delivered` (its
+time) and `failed` (its `reason`: `stage`, `ended`, `codes`, `intent`); the `play.adopted` and
+`play.ended` records (a ground stop's hub and window); and this section's per-job `penalty`,
+`penalty_kind` and `penalty_by_cause`.
+
 ## 3. Oversight (`oversight`; attention-cost.md section 4)
 
 ### 3.1 What reached the person
@@ -774,6 +842,7 @@ maker publishes a delivery aircraft's price or upkeep.
 | delivery plane | $30,000 over 12,000 h ($2.50 an hour); $6.00 an airborne hour; 1.5 kWh an airborne hour | judgements |
 | delivery car | $40,000 over 20,000 h ($2.00 an hour); $2.00 a moving hour; 0.10 kWh a km | judgements |
 | delivery boat | $60,000 over 20,000 h ($3.00 an hour); $5.00 a moving hour; 4.0 kWh a moving hour | judgements |
+| a vehicle lost (section 8.5) | its platform's capital as a replacement; 2 hours of a hub worker to retrieve it; out of service for 24 h, longer than any run | judgements (version 2026-12-05) |
 
 Cross-check (derived, low): McKinsey's figures imply about $12.40 of labour a delivery at 1:1 and
 about $1.10 of everything else; at $49.94 an hour that is about four deliveries an hour per pilot.
@@ -814,6 +883,9 @@ each platform's hours, kilometres and parts. `cost_per_run_hour_usd` = total / r
 - `operator_cost_per_delivery_usd` and `operator_share_of_cost` (operator / total): the lever.
 - `margin_usd` = value earned (section 2.3) less total cost; `margin_per_operator_hour_usd`
   (null with nobody on duty, with the reason), `margin_per_run_hour_usd`, `margin_per_delivery_usd`.
+- `net_value_usd` (section 2.7) and `net_margin_usd` = net value less total cost,
+  `net_margin_per_run_hour_usd`; `net_margin_after_losses_usd` also less the vehicles lost
+  (section 8.5).
 
 Reading them:
 
@@ -828,6 +900,27 @@ Reading them:
   beside it, so a reader sees where the fleet, not the person, sets cost per delivery.
 - Not counted: insurance, the hub's rent and chargers, software and its people, supervisors above
   the operator, a model's spend (section 3.5), harms.
+
+### 8.5 Vehicles lost, and the knock-on (`cost.losses`)
+
+A vehicle whose battery runs empty in the air (section 4's `battery_empty`, airborne) comes down
+where it is; the simulator never flies it again and the dispatcher never offers it work (its
+battery is under the swap threshold and it is at no hub), so it is out for the rest of the run, as
+the cost list's `[loss] recovery_h` (a day, longer than any run) says. Each is charged:
+
+- `replacement_usd`: its platform's `capital_usd` (a judgement; the capital per hour already
+  depreciates it, a small overlap), and `retrieval_usd`: `[loss] retrieval_h` of a hub worker at
+  the handler's loaded wage. `total_usd` sums them; null when a platform's capital is not listed.
+- `hours_out`: from its loss to the run's end (at most `recovery_h`), `vehicle_hours_out` over all.
+- The knock-on: `deliveries_forgone_at_its_pace`, its deliveries an hour before the loss times its
+  hours out, and `value_forgone_usd`, those at the run's mean earned value a delivery. It is an
+  upper bound: when the other vehicles stood idle, nothing was lost. The deliveries not made are
+  in the value measure already (as waits for a free vehicle, section 2.4); this says how much of
+  that the loss could explain.
+
+Not seen yet: a vehicle out of service for another cause (a fault, an injected failure, a hub
+closed or short of packs); the losses count only what the truth samples show as a battery empty in
+the air.
 
 ## 9. The queueing baseline (`queue`; evaluation.md section 3.2)
 

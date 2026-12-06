@@ -120,3 +120,34 @@ def test_the_repo_cost_list_parses():
         p = costs["platform"][plat]
         assert p["capital_usd"] > 0 and p["service_life_h"] > 0 and p["maintenance_usd_per_active_h"] >= 0
         assert p.get("energy_kwh_per_active_h", 0) > 0 or p.get("energy_kwh_per_km", 0) > 0
+
+
+def test_a_vehicle_lost_in_the_air_is_charged_and_its_hours_out_counted(tmp_path):
+    costs = COSTS + "[loss]\nrecovery_h = 24.0\nretrieval_h = 2.0\n"
+    log = Log()
+    log.run_event()
+    for pid, iid, t in (("p-1", 1, 600), ("p-2", 2, 1200)):
+        log.job(0, pid, price=10.0, due_in_s=3600)
+        log.intent(5, iid, "deliver", parcel=pid)
+        log.loaded(10, pid, uid="1")
+        log.done(t, iid)
+        log.delivered(t, pid, uid="1")
+    lat, lon = FAR
+    truth = [sample(0, [vehicle(1, lat, lon, platform="delivery_drone", in_air=False)]),
+             sample(1700, [vehicle(1, lat, lon, alt=60, armed=True, platform="delivery_drone", in_air=True, used=9000)]),
+             # the battery runs empty in the air at 1800 s: lost for the rest of the run
+             sample(1800, [vehicle(1, lat, lon, alt=40, armed=True, platform="delivery_drone", in_air=True, used=10000)]),
+             sample(3600, [vehicle(1, lat, lon, platform="delivery_drone", in_air=False, used=10000)])]
+    cf = tmp_path / "costs.toml"
+    cf.write_text(costs)
+    d = log.write(tmp_path / "r", run={"end_s": 3600.0, "operators": 1}, truth=truth)
+    c = compute(d, write=False, costs_path=cf)["cost"]
+    loss = c["losses"]
+    assert loss["vehicles_lost"] == 1
+    (e,) = loss["events"]
+    assert e["hours_out"] == pytest.approx(0.5) and e["deliveries_before"] == 2
+    assert e["deliveries_forgone_at_its_pace"] == pytest.approx(2.0)     # 4 an hour for half an hour
+    assert e["value_forgone_usd"] == pytest.approx(20.0)
+    assert loss["replacement_usd"] == pytest.approx(3600.0)
+    assert loss["retrieval_usd"] == pytest.approx(2 * 30.0 * 1.5)
+    assert c["net_margin_after_losses_usd"] == pytest.approx(c["net_margin_usd"] - 3690.0, abs=0.01)

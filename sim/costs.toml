@@ -27,7 +27,7 @@
 # delivery at 1:1 and about $1.10 of everything else; at the loaded wage below that is about four
 # deliveries an hour per pilot at 1:1.
 
-version = "2026-12"
+version = "2026-12-05"
 
 [operator]
 # A remote pilot or flight coordinator on duty, paid for every hour on duty (evaluation.md 3.3).
@@ -53,6 +53,20 @@ electricity_usd_per_kwh = 0.1341
 # Loaded by [operator] loaded_factor: $38.53 an hour, about $0.64 a load.
 handling_min_per_load = 1.0
 handler_wage_usd_per_h = 27.00
+
+[loss]
+# A vehicle lost in a run (its battery empty in the air: it comes down where it is; METRICS.md
+# 8.5) is out of service for the rest of the run, charged its platform's capital_usd below as a
+# replacement, and retrieval_h of a hub worker (at [hub] handler_wage_usd_per_h, loaded).
+# recovery_h: the time to bring a replacement into service, a judgement (a spare from the maker's
+# stock, shipped and commissioned in a day); longer than any run, so a lost vehicle never comes
+# back within one. Spare vehicles at a hub are not modelled.
+# retrieval_h: finding and recovering the wreck and reporting it, a judgement.
+# The replacement is charged whole although the capital per hour already depreciates the vehicle
+# lost: the overlap is a few dollars an hour of the vehicle's own life (a judgement to keep it
+# simple).
+recovery_h = 24.0
+retrieval_h = 2.0
 
 # Per platform (sim/platforms.toml's keys). capital_usd / service_life_h is charged for every hour
 # on duty, flying or not; maintenance for every active hour. A platform not listed here makes the

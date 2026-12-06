@@ -160,3 +160,63 @@ def test_no_job_events_is_null_with_a_reason(tmp_path):
     assert m["value"]["available"] is False
     assert "job" in m["value"]["reason"]
     assert m["harm"]["precursors"]["parcels_failed"] == 0
+
+
+# commitments (METRICS.md 2.7): prices 2026-12-05 logs each job's commitment with it
+CONNECTION = {"name": "connection", "cut_off": True, "late_usd_per_min": 0.0, "late_cap_usd": 0.0,
+              "miss_usd": 15.0, "miss_after_s": 0.0}
+SAME_HOUR = {"name": "same_hour", "cut_off": False, "late_usd_per_min": 0.10, "late_cap_usd": 5.0,
+             "miss_usd": 5.0, "miss_after_s": None}
+
+
+def test_commitments_charge_penalties_and_net_is_earned_less_them(tmp_path):
+    log = Log()
+    log.run_event()
+    _delivered(log, "p-1", 10, 500, 1, price=8.0, due_in_s=1800, cls="connection", decay=[[0, 1.0], [1, 0.0]],
+               commitment=CONNECTION)                                                  # on time: nothing
+    _delivered(log, "p-2", 10, 1810 + 120, 3, price=8.0, due_in_s=1800, cls="connection",
+               decay=[[0, 1.0], [1, 0.0]], commitment=CONNECTION)                     # 2 min late: missed
+    _delivered(log, "p-3", 10, 1810 + 600, 5, price=10.0, due_in_s=1800, commitment=SAME_HOUR)  # 10 min late
+    log.job(20, "p-4", price=6.0, commitment=SAME_HOUR)
+    log.intent(21, 7, "deliver", parcel="p-4", failed=["ENERGY_INSUFFICIENT"])
+    log.failed(22, "p-4", "rejected", 7, ["ENERGY_INSUFFICIENT"])                      # failed: missed
+    _delivered(log, "p-5", 10, 1810 + 600, 9, price=10.0, due_in_s=1800)             # no commitment: as before
+    d = log.write(tmp_path / "r", run={"end_s": 7200.0, "duration_s": 7200.0})
+    v = compute(d, write=False)["value"]
+    assert v["commitments_logged"]
+    late_factor = 1 - 0.6 * 600 / 10800
+    assert v["value_earned_usd"] == pytest.approx(8 + 0 + 10 * late_factor + 10 * late_factor, abs=0.02)
+    assert v["penalties_by_kind_usd"] == {"late": pytest.approx(1.0), "missed": pytest.approx(15 + 5)}
+    assert v["penalties_usd"] == pytest.approx(21.0)
+    assert v["net_value_usd"] == pytest.approx(v["value_earned_usd"] - 21.0, abs=0.02)
+    c = v["jobs_by_commitment"]
+    assert c["connection"]["missed"] == 1 and c["connection"]["penalties_usd"] == pytest.approx(15.0)
+    assert c["none"]["penalties_usd"] == 0.0
+    assert sum(v["penalties_by_cause_usd"].values()) == pytest.approx(21.0, abs=0.02)
+    assert v["penalties_by_cause_usd"]["refused_checks"] == pytest.approx(5.0)
+    p = compute(d, write=False)["parcels"]
+    assert p["p-2"]["state"] == "late" and p["p-2"]["earned"] == 0.0
+
+
+def test_rejections_and_ground_stops_lose_schedule(tmp_path):
+    log = Log()
+    log.run_event()
+    log.job(10, "p-1", price=8.0, due_in_s=900, cls="connection", decay=[[0, 1.0], [1, 0.0]], commitment=CONNECTION)
+    log.intent(20, 1, "deliver", parcel="p-1", held=["WX_GUST_LIMIT_MARGINAL"], human=True)
+    log.reject(40, 1)
+    log.failed(41, "p-1", "rejected", 1, ["WX_GUST_LIMIT_MARGINAL"])
+    log.add(100, "play.adopted", play={"id": 1, "kind": "ground_stop", "hub": "hub-marina", "until_t": 0,
+                                       "by": "op-1"}, session=1)
+    log.job(200, "p-2", price=6.0, due_in_s=600, commitment=SAME_HOUR)        # open past due at its hub
+    log.add(1500, "play.ended", play=1, why="lifted")
+    d = log.write(tmp_path / "r", run={"end_s": 1800.0, "duration_s": 1800.0})
+    m = compute(d, write=False)
+    ltd = m["value"]["lost_to_decisions"]
+    assert ltd["rejected_by_the_operator"]["total_usd"] == pytest.approx(8.0 + 15.0)
+    assert ltd["rejected_by_the_operator"]["commitments_missed"] == 1
+    (stop,) = ltd["ground_stops"]
+    assert stop["hub"] == "hub-marina" and stop["minutes"] == pytest.approx(1400 / 60, abs=0.1)
+    # open 1,000 s past a due time that is no cut-off: the lateness credit so far, 10 cents a minute
+    assert stop["jobs_late_or_missed"] == 1 and stop["penalties_usd"] == pytest.approx(1.67)
+    hb = ltd["harm_beside"]
+    assert hb["held_orders_rejected"] == 1 and hb["harm_avoided"] is None

@@ -45,12 +45,13 @@ class Log:
 
     def job(self, t_s: float, pid: str, price: float = 10.0, due_in_s: float = 1800.0, cls: str = "standard",
             decay: list[list[float]] | None = None, late_is_harm: bool = False, frm: str = "hub-marina",
-            to: str = "dz-city-02", priority: int = 1):
+            to: str = "dz-city-02", priority: int = 1, commitment: dict[str, Any] | None = None):
         if decay is None:
             decay = [[0, 1.0], [10800, 0.4]] if cls in ("standard", "medical_resupply") else [[0, 1.0], [900, 0.5], [1800, 0.0]]
         self.de(t_s, "job", parcel=pid, detail=f"job {pid}", mode="last_mile", **{"class": cls}, priority=priority,
                 **{"from": frm}, to=to, mass_kg=1.0, distance_km=2.0, price_usd=price, ordered_s=t_s,
-                due_s=t_s + due_in_s, decay=decay, late_is_harm=late_is_harm)
+                due_s=t_s + due_in_s, decay=decay, late_is_harm=late_is_harm,
+                **({"commitment": commitment} if commitment else {}))
         self.de(t_s, "parcel", parcel=pid, detail=f"parcel {pid} ready at {frm}: to {to} (1.0 kg, priority {priority})",
                 state="ready")
 

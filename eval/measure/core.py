@@ -23,7 +23,7 @@ from .oversight import KNOBS, PASS_MARKS_VERSION, compute_oversight, vehicle_cou
 from .queue import compute_queue
 from .scenario import REPO, dispatch_name, load_dispatch, load_platforms, load_reference, places, run_scenario_dir
 from .triage import compute_spend, compute_triage
-from .value import compute_value, value_at_stake
+from .value import compute_value, harm_beside, value_at_stake
 
 NOT_EVIDENCE = ("The vehicles, the conditions and the prices are simulated: a result compares configurations "
                 "and forecasts no real operation. A run decided by a script or a model is not evidence about people "
@@ -128,10 +128,12 @@ def compute_dir(rd: RunDir, costs_path: Path | None = None) -> dict[str, Any]:
     harm = compute_harm(m, value, outcomes, tr, n_veh, over["quality"]["decisions_by_operator"],
                         over["quality"].get("approvals_in_flagged_streaks"))
     impacts = decision_impacts(m, outcomes, decisions, harm.get("events") or {})
+    if value.get("available"):
+        value["lost_to_decisions"]["harm_beside"] = harm_beside(value, harm, impacts)
     ref = score_reference(m, load_reference(sd), uid_names(rd.fleet, rd.truth))
     act = vehicle_activity(m, rd.truth, platforms, rd.fleet)
     costs, sha, why = load_costs(costs_path)
-    cost = compute_cost(m, run, value, outcomes, act, costs, sha, why)
+    cost = compute_cost(m, run, value, outcomes, act, costs, sha, why, tr)
     cost["activity"] = act
     hub = compute_hub(m, rd.truth, pl, platforms, costs, tr)
     queue = compute_queue(m, decisions, over, run.get("clock"))

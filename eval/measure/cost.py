@@ -1,7 +1,8 @@
 """Operating cost, beside value and never blended with harm (METRICS.md section 8): a notional
 cost list (sim/costs.toml) applied to what the run did, by component; cost per delivery, the
 operator's share of it, and the margin (value earned less cost) per operator-hour and per
-run-hour."""
+run-hour; the margin on net value (less the commitments' penalties); and the vehicles lost, what
+replacing them costs and the deliveries their lost hours could have made (section 8.5)."""
 
 from __future__ import annotations
 
@@ -51,8 +52,65 @@ def loads_count(m: Model) -> int:
     return sum(1 for p in m.parcels.values() for e in p.events if e["kind"] == "parcel" and e["state"] == "loaded")
 
 
+def vehicle_losses(m: Model, outcomes: dict[str, dict[str, Any]], tr: dict[str, Any] | None,
+                   costs: dict[str, Any] | None) -> dict[str, Any]:
+    """The vehicles lost in the run (METRICS.md 8.5): a battery empty in the air (the vehicle comes
+    down where it is, and the simulator never flies it again). Each is out of service for the rest
+    of the run, as `[loss] recovery_h` (longer than any run) says, and is charged its platform's
+    capital (a replacement) and `[loss] retrieval_h` of a hub worker. The knock-on: the hours it is
+    out, and the deliveries it would have made in them at its own pace before the loss (an upper
+    bound: none were lost when the others stood idle), at the run's mean earned value a delivery."""
+    if not tr or not tr.get("available", True) or "battery_empty" not in tr:
+        return {"available": False, "reason": "no truth samples: a vehicle lost cannot be seen"}
+    loss = (costs or {}).get("loss") or {}
+    plat_costs = (costs or {}).get("platform") or {}
+    rec_h = _num(loss.get("recovery_h"))
+    ret_h = _num(loss.get("retrieval_h")) or 0.0
+    hub = (costs or {}).get("hub") or {}
+    wage, loaded = _num(hub.get("handler_wage_usd_per_h")), _num(((costs or {}).get("operator") or {}).get("loaded_factor"))
+    delivered = [o for o in outcomes.values() if o["state"] in ("on_time", "late")]
+    per_delivery = (sum(o["earned"] for o in delivered) / len(delivered)) if delivered else 0.0
+    by_uid: dict[str, list[float]] = {}
+    for p in m.parcels.values():
+        for e in p.events:
+            if e["kind"] == "parcel" and e["state"] == "delivered" and e.get("uid"):
+                by_uid.setdefault(str(e["uid"]), []).append(e["t"])
+    events = []
+    seen: set[str] = set()
+    for e in sorted(tr.get("battery_empty") or [], key=lambda e: e["t"]):
+        uid = str(e.get("uid"))
+        if not e.get("airborne") or uid in seen:
+            continue
+        seen.add(uid)
+        t = float(e["t"])
+        plat = (m.vehicle_platform or {}).get(uid)
+        cap = _num((plat_costs.get(plat) or {}).get("capital_usd")) if plat else None
+        out_h = max(0.0, m.end_s - t) / 3600.0
+        if rec_h is not None:
+            out_h = min(out_h, rec_h)
+        made = sum(1 for x in by_uid.get(uid, []) if x <= t)
+        pace = made / (t / 3600.0) if t > 0 else 0.0
+        events.append({"uid": uid, "platform": plat, "t_s": round(t, 1), "hours_out": round(out_h, 3),
+                       "deliveries_before": made, "deliveries_forgone_at_its_pace": round(pace * out_h, 2),
+                       "value_forgone_usd": round(pace * out_h * per_delivery, 2),
+                       "replacement_usd": cap,
+                       "retrieval_usd": _r(ret_h * wage * loaded) if wage is not None and loaded is not None else None})
+    rep = [x["replacement_usd"] for x in events]
+    ret = [x["retrieval_usd"] for x in events]
+    return {"available": True, "vehicles_lost": len(events), "events": events,
+            "vehicle_hours_out": round(sum(x["hours_out"] for x in events), 3),
+            "deliveries_forgone_at_own_pace": round(sum(x["deliveries_forgone_at_its_pace"] for x in events), 2),
+            "value_forgone_usd": round(sum(x["value_forgone_usd"] for x in events), 2),
+            "replacement_usd": None if any(v is None for v in rep) else round(sum(rep), 2),
+            "retrieval_usd": None if any(v is None for v in ret) else round(sum(ret), 2),
+            "total_usd": None if any(v is None for v in rep + ret) else round(sum(rep) + sum(ret), 2),
+            "recovery_h": rec_h,
+            "counted": "a battery empty in the air; a vehicle out for other causes (a fault, a hub closed) is not seen yet"}
+
+
 def compute_cost(m: Model, run: dict[str, Any], value: dict[str, Any], outcomes: dict[str, dict[str, Any]],
-                 activity: dict[str, Any], costs: dict[str, Any] | None, sha: str | None, why: str | None) -> dict[str, Any]:
+                 activity: dict[str, Any], costs: dict[str, Any] | None, sha: str | None, why: str | None,
+                 tr: dict[str, Any] | None = None) -> dict[str, Any]:
     hours = m.end_s / 3600.0
     operators, op_note = operators_of(run)
     op_hours = operators * hours
@@ -137,6 +195,10 @@ def compute_cost(m: Model, run: dict[str, Any], value: dict[str, Any], outcomes:
         deliveries_from = "parcels delivered (no job events: value unknown)"
     per_del = (lambda x: _r(x / deliveries, 4) if x is not None and deliveries else None)
     margin = earned - total if earned is not None and total is not None else None
+    # the margin on net value: earned less the commitments' penalties (METRICS.md 2.7), less cost
+    net = _num(value.get("net_value_usd")) if value.get("available") else None
+    net_margin = net - total if net is not None and total is not None else None
+    losses = vehicle_losses(m, outcomes, tr, costs)
     out: dict[str, Any] = {
         "available": True,
         **head,
@@ -163,6 +225,12 @@ def compute_cost(m: Model, run: dict[str, Any], value: dict[str, Any], outcomes:
         "margin_per_operator_hour_usd": _r(margin / op_hours) if margin is not None and op_hours > 0 else None,
         "margin_per_run_hour_usd": _r(margin / hours) if margin is not None and hours > 0 else None,
         "margin_per_delivery_usd": per_del(margin),
+        "net_value_usd": net,
+        "net_margin_usd": _r(net_margin),
+        "net_margin_per_run_hour_usd": _r(net_margin / hours) if net_margin is not None and hours > 0 else None,
+        "losses": losses,
+        "net_margin_after_losses_usd": (_r(net_margin - losses["total_usd"])
+                                        if net_margin is not None and losses.get("total_usd") is not None else None),
         "not_counted": ("insurance, the hub's rent and chargers, software and its people, supervisors above the "
                         "operator, a model's spend (under oversight.quality.arm.model_spend), and harms, which are "
                         "never priced"),

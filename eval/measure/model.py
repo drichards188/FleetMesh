@@ -38,6 +38,8 @@ class Job:
     late_is_harm: bool
     synthetic: bool = False
     mode: str = "last_mile"
+    # its commitment, by value from the `job` event (prices 2026-12-05 on; None before)
+    commitment: dict[str, Any] | None = None
 
 
 @dataclass
@@ -245,7 +247,8 @@ def build(rd: RunDir) -> Model:
                     distance_km=data.get("distance_km"), price=float(data.get("price_usd") or 0.0),
                     ordered_s=float(data.get("ordered_s", t)), due_s=float(data.get("due_s", t)),
                     decay=list(data.get("decay") or [[0, 1.0]]), late_is_harm=bool(data.get("late_is_harm")),
-                    synthetic=bool(data.get("synthetic")), mode=str(data.get("mode") or "last_mile"))
+                    synthetic=bool(data.get("synthetic")), mode=str(data.get("mode") or "last_mile"),
+                    commitment=data.get("commitment") if isinstance(data.get("commitment"), dict) else None)
             elif kind == "parcel" and pid:
                 p = parcel(pid)
                 state = data.get("state")
