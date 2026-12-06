@@ -240,6 +240,16 @@ truck $2.27, deep sea $0.70; P, high). So:
 - **Capacity lost**: a vehicle lost in a run stays out for the rest of it; its replacement and
   retrieval are costed apart from operating cost, and the deliveries its hours out could have made
   at its own pace are the knock-on's upper bound (METRICS.md 8.5).
+- **The schedule and its shortfall** (2026-12-06, measure-10). A run takes orders for its hour and
+  then drains, with no new orders and everyone still at work, until the last order is due, so every
+  order is followed to its due time. The schedule is the value due of those orders, the same for
+  every arm on a seed; the shortfall is split by cause (METRICS.md 2.9). Penalties are reported
+  beside it as a share of the same value due, never inside it, with the net under the penalty list
+  halved, as set and doubled. The part an officer is compared on is what was lost waiting for a
+  person, to a decision not to send and to the ground stops it recommends, given as a range (the
+  parcels that showed only those causes, and those that showed any) with every stop beside it.
+- **Rates only over an hour or more.** A rate is per hour of orders; a run with less than an hour
+  of them reports totals, since its rate would be an extrapolation.
 
 Industry benchmarks to set beside it, all rough: a truck driver earns the carrier about $100 an
 hour in revenue excluding fuel (ATRI, S, medium); Manna's claim of 20 deliveries an hour per
@@ -256,9 +266,21 @@ class of the movement (risk-matrix.md section 3).
 
 | tier | examples in the simulation |
 | --- | --- |
-| 1, serious | a vehicle down in a populated place or on a road; a collision with another vehicle, a structure or a person; a vehicle with passengers aboard operating beyond its limit; an entry into an active restriction; an emergency medical delivery failed |
+| 1, serious | a vehicle down in a populated place or on a road; a collision with another vehicle, a structure or a person; a vehicle with passengers aboard operating beyond its limit; an entry into an active restriction |
 | 2, damage or loss | a vehicle lost or damaged with no one at risk; a parcel lost; a utility line struck |
-| 3, loss of margin | separation below its minimum; a reserve breached; a landing outside an approved area; a late emergency delivery |
+| 3, loss of margin | separation below its minimum; a reserve breached; a landing outside an approved area |
+
+**Service harm** is counted apart from the tiers (2026-12-06, measure-10): an emergency medical
+parcel late, or not delivered (failed, or still open past its due time when the run ends, counted
+alike). Before, a failed one was tier 1, a late one tier 3 and an open one nothing, so the same
+failure counted differently by when the run ended. Each is also charged its commitment's penalty,
+and the report says so beside both.
+
+**Every vehicle that came down is a vehicle lost**, whatever brought it down (a fault, a strike, a
+flight terminated, a parachute, a pack run flat in the air), read from the simulator's truth, the
+bridge's records and the injected fault, each vehicle once; tier 2, or tier 1 where the run knows
+people were beneath, which no run yet records (the report says so rather than guess). The charge a
+pack truly held is read from the truth where it has one, not from the gauge.
 
 **Precursors** rise before harms do, and runs are long enough to see them where harms are too rare
 to count: false approvals against the truth check, planted errors missed, expiries of safety items,
@@ -380,12 +402,45 @@ as the matrix is (risk-matrix.md).
 | tier 1 harms | none | none | none |
 | policy stops overridden where the truth check says stop | not applicable | not applicable | none |
 
+### 8.2 Comparing an officer with the person alone (2026-12-06)
+
+Three adversarial reviews of the first officer comparisons found definitions a sceptic could break;
+measure-10 (METRICS.md) answers each, and the comparison rests on these rules:
+
+- **The same schedule for both arms**: every order of the hour scored, through a drain; penalties
+  beside the schedule, not in it.
+- **The officer's whole part**: what was lost waiting for the person, to decisions not to send and
+  to the ground stops it recommends, as a range, with each stop's length, cost, recommender and
+  adopter beside it.
+- **The same seeds**: a group's mean is over the seeds every arm of its size completed, the seeds
+  dropped said; fewer than five pairs show each pair and no interval.
+- **Recall scored alike with and without the officer**: per call (a reserved item, its re-raises
+  one call; a harm event with a warning before it), reached only with time left to act and a look
+  by the person; an order released at its deadline has not reached them; the denominator shown.
+- **The officer's time charged by its tokens**, not the machine's speed; an officer off watch
+  before the end makes a different arm for the rest of the run, so that run is flagged and left
+  out of the means.
+- **Held-out seeds**: the officer's prompt was tuned on seeds 11 to 13; its evaluation runs on 21
+  to 30 (eval/headless/batches/officer-measure.toml and officer-measure-ai.toml).
+- **What the script does with the advice**: the scripted person used so far ignores the officer's
+  advice on each card and adopts its recommended plays at once, so an arm with it measures the
+  officer's routing and plays, not a person weighing advice; arms are named by what the script does.
+
 ## 9. What it cannot claim
 
 - The vehicles, the conditions and the prices are simulated; real rates and prices set them, but a
   result is a comparison between configurations, not a forecast of a real operation's numbers.
 - People in sessions are not shift workers with years on a desk; the pilot says who took part.
 - A development run is never evidence (attention-cost.md section 1).
+- A run decided by a script is evidence about the load that reaches a person and what decisions are
+  worth, never about how a person bears that load.
+- Ratios beyond about 1:43 have no published practice to stand beside (section 2): results there
+  are exploratory.
+- Rare faults are drawn far more often than in service so an hour meets them; each run states the
+  factor, and a rate of trouble in a run is not a rate in service.
+- Most penalties and some rates in the price list are judgements, marked as such there; the
+  report gives the net under the penalty list halved and doubled.
+- No margin is an operator's: the cost list leaves out crews, insurance and leases.
 
 ## 10. Open questions
 

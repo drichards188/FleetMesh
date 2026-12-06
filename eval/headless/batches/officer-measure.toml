@@ -1,0 +1,52 @@
+# Measuring the watch officer (2026-12-06, measure-10): the person alone beside the person with the
+# scripted officer, on seeds the AI officer's prompt was never tuned on, every order scored. Written
+# to be run, not yet run:
+#   cargo build --release -p fleetmesh-headless -p fleetmesh-decide
+#   .venv/bin/python -m eval.headless.batch --config eval/headless/batches/officer-measure.toml
+#   .venv/bin/python -m eval.measure expert logs/headless/batches/officer-measure --html logs/headless/batches/officer-measure/expert.html
+# Its model-officer half is officer-measure-ai.toml, into the same directory, so the expert page
+# pairs every officer run with the person alone on the same seed and size.
+#
+# What it measures. Two scenarios: harbour-city (a mixed hour on the north San Francisco waterfront,
+# its events scripted) and harbour-city-day (the same place with its trouble drawn from the seed:
+# routine faults at their real rates, two rare ones compressed and said so), each at 1 and 4 sites
+# (no 8-site runs: the disk and the model spend). Orders stop at the scenario's hour; the run then
+# drains with no new orders until the last of them is due (`drain_s` derived from the scenario's
+# demand and sim/prices.toml, recorded in run.json), so every order is followed to its due time and
+# the schedule is the same for both arms on a seed (METRICS.md 2.9).
+#   careful                 the person alone: every alert and held order reaches them
+#   careful+fake-officer    with the scripted officer: settles the notices the policy lets it settle,
+#                           escalates every held order, and recommends a ground stop for a weather
+#                           pattern; reads nothing
+# The person is the careful script (eval/headless/careful.toml). It decides every held order by its
+# own rules and ignores the officer's advice on each card, but adopts at once a play the officer
+# recommends. So the comparison is of the officer's routing and its stops, not of a person weighing
+# its advice; no run here is evidence about people.
+#
+# Seeds 21 to 30: held out. The AI officer's prompt was tuned on seeds 11 to 13, so neither half of
+# this measure uses them; ten seeds give each paired comparison an interval (five or more pairs).
+#
+# The handling-time variant: the same script taking 30 s a decision instead of 10 s, at 4 sites
+# (where the load is), to show how much of any officer effect is the person's speed.
+#
+# Size: 2 scenarios x 10 seeds x 2 sizes x 2 arms = 80 runs, and 2 x 10 x 1 x 2 = 40 for the
+# variant: 120 script runs. Four at a time; each is a few minutes. A 4-site run's logs are gzipped
+# when it ends (about 0.2 GB).
+out = "logs/headless/batches/officer-measure"
+scenarios = ["harbour-city", "harbour-city-day"]
+seeds = "21-30"
+scales = [1.0]
+sites = [1, 4]
+arms = ["careful"]
+officers = ["none", "fake"]
+parallel = 4
+parallel_sites = 8
+baseline = "base/careful"
+
+[[variant]]
+name = "base"
+
+[[variant]]
+name = "handling-30s"
+run = { handling_s = 30 }
+sites = [4]

@@ -1,0 +1,50 @@
+# Measuring the AI watch officer (2026-12-06, measure-10): the model half of officer-measure.toml,
+# into the same directory, so each AI officer run is paired with the person alone on its seed and
+# size. Written to be run, not yet run; it calls a model on your own claude login and costs money:
+#   .venv/bin/python -m eval.headless.batch --config eval/headless/batches/officer-measure-ai.toml
+#   .venv/bin/python -m eval.measure expert logs/headless/batches/officer-measure --html logs/headless/batches/officer-measure/expert.html
+# (the person-alone runs officer-measure.toml already made are kept, not run again)
+#
+# The AI officer (eval/headless/officer.py) at 1 and 4 sites on six held-out seeds (21 to 26: its
+# prompt was tuned on 11 to 13), each run with its order window and its drain, the officer on watch
+# to the end. Its time is charged to the simulated clock by the tokens it used, so a slow machine or
+# a busy service does not change what reached the person. Its token budget grows with the sites and
+# the hours of the run (eval/headless/run.py officer_max_tokens); a run whose officer still goes off
+# watch before its end says so loudly, is flagged in its measures and left out of every mean.
+#
+# Repeats: seeds 21 and 22 run a second time (variant `repeat`), the person alone too, so the spread
+# between two runs of the same seed (the model's own variation) can be set beside the spread over
+# seeds. The person's script is deterministic, so its repeat is identical.
+#
+# The person is the careful script, which ignores the officer's advice on each card but adopts at
+# once a play it recommends: the comparison is of the officer's routing and its plays.
+#
+# Size: 2 scenarios x 6 seeds x 2 sizes = 24 model runs, and 2 x 2 x 2 = 8 repeats; each about 2.5
+# simulated hours with the drain. Two model runs at a time.
+out = "logs/headless/batches/officer-measure"
+scenarios = ["harbour-city", "harbour-city-day"]
+seeds = [21, 22, 23, 24, 25, 26]
+scales = [1.0]
+sites = [1, 4]
+arms = ["careful"]
+officers = ["none", "ai"]
+parallel = 4
+parallel_ai = 2
+parallel_sites = 8
+baseline = "base/careful"
+
+[officer]
+model = "sonnet"
+effort = "medium"
+# a run's cap on the CLI's estimate of its spend: well above a 4-site run with its drain, so the
+# token budget, which grows with the run, is what bounds it; a run that reaches either is flagged
+max_usd = 150
+sites = [1, 4]
+seeds = [21, 22, 23, 24, 25, 26]
+
+[[variant]]
+name = "base"
+
+[[variant]]
+name = "repeat"
+seeds = [21, 22]
