@@ -477,11 +477,14 @@ fn run_and_jobs(text: &str, parcels: &Value) -> (Value, Vec<Value>) {
         let p = j["parcel"].as_str().expect("a job names its parcel");
         assert!(ids.insert(p.to_string()), "{p} has two jobs");
         let d = &j["data"];
-        let class = match d["priority"].as_u64() {
+        let by_priority = match d["priority"].as_u64() {
             Some(0 | 1) => "standard",
             Some(2) => "urgent",
             _ => "medical_emergency",
         };
+        // a commitment the demand drew for it (sim/prices.toml's connection or booked window) is
+        // its class in place of its priority's
+        let class = d["class"].as_str().filter(|c| matches!(*c, "connection" | "booked_window")).unwrap_or(by_priority);
         assert_eq!(d["class"], json!(class), "{j}");
         assert_eq!(d["mode"], json!("last_mile"));
         assert!(d["price_usd"].as_f64().is_some_and(|v| v >= 5.0) && d["distance_km"].as_f64().is_some_and(|k| k >= 0.0), "{j}");

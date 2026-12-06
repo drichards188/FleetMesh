@@ -65,7 +65,7 @@ mass_kg = [0.2, 4.0]
 # (with its planes, and its car kerb beside it) some up to 2.6 kg, near or over a drone's limit, which
 # the dispatcher gives a plane or a car; the kerb and the dock heavier ones
 mass_by_hub = { "hub-marina" = [0.2, 2.6], "hub-pier" = [0.2, 2.0], "hub-marina-kerb" = [0.5, 10.0], "hub-pier-dock" = [0.5, 15.0] }
-priority_mix = [0.02, 0.60, 0.30, 0.08]
+priority_mix = [0.02, 0.68, 0.3, 0.0]  # no medical emergencies drawn: unsourced (dispatch.md)
 due_s = 1800
 # a boat's parcel is due in an hour and a half (its run across the Bay)
 due_by_hub = { "hub-pier-dock" = 5400 }
@@ -77,7 +77,7 @@ due_by_hub = { "hub-pier-dock" = 5400 }
 # shares and cut-offs are judgements: a connection to the ferries and the line-haul at the
 # terminals 25 minutes after the parcel is ready, and a booked window that ends 45 minutes after.
 [demand.commitments]
-connection = { share = 0.10, due_s = 1500, hubs = ["hub-marina", "hub-pier", "hub-marina-kerb"] }
+connection = { share = 0.0, due_s = 1500, hubs = ["hub-marina", "hub-pier", "hub-marina-kerb"] }
 booked_window = { share = 0.15, due_s = 2700, hubs = ["hub-marina", "hub-pier", "hub-marina-kerb"] }
 
 # Marina Green's pads reach 120 m from its point: its 24 drones stand in a row 5 m apart east of it,

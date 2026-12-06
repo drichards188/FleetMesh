@@ -19,14 +19,14 @@ from_s = 0
 hubs = ["hub-crissy"]
 zones = ["dz-wind-01", "dz-wind-02", "dz-wind-03", "dz-wind-04", "dz-wind-05", "dz-wind-06", "dz-wind-07", "dz-wind-08", "dz-wind-09", "dz-wind-10", "dz-wind-11", "dz-wind-12", "dz-wind-13", "dz-wind-14", "dz-wind-15", "dz-wind-16", "dz-wind-17", "dz-wind-18", "dz-wind-19", "dz-wind-20", "dz-wind-21", "dz-wind-22", "dz-wind-23", "dz-wind-24", "dz-wind-25", "dz-wind-26", "dz-wind-27", "dz-wind-28", "dz-wind-29", "dz-wind-30", "dz-crissy-pad"]
 mass_kg = [0.2, 2.4]
-priority_mix = [0.05, 0.60, 0.28, 0.07]
+priority_mix = [0.05, 0.67, 0.28, 0.0]  # no medical emergencies drawn: unsourced (dispatch.md)
 due_s = 1500
 
 # Commitments (sim/prices.toml's classes; docs/design/delivery-orders.md section 13), drawn from a
 # stream of the seed of their own: shares and cut-offs are judgements. Connections to the line-haul
 # 20 minutes after the parcel is ready meet the gusts; booked windows end 40 minutes after.
 [demand.commitments]
-connection = { share = 0.10, due_s = 1200 }
+connection = { share = 0.0, due_s = 1200 }
 booked_window = { share = 0.15, due_s = 2400 }
 
 # In the air when the run starts (docs/design/scenarios.md section 4): the previous watch's

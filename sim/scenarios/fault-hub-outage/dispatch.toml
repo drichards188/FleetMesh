@@ -21,13 +21,13 @@ until_s = 240
 hubs = ["hub-crissy", "hub-marina"]
 zones = ["dz-wind-02", "dz-wind-03", "dz-wind-05", "dz-wind-06", "dz-wind-08", "dz-wind-10", "dz-wind-11", "dz-wind-12", "dz-wind-13", "dz-wind-14", "dz-wind-17", "dz-wind-18", "dz-wind-20", "dz-wind-24", "dz-wind-29"]
 mass_kg = [0.3, 1.5]
-priority_mix = [0.05, 0.7, 0.2, 0.05]
+priority_mix = [0.05, 0.75, 0.2, 0.0]  # no medical emergencies drawn: unsourced (dispatch.md)
 due_s = 1500
 
 # Commitments (sim/prices.toml's classes), drawn from a stream of the seed of their own: shares and
 # cut-offs are judgements. A connection falls due inside the run; a booked window after it.
 [demand.commitments]
-connection = { share = 0.15, due_s = 240 }
+connection = { share = 0.0, due_s = 240 }
 booked_window = { share = 0.15, due_s = 1200 }
 
 [[parcel]]

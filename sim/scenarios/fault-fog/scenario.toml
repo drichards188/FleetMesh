@@ -15,16 +15,16 @@ policy = "sim/policy.toml"
 # so the demonstration always shows it; no other traffic, so the fault is alone
 order = 21
 brief = """
-Eight drones at the Crissy Field hub, three out on deliveries at the start, parcels arriving about three a minute. At 40 s marine stratus rolls in over the hub and the Presidio, visibility about 1,100 m for three and a half minutes (SFO sees under 500 instrument hours a year, about 6%, mostly summer mornings: NOAA). What happens: inside the bank, every departure is in the drones' soft visibility band (800 to 1,500 m). What the engine does on its own: the weather rule holds each departure for a person (WX_VISIBILITY_MARGINAL); drones already out carry on. What reaches the watch officer: a held order every few seconds, all for the same reason at the same hub. What reaches the person: one pattern, the weather at Crissy Field (an incident of the held departures), not one card per drone. A good decision: answer the pattern once: hold departures until the bank lifts (or send only short trips under the cloud), rather than item by item. At stake: a medical parcel for a clinic 0.5 km away, ready at 1 min and due at 3.5 min, inside the bank ($50 and a harm when missed), and the connections in the demand: holding every departure is not free.
+Eight drones at the Crissy Field hub, three out on deliveries at the start, parcels arriving about three a minute. The person is the remote operations supervisor on watch: they may stop departures, close an area to the fleet, stand vehicles down, move a hub's work elsewhere and decide for a vehicle that waits for them; they do not certify a repair or return a vehicle to service (maintenance does). Shortly after the start marine stratus rolls in over the hub and the Presidio, visibility about 1,100 m for three and a half minutes (SFO sees under 500 instrument hours a year, about 6%, mostly summer mornings: NOAA). The drones fly under 14 CFR 107.51(c): flight visibility of at least 3 statute miles (4,828 m) from the control station; inside the bank no drone may take off, and those out are flying below the minimum. What the engine does on its own (rules 25): the visibility rule refuses each departure, charged to the conditions; new orders at the hub are declined at intake while it is under the minimum (a lost sale, with its reason); drones already out carry on. What reaches the person: hub_weather once, with what is out and what waits, and controls: bring the drones in the air home with a ground stop that lifts itself when the weather is back within limits, and hand the hub's parcels (and new orders) to ground couriers until then. A good decision: both, at once. A bad one: acknowledge and let the drones out finish in the fog, and turn customers away. At stake: a medical parcel for a clinic 0.5 km away, ordered shortly after the fog arrives and due five minutes later ($50 and a harm when missed): declined if nothing is done, by courier if the person diverts the hub.
 """
 
 [summary]
-headline = "Fog over the hub holds every departure for the same reason: one pattern, not a card each"
+headline = "Fog below the drones' visibility minimum: bring those out home and send what waits by courier"
 bullets = [
-  "40 s: visibility falls to about 1,100 m over the hub and the Presidio",
-  "every departure is held for WX_VISIBILITY_MARGINAL",
-  "one incident reaches the person: the fog at Crissy Field",
-  "about 4 min: the bank lifts",
+  "shortly after the start: visibility falls to about 1,100 m over the hub, under the 4,828 m minimum",
+  "no departure: the visibility rule refuses each; new orders at the hub are declined",
+  "the person is asked once (hub_weather): a ground stop that lifts itself, and ground couriers",
+  "about four minutes in: the bank lifts",
 ]
 
 # the place's baked grids (eval/headless/bake_world.py), from the repository root

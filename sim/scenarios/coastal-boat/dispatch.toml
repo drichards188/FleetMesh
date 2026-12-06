@@ -39,7 +39,7 @@ hubs = ["hub-pier", "hub-pier", "hub-pier-dock"]
 zones_by_hub = { "hub-pier-dock" = ["dz-pier-dock", "dz-sausalito-mooring"] }
 zones = ["dz-harbour-01", "dz-harbour-02", "dz-harbour-03", "dz-harbour-04", "dz-harbour-05", "dz-harbour-06", "dz-pier-dock"]
 mass_kg = [0.2, 2.0]
-priority_mix = [0.1, 0.6, 0.25, 0.05]
+priority_mix = [0.1, 0.65, 0.25, 0.0]  # no medical emergencies drawn: unsourced (dispatch.md)
 due_s = 1800
 
 # Commitments (sim/prices.toml's classes), drawn from a stream of the seed of their own: a share of

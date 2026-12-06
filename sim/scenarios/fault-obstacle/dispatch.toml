@@ -22,7 +22,6 @@ mass_kg = 1.0
 aboard = "DRONE 1"
 progress = 0.25
 due_s = 240
-priority = 3
 
 [[parcel]]
 id = "p-kerb-2"
@@ -31,7 +30,6 @@ to = "dz-wind-02"
 mass_kg = 0.9
 ready_s = 120
 due_s = 150
-service = "connection"
 
 [[hub]]
 id = "hub-crissy"

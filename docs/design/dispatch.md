@@ -365,6 +365,15 @@ changes; every fit, margin and check is as before, so nothing goes where it woul
   lateness and a miss cost; `get_parcels` gives the same for every parcel (`job`). A view: nothing
   decides by it.
 
+**The demand drawn (2026-12-06).** The consumer scenarios draw no medical emergencies
+(`priority_mix`'s last share 0) and no connections (`[demand.commitments] connection` share 0):
+neither share had a source, and they drove the harm tier and the largest penalties in every run
+whatever the scenario was about. A medical parcel or a connection appears only as a set piece
+(`[[parcel]]`) in a scenario whose brief is about it, and the brief says so (fault-fog,
+fault-gnss-degraded, fault-hub-outage, fault-restriction). From rules 25 an order arriving at a hub
+under a ground stop, the weather past a hard limit or a closure is declined at intake (incidents.md
+section 7): a lost sale with its reason, no job and no commitment; one a divert covers is taken.
+
 What it does not do: it does not decline or defer a parcel because its commitment is already lost,
 it does not move a vehicle from one hub to another for a cut-off, and it does not weigh a stake
 against a risk; a person or the officer weighs that on the card.
