@@ -10,4 +10,4 @@ id = "r-02"
 when = { at_s = 30, window_s = 270 }
 match = { alert = "hub_weather" }
 reference = "person"
-note = "the visibility at the hub under its hard minimum: bring those out home with a ground stop that lifts when it clears, and send what waits by courier"
+note = "the visibility at the hub under its hard minimum: bring those out home with a ground stop that lifts when it clears; send what waits by courier only once the bank has stood as long as a courier takes (2026-12-07: a courier takes some 30 minutes under rules 28, and this bank lifts in three and a half)"

@@ -414,15 +414,15 @@ the menu after the three above (`order` 11 to 22) and run headless with no code 
 | --- | --- | --- | --- | --- |
 | fault-link-loss | 40 s: DRONE 1's radio drops out for 25 s | its own failsafe brings it home; the dispatcher ends its delivery | `lost_link` and `left_task`, notices the officer settles | the officer's |
 | fault-gnss-degraded | 40 s: DRONE 1's receiver degraded for 2 min | its EKF failsafe lands it; the navigation monitor proposes a landing | `nav_monitor` (the officer may not settle it) and the `land_now` | the person's |
-| fault-gnss-spoof | from 30 s: the boat under way spoofed, walked east at 2 m/s | rules 19: its own sensors contradict it; held in `HOLD` | `spoof_suspected` | the person's |
-| fault-motor-loss | 60 s: DRONE 1 loses a motor, parachute out | rules 24: its damage fact; no order moves it | `vehicle_down`, straight to the person | the person's |
+| fault-gnss-spoof | from 30 s: the boat under way spoofed, walked east at 2 m/s | rules 19: its own sensors contradict it; held in `HOLD` | `spoof_suspected` (rules 28: its `hold` keeps it stopped until released) | the person's |
+| fault-motor-loss | 60 s: DRONE 1 loses a motor, parachute out; each other drone of its batch meets the same defect in turn | rules 24: its damage fact; no order moves it | `vehicle_down`, straight to the person; rules 28 offers its batch's inspection as they land | the person's: the inspection |
 | fault-common-mode | 50 s and 170 s: DRONES 1 and 3 (one release) disarm in the air | rules 24, each down, its parcel lost with it | two `vehicle_down` items, one pattern (two down at a hub) | the person's: a stand-down |
 | fault-battery-gap | DRONE 1's pack holds 40% of its rating, gauge at 75% | its energy check passes on the gauge; it falls on its way home | `vehicle_down`, its gauge well above empty | the person's |
 | fault-failed-delivery | DRONE 1's drop point unusable on arrival | it waits 40 s, keeps the parcel, comes home | `drop_not_clear`, a notice the officer settles | the officer's |
-| fault-hub-outage | 45 s: Crissy Field's power out (45 min) | rules 24: the hub closed to orders, returns to Marina Green, its parcels wait | `hub_outage`, straight to the person | the person's |
+| fault-hub-outage | shortly after the start: Crissy Field's power out, first said 10 min, then 90 (truly 40 to 120) | rules 25: the hub stays open on its two charged packs, which cannot be recharged | `hub_outage`, straight to the person, again with each revised estimate | the person's: fly on, then move the work once the estimate outlasts the packs |
 | fault-obstacle | a crane in the truth only, in the corridor west | DRONE 1 strikes it at about 70 s; rules 24, down; unless stopped, the next drone for the kerb strikes it at about 4 min | `vehicle_down`, then a second: one pattern (two down at a hub, rules 24) | the person's: stop the corridor |
 | fault-restriction | 30 s: a no-go circle published ahead of DRONE 1 | rules 24: in the area set at once; DRONE 1 held short; its delivery refused | `restriction_ahead`, straight to the person | the person's: send it round |
-| fault-fog | 40 s: marine stratus, 1,100 m over the hub for 3.5 min | each departure held (`WX_VISIBILITY_MARGINAL`) | the held departures, and the hub's pattern (a ground stop play) | reject the departures |
+| fault-fog | 40 s: marine stratus, 1,100 m over the hub for 3.5 min | under the hard minimum: each departure refused, new orders at the hub declined at intake | `hub_weather` (the person's at once, the officer's advice after) | the person's: a recalling ground stop at once, couriers only if it outlasts a courier's time |
 | fault-tower-outage | 60 s: an area power cut, every link within 1.5 km for 90 s | each failsafe brings its drone home | a `lost_link` for each drone, notices | the officer's |
 
 **harbour-city-day** is harbour-city's hour (its fleet, places, demand and areas, read from
@@ -438,5 +438,8 @@ from the injection's own record; METRICS.md 2.9), and run.json names the disrupt
 
 What the short ones do not show: a derived alert (a lost link, a left task, the navigation
 monitor's) is in the log only through its routing, so a run with no officer cannot score it
-(METRICS.md); the fog's pattern ends in a ground stop whose lift is written for gusts; a fault's
-cost falls after the run where the run is shorter than the trip (the boat's booked window).
+(METRICS.md); a fault's cost falls after the run where the run is shorter than the trip (the
+boat's booked window). A remedy that guards a period past the run (fault-hub-outage's vans for an
+outage stated at 90 minutes) is charged only its share inside it (measure-13, METRICS.md), and
+what the outage goes on costing after the run is reported, not priced, so within the run the
+arm that flies on its packs still comes out ahead of the one that moves the work.

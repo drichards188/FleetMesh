@@ -524,7 +524,7 @@ may still recommend a control on its card. Changed on 2026-12-06 in bold.
 | `traffic_conflict`, `traffic_noncooperative_near` | other traffic automation keeps clear of | officer | automation holds clear and tries again |
 | `nav_monitor` | the navigation monitor held or landed a vehicle | **officer** (was the person's) | its order is decided as any order is, and one away from a hub reaches the person as its own card |
 | `hold_energy` | automation put an aircraft first into its hub, and diverts it if it would not last; from rules 28 also one that waited in the air short of energy (held short of an area, sequenced at a drop zone), brought home | **officer** (was the person's) | a notice of what automation did; the vehicle that lands away is its own card |
-| `parcel_at_risk` (rules 28) | a parcel's earliest arrival by air is past its due time or cut-off less `[alerts] at_risk_margin_s` | officer when its card offers nothing (a notice); the person's when a courier can save it and its stake is worth one | the dispatcher already sends it first; a courier (`courier`) is the one control that changes the outcome |
+| `parcel_at_risk` (rules 28) | a parcel's earliest arrival by air is past its due time or cut-off less `[alerts] at_risk_margin_s` | officer when its card offers nothing and its lateness is no harm (a notice); the person's when its lateness is a harm (the alert is high: whoever waits is told, or it is ordered another way; 2026-12-07), or when a courier can save it and its stake is worth one | the dispatcher already sends it first; a courier (`courier`) is the one control that changes the outcome |
 | `return_failed` | automation stopped bringing a vehicle home | **person** (was the officer's) | where it goes now is a new decision, and nothing else answers it |
 | `may_be_running` | an order the vehicle never confirmed may be running | person | what the vehicle is doing is unknown |
 | `spoof_suspected` | a healthy-looking fix that disagrees with dead reckoning; the vehicle is stopped | person | its position must be found by other means |
@@ -562,7 +562,7 @@ failed it.)
 | family | play the officer recommends | from |
 | --- | --- | --- |
 | weather, or several causes with weather among them | a **limits** play for the pattern's play codes when its facts sit well inside the hard limits (each margin at least a fifth of its soft band) and it is not worsening; a **ground stop** at or near them or worsening, lifted when **the pattern's own codes clear** for five minutes, as the checks read the weather (**rules 27 `lift = "codes"`**: until now the scripts' stop lifted with the wind); **none** for a pattern held only for codes no play answers (a dock's tide, a parcel's mass) | plays.toml |
-| vehicle down (two of one release or batch) | stand down what they share, close round each | the card's controls |
+| vehicle down (two of one release or batch) | stand down what they share (2026-12-07: a closure only round one that struck something) | the card's controls |
 | pack batch (two suspect packs of one batch; **rules 27**) | pull the pack batch | the card's controls |
 | traffic, separation, drop zone, link | none: automation is on it | |
 | navigation (a spoof joins it, **rules 27**) | none: the checks refuse what an untrusted fix cannot fly; each held order and each spoof escalated | |
@@ -579,17 +579,17 @@ to several hubs is not built.
 | disruption (where) | what reaches whom | the answer |
 | --- | --- | --- |
 | link dropout (fault-link-loss, harbour-city-day) | `lost_link` to the officer; `silent_long` straight; `may_be_running` the person's | the failsafe RTL; the person confirms a loss |
-| tower outage (fault-tower-outage) | many `lost_link` at once: a link pattern | no play; failsafes |
+| tower outage (fault-tower-outage) | many `lost_link` at once: a link pattern | no play; failsafes (rules 28's card offers a ground stop, which stands until lifted: not taken while the checks hold a departure the link cannot carry) |
 | GNSS degraded (fault-gnss-degraded, harbour-city-day) | `NAV_*` holds the person's; `nav_monitor` the officer's; the monitor's `land_now` straight | the monitor holds or lands; the person decides each order |
 | GNSS spoof (fault-gnss-spoof) | `spoof_suspected` the person's | find it by other means, keep it stopped |
-| motor loss (fault-motor-loss, harbour-city-day) | `vehicle_down` straight | close round it; stand down its release and batch, unless its hub's gusts were past the soft limit, when the weather is the cause: a ground stop that recalls, lifted by the gust (the down card's cause reads "motor" for an upset under a parachute) |
+| motor loss (fault-motor-loss, harbour-city-day) | `vehicle_down` straight | the inspection its card offers (rules 28: of its airframe batch, inspected as they land after one down, brought home until inspected after a second); no closure (2026-12-07: a failure of the aircraft leaves no hazard in the air); unless its hub's gusts were past the soft limit, when the weather is the cause: a ground stop that recalls, lifted by the gust |
 | common mode (fault-common-mode) | two `vehicle_down`: a vehicle down pattern | stand down the release |
 | weak pack (fault-battery-gap, harbour-city-day) | `pack_suspect` the person's (two of a batch a pattern); `landed_away` cause battery the person's; `hold_energy` the officer's | pull the pack batch; keep the aircraft for the crew |
 | failed attempt (fault-failed-delivery, harbour-city-day) | `drop_not_clear`, `delivery_failed` the officer's | retried; an urgent parcel's failure escalated ("Order again") |
 | hub outage (fault-hub-outage) | `hub_outage` straight | fly on its charged packs if back soon, divert if its estimate is longer than its packs last |
 | obstacle (fault-obstacle), fog or gust low strike (every scenario) | `vehicle_down` cause impact straight | close round it |
 | restriction (fault-restriction) | `restriction_ahead` the person's; `GEOFENCE_RESTRICTED` holds turned down | send it round, or home |
-| fog (fault-fog) and the day's marginal visibility (harbour-city-day) | `WX_VISIBILITY_MARGINAL` holds the person's, as a pattern; `hub_weather` past the hard limit the person's | limits well inside the limits, a ground stop lifted when the visibility clears at or past them |
+| fog (fault-fog) and the day's marginal visibility (harbour-city-day) | `WX_VISIBILITY_MARGINAL` holds the person's, as a pattern; `hub_weather` past the hard limit the person's | limits well inside the limits, a ground stop lifted when the visibility clears at or past them; past the hard limit a recalling ground stop at once and the hub's parcels to couriers only once it has stood as long as a courier takes (2026-12-07) |
 | wind upset (every scenario) | `vehicle_down` straight | as a motor loss in gusts |
 | traffic, ships, tide (harbour-city-day) | waited out by automation; `SEP_TRAFFIC_UNKNOWN` and `TIDE_DOCK_LEVEL` turned down; the rest the person's | as 8.3 |
 
@@ -627,7 +627,9 @@ to several hubs is not built.
 - **Visibility is read as the worst fresh sample anywhere** (delivery_rules.rs `weather`), not
   along the order's route as the ground and the water are (rules 6): one fog bank holds every
   hub's departures at once, at every site, so the 4-site flood is one cause seen at eight hubs.
-  Reading it where the order flies is a rules change left for the maintainer. A play lifted by
+  Reading it where the order flies is a rules change left for the maintainer. (Done in rules 28,
+  `VIS_ALONG_ROUTE_SINCE`, section 8.9; one cause seen at several hubs still makes one pattern
+  per hub.) A play lifted by
   its codes reads the weather as the rule does (the worst fresh sample), so it is not lifted while
   departures are still held for the same fog elsewhere: lifted by the hub's own point, the first
   4-site check ended every visibility ground stop in five minutes.
