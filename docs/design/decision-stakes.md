@@ -36,7 +36,8 @@ What the first results say when read this way:
 1. **Shortfall from the schedule by cause** (reuses existing runs). Split value not captured
    into: lost to conditions, lost to hub capacity, lost waiting for a person, lost to a wrong
    decision, lost to harm. The officer's value is the decision-attributable part it removes, plus
-   harm avoided. Carry it through compare and the expert page.
+   harm avoided. Carry it through compare and the expert page. (Built 2026-12-05: METRICS.md
+   section 2.9, measure-9, the table eval/measure/causes.toml; a ground stop is a cause of its own.)
 2. **A seeded draw of disruptions of several types** (`disruptions.md` sections 3 and 4;
    `fleetmesh-kd2.1`, `kd2.5`). Five or six types from the catalog to start, drawn from the
    scenario seed so each seed is a different day: for example link loss over 10 s (8.5% of

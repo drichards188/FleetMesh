@@ -14,6 +14,8 @@ from typing import Any, Callable
 
 from . import VERSION
 from .core import NOT_EVIDENCE, cache_key, compute
+from .shortfall import rows as shortfall_rows
+from .value import CAUSE_LABEL as VALUE_CAUSE_LABEL, CAUSES as VALUE_CAUSES
 from .stats import bootstrap_mean_ci, mean
 
 BOOTSTRAP_SEED = 1
@@ -117,7 +119,53 @@ HEADLINE: list[tuple[str, str, Callable[[dict[str, Any]], Any], bool | None]] = 
      lambda m: _g(m, "hub", "air_waits_for_hub", "n"), None),
     ("air_wait_mean_s", "wait in the air for the fleet's sequencing, mean s",
      lambda m: _g(m, "hub", "air_waits_for_hub", "mean"), False),
+    # the shortfall from the schedule by cause (METRICS.md section 2.9): one row per cause of
+    # eval/measure/causes.toml, so a cause added there is compared with no change here
+    ("schedule_usd_per_hour", "the schedule (the value of every job due in the run), $ per run-hour",
+     lambda m: _g(m, "shortfall", "schedule_usd_per_hour"), None),
+    ("shortfall_usd_per_hour", "shortfall from the schedule, $ per run-hour",
+     lambda m: _g(m, "shortfall", "shortfall_usd_per_hour"), False),
+    *[(k, lab, (lambda c: lambda m: _g(m, "shortfall", "by_cause", c, "usd_per_hour"))(c), False)
+      for k, lab, c in shortfall_rows()],
+    ("shortfall_contested_share", "shortfall whose cause the precedence decided (share of the shortfall)",
+     lambda m: _contested_share(m), None),
+    # commitments, what decisions cost the schedule and the vehicles lost (METRICS.md sections 2.7,
+    # 2.8 and 8.5). Harm is not priced: read every money row beside the tier 1 and 2 rows above
+    ("net_value_per_hour_usd", "net value (earned less penalties), $ per run-hour",
+     lambda m: _g(m, "value", "net_value_per_hour_usd"), True),
+    ("net_capture_ratio", "net capture (net value of value offered)", lambda m: _g(m, "value", "net_capture_ratio"), True),
+    ("penalties_per_hour_usd", "penalties for commitments, $ per run-hour",
+     lambda m: _per_run_hour(_g(m, "value", "penalties_usd"), m), False),
+    ("penalties_missed_usd", "penalties for commitments missed, $",
+     lambda m: _g(m, "value", "penalties_by_kind_usd", "missed"), False),
+    ("penalties_late_usd", "penalties for commitments late, $", lambda m: _g(m, "value", "penalties_by_kind_usd", "late"),
+     False),
+    *[(f"penalties_{c}_usd", f"penalties charged to {VALUE_CAUSE_LABEL.get(c, c)}, $",
+       (lambda c: lambda m: _g(m, "value", "penalties_by_cause_usd", c))(c), False) for c in VALUE_CAUSES],
+    ("lost_to_decisions_usd", "lost to rejections and waiting for a person (value and penalties), $",
+     lambda m: _g(m, "value", "lost_to_decisions", "total_usd"), False),
+    ("lost_to_ground_stops_usd", "lost while a ground stop held its hub (value and penalties), $",
+     lambda m: _g(m, "value", "lost_to_decisions", "ground_stops_total_usd"), None),
+    ("vehicles_lost", "vehicles lost (a battery empty in the air)", lambda m: _g(m, "cost", "losses", "vehicles_lost"),
+     False),
+    ("vehicles_lost_usd", "vehicles lost: replacement and retrieval, $", lambda m: _g(m, "cost", "losses", "total_usd"),
+     False),
+    ("vehicles_lost_forgone_usd", "deliveries forgone while they were out (at most), $",
+     lambda m: _g(m, "cost", "losses", "value_forgone_usd"), False),
+    ("net_margin_per_run_hour_usd", "net margin (net value less operating cost), $ per run-hour",
+     lambda m: _g(m, "cost", "net_margin_per_run_hour_usd"), True),
 ]
+
+
+def _per_run_hour(x: Any, m: dict[str, Any]) -> float | None:
+    v, e = _num(x), _num(_g(m, "header", "end_s"))
+    return round(v / (e / 3600.0), 2) if v is not None and e else None
+
+
+def _contested_share(m: dict[str, Any]) -> float | None:
+    s = m.get("shortfall") or {}
+    tot, c = _num(s.get("shortfall_usd")), _num(_g(s, "contested", "usd"))
+    return round(c / tot, 4) if tot and c is not None else None
 
 
 def _dispersion(m: dict[str, Any], window: int) -> Any:

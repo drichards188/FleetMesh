@@ -1,0 +1,328 @@
+# The shortfall from the schedule, by cause (eval/measure/shortfall.py, METRICS.md section 2.9).
+#
+# Demand is fixed: the dispatcher generates orders at a set rate, and nothing the person or the
+# watch officer decides creates more. So decisions can only lose throughput or protect it. Each
+# parcel offered in the run that earned less than its price is charged, whole, to one cause, read
+# from its own records in the audit log; the causes and an explicit remainder ("not explained")
+# sum to the value not captured. Everything that says which record means which cause is here, so a
+# new cause (an injected fault, a penalty for a missed commitment) is added in this file, with no
+# change to the code. Changing this file changes the measures: its sha256 is in every run's
+# measures cache key and header.
+
+version = 1
+
+# The causes, in precedence order: when a parcel's history shows several, the first listed here
+# is charged (a failed parcel is first charged to what failed it: [[failure]] and [[ending]]
+# below). Each cause's `label` is what the tables and the page say. `fallback` takes a late or
+# unfinished parcel whose history shows none of them (travel alone outlasted its due time, or it
+# was still on its way at the end); `remainder` takes what nothing here explains: a code or a
+# failure this file does not name, a parcel with no history. The remainder is last.
+order = ["in_flight", "decision", "stop", "person", "conditions", "capacity"]
+fallback = "in_progress"
+remainder = "unexplained"
+# the part of the shortfall that oversight decides: what the watch officer can protect. A ground
+# stop is left out: it answers the conditions, and only its overstay is the person's (not split)
+decision_attributable = ["person", "decision"]
+
+[labels]
+in_flight = "harm or failure in flight"
+decision = "a decision not to send"
+stop = "a ground stop"
+person = "waiting for a person"
+conditions = "conditions"
+capacity = "capacity"
+in_progress = "late in service, or still on its way at the end"
+penalty = "a penalty for a missed or late commitment"
+unexplained = "not explained"
+
+# a word or two for a table's column
+[short]
+in_flight = "in flight"
+decision = "decision"
+stop = "ground stop"
+person = "a person"
+conditions = "conditions"
+capacity = "capacity"
+in_progress = "in service"
+penalty = "penalty"
+unexplained = "not explained"
+
+[explain]
+in_flight = "a try that failed after dispatch (the vehicle left its task, an abort, a command unanswered), or its vehicle lost"
+decision = "an order rejected by the person or turned down by the watch officer"
+stop = "an order withdrawn by a play the person adopted (a ground stop for a weather pattern): a decision taken for the conditions, of which only the time it stayed after they eased is the person's; that part is not split here"
+person = "a hold that expired unanswered or was withdrawn unanswered, or a held order answered after a material wait"
+conditions = "refused or held by a rule nobody could approve away: wind, visibility, water, airspace, other traffic, link, navigation, a drop zone not clear"
+capacity = "our own limits: the hub's sequencing and spacing, launch rate, no free vehicle or charged pack, payload, a vehicle not fit for the order"
+in_progress = "no cause above in its history: travel alone outlasted its due time, or it was on its way when the run ended"
+penalty = "what a commitment charges on top of the price not earned (METRICS.md section 2.7): its miss, or its lateness by the minute; each penalty is also kept under the cause its parcel was charged to"
+unexplained = "a code, an order's end or a failure this table does not name, or a parcel with no history in the log"
+
+# A wait counts as one of a parcel's causes only when it is material: at least `min_wait_s` and
+# at least `min_share` of the parcel's time not in service (an expiry, a rejection, a turn-down or
+# a failure always counts). A few seconds of the hub's sequencing beside half an hour of wind is
+# not a cause of the parcel's loss.
+[materiality]
+min_wait_s = 60.0
+min_share = 0.2
+
+# Before any vehicle took it, a parcel waits for one.
+[start]
+cause = "capacity"
+detail = "waiting for a free vehicle"
+
+# Reason codes (a wait's codes, the codes that refused an order or failed a parcel) to causes:
+# the first entry with a pattern that matches wins (`*` any run of characters). A wait or a
+# refusal with several codes is charged to the first of their causes in precedence order.
+[[code]]
+match = ["WX_VISIBILITY*", "WX_PRECIP*"]
+cause = "conditions"
+detail = "visibility and rain"
+
+[[code]]
+match = ["WX_CURRENT*", "WX_FLOOD*", "TIDE_*"]
+cause = "conditions"
+detail = "water (current, tide, depth)"
+
+[[code]]
+match = ["WX_*", "DZ_GUST_AT_ZONE", "ENERGY_WIND_NO_HEADWAY"]
+cause = "conditions"
+detail = "wind"
+
+[[code]]
+match = ["GEOFENCE_*", "AREA_*"]
+cause = "conditions"
+detail = "airspace (restrictions, no-go areas)"
+
+[[code]]
+match = ["SEP_TRAFFIC_*", "SEP_SHIP_*", "SEP_PICTURE_DEGRADED"]
+cause = "conditions"
+detail = "other traffic"
+
+[[code]]
+match = ["LINK_FAILSAFE_*"]
+cause = "capacity"
+detail = "a vehicle not set up for the order"
+
+[[code]]
+match = ["LINK_*", "LOST_LINK*"]
+cause = "conditions"
+detail = "link coverage"
+
+[[code]]
+match = ["NAV_*"]
+cause = "conditions"
+detail = "navigation (GNSS)"
+
+[[code]]
+match = ["DZ_NOT_APPROVED"]
+cause = "person"
+detail = "a drop zone waiting for approval"
+
+[[code]]
+match = ["DZ_IN_USE"]
+cause = "capacity"
+detail = "a drop zone in use by our own"
+
+[[code]]
+match = ["DZ_*", "DROP_NOT_CLEAR"]
+cause = "conditions"
+detail = "a drop zone not clear or not fit"
+
+[[code]]
+match = ["SEP_*"]
+cause = "capacity"
+detail = "the hub's sequencing and our own spacing"
+
+[[code]]
+match = ["ENERGY_*", "HUB_NO_PACKS"]
+cause = "capacity"
+detail = "energy (no charged pack or vehicle)"
+
+[[code]]
+match = ["PAYLOAD_*"]
+cause = "capacity"
+detail = "payload"
+
+[[code]]
+match = ["ORDER_HUB_CLOSED", "HUB_*"]
+cause = "capacity"
+detail = "the hub"
+
+[[code]]
+match = ["ABORT_*"]
+cause = "in_flight"
+detail = "aborted"
+
+# a check that failed with no code is named by its rule (eval/measure/model.py `_codes`)
+[[code]]
+match = ["readiness:*"]
+cause = "conditions"
+detail = "a vehicle's navigation or status not ready"
+
+[[code]]
+match = ["domain:*"]
+cause = "conditions"
+detail = "no way on the vehicle's surface (land, water)"
+
+# refused because its delivery window had already ended: late for whatever came before
+[[code]]
+match = ["ORDER_WINDOW_PASSED"]
+cause = "in_progress"
+detail = "its delivery window passed"
+
+# How the end of one of a parcel's orders charges it, matched in order: `to` is the state the
+# order ended in (intent.state), `decided` its own answer where given (reject, expired, withdrawn,
+# voided), `reason` a pattern on the end's reason. `cause = "codes"` charges the codes that refused
+# it (the submit check's, else its latest re-check's). Each end is also a moment in the parcel's
+# history: the time after it, to the parcel's next order, is the same cause's.
+[[ending]]
+to = "expired"
+cause = "person"
+detail = "a hold that expired unanswered"
+
+[[ending]]
+to = "rejected"
+decided = "reject"
+cause = "decision"
+detail = "rejected by the person"
+
+[[ending]]
+to = "rejected"
+cause = "codes"
+detail = "refused by the checks"
+
+[[ending]]
+to = "voided"
+reason = "*turned down by the watch officer*"
+cause = "decision"
+detail = "turned down by the watch officer"
+
+[[ending]]
+to = "voided"
+reason = "*play * by *"
+cause = "stop"
+detail = "withdrawn by a play (a ground stop)"
+
+[[ending]]
+to = "voided"
+reason = "*in the inbox too long*"
+cause = "person"
+detail = "withdrawn unanswered"
+
+[[ending]]
+to = "voided"
+reason = "*no longer covers the delivery with margin*"
+cause = "person"
+detail = "its battery ran down while held for a person"
+
+[[ending]]
+to = "voided"
+reason = "*drop zone is approved now*"
+cause = "person"
+detail = "a drop zone waiting for approval"
+
+[[ending]]
+to = "voided"
+decided = "voided"
+cause = "codes"
+detail = "refused at a re-check"
+
+[[ending]]
+to = "voided"
+cause = "capacity"
+detail = "withdrawn by the dispatcher"
+
+[[ending]]
+to = "failed"
+reason = "*superseded*"
+cause = "capacity"
+detail = "replaced by a hold (the hub's sequencing)"
+
+[[ending]]
+to = "failed"
+cause = "in_flight"
+detail = "failed after dispatch (vehicle, link, task)"
+
+[[ending]]
+to = "aborted"
+cause = "in_flight"
+detail = "aborted"
+
+# A parcel failed with no order named in its failure record: by how it ended (`ended`).
+[[failure]]
+ended = "kept"
+cause = "codes"
+detail = "its drop zone did not look clear"
+
+[[failure]]
+ended = "expired"
+cause = "person"
+detail = "a hold that expired unanswered"
+
+[[failure]]
+ended = "rejected"
+cause = "codes"
+detail = "refused by the checks"
+
+[[failure]]
+ended = "failed"
+cause = "in_flight"
+detail = "failed after dispatch"
+
+[[failure]]
+ended = "aborted"
+cause = "in_flight"
+detail = "aborted"
+
+# Moments from the rest of the log that charge a parcel, each with the cause it charges:
+# `type` is the audit record's type (and `kind` its kind, where given); the record names the
+# vehicles (`uid_fields`), parcels (`parcel_fields`) or hubs (`hub_fields`, matched against the
+# job's hub) it touched, or none (the whole fleet), and when (`t`, to `end_fields` or
+# `duration_fields`, else that moment). A parcel is charged when its own history has a material
+# cause, or a failure, inside that time on a vehicle, hub or parcel the record names. `detail_field`
+# names the field that says which (an injected fault's type).
+[[event]]
+type = "node.lost"
+uid_fields = ["uid"]
+cause = "in_flight"
+detail = "its vehicle was lost"
+aboard = true            # only while the parcel was aboard that vehicle
+
+# An injected fault (disruptions.md section 3), once the runs log one. Uncomment, and fit the
+# field names to the logged event; put "disruption" first in `order` above so a parcel it touched
+# is charged to it, and give it a label:
+#
+# [[event]]
+# type = "world.disruption"
+# uid_fields = ["uid", "uids"]
+# parcel_fields = ["parcel", "parcels"]
+# hub_fields = ["hub", "hubs"]
+# end_fields = ["until_t", "end_t"]
+# duration_fields = ["duration_s"]
+# detail_field = "id"
+# cause = "disruption"
+# detail = "an injected fault"
+#
+# [labels]  (add to the table above)
+# disruption = "an injected fault"
+
+# Penalties charged on top of the value not captured. They add to the schedule's total as well,
+# so the captured share, the causes and the penalties still sum to the whole. `source = "outcome"`
+# reads each job's own penalty from the value measure (METRICS.md section 2.7: `penalty`,
+# `penalty_kind`; a run from before commitments has none, so nothing changes for it); a `type`
+# instead reads logged records (`type`, `kind`, the `amount_field`). `details` names each kind.
+[[penalty]]
+source = "outcome"
+amount_field = "penalty"
+kind_field = "penalty_kind"
+cause = "penalty"
+details = { missed = "a commitment missed", late = "a commitment late" }
+
+# A logged penalty record would be read like this:
+#
+# [[penalty]]
+# type = "commitment.missed"
+# amount_field = "penalty_usd"
+# detail_field = "id"
+# cause = "penalty"

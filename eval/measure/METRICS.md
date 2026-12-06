@@ -1,10 +1,33 @@
 # eval.measure: what each number means
 
-Version `measure-8`. This file defines every number `eval.measure` computes; the code and this file
+Version `measure-9`. This file defines every number `eval.measure` computes; the code and this file
 change together, and a change of definition raises the version in `eval/measure/__init__.py`.
 The design the measures come from is docs/design/evaluation.md (value, harm, the report),
 docs/design/attention-cost.md (oversight) and docs/design/watch-officer.md (the officer). Nothing
 here is a finding.
+
+**What the measures are for (docs/design/decision-stakes.md section 1).** Demand is fixed: the
+dispatcher generates orders at a set rate, as logistics runs to a schedule, and nothing the person
+or the watch officer decides creates more. The ceiling is delivering all of it (the capture
+ratio). Decisions can only lose throughput or protect it, so "does the officer raise value an
+hour" is the wrong question. What the officer and the person can be worth is **throughput
+protected** (less of the schedule lost to holds that expire unanswered, to wrong rejections, to
+slow recovery after a disruption; recovery is toward the plan, never above it), **harm avoided**
+(important calls reaching the person in time, bad orders stopped) and **the person's load** (fewer
+cards and a smaller worst five minutes, so the decisions made are considered). Section 2.9 splits
+what the schedule lost by cause; sections 4, 3.10 and 3.9 count the harm, the important calls and
+the load.
+
+`measure-9` (2026-12-05) adds the shortfall from the schedule by cause (section 2.9, `shortfall`):
+the value not captured split into causes that sum to it, each parcel charged whole to one cause
+by a stated precedence, with an explicit remainder, read from a table of codes and records
+(eval/measure/causes.toml, whose sha256 joins the cache key); compare gains a row per cause
+(section 6) and the page for experts leads with it (section 6.1). The commitments' penalties
+(section 2.7) are a cause of their own, on top of the price not earned. Compare and the page also
+carry net value, penalties, what decisions cost the schedule and the vehicles lost (sections 2.7,
+2.8, 8.5), always beside the harms. The header's `disruption_regime` is filled from run.json
+where a run names what was injected. No earlier number changes; each parcel's row in `parcels`
+gains `shortfall_cause`.
 
 `measure-8` (2026-12-05) adds the held items the person never looked at before their deadline
 (section 3.9, `flood.person.unread_at_deadline`): the person's capacity apart from their choice to
@@ -270,6 +293,96 @@ delivery event's `data.commitment` (`name`, `cut_off`, `miss_usd`, `miss_after_s
 time) and `failed` (its `reason`: `stage`, `ended`, `codes`, `intent`); the `play.adopted` and
 `play.ended` records (a ground stop's hub and window); and this section's per-job `penalty`,
 `penalty_kind` and `penalty_by_cause`.
+
+### 2.9 The shortfall from the schedule, by cause (`shortfall`, measure-9)
+
+The **schedule** is the value of every job due by the run's end (`value_due_usd`), whatever became
+of it, plus the penalties its commitments charged (section 2.7, `penalties_usd`); the **shortfall** is the schedule less the
+value those jobs earned (`value_earned_of_due_usd`). Demand is fixed, so the schedule is the same
+for every arm on the same scenario, seed and size. It is not section 2.2's offered set, which adds
+the jobs delivered or failed before they were due and so grows with how fast an arm worked (in
+the officer-demo batch, by up to 8% between arms on the same seeds); `captured_share` is therefore
+not section 2.3's capture ratio. What happened beyond the schedule is reported apart
+(`beyond_schedule`): the jobs due after the end that were delivered (`delivered_ahead`) and those
+that failed before they were due (`failed_before_due`, charged by the same rules, `by_cause`).
+Section 2.4 shares a late job's loss over
+its delays in proportion; this section charges each job's whole loss to **one cause**, so a reader
+can say what each parcel was lost to, and the causes and the remainder sum to the shortfall
+exactly (`check`: their sum, the shortfall and the difference, zero to the cent). Which record
+means which cause is the table eval/measure/causes.toml, not code: a new cause (an injected fault
+of a type, a penalty for a missed commitment) is a few lines there, and its sha256 is in the cache
+key and in `table`.
+
+The causes, in **precedence order** (the table's `order`):
+
+| cause | what charges it |
+| --- | --- |
+| `in_flight`: harm or failure in flight | a try that failed after dispatch (the vehicle left its task, a command unanswered), an abort, its vehicle lost while it was aboard (`node.lost`) |
+| `decision`: a decision not to send | an order rejected by the person (`approval.rejected`) or turned down by the watch officer |
+| `stop`: a ground stop | an order withdrawn by a play the person adopted (a ground stop for a weather pattern): a decision taken for the conditions, kept apart from `decision` because only the time it stayed after they eased is the person's, which this does not split; it is not in `decision_attributable` (in wind-event at one site it is about a quarter of the schedule in every arm, the person alone included, since the bridge recommends the play) |
+| `person`: waiting for a person | a hold that expired unanswered or was withdrawn unanswered (`held in the inbox too long`), a vehicle sent home for a fresh pack while its delivery was held, a drop zone waiting for approval, and the time a held order waited for its answer (with the officer, then the person) when material |
+| `conditions` | refused or held by a rule nobody could approve away: wind, visibility and rain, water (current, tide, depth), airspace, other traffic, link coverage, navigation, a drop zone not clear or not fit |
+| `capacity` | our own limits: waiting for a free vehicle, the hub's sequencing and our own spacing (`SEP_HUB_ZONE`, `SEP_MARGINAL`, `SEP_ROUTE_CONFLICT`, an order replaced by an arrival hold), energy (no charged pack), payload, a drop zone in use by our own, a vehicle not set up for the order (`LINK_FAILSAFE_*`) |
+| `in_progress` (the fallback): late in service, or still on its way at the end | a late or unfinished job whose history shows none of the above: travel alone outlasted its due time, or it was on its way when the run ended |
+| `penalty`: a penalty for a missed or late commitment | what each job's commitment charged on top of the price not earned (section 2.7: `penalty`, by `penalty_kind`, `by_detail` "a commitment missed" or "late"); a job with a penalty and no value lost (late within its decay's grace) is charged here alone |
+| `unexplained` (the remainder) | a code, an order's end or a failure the table does not name, or a job with no history in the log |
+
+The penalty is not in the precedence: it is charged as well as the job's lost price, never instead
+of it, by the table's [[penalty]] rule with `source = "outcome"` (each job's own `penalty` from
+section 2.7; a rule with a `type` reads logged records instead). A run from before commitments has
+no penalties, so its schedule, shortfall and causes are as they were. Each penalty is also kept
+under the cause its job was charged to (`penalties_by_parcel_cause_usd`), and
+`decision_attributable.penalties_usd` sums those of the part oversight decides, so the miss a
+person's silence cost is visible without counting it twice. A job due later that failed before its
+due time has its penalty in `beyond_schedule.failed_before_due.penalties_usd`.
+
+A parcel's history is cut into spans from its order to its delivery, failure or the run's end
+exactly as section 2.4 cuts it (waits, looks that kept it, its orders' states, retries), each span
+charged by the table: a wait by its codes (the first of their causes in precedence order), the
+time an order waited for its answer to `person`, the time after an order's end to that end's cause
+([[ending]]: by its state, its own answer and its reason), and the time before any vehicle took it
+to `capacity`. Its **causes** are then:
+
+- each cause whose spans add up to a **material** time: at least `min_wait_s` (60 s) and at
+  least `min_share` (0.2) of its time not in service ([materiality]);
+- each order's end and its failure, except an end of a cause counted by its time alone
+  (`by_time`: `conditions` and `capacity`, so a refusal for the wind or a hold for the hub's
+  sequencing counts by the time it cost); an expiry, a rejection, a turn-down or a failure in flight
+  always counts;
+- each log event of the table ([[event]]: `node.lost` now, an injected fault once logged) that
+  touched it: on a vehicle, hub or parcel the event names (all of them when it names none), at a
+  material span or one of its own moments inside the event's time.
+
+It is **charged** to, in this order: what **failed** it (the end of the order its failure record
+names, else how it ended: [[failure]]), unless a log event ranked above that touched it; else the
+**first of its causes in precedence order**; else, with a history, the **fallback**; else the
+**remainder**. The precedence puts the moments where an order was stopped (a failure in flight, a
+decision, a person's silence) before the waits around them, and an outside limit before our own
+throughput, since a wind hold also builds the hub's queue. It is a choice, so its effect is
+reported:
+
+- per cause: `usd` (charged), `parcels`, `share_of_schedule`, `usd_per_hour`, `sole_usd` (the
+  value of parcels whose only cause it was: a lower bound) and `present_usd`, `present_parcels`
+  (the value of every parcel that showed it, whoever was charged: an upper bound), and `by_detail`
+  (what within the cause: wind, the hub's sequencing, a hold that expired unanswered);
+- `contested`: the parcels that showed more than one cause, their value and, for each pair, how
+  much the precedence charged to one over the other (`over`: "person over conditions");
+- `decisions.by_who_usd`: the value charged to `decision`, by who decided (the person by their id,
+  the watch officer, a play). `harm_avoided` is null: what an order not sent would have met needs
+  the truth check (section 2.6).
+- `decision_attributable`: the part oversight decides, the causes the table's
+  `decision_attributable` names (`person` and `decision`): their value, share of the schedule and
+  `present_usd`, and `penalties_usd` (above). What the watch officer can protect is at most this,
+  plus harm avoided.
+- `beyond_schedule`: `delivered_ahead` and `failed_before_due` (above).
+- `by_mode`: offered, earned and each cause by mode (evaluation.md 4.4); the totals add the modes.
+- `parcels`: the largest losses, one by one (the first 300): state, loss, cause, detail, the causes
+  it showed and its time not in service; every job's cause is also in `parcels.<id>.shortfall_cause`.
+
+Limits: a parcel is charged whole to one cause, so a cause's charged value is neither what removing
+it would have saved (`present_usd` bounds that from above, `sole_usd` from below) nor a share of
+delay as section 2.4's is. Time with the watch officer counts as waiting for a person. A job not
+yet due at the end is carried and outside the schedule, so a run's last minutes lose nothing.
 
 ## 3. Oversight (`oversight`; attention-cost.md section 4)
 
@@ -760,7 +873,15 @@ without them, else `open`. An item the log never produced is a **missed scenario
   and spoof alarms with no spoof running (section 4.1); the hubs' launches per run-hour, the
   shortest and median gap between launches at one hub, arrival holds per run-hour, their mean and
   longest, the battery they used, and the waits in the air for the fleet's sequencing and their
-  mean (section 4.4).
+  mean (section 4.4); and the shortfall from the schedule (section 2.9, measure-9): the schedule
+  and the shortfall per run-hour, one row per cause of eval/measure/causes.toml (so a cause added
+  there is compared with no change to the code), each in dollars per run-hour, and the share of
+  the shortfall whose cause the precedence decided; and, from the commitments (sections 2.7, 2.8,
+  8.5): net value per run-hour and net capture, penalties per run-hour, missed and late, and by
+  section 2.4's cause, the value and penalties lost to rejections and waiting for a person and
+  while a ground stop held its hub, vehicles lost with their replacement and retrieval and the
+  deliveries forgone while they were out, and net margin per run-hour. Harm is not priced: the
+  money rows are read beside the tier 1 and 2 rows, and nothing in compare ranks groups by money.
 - **Per-parcel counterfactual**: demand is seeded, so a (scenario, seed, scale, sites) has the same parcel
   ids in every run. For each parcel whose order reached the person in at least one run, its fate
   and earnings under each group and what became of its held orders there ("approve: on time
@@ -839,12 +960,36 @@ settings and the commands to run it again. It names no scenario or arm: the arms
 their officer (none, scripted, AI; item by item where so), with the operator arm and the variant
 added where a batch has several.
 
+The page opens with the framing above (demand is fixed; what decisions can be worth) and, per
+scenario, leads with **where the schedule went** (measure-9, section 2.9): for each size and arm a
+bar of the schedule, the share captured, then each cause's share in the table's order (the mean
+over seeds of each run's shares, so a bar sums to the whole), with the schedule in dollars an hour
+beside it; then a table of the same shares with their range over seeds, the part oversight
+decides with its bounds (at least: the parcels that showed nothing else, `sole_usd`; at most: every
+parcel that showed it, `present_usd`), the share the precedence decided and the remainder; each officer arm's change against the person alone on the same seeds in
+the decision-attributable part (waiting for a person and a decision not to send) and in the
+whole shortfall; and the causes as the table defines them. Then **money, with the harm beside it**:
+by size and arm, value earned, penalties (missed and late where a run logged commitments), net
+value and net capture, then straight after them tier 1 (with and without the contact proxy) and
+tier 2 harm and failed parcels, then the value and penalties lost to rejections and waiting for a
+person and while a ground stop held its hub, the vehicles lost and their cost, and net margin, in
+the arms' order and never sorted by money:
+harm is not priced, so on net value alone the arm that approves everything would lead. The
+paired lines add net value; the cost table adds net margin; "what this does and does not show"
+says that harm is not priced and the penalties are partly judgements (sim/prices.toml marks which).
+Where the runs' header names a
+disruption (`disruption_regime`: a string, or its `type`, `id` or `name`), each (scenario,
+disruption) is a section of its own, so the page groups runs by the fault injected. A run whose
+run.json says it did not finish (`ok` false) is left out of every figure and listed.
+`--measures-dir DIR` keeps each run's measures.json in DIR, so a batch one may not write to is
+measured in place (compare takes it too).
+
 **The cache.** A run's `measures.json` carries `cache_key`: the package version and the sha256 of
 every input (audit.jsonl, truth.jsonl, decisions.jsonl, officer.jsonl, model_calls.jsonl, inbox.jsonl, each or
 its `.gz`; run.json; audit.fleet.json) and of the files read beside it (the scenario's reference.toml and dispatch
 file, the run directory's own copy where the run has more sites, sim/platforms.toml, sim/prices.toml,
-sim/costs.toml). compare reuses the file only when the
-key matches, so a changed reference file, price list or cost list recomputes; `--recompute`
+sim/costs.toml, eval/measure/causes.toml). compare reuses the file only when the
+key matches, so a changed reference file, price list, cost list or cause table recomputes; `--recompute`
 recomputes regardless. `python -m eval.measure run <dir> --html out.html` writes one run's report
 as a self-contained HTML file, in the compare HTML's style (with several runs, `--html` names a
 directory and each run gets `<run>.html`).
@@ -861,7 +1006,8 @@ version and sha256 (`cost_list`, or why not in `cost_list_note`); the pass marks
 vehicles, vehicles per operator and the ratio label (`anchored` at 43 or fewer per operator, the
 highest real ratio evaluation.md section 2 cites, else `exploratory`; surface craft are anchored
 only to 1:3, not yet applied); the knobs (attention-cost.md section 8); the files missing; the
-not-evidence sentence. The disruption regime and planted prevalence are null: not logged yet.
+not-evidence sentence. The disruption regime is run.json's `disruption_regime` (or `disruption`) where a run
+says what was injected (measure-9), else null; planted prevalence is null: not logged yet.
 
 ## 8. Operating cost and margin (`cost`; evaluation.md section 1)
 

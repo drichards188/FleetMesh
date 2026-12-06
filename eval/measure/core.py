@@ -21,6 +21,7 @@ from .model import build, keyed_decisions, operators_of
 from .nav import compute_nav
 from .oversight import KNOBS, PASS_MARKS_VERSION, compute_oversight, vehicle_count
 from .queue import compute_queue
+from .shortfall import CAUSES_PATH, compute_shortfall
 from .scenario import REPO, dispatch_name, load_dispatch, load_platforms, load_reference, places, run_scenario_dir
 from .triage import compute_spend, compute_triage
 from .value import compute_value, harm_beside, value_at_stake
@@ -87,7 +88,9 @@ def header(rd: RunDir, m, n_vehicles: int | None, cost: dict[str, Any] | None = 
         "cost_list": (cost or {}).get("cost_list"),
         "cost_list_note": None if (cost or {}).get("available") else (cost or {}).get("reason", "no cost computed"),
         "pass_marks_version": PASS_MARKS_VERSION,
-        "disruption_regime": None,
+        # what a run.json says was injected (`disruption_regime`, or `disruption`), once runs say so:
+        # the page for experts groups by it (section 6.1)
+        "disruption_regime": run.get("disruption_regime") or run.get("disruption"),
         "planted_prevalence": None,
         "vehicles": n_vehicles,
         "vehicles_per_operator": None if ratio is None else round(ratio, 2),
@@ -98,7 +101,8 @@ def header(rd: RunDir, m, n_vehicles: int | None, cost: dict[str, Any] | None = 
         "missing": rd.missing,
         "not_evidence": NOT_EVIDENCE,
         "null_reasons": {
-            "disruption_regime": "not logged yet (disruptions.md section 3)",
+            **({} if run.get("disruption_regime") or run.get("disruption") else
+               {"disruption_regime": "not logged yet (disruptions.md section 3)"}),
             "planted_prevalence": "no planted items exist yet (evaluation.md section 6)",
         },
     }
@@ -139,10 +143,13 @@ def compute_dir(rd: RunDir, costs_path: Path | None = None) -> dict[str, Any]:
     queue = compute_queue(m, decisions, over, run.get("clock"))
     flood = compute_flood(m, run, rd.inbox, value, cost, harm, decisions)
     important = compute_important(m, run, tr, outcomes, ref)
+    shortfall = compute_shortfall(m, outcomes, rd.audit.records)
+    by_parcel = shortfall.pop("_cause_by_parcel", {})
     return {
         "version": VERSION,
         "header": header(rd, m, n_veh, cost),
         "value": value,
+        "shortfall": shortfall,
         "cost": cost,
         "oversight": over,
         "triage": compute_triage(m, run, rd.officer_log, rd.model_calls),
@@ -155,7 +162,8 @@ def compute_dir(rd: RunDir, costs_path: Path | None = None) -> dict[str, Any]:
         "important": important,
         "impact": impacts,
         "reference": ref,
-        "parcels": {pid: {k: o[k] for k in ("class", "price", "state", "earned", "late_s", "reached_person")}
+        "parcels": {pid: {**{k: o[k] for k in ("class", "price", "state", "earned", "late_s", "reached_person")},
+                          **({"shortfall_cause": by_parcel[pid]} if pid in by_parcel else {})}
                     for pid, o in sorted(outcomes.items())},
     }
 
@@ -198,6 +206,7 @@ def cache_key(run_dir: Path | str, costs_path: Path | None = None) -> dict[str, 
         "platforms": _sha256(REPO / "sim" / "platforms.toml"),
         "prices": _sha256(REPO / "sim" / "prices.toml"),
         "costs": _sha256(Path(costs_path) if costs_path is not None else cost_mod.COSTS_PATH),
+        "causes": _sha256(CAUSES_PATH),
     }
 
 

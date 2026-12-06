@@ -90,6 +90,9 @@ class Intent:
     params: dict[str, Any] = field(default_factory=dict)
     held_results: list[dict[str, Any]] = field(default_factory=list)
     policy_reason: str | None = None
+    # the codes that failed its latest re-check (approval, dequeue, dispatch): why a void at a
+    # re-check happened (METRICS.md section 2.7)
+    recheck_failed: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -319,6 +322,10 @@ def build(rd: RunDir) -> Model:
                 it.held_results = [c for c in r.get("results") or [] if c.get("outcome") != "pass"]
                 risk = r.get("risk") or {}
                 it.risk_class = risk.get("class") if isinstance(risk, dict) else None
+            else:
+                failed = _codes(r, ("fail",))
+                if failed:
+                    it.recheck_failed = failed
         elif typ == "policy.decision":
             it = intents.get(r.get("intent"))
             if it is not None:

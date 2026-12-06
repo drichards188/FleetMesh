@@ -16,7 +16,7 @@ Every number is defined in eval/measure/METRICS.md. The vehicles, conditions and
 simulated, and a run decided by a script or a model is not evidence about people.
 """
 
-VERSION = "measure-8"
+VERSION = "measure-9"
 
 from .core import compute  # noqa: E402
 from .compare import compare  # noqa: E402
