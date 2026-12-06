@@ -103,6 +103,9 @@ pub struct Vehicle {
     records: Vec<serde_json::Value>,
     /// Where it truly stands while disarmed on the ground (an aircraft, a car): nothing moves it.
     ground_pin: Option<(f64, f64)>,
+    /// A failsafe landed it intact away from home: since when (its own second), and the record
+    /// of it, until it flies on or a crew brings it back ([`Vehicle::recover`]).
+    landed_away: Option<(f64, serde_json::Value)>,
     /// the payload gripper: None neutral (nothing grabbed yet), Some(true) grabbed (a parcel
     /// aboard), Some(false) released. Reported as the gripper servo's PWM (SERVO_OUTPUT_RAW).
     pub gripper: Option<bool>,
@@ -215,6 +218,8 @@ impl Vehicle {
         mission.cfg.firmware = firmware;
         // a starting task casts it off: it holds its station armed
         let moored = cfg.moored && cfg.start_at.is_none();
+        // a scenario's parcel aboard at the start: the gripper closed on it, as a loaded vehicle's
+        let gripper = cfg.parcel_aboard.then_some(true);
         Ok(Vehicle {
             cfg,
             behavior,
@@ -241,7 +246,8 @@ impl Vehicle {
             came_down: Vec::new(),
             records: Vec::new(),
             ground_pin: None,
-            gripper: None,
+            landed_away: None,
+            gripper,
             moored,
             acoustic_next: 0.0,
             announced_seq: None,
@@ -357,6 +363,7 @@ impl Vehicle {
     pub fn step(&mut self) {
         let dt = 1.0 / f64::from(PHYSICS_HZ);
         let now = self.now();
+        self.watch_landed_away(now);
         let spec = &self.cfg.spec;
         self.mission.cfg = NavCfg {
             firmware: self.firmware,
@@ -685,13 +692,15 @@ impl Vehicle {
                         // placed: the pack fitted holds `health` of its rating (an aged pack); drawn,
                         // the strike falls anywhere in a flight (its time is the clock's, not the
                         // flight's): a cell group failing, what the pack still truly holds drops to
-                        // `health` of it. Neither leaves it holding less than it has given
+                        // `health` of it. Neither leaves it holding less than it has given; two
+                        // placed on one pack (its own and its cell lot's) leave the weaker
                         let hv = o.draw(health);
                         let cap = self.capacity_mah();
                         if cap > 0.0 {
                             let used = self.battery.consumed_mah / cap;
                             let held = (self.battery.health - used).max(0.0);
-                            self.battery.health = if o.source == "placed" { hv.max(used) } else { used + hv * held }.clamp(0.0, 1.0);
+                            self.battery.health =
+                                if o.source == "placed" { hv.min(self.battery.health).max(used) } else { used + hv * held }.clamp(0.0, 1.0);
                         }
                         json!({ "health": (hv * 1000.0).round() / 1000.0, "pack_health": (self.battery.health * 1000.0).round() / 1000.0,
                                 "gauge_pct": f64::from(self.battery.remaining_pct(cap)) })
@@ -853,10 +862,88 @@ impl Vehicle {
             rec["cause"] = json!(c);
         }
         self.came_down.push(rec.clone());
+        if d.how == "forced_landing" {
+            // intact where it landed, waiting for the person or a crew
+            self.landed_away = Some((now, rec.clone()));
+        }
         self.records.push(rec);
         if matches!(self.st.mode, "AUTO" | "GUIDED" | "RTL") && d.how != "forced_landing" {
             self.end_mode();
         }
+    }
+
+    /// A failsafe landed it intact away from home: once it flies again (the person sent it on) it
+    /// is no longer waiting; else, the catalog's `[recovery] landed_away_s` after it landed, a crew
+    /// has it back at home ([`Vehicle::recover`]). Nothing happens without a `[recovery]`.
+    fn watch_landed_away(&mut self, now: f64) {
+        let Some((since, _)) = &self.landed_away else { return };
+        let since = *since;
+        if self.st.armed || self.airborne() {
+            if self.airborne() {
+                self.landed_away = None;
+            }
+            return;
+        }
+        if let Some(after) = self.hazards.as_ref().and_then(|h| h.recovery_s())
+            && now - since >= after
+        {
+            self.recover(now);
+        }
+    }
+
+    /// A crew brought it back from where it landed: it stands at its home, disarmed, on a fresh
+    /// pack (the same make: a weak pack's health stays the pack batch's), its gripper open (what
+    /// it carried is back at the hub with it), its navigation filter at its home; the record
+    /// (`phase = "recovered"`) says when and from where. What the C2 sees: a vehicle on the ground
+    /// that is suddenly at its hub with a full pack, as after a crew carried it in.
+    fn recover(&mut self, now: f64) {
+        let Some((since, down)) = self.landed_away.take() else { return };
+        let (lat0, lon0, _) = self.truth();
+        let [lat, lon, _, hdg] = self.cfg.home;
+        let alt = self.st.home.2;
+        self.st.lat = lat;
+        self.st.lon = lon;
+        self.st.alt = alt;
+        self.st.heading = hdg;
+        self.st.speed = 0.0;
+        self.st.vz = 0.0;
+        self.st.ve = 0.0;
+        self.st.vn = 0.0;
+        self.st.armed = false;
+        self.st.home = (lat, lon, alt);
+        self.st.hold_point = (lat, lon);
+        self.st.demand = 0.0;
+        self.nav.err_n = 0.0;
+        self.nav.err_e = 0.0;
+        self.ground_pin = None;
+        self.battery.consumed_mah = 0.0;
+        self.battery.current_a = 0.0;
+        self.battery.level = crate::battery::Level::Ok;
+        self.gripper = None;
+        self.forced = None;
+        self.streams.once.push(HOME_POSITION_DATA::ID);
+        let r1 = |x: f64| (x * 10.0).round() / 10.0;
+        let mut rec = json!({
+            "id": down["id"],
+            "type": down["type"],
+            "source": down["source"],
+            "where": "vehicle",
+            "phase": "recovered",
+            "t_s": r1(now),
+            "uid": self.cfg.uid(),
+            "callsign": self.cfg.callsign,
+            "lat": (lat * 1e6).round() / 1e6,
+            "lon": (lon * 1e6).round() / 1e6,
+            "agl_m": 0.0,
+            "in_flight": false,
+            "effect": { "recovered": "a crew brought it back to its home on a fresh pack", "landed_s": r1(since),
+                        "from_lat": (lat0 * 1e6).round() / 1e6, "from_lon": (lon0 * 1e6).round() / 1e6,
+                        "out_s": r1(now - since) },
+        });
+        if let Some(c) = down.get("cause").filter(|c| !c.is_null()) {
+            rec["cause"] = c.clone();
+        }
+        self.records.push(rec);
     }
 
     /// Disarmed on the ground (not afloat: a boat drifts), its true position does not move,
@@ -935,8 +1022,8 @@ fn crash_text(fw: Firmware) -> &'static str {
 static DISRUPTIONS: std::sync::OnceLock<Option<std::sync::Mutex<std::fs::File>>> = std::sync::OnceLock::new();
 
 /// A disruption record of the live engine: printed (`disruption {json}`) and, with
-/// `FLEETMESH_DISRUPTIONS`, appended to that file with the wall time, for the bridge to log in
-/// its audit log (it does not read the file yet).
+/// `FLEETMESH_DISRUPTIONS`, appended to that file with the wall time, which the bridge reads into
+/// its audit log (crates/fleetmesh-bridge decision/disruptions.rs `DisruptionTail`).
 pub fn disruption_out(r: &serde_json::Value) {
     println!("disruption {r}");
     let sink = DISRUPTIONS.get_or_init(|| {

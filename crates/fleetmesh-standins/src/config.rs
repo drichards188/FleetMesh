@@ -68,6 +68,26 @@ pub struct VehicleConfig {
     /// part way through its shift); None: full.
     #[serde(default)]
     pub battery_pct: Option<f64>,
+    /// Its software release, airframe batch and pack batch, where its fleet file names them
+    /// (sim/swarm.py): a fault or hazard that is a property of one strikes every vehicle carrying it
+    /// (hazard.rs [`crate::hazard::Tags`]).
+    #[serde(default)]
+    pub release: Option<String>,
+    #[serde(default)]
+    pub batch: Option<String>,
+    #[serde(default)]
+    pub pack_batch: Option<String>,
+    /// A scenario's parcel is aboard it at the start (sim/swarm.py `place_aboard`, the previous
+    /// watch's delivery): its gripper starts closed on it, as a loaded vehicle's would.
+    #[serde(default)]
+    pub parcel_aboard: bool,
+}
+
+impl VehicleConfig {
+    /// What it carries, for the faults and hazards that are a property of a release or a batch.
+    pub fn tags(&self) -> crate::hazard::Tags {
+        crate::hazard::Tags { release: self.release.clone(), batch: self.batch.clone(), pack_batch: self.pack_batch.clone() }
+    }
 }
 
 /// What a stand-in simulates for a platform with no `endurance_h` in `sim/platforms.toml`. The

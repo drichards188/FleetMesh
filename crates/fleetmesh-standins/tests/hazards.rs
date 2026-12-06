@@ -39,6 +39,10 @@ async fn drone(events: &str) -> (Vehicle, std::net::UdpSocket) {
         passengers: None,
         platform: Some("delivery_drone".into()),
         battery_pct: None,
+        release: None,
+        batch: None,
+        pack_batch: None,
+        parcel_aboard: false,
     };
     let sock = UdpSocket::bind("127.0.0.1:0").await.expect("bind");
     sock.connect(("127.0.0.1", cfg.port)).await.expect("connect");
@@ -137,4 +141,33 @@ async fn a_disarmed_drone_on_the_ground_does_not_move_in_truth() {
     assert_eq!(v.came_down.len(), 1, "{:?}", v.came_down);
     assert_eq!(v.came_down[0]["down"]["how"], "forced_landing");
     assert_eq!(v.came_down[0]["type"], "gnss_degraded");
+}
+
+/// A failsafe landing away from home is brought back by a crew after the catalog's recovery time:
+/// at its home, disarmed, on a fresh pack, with one record of it.
+#[tokio::test]
+async fn a_drone_that_landed_away_is_brought_home_after_the_recovery_time() {
+    let events = "[[fault]]\nid = \"rx\"\nuids = [1]\nat_s = 1\neffect = { gnss = \"degrade\", severity = 1.0, duration_s = 900 }\n[recovery]\nlanded_away_s = 60\n";
+    let (mut v, _s) = drone(events).await;
+    for _ in 0..(300 * 10) {
+        v.step();
+        if !v.airborne() && !v.st.armed && v.now() > 5.0 {
+            break;
+        }
+    }
+    assert!(!v.airborne() && !v.st.armed, "landed and disarmed");
+    let (lat, lon, _) = v.truth();
+    assert!(distance_m(lat, lon, HOME.0, HOME.1) > 1000.0, "away from home");
+    let landed = v.now();
+    while v.now() < landed + 65.0 {
+        v.step();
+    }
+    let (lat, lon, _) = v.truth();
+    assert!(distance_m(lat, lon, HOME.0, HOME.1) < 1.0, "at home: {:.0} m off", distance_m(lat, lon, HOME.0, HOME.1));
+    assert!(!v.st.armed);
+    assert!(v.battery.remaining_pct(v.capacity_mah()) >= 99, "a fresh pack (a few seconds on the ground since)");
+    let records = v.take_hazard_records();
+    let back: Vec<_> = records.iter().filter(|r| r["phase"] == "recovered").collect();
+    assert_eq!(back.len(), 1, "{records:?}");
+    assert!(back[0]["effect"]["out_s"].as_f64().is_some_and(|s| (60.0..62.0).contains(&s)), "{}", back[0]);
 }

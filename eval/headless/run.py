@@ -487,6 +487,8 @@ def world_hazards(name: str | None = None) -> tuple[list[dict], str]:
     if not path.is_absolute():
         path = REPO / path
     try:
+        # (its [recovery] is the stand-ins' own: how long a crew takes to bring back an aircraft
+        # that landed away, which the measures' cost list states beside it)
         return list(tomllib.loads(path.read_text()).get("hazard") or []), str(path.relative_to(REPO) if path.is_relative_to(REPO) else path)
     except FileNotFoundError:
         return [], f"{path.name}: none"
@@ -528,7 +530,10 @@ def disruption_regime(scenario_dir: Path, world: str | None = None) -> dict:
     hazards += [hazard(h, "world") for h in world if h.get("id") not in own]
     hazards = [h for h in hazards if not (isinstance(h["rate"], (int, float)) and h["rate"] == 0)]
     faults = [{"id": f.get("id"), "type": f.get("type"), "at_s": f.get("at_s"), "cause": f.get("cause"),
-               "uids": f.get("uids"), "hub": f.get("hub"), "parcel": f.get("parcel"), "effect": effect(f)}
+               "uids": f.get("uids"), "hub": f.get("hub"), "parcel": f.get("parcel"), "effect": effect(f),
+               # a property of a release or a batch: every vehicle carrying it (hazard.rs Tags)
+               **{k: f[k] for k in ("release", "batch", "pack_batch", "spacing_s", "duration_s", "restore_est_s")
+                  if f.get(k) is not None}}
               for f in ev.get("fault") or []]
     compressed = [h for h in hazards if h["compress"] != 1.0]
     # the run's disruption by type, for the page for experts' sections (eval/measure/expert.py):

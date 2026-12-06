@@ -516,6 +516,8 @@ def place_aboard(vehicles, platforms, aboard):
         cruise = v.get("cruise_alt_m")
         at = float(cruise) if cruise is not None and (cruise > 50 or cruise < 0) else alt + START_AIR_ALT[spec["behavior"]]
         v["start_at"] = [round(lat, 7), round(lon, 7), round(at, 1), hdg]
+        # its gripper closed on the parcel (crates/fleetmesh-standins config.rs `parcel_aboard`)
+        v["parcel_aboard"] = True
     return vehicles
 
 
@@ -663,9 +665,10 @@ def plan(fleet, platforms):
                 if sim != "standin":
                     sys.exit(f'{where}: a starting charge is a stand-in\'s (SITL starts full): set sim = "standin"')
                 vehicles[-1]["battery_pct"] = float(pct)
-            for key in ("release", "batch"):
-                # its software release and its pack or airframe batch (decision rules 25: what a
-                # person stands down until inspected): only when the unit names them
+            for key in ("release", "batch", "pack_batch"):
+                # its software release, its airframe batch and its pack batch (decision rules 25
+                # and 26: what a person stands down until inspected; a fault or hazard that is a
+                # property of one strikes every vehicle carrying it): only when the unit names them
                 if unit.get(key):
                     if not isinstance(unit[key], str):
                         sys.exit(f"{where}: {key} is a name, as a string")

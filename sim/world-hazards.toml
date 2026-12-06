@@ -71,3 +71,12 @@ basis = "judgement"
 source = "judgement: no published rate; the thresholds are the delivery rules' copter visibility limits (1,500 m soft, 800 m hard)"
 confidence = "judgement"
 effect = { vehicle = "obstacle_strike" }
+
+# An aircraft whose own failsafe landed it intact away from home (a pack's voltage, its navigation
+# lost, its link lost) waits there for the person (decision rules 25: `landed_away`); if it has not
+# flown on, a crew has it back at its home on a fresh pack this long after it landed (a crew free
+# within 15 minutes, then 30 minutes out, 15 there and 30 back in a city): a judgement, the same as
+# sim/costs.toml [landed_away] retrieval_h, which the measures charge. A scenario's own [recovery]
+# replaces it.
+[recovery]
+landed_away_s = 5400

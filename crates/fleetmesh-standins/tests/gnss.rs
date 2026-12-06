@@ -50,6 +50,10 @@ fn config(spec: Spec, port: u16, alt: f64) -> VehicleConfig {
         passengers: None,
         platform: None,
         battery_pct: None,
+        release: None,
+        batch: None,
+        pack_batch: None,
+        parcel_aboard: false,
     }
 }
 

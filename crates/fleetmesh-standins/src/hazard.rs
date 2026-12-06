@@ -334,6 +334,10 @@ pub struct Hazard {
     pub effect: Effect,
     /// From the world's file, not the scenario's.
     pub world: bool,
+    /// The release, batch or pack batch it is a property of (none: every vehicle of its platforms),
+    /// and the vehicles carrying it once the fleet is known ([`Catalog::with_fleet`]).
+    pub tags: Tags,
+    pub carriers: Option<Vec<u32>>,
 }
 
 impl Hazard {
@@ -380,12 +384,52 @@ impl Hazard {
         if self.world {
             h["file"] = json!(WORLD_FILE);
         }
+        if self.tags.any() {
+            h["carried_by"] = self.tags.json();
+        }
         h
+    }
+}
+
+/// What a fleet file says a vehicle carries (sim/swarm.py writes it into the manifest): its
+/// software release, its airframe batch and its pack batch. A fault or a hazard may name one, so
+/// that it is a property of every vehicle carrying it (a defect in a release, a batch of airframes,
+/// a lot of cells), not of the vehicles a scenario happens to name.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Tags {
+    pub release: Option<String>,
+    pub batch: Option<String>,
+    pub pack_batch: Option<String>,
+}
+
+impl Tags {
+    fn parse(t: &toml::Table) -> Tags {
+        Tags { release: str_of(t, "release"), batch: str_of(t, "batch"), pack_batch: str_of(t, "pack_batch") }
+    }
+
+    /// Whether it selects anything.
+    pub fn any(&self) -> bool {
+        self.release.is_some() || self.batch.is_some() || self.pack_batch.is_some()
+    }
+
+    /// Whether a vehicle carrying `v` is selected by these (each one named must match).
+    pub fn selects(&self, v: &Tags) -> bool {
+        self.any()
+            && self.release.as_ref().is_none_or(|r| v.release.as_ref() == Some(r))
+            && self.batch.as_ref().is_none_or(|b| v.batch.as_ref() == Some(b))
+            && self.pack_batch.as_ref().is_none_or(|p| v.pack_batch.as_ref() == Some(p))
+    }
+
+    fn json(&self) -> Value {
+        json!({ "release": self.release, "batch": self.batch, "pack_batch": self.pack_batch })
     }
 }
 
 /// `[[fault]]`: an effect placed at a time on named vehicles, the `i`-th of `uids` at
 /// `at_s + i x spacing_s` (each once it is in the state the effect needs: an aircraft in the air).
+/// One that names a `release`, `batch` or `pack_batch` is a property of every vehicle carrying it:
+/// after those `uids` names, the others carrying it follow at the same spacing in uid order
+/// ([`Catalog::with_fleet`]), so a vehicle left flying meets it and one kept on the ground does not.
 #[derive(Debug, Clone)]
 pub struct Fault {
     pub id: String,
@@ -396,6 +440,8 @@ pub struct Fault {
     pub uids: Vec<u32>,
     pub spacing_s: f64,
     pub effect: Effect,
+    /// The release, batch or pack batch it is a property of (none: only the vehicles named).
+    pub tags: Tags,
 }
 
 /// `[[obstacle]]`: a structure in the truth only (raised after the survey), a cylinder.
@@ -530,6 +576,19 @@ pub struct Catalog {
     /// The parsed events file, for the weather.
     doc: Option<Arc<toml::Table>>,
     fogs: Vec<Fog>,
+    /// `[recovery] landed_away_s` (the scenario's, else the world's): how long after an aircraft's
+    /// failsafe landed it intact away from home a crew has it back at home on a fresh pack, if it
+    /// has not flown on by then (vehicle.rs); None: it stays where it landed.
+    pub recovery_s: Option<f64>,
+}
+
+fn recovery_of(doc: &toml::Table) -> Result<Option<f64>, String> {
+    let Some(r) = doc.get("recovery") else { return Ok(None) };
+    let s = r.as_table().and_then(|t| t.get("landed_away_s")).and_then(num).ok_or("[recovery] landed_away_s = <seconds>")?;
+    if !(s.is_finite() && s > 0.0) {
+        return Err(format!("[recovery] landed_away_s {s}: above 0"));
+    }
+    Ok(Some(s))
 }
 
 fn str_of(t: &toml::Table, k: &str) -> Option<String> {
@@ -589,6 +648,8 @@ fn parse_hazards(doc: &toml::Table, world: bool) -> Result<Vec<Hazard>, String> 
             when,
             effect,
             world,
+            tags: Tags::parse(t),
+            carriers: None,
         });
     }
     Ok(out)
@@ -600,7 +661,7 @@ impl Catalog {
     /// left to its readers.
     pub fn parse(text: &str) -> Result<Catalog, String> {
         let doc: toml::Table = toml::from_str(text).map_err(|e| e.to_string())?;
-        let mut cat = Catalog { hazards: parse_hazards(&doc, false)?, ..Catalog::default() };
+        let mut cat = Catalog { hazards: parse_hazards(&doc, false)?, recovery_s: recovery_of(&doc)?, ..Catalog::default() };
         for (i, t) in tables(&doc, "fault").iter().enumerate() {
             let id = str_of(t, "id").unwrap_or_else(|| format!("fault-{}", i + 1));
             let what = |e: String| format!("fault {id}: {e}");
@@ -622,8 +683,9 @@ impl Catalog {
                 .and_then(toml::Value::as_array)
                 .map(|a| a.iter().filter_map(toml::Value::as_integer).filter_map(|u| u32::try_from(u).ok()).collect())
                 .unwrap_or_default();
-            if uids.is_empty() {
-                return Err(what("a vehicle's fault names its vehicles (uids = [...])".into()));
+            let tags = Tags::parse(t);
+            if uids.is_empty() && !tags.any() {
+                return Err(what("a vehicle's fault names its vehicles (uids = [...]) or what they carry (release, batch, pack_batch)".into()));
             }
             cat.faults.push(Fault {
                 kind: str_of(t, "type").unwrap_or_else(|| effect.kind().to_string()),
@@ -633,6 +695,7 @@ impl Catalog {
                 id,
                 uids,
                 effect,
+                tags,
             });
         }
         for (i, t) in tables(&doc, "obstacle").iter().enumerate() {
@@ -661,7 +724,35 @@ impl Catalog {
         let mut all: Vec<Hazard> = world.into_iter().filter(|w| !self.hazards.iter().any(|h| h.id == w.id)).collect();
         all.append(&mut self.hazards);
         self.hazards = all;
+        if self.recovery_s.is_none() {
+            self.recovery_s = recovery_of(&doc).map_err(|e| format!("{WORLD_FILE}: {e}"))?;
+        }
         Ok(self)
+    }
+
+    /// The fleet's vehicles and what each carries (its release, airframe batch and pack batch):
+    /// each fault that names one is laid on the vehicles carrying it after those it names, in uid
+    /// order, and each hazard that names one strikes only them. Without it a fault strikes only the
+    /// vehicles it names, and a hazard every vehicle of its platforms.
+    pub fn with_fleet(mut self, fleet: &[(u32, Tags)]) -> Catalog {
+        let mut sorted: Vec<&(u32, Tags)> = fleet.iter().collect();
+        sorted.sort_by_key(|(u, _)| *u);
+        for f in &mut self.faults {
+            if !f.tags.any() {
+                continue;
+            }
+            for (u, t) in &sorted {
+                if f.tags.selects(t) && !f.uids.contains(u) {
+                    f.uids.push(*u);
+                }
+            }
+        }
+        for h in &mut self.hazards {
+            if h.tags.any() {
+                h.carriers = Some(sorted.iter().filter(|(_, t)| h.tags.selects(t)).map(|(u, _)| *u).collect());
+            }
+        }
+        self
     }
 
     /// The truth's weather: the events file's `[weather]` and fog banks, the archive under `root`,
@@ -741,7 +832,11 @@ impl Catalog {
             ));
         }
         for f in &self.faults {
-            out.push(format!("fault {} ({}): vehicles {:?} from {} s, {} s apart", f.id, f.kind, f.uids, f.at_s, f.spacing_s));
+            let carried = if f.tags.any() { format!(" (every vehicle carrying {})", f.tags.json()) } else { String::new() };
+            out.push(format!("fault {} ({}): vehicles {:?}{carried} from {} s, {} s apart", f.id, f.kind, f.uids, f.at_s, f.spacing_s));
+        }
+        if let Some(s) = self.recovery_s {
+            out.push(format!("recovery: an aircraft landed away is back at home {s} s after it landed, unless it flew on"));
         }
         for o in &self.obstacles {
             out.push(format!("obstacle {}: {:.5},{:.5}, {} m across, {} m tall, from {} s (in the truth only)", o.id, o.lat, o.lon, 2.0 * o.radius_m, o.top_m, o.from_s));
@@ -949,6 +1044,9 @@ impl VehicleHazards {
             .iter()
             .enumerate()
             .filter(|(_, h)| h.platforms.is_empty() || h.platforms.iter().any(|p| p == platform))
+            // one that is a property of a release or a batch: only the vehicles carrying it (none
+            // known: none)
+            .filter(|(_, h)| !h.tags.any() || h.carriers.as_ref().is_some_and(|c| c.contains(&uid)))
             .map(|(i, h)| Stream::new(i, seed, &h.id, uid, h.schedule_per_s(vmax)))
             .collect();
         let placed: Vec<(f64, usize)> = cat
@@ -978,6 +1076,12 @@ impl VehicleHazards {
             struck: Vec::new(),
             struck_by: Vec::new(),
         })
+    }
+
+    /// How long after a failsafe landed it intact away from home a crew has it back (the
+    /// catalog's `[recovery]`); None: it stays where it landed.
+    pub fn recovery_s(&self) -> Option<f64> {
+        self.cat.recovery_s
     }
 
     /// The truth's weather where the vehicle is (none without a `[weather]` table).
@@ -1408,5 +1512,29 @@ from_s = 0
         assert!(got.iter().any(|s| matches!(s, Event::Effect(Effect::FalseLanding, _))), "in the air now");
         assert!(got.iter().any(|s| matches!(s, Event::Obstacle(_))), "inside the crane, below its top");
         assert!(!h.tick(62.1, &s).iter().any(|s| matches!(s, Event::Obstacle(_))), "once");
+    }
+
+    #[test]
+    fn a_fault_of_a_release_strikes_every_carrier_in_turn_and_a_lot_hazard_only_its_own() {
+        let text = "[[fault]]\nid = \"cm\"\nrelease = \"4.2.1\"\nuids = [3]\nat_s = 50\nspacing_s = 90\neffect = { vehicle = \"false_landing\" }\n\
+                    [[hazard]]\nid = \"lot\"\npack_batch = \"PB-1\"\nper = \"flight_hour\"\nrate = 1.0\neffect = { vehicle = \"battery_gap\", health = 0.5 }\n\
+                    [recovery]\nlanded_away_s = 600\n";
+        let tag = |r: &str, p: &str| Tags { release: Some(r.into()), batch: None, pack_batch: Some(p.into()) };
+        let fleet = [(1, tag("4.2.1", "PB-1")), (2, tag("4.1.9", "PB-1")), (3, tag("4.2.1", "PB-2")), (4, tag("4.2.1", "PB-2"))];
+        let cat = Catalog::parse(text).expect("parses").with_fleet(&fleet);
+        assert_eq!(cat.faults[0].uids, vec![3, 1, 4], "the one named, then the other carriers in uid order");
+        assert_eq!(cat.hazards[0].carriers, Some(vec![1, 2]));
+        assert_eq!(cat.recovery_s, Some(600.0));
+        let cat = Arc::new(cat);
+        // the third carrier's turn is 50 + 2 x 90 s, once in the air
+        let mut four = VehicleHazards::new(cat.clone(), 1, 4, "delivery_drone", 12.0).expect("a carrier");
+        assert!(!four.tick(229.0, &flying(0.1)).iter().any(|s| matches!(s, Event::Effect(Effect::FalseLanding, _))));
+        assert!(four.tick(231.0, &Status { dt: 0.1, ..Status::default() }).iter().all(|s| !matches!(s, Event::Effect(Effect::FalseLanding, _))), "kept on the ground: not yet");
+        assert!(four.tick(400.0, &flying(0.1)).iter().any(|s| matches!(s, Event::Effect(Effect::FalseLanding, _))), "flown later: it meets it");
+        // vehicle 3 carries no PB-1 pack: the lot's hazard draws nothing for it
+        let three = VehicleHazards::new(cat, 1, 3, "delivery_drone", 12.0).expect("the fault's");
+        assert!(three.streams.is_empty());
+        // a fault naming neither vehicles nor what they carry is refused
+        assert!(Catalog::parse("[[fault]]\nid = \"x\"\nat_s = 1\neffect = { vehicle = \"false_landing\" }\n").is_err());
     }
 }

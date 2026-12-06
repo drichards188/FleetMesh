@@ -88,6 +88,11 @@ impl Fleet {
         hazards: Option<&Arc<Catalog>>,
     ) -> Result<Fleet, String> {
         let mut vehicles = Vec::with_capacity(cfgs.len());
+        // the faults and hazards that are a property of a release or a batch: on every vehicle
+        // carrying it (hazard.rs `Catalog::with_fleet`)
+        let tags: Vec<(u32, fleetmesh_standins::hazard::Tags)> = cfgs.iter().map(|c| (c.uid(), c.tags())).collect();
+        let resolved = hazards.map(|c| Arc::new((**c).clone().with_fleet(&tags)));
+        let hazards = resolved.as_ref();
         for cfg in cfgs {
             let uid = cfg.uid();
             let platform = cfg.platform.clone().unwrap_or_default();

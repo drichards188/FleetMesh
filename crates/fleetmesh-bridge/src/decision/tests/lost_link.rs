@@ -216,6 +216,10 @@ pub(super) async fn wire(rig: &Rig, uid: Uid, platform: &str, links: &str, at: [
         passengers: None,
         platform: None,
         battery_pct: None,
+        release: None,
+        batch: None,
+        pack_batch: None,
+        parcel_aboard: false,
     };
     let sock = tokio::net::UdpSocket::bind("127.0.0.1:0").await.expect("bind");
     let mut s = Standin::seeded(cfg, sock, None, 1).expect("stand-in");

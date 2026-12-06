@@ -73,6 +73,9 @@ async fn run(path: &str) -> Result<(), String> {
     let gnss = Arc::new(fleetmesh_standins::gnss::Env::from_env(&homes));
     // the disruptions that live in the vehicles (hazard.rs): drawn from the scenario's seed
     let hazards = fleetmesh_standins::hazard::Catalog::from_env()?;
+    // a fault or hazard that is a property of a release or a batch: on every vehicle carrying it
+    let tags: Vec<(u32, fleetmesh_standins::hazard::Tags)> = fleet.vehicles.iter().map(|c| (c.uid(), c.tags())).collect();
+    let hazards = hazards.map(|(cat, seed)| (Arc::new((*cat).clone().with_fleet(&tags)), seed));
     if let Some((cat, seed)) = &hazards {
         for line in cat.describe() {
             println!("disruptions: {line}");

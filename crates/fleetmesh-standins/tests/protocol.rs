@@ -100,6 +100,10 @@ async fn start(behavior: &str, alt: f64) -> Gcs {
         passengers: None,
         platform: None,
         battery_pct: None,
+        release: None,
+        batch: None,
+        pack_batch: None,
+        parcel_aboard: false,
     };
     tokio::spawn(vehicle::run(
         Vehicle::new(cfg, sock, None).expect("vehicle"),
