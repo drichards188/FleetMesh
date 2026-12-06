@@ -2887,6 +2887,17 @@ impl Decision {
                     self.rt().jobs.insert(uid.clone(), j);
                     return;
                 }
+                // rules 30: a return left unanswered (it expired) is not the end of the way home:
+                // proposed again after hold_retry_s, not a try, its job kept so the vehicle stays
+                // watched (its energy too); under rules 29 it hovered with no job until its battery
+                // failsafe acted
+                if self.rules.return_expired_again() && state == State::Expired && self.vehicle_hub(uid).is_none() {
+                    self.log_delivery("retry", Some(uid), job.parcel.as_deref(), &format!("{uid}'s return expired unanswered: proposed again (not a try)"), json!({ "order": "return_to_hub", "expired": true }));
+                    let mut j = Job::new(job.parcel.clone(), Stage::Return, None, now.0);
+                    j.not_before_ms = now.0 + (self.auto().hold_retry_s * 1000.0) as i64;
+                    self.rt().jobs.insert(uid.clone(), j);
+                    return;
+                }
                 if matches!(state, State::Failed | State::Voided) && self.vehicle_hub(uid).is_none() {
                     let n = {
                         let mut rt = self.rt();

@@ -2982,6 +2982,9 @@ mod plays {
         // LANDED_AWAY_ANY_SINCE is the bridge's: any aircraft disarmed off a hub's landing zone is landed away
         assert!(RulesConfig::default().landed_away_any());
         assert!(!RulesConfig { rules_version: fleetmesh_decide::LANDED_AWAY_ANY_SINCE - 1, ..RulesConfig::default() }.landed_away_any());
+        // RETURN_EXPIRED_AGAIN_SINCE is the bridge's: a return left unanswered is proposed again
+        assert!(RulesConfig::default().return_expired_again());
+        assert!(!RulesConfig { rules_version: fleetmesh_decide::RETURN_EXPIRED_AGAIN_SINCE - 1, ..RulesConfig::default() }.return_expired_again());
     }
 
     /// Rules 28 (SILENT_SIGNALS_SINCE): the bridge's signals for what went silent; the policy logs

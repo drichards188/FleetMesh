@@ -1129,6 +1129,16 @@ pub const HOLD_ENERGY_EARLY_SINCE: u32 = 30;
 /// battery failsafe's return is over only within that zone. The bridge's.
 pub const LANDED_AWAY_ANY_SINCE: u32 = 30;
 
+/// Rules 30: a dispatcher's return that expired unanswered is proposed again. A return held for a
+/// person (its way crossed a restriction, a marginal meeting) that no one answered ended the
+/// vehicle's job, so nothing proposed it again and nothing watched its energy: on
+/// harbour-city-marine-layer seed 22 (careful and silent alike) DRONE 25's return from its drop
+/// expired at 991 s and it hovered there until its battery failsafe at 1,495 s, then came down
+/// 1 km short of its hub. From rules 30 such a return is proposed again after `hold_retry_s`, not
+/// a try, its job kept, so the vehicle stays watched (the air-wait energy watch included). A
+/// person's rejection still ends it. The bridge's.
+pub const RETURN_EXPIRED_AGAIN_SINCE: u32 = 30;
+
 /// Rules 28: how far from the order's points a visibility sample still counts, m: the weather
 /// grid's spacing (sim/scenarios' `[terrain]`, about a kilometre), so the cell an order crosses is
 /// read and no other.
@@ -1566,6 +1576,12 @@ impl RulesConfig {
     /// measures' bound ([`LANDED_AWAY_ANY_SINCE`]).
     pub fn landed_away_any(&self) -> bool {
         self.at_least(LANDED_AWAY_ANY_SINCE)
+    }
+
+    /// Rules 30: whether a dispatcher's return that expired unanswered is proposed again
+    /// ([`RETURN_EXPIRED_AGAIN_SINCE`]).
+    pub fn return_expired_again(&self) -> bool {
+        self.at_least(RETURN_EXPIRED_AGAIN_SINCE)
     }
 }
 

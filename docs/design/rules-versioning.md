@@ -315,6 +315,8 @@ held by the marginal band of one of ours holding still; the engine's (both repla
 logged traffic facts). `HOLD_ENERGY_EARLY_SINCE`: a holder short of energy is told of as it goes
 energy first; the bridge's. `LANDED_AWAY_ANY_SINCE`: any flying vehicle disarmed off every hub's
 landing zone (its radius and 30 m, the measures' bound) is landed away; the bridge's.
+`RETURN_EXPIRED_AGAIN_SINCE`: a dispatcher's return that expired unanswered is proposed again after
+`hold_retry_s`, not a try, its job kept; the bridge's.
 
 Replay
 flags a log whose version is older than a

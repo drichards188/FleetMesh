@@ -1148,3 +1148,11 @@ radius and 30 m. Now any flying vehicle disarmed on the ground off every hub's l
 radius and `AT_HUB_MARGIN_M`, 30 m, the measures' `NEAR_HUB_M`), and not at a drop zone, is landed
 away, and a battery failsafe's return is over only within that zone. From measure-14 the measures
 charge no crew for a failsafe landing within it (the hub's handlers bring it in).
+
+**A return no one answered is asked again** (`RETURN_EXPIRED_AGAIN_SINCE`). A dispatcher's return
+held for a person (its way crossed a restriction, a marginal meeting) that no one answered ended the
+vehicle's job: nothing proposed it again and nothing watched its energy. On
+harbour-city-marine-layer seed 22, careful and silent alike, DRONE 25's return from its drop
+expired at 991 s; it hovered there until its battery failsafe at 1,495 s and came down 1 km short
+of its hub. Now such a return is proposed again after `hold_retry_s`, not a try, its job kept, so
+the vehicle stays watched (the air-wait energy watch included); a person's rejection still ends it.
