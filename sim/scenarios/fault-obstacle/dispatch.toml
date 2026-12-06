@@ -74,8 +74,8 @@ surface = "land"
 id = "dz-wind-17"
 kind = "kerb"
 approval = "survey"
-lon = -122.45856
-lat = 37.80748
+lon = -122.45822
+lat = 37.8055
 radius_m = 4
 surface = "land"
 
@@ -110,8 +110,8 @@ surface = "land"
 id = "dz-wind-08"
 kind = "kerb"
 approval = "survey"
-lon = -122.44253
-lat = 37.80912
+lon = -122.44242
+lat = 37.80669
 radius_m = 4
 surface = "land"
 

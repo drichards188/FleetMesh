@@ -198,6 +198,10 @@ radius_m = 90
 pads = 40
 packs = 40
 
+# The drop points (all on land: a kerb, a doorstep or a locker). Eight of them (dz-wind-02, 07, 08,
+# 16, 17, 19, 22 and 30) stood 3 to 15 m deep in the Bay off Crissy Field on the scenario's own
+# land/water grid until 2026-12-07; each was moved 76 to 480 m to the nearest point with land 30 m
+# all round, at least 80 m from another point and clear of the hub.
 [[dropzone]]
 id = "dz-wind-01"
 kind = "doorstep"
@@ -212,8 +216,8 @@ populated = true
 id = "dz-wind-02"
 kind = "kerb"
 approval = "survey"
-lon = -122.47098
-lat = 37.80998
+lon = -122.47189
+lat = 37.80872
 radius_m = 4
 surface = "land"
 
@@ -258,8 +262,8 @@ surface = "land"
 id = "dz-wind-07"
 kind = "doorstep"
 approval = "customer"
-lon = -122.44615
-lat = 37.80922
+lon = -122.44797
+lat = 37.8067
 radius_m = 4
 surface = "land"
 populated = true
@@ -268,8 +272,8 @@ populated = true
 id = "dz-wind-08"
 kind = "kerb"
 approval = "survey"
-lon = -122.44253
-lat = 37.80912
+lon = -122.44242
+lat = 37.80669
 radius_m = 4
 surface = "land"
 
@@ -343,7 +347,7 @@ id = "dz-wind-16"
 kind = "doorstep"
 approval = "customer"
 lon = -122.46089
-lat = 37.8095
+lat = 37.80519
 radius_m = 4
 surface = "land"
 populated = true
@@ -352,8 +356,8 @@ populated = true
 id = "dz-wind-17"
 kind = "kerb"
 approval = "survey"
-lon = -122.45856
-lat = 37.80748
+lon = -122.45822
+lat = 37.8055
 radius_m = 4
 surface = "land"
 
@@ -370,8 +374,8 @@ surface = "land"
 id = "dz-wind-19"
 kind = "doorstep"
 approval = "customer"
-lon = -122.46588
-lat = 37.80799
+lon = -122.46713
+lat = 37.80619
 radius_m = 4
 surface = "land"
 populated = true
@@ -398,8 +402,8 @@ surface = "land"
 id = "dz-wind-22"
 kind = "doorstep"
 approval = "customer"
-lon = -122.47061
-lat = 37.80914
+lon = -122.47095
+lat = 37.80851
 radius_m = 4
 surface = "land"
 populated = true
@@ -473,8 +477,8 @@ surface = "land"
 id = "dz-wind-30"
 kind = "locker"
 approval = "survey"
-lon = -122.46821
-lat = 37.80996
+lon = -122.47003
+lat = 37.80798
 radius_m = 4
 surface = "land"
 
