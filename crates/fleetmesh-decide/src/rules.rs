@@ -774,6 +774,24 @@ pub const PATTERN_LIMITS_SINCE: u32 = 27;
 ///   and the hub's sequencing lets a recalled vehicle, or one on a person's safety order, in first.
 pub const SILENT_SIGNALS_SINCE: u32 = 28;
 
+/// Rules 28: a vehicle's coming down is read from more than its own words (the audit's B3, B5):
+///
+/// - **Across a link gap** an aircraft found disarmed when its link returns came down only if its
+///   altitude after the gap says it is still up, or its heartbeat says `MAV_STATE_EMERGENCY` (the
+///   stand-ins' and ArduPlane's crashed state, which every heartbeat repeats); one on the ground
+///   after the gap landed. Under rules 27 the altitude from before the gap was read, and a normal
+///   landing during a dropout was "motors stopped in the air".
+/// - **A heartbeat's emergency** is damage evidence of its own, so a crash whose one text frame was
+///   lost is a vehicle down, never "landed away, fly it on"; a vehicle in emergency is never landed
+///   away.
+/// - **The cause on a down card** (`cause`) is classified with the pack (its battery failsafe, a
+///   pack read low for its gauge: `pack`) and with the bridge's own weather at the place and time (a
+///   gust over the platform's soft limit there: `weather`) before the autopilot's words; the card
+///   offers the matching remedy (the pack batch's stand-down; a ground stop that recalls, lifted
+///   by the gust; the release's and the airframe batch's), and a landing's cause is fixed when it
+///   is raised, so its field and its words agree.
+pub const DOWN_EVIDENCE_SINCE: u32 = 28;
+
 
 /// The fields each rules version added to what a log carries: (the version that added it, where
 /// it is). Replay flags a log whose `run.started` claims an older version but that carries one of
@@ -1028,6 +1046,12 @@ impl RulesConfig {
     /// parcel at risk, a parcel failed through its returns, a vehicle left to drain.
     pub fn silent_signals(&self) -> bool {
         self.at_least(SILENT_SIGNALS_SINCE)
+    }
+
+    /// Rules 28: whether a coming down is read across link gaps, from a heartbeat's emergency, and
+    /// classified by the pack and the weather ([`DOWN_EVIDENCE_SINCE`]).
+    pub fn down_evidence(&self) -> bool {
+        self.at_least(DOWN_EVIDENCE_SINCE)
     }
 }
 

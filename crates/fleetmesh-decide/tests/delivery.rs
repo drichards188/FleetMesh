@@ -2756,6 +2756,20 @@ mod plays {
         assert!(RulesConfig::default().pattern_limits());
     }
 
+    /// Rules 28 (DOWN_EVIDENCE_SINCE) is the bridge's, logged by value (a `down` event's `cause`
+    /// and `over_people`): the engine's own decisions do not change, so a log under it replays clean;
+    /// the default rules read the evidence, rules 27 did not.
+    #[test]
+    fn rules_28_reads_a_coming_down_from_its_evidence_and_is_the_bridges() {
+        let mut p = Policy::load(&root().join("sim/policy.toml")).expect("policy");
+        p.rules.rules_version = fleetmesh_decide::DOWN_EVIDENCE_SINCE;
+        let mut r = Rig::with_policy(p);
+        r.agent(deliver());
+        r.replays();
+        assert!(RulesConfig::default().down_evidence());
+        assert!(!RulesConfig { rules_version: fleetmesh_decide::DOWN_EVIDENCE_SINCE - 1, ..RulesConfig::default() }.down_evidence());
+    }
+
     /// Rules 28 (SILENT_SIGNALS_SINCE): the bridge's signals for what went silent; the policy logs
     /// its `[alerts]` figures (the standing ones where the file has none) from rules 28 only, a log
     /// under it replays clean, and the same log given a rules 27 header is found by its marker.

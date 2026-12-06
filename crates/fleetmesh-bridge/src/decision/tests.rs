@@ -816,3 +816,6 @@ mod dispatch_rt;
 
 /// Rules 28: what went silent gets a signal (`tests/signals.rs`).
 mod signals;
+
+/// Rules 28: a vehicle down read from its evidence (`tests/down_evidence.rs`).
+mod down_evidence;

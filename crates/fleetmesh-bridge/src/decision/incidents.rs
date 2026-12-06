@@ -324,6 +324,16 @@ impl super::Decision {
     /// Rules 25: what a vehicle that came down shares with others of the fleet, in words: its
     /// platform's software release, else its pack batch (none: the fleet file names neither).
     fn down_scope(&self, uid: crate::vehicle::Uid) -> Option<String> {
+        // rules 28: one its pack brought down is of its pack batch; one the weather brought down,
+        // of its hub (the hub's weather is what they share)
+        if self.rules.down_evidence() {
+            let u = super::snapshot::duid(uid);
+            match self.rt().controls.down_causes.get(&u).copied() {
+                Some("pack") => return self.pack_batch_of(&u).map(|b| format!("pack batch {b}")),
+                Some("weather") => return None,
+                _ => {}
+            }
+        }
         let (platform, release, batch) = self.roster_of(&super::snapshot::duid(uid));
         let p = platform.unwrap_or_else(|| "vehicle".into()).replace('_', " ");
         release.map(|r| format!("{p} release {r}")).or_else(|| batch.map(|b| format!("{p} batch {b}")))

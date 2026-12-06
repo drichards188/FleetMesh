@@ -180,6 +180,10 @@ pub struct World {
     /// Predicted link coverage (`crate::coverage`), made on first use from the environment
     /// unless set first (the headless simulator sets its episode's).
     coverage: OnceLock<Arc<crate::coverage::Coverage>>,
+    /// Rules 28 ([`fleetmesh_decide::DOWN_EVIDENCE_SINCE`]): the decision layer's rules read a
+    /// vehicle's coming down across link gaps and from its heartbeat's emergency; each vehicle
+    /// takes it as it connects ([`World::set_gap_aware`]).
+    gap_aware: std::sync::atomic::AtomicBool,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -201,7 +205,17 @@ impl World {
             water: crate::estimate::WaterTracks::default(),
             swarm_cache: crate::swarms::Cache::default(),
             coverage: OnceLock::new(),
+            gap_aware: std::sync::atomic::AtomicBool::new(false),
         })
+    }
+
+    /// Rules 28: whether the vehicles read their coming down across link gaps and from their
+    /// heartbeat's emergency (the run's decision rules say), those connected already too.
+    pub fn set_gap_aware(&self, on: bool) {
+        self.gap_aware.store(on, std::sync::atomic::Ordering::Relaxed);
+        for c in self.vehicles() {
+            c.write(|v| v.gap_aware = on);
+        }
     }
 
     /// The link coverage predictor (`crate::coverage`), from the environment on first use.
@@ -231,6 +245,8 @@ impl World {
     /// Tests: a vehicle that didn't come in over a UDP link.
     #[cfg(test)]
     pub fn insert_vehicle(&self, cell: Arc<VehicleCell>) {
+        let gap_aware = self.gap_aware.load(std::sync::atomic::Ordering::Relaxed);
+        cell.write(|v| v.gap_aware = gap_aware);
         self.vehicles
             .write()
             .unwrap_or_else(|e| e.into_inner())
@@ -290,6 +306,8 @@ impl World {
             link.stats.clone(),
             identity,
         ));
+        let gap_aware = self.gap_aware.load(std::sync::atomic::Ordering::Relaxed);
+        cell.write(|v| v.gap_aware = gap_aware);
         self.vehicles
             .write()
             .unwrap_or_else(|e| e.into_inner())

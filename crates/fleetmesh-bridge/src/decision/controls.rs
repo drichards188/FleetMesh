@@ -104,6 +104,10 @@ pub struct ControlsState {
     /// Rules 28: vehicles whose own pack a hub with none in stock charges where they stand: when
     /// it is ready (ms), and the hub.
     pub charging_in_place: BTreeMap<DUid, (i64, String)>,
+    /// Rules 28: why each vehicle that came down did (`pack`, `weather`, else its words), and why
+    /// each one landed away did (`battery`, `failsafe`), fixed when it was raised.
+    pub down_causes: BTreeMap<DUid, &'static str>,
+    pub landed_causes: BTreeMap<DUid, &'static str>,
 }
 
 /// Rules 26: the notional pack every platform here carries (crates/fleetmesh-standins battery.rs,
@@ -169,6 +173,33 @@ pub fn down_cause(how: Option<&str>) -> &'static str {
 }
 
 impl Decision {
+    /// Rules 28 ([`fleetmesh_decide::DOWN_EVIDENCE_SINCE`]): why a vehicle came down, from the
+    /// evidence before its own words: `pack` (its battery failsafe acted, or its pack read low for
+    /// its gauge), `weather` (the gust where it came down, as the bridge's own weather reads it now,
+    /// over the soft limit of its platform: the upsets begin there), else its words
+    /// ([`down_cause`]). Fixed when it is raised.
+    pub(super) fn classify_down(&self, uid: &DUid, d: &crate::vehicle::DamageReport) -> &'static str {
+        let pack = self.battery_failsafe(uid) || {
+            let rt = self.rt();
+            rt.controls.pack_raised.contains(uid) || rt.controls.pack_low.contains_key(uid)
+        };
+        if pack {
+            return "pack";
+        }
+        let gusty = d.at.and_then(|(lat, lon)| {
+            let gust = self.weather_point_json(lat, lon)?["gust_mps"].as_f64()?;
+            let b = bridge_uid(uid)?;
+            let platform = self.world.vehicles().into_iter().find(|c| c.uid == b)?.read(|v| v.identity.as_ref().and_then(|i| i.str("platform")).map(str::to_string))?;
+            let facts = self.catalog.get(&platform)?;
+            let soft = fleetmesh_decide::delivery_rules::weather_limits(&self.rules.delivery_rules(), facts, facts.autopilot?).gust_soft_mps?;
+            Some(gust > soft)
+        });
+        if gusty == Some(true) {
+            return "weather";
+        }
+        down_cause(d.how)
+    }
+
     /// Rules 25.
     pub(super) fn r25(&self) -> bool {
         self.rules.at_least(fleetmesh_decide::FAULT_DECISIONS_SINCE)
@@ -320,9 +351,10 @@ impl Decision {
     fn watch_landings(&self, now: Time) {
         for cell in self.world.vehicles() {
             let uid = duid(cell.uid);
+            let r28 = self.rules.down_evidence();
             let (pos, known, airborne, flying, landing, damaged) = cell.read(|v| {
                 (v.pos, v.alt_rel.is_some(), v.airborne(), v.kind.is_some_and(|k| k.flying()),
-                 v.mode.as_deref().is_some_and(|m| m.eq_ignore_ascii_case("LAND")), v.damage.is_some_and(|d| d.mobility))
+                 v.mode.as_deref().is_some_and(|m| m.eq_ignore_ascii_case("LAND")), v.damage.is_some_and(|d| d.mobility) || (r28 && v.emergency_since.is_some()))
             });
             let Some((lat, lon)) = pos else { continue };
             // one the person sent on from there waits no more once it has flown
@@ -907,8 +939,12 @@ impl Decision {
         }
         let Some(b) = bridge_uid(uid) else { return false };
         let Some(cell) = self.world.vehicles().into_iter().find(|c| c.uid == b) else { return false };
-        // rules 26: one that came down (its damage fact) is vehicle_down's, never landed away
+        // rules 26: one that came down (its damage fact) is vehicle_down's, never landed away;
+        // rules 28: nor one whose heartbeat says it is in emergency (crashed), its damage text lost
         if self.rules.fault_evidence() && cell.read(|v| v.damage.is_some_and(|d| d.mobility)) {
+            return false;
+        }
+        if self.rules.down_evidence() && cell.read(|v| v.emergency_since.is_some()) {
             return false;
         }
         // on the ground: its height above home known and under the airborne mark (armed or not: a
@@ -952,6 +988,10 @@ impl Decision {
         let nav = self.rt().nav.get(uid).map(|n| n.state.as_str()).unwrap_or("unknown");
         // rules 26: one its battery failsafe set down says so (its pack is low, whatever its gauge)
         let pack = self.rules.fault_evidence() && self.battery_failsafe(uid);
+        // rules 28: the cause its card shows is the one its words give, fixed now
+        if self.rules.down_evidence() {
+            self.rt().controls.landed_causes.insert(uid.clone(), if pack { "battery" } else { "failsafe" });
+        }
         let (problem, recommend) = if pack {
             let of = self.pack_batch_of(uid).map_or(String::new(), |b| format!(" (pack batch {b})"));
             (
@@ -1175,7 +1215,28 @@ impl Decision {
                         json!({ "kind": "closure", "hub": hub, "area": { "lat": lat, "lon": lon, "radius_m": r.floor(), "name": format!("round where {name} came down") } }),
                     ));
                 }
-                if let Some(r) = &release {
+                // rules 28: the remedy that fits what the evidence says brought it down
+                let cause = if self.rules.down_evidence() { self.rt().controls.down_causes.get(&u).copied() } else { None };
+                if cause == Some("pack") {
+                    if let Some(pb) = self.pack_batch_of(&u) {
+                        let n = self.roster_match_packs(None, None, None, Some(&pb)).len();
+                        out.push(play(
+                            "stand_down_pack_batch",
+                            format!("Pull pack batch {pb}: stand down the {n} vehicle(s) carrying it"),
+                            "its pack was low when it came down: the others of its batch may be too; those out come home with what they carry".into(),
+                            json!({ "kind": "stand_down", "hub": hub, "scope": { "pack_batch": pb }, "recall": true }),
+                        ));
+                    }
+                } else if cause == Some("weather") && !hub.is_empty() {
+                    out.push(play(
+                        "ground_stop",
+                        format!("Bring {}'s drones home until the gusts drop", self.hub_name(&hub)),
+                        "the gust where it came down was over its platform's soft limit: a ground stop that brings those out home and lifts itself when the gusts are back inside the soft limit".into(),
+                        json!({ "kind": "ground_stop", "hub": hub, "recall": true, "lift": "codes", "codes": ["WX_GUST_LIMIT_MARGINAL"] }),
+                    ));
+                }
+                let fault = !matches!(cause, Some("pack" | "weather"));
+                if let Some(r) = release.as_ref().filter(|_| fault) {
                     let n = self.roster_match(platform.as_deref(), Some(r), None).len();
                     out.push(play(
                         "stand_down_release",
@@ -1184,7 +1245,7 @@ impl Decision {
                         json!({ "kind": "stand_down", "hub": hub, "scope": { "platform": platform, "release": r }, "recall": true }),
                     ));
                 }
-                if let Some(bt) = &batch {
+                if let Some(bt) = batch.as_ref().filter(|_| fault) {
                     let n = self.roster_match(platform.as_deref(), None, Some(bt)).len();
                     out.push(play(
                         "stand_down_batch",
@@ -1193,7 +1254,7 @@ impl Decision {
                         json!({ "kind": "stand_down", "hub": hub, "scope": { "platform": platform, "batch": bt }, "recall": true }),
                     ));
                 }
-                if !hub.is_empty() {
+                if !hub.is_empty() && cause != Some("weather") {
                     out.push(play(
                         "ground_stop",
                         format!("Stop departures from {}", self.hub_name(&hub)),

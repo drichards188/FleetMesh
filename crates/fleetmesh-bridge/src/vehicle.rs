@@ -327,6 +327,15 @@ pub struct Vehicle {
     /// gauge's charge: a pack weaker than its gauge reads low for the charge it claims.
     pub battery_v: Option<f64>,
     pub battery_a: Option<f64>,
+    /// Rules 28: since when (the bridge's clock, s) its heartbeat has said `MAV_STATE_EMERGENCY`
+    /// (none: it does not now): the crashed state every heartbeat repeats.
+    pub emergency_since: Option<f64>,
+    /// Rules 28 ([`fleetmesh_decide::DOWN_EVIDENCE_SINCE`]): its coming down is read across link
+    /// gaps and from its heartbeat's emergency (the world's flag when it connected).
+    pub gap_aware: bool,
+    /// Rules 28: it was found disarmed with an altitude from before a gap (that altitude, and
+    /// when): its next position says whether it landed or came down.
+    disarm_pending: Option<(f64, f64)>,
     /// Rules 30: its own lost-link failsafe's parameters as it reported them, and the read's
     /// progress (`decision/lost_link_read.rs`).
     pub lost_link: LostLinkParams,
@@ -405,6 +414,19 @@ pub struct VehicleEvent {
 /// Rules 24: an aircraft that disarms at least this high above its home came down: no landing
 /// disarms it there, m.
 pub const DISARM_ALOFT_M: f64 = 5.0;
+
+/// Rules 28: how old the altitude may be when an aircraft is found disarmed for it to say where the
+/// aircraft is, s: three of a streaming link's report intervals (`link::STALE_INTERVALS`); older,
+/// it was read before a link gap.
+pub const DISARM_FRESH_S: f64 = 3.0;
+
+/// How it came down, in the words the damage fact keeps: its motors stopped in the air.
+pub const DISARMED_ALOFT_HOW: &str = "its motors stopped in the air";
+/// Rules 28: its heartbeat says it is in emergency (crashed).
+pub const EMERGENCY_HOW: &str = "its heartbeat reports an emergency";
+/// Rules 28: how long a down only its heartbeat's emergency says waits for the autopilot's own
+/// words before it is raised, s (two heartbeats).
+pub const EMERGENCY_WORDS_S: f64 = 2.0;
 
 /// Rules 25: what a vehicle reported damaged in itself, and when (the bridge's clock, s): first
 /// and latest (a damaged vehicle repeats its report every 30 s).
@@ -503,24 +525,30 @@ impl Vehicle {
                     self.push_event("failsafe", format!("system status {:?}", m.system_status));
                 }
                 self.system_status = Some(m.system_status);
-                self.seen.heartbeat = Some(clock::wall());
+                let wall = clock::wall();
+                self.seen.heartbeat = Some(wall);
+                // rules 28: the crashed state every heartbeat repeats is damage evidence of its own,
+                // so a crash whose one text frame was lost in a link gap is still a vehicle down
+                if m.system_status == apm::MavState::MAV_STATE_EMERGENCY {
+                    self.emergency_since.get_or_insert(wall);
+                    if self.gap_aware && !self.damage.is_some_and(|d| d.mobility) {
+                        self.came_down(EMERGENCY_HOW, "its heartbeat reports MAV_STATE_EMERGENCY".into());
+                    }
+                } else {
+                    self.emergency_since = None;
+                }
                 let armed = m.base_mode.contains(apm::MavModeFlag::MAV_MODE_FLAG_SAFETY_ARMED);
                 // rules 24: an aircraft whose motors stop while it is well up in the air came down
                 // (a land detector that tripped in the air, a parachute's release): its damage fact
                 if self.armed && !armed && self.airborne() && self.alt_rel.is_some_and(|a| a >= DISARM_ALOFT_M) {
-                    let now = clock::wall();
-                    let at = self.pos;
-                    let d = self.damage.get_or_insert(DamageReport { since: now, ..DamageReport::default() });
-                    let new = !d.mobility;
-                    d.mobility = true;
-                    d.last = now;
-                    if d.how.is_none() {
-                        (d.how, d.at) = (Some("its motors stopped in the air"), at);
-                    }
-                    let what = d.describe();
-                    if new {
-                        let text = format!("disarmed {:.0} m up: reports {what}", self.alt_rel.unwrap_or(0.0));
-                        self.push_event("damage", text);
+                    // rules 28: an altitude from before a link gap says nothing of where it is now:
+                    // its next position says whether it landed in the gap or came down
+                    let fresh = self.seen.position.is_some_and(|t| wall - t <= DISARM_FRESH_S);
+                    if self.gap_aware && !fresh {
+                        self.disarm_pending = Some((self.alt_rel.unwrap_or(0.0), wall));
+                    } else {
+                        let text = format!("disarmed {:.0} m up", self.alt_rel.unwrap_or(0.0));
+                        self.came_down(DISARMED_ALOFT_HOW, text);
                     }
                 }
                 self.armed = armed;
@@ -540,6 +568,15 @@ impl Vehicle {
                     self.seen.home = Some(clock::wall());
                 }
                 self.set_position(lat, lon, alt_msl, Some(alt_rel), now);
+                // rules 28: found disarmed after a gap: still up, it came down; on the ground (and
+                // no emergency), it landed in the gap
+                if let Some((before, _)) = self.disarm_pending.take() {
+                    if alt_rel >= DISARM_ALOFT_M && !self.armed {
+                        self.came_down(DISARMED_ALOFT_HOW, format!("disarmed {alt_rel:.0} m up after a link gap"));
+                    } else if self.emergency_since.is_none() {
+                        self.push_event("landed", format!("found disarmed on the ground after a link gap ({before:.0} m up before it): it landed, it did not fall"));
+                    }
+                }
                 if m.hdg != u16::MAX {
                     self.heading = Some(f64::from(m.hdg) / 100.0);
                 }
@@ -695,8 +732,9 @@ impl Vehicle {
                     let now = clock::wall();
                     let (how, at) = (DamageReport::came_down(&text), self.pos);
                     let d = self.damage.get_or_insert(DamageReport { since: now, how, at, ..DamageReport::default() });
-                    if d.how.is_none() {
-                        (d.how, d.at) = (how, at);
+                    // rules 28: the autopilot's own words say more than its heartbeat's emergency
+                    if d.how.is_none() || (how.is_some() && d.how == Some(EMERGENCY_HOW)) {
+                        (d.how, d.at) = (how, d.at.or(at));
                     }
                     let new = (mobility && !d.mobility) || (payload_loss && !d.payload_loss);
                     d.mobility |= mobility;
@@ -810,6 +848,24 @@ impl Vehicle {
                 matches!(self.kind, Some(Kind::Plane | Kind::Vtol))
             }
             NavSource::None => false,
+        }
+    }
+
+    /// Rules 24: it came down `how` (its damage fact, with the first `how` and where it was then),
+    /// a `damage` event the first time (`text`, then what it reports).
+    fn came_down(&mut self, how: &'static str, text: String) {
+        let now = clock::wall();
+        let at = self.pos;
+        let d = self.damage.get_or_insert(DamageReport { since: now, ..DamageReport::default() });
+        let new = !d.mobility;
+        d.mobility = true;
+        d.last = now;
+        if d.how.is_none() || (how != EMERGENCY_HOW && d.how == Some(EMERGENCY_HOW)) {
+            (d.how, d.at) = (Some(how), d.at.or(at));
+        }
+        let what = d.describe();
+        if new {
+            self.push_event("damage", format!("{text}: reports {what}"));
         }
     }
 
@@ -1316,6 +1372,48 @@ mod tests {
         let mut v = Vehicle::default();
         v.apply(&text("Disarming motors"), &[], 0.0);
         assert!(v.damage.is_none(), "a landing's words are not");
+    }
+
+    /// Rules 28: found disarmed after a link gap, an aircraft came down only if its altitude after
+    /// the gap says it is still up; a heartbeat's emergency is a vehicle down of its own. Under
+    /// rules 27 the altitude from before the gap was read.
+    #[test]
+    fn a_disarm_across_a_link_gap_is_read_from_the_altitude_after_it_and_an_emergency_is_a_down() {
+        let hb = |armed: bool, status: apm::MavState| {
+            MavMessage::HEARTBEAT(apm::HEARTBEAT_DATA {
+                mavtype: apm::MavType::MAV_TYPE_QUADROTOR,
+                autopilot: apm::MavAutopilot::MAV_AUTOPILOT_ARDUPILOTMEGA,
+                base_mode: if armed { apm::MavModeFlag::MAV_MODE_FLAG_SAFETY_ARMED } else { apm::MavModeFlag::empty() },
+                system_status: status,
+                ..Default::default()
+            })
+        };
+        let up = |gap_aware: bool| {
+            let mut v = Vehicle { gap_aware, ..Vehicle::default() };
+            v.apply(&hb(true, apm::MavState::MAV_STATE_ACTIVE), &[], 0.0);
+            v.apply(&gpi(37.8, -122.4, 40.0, 30.0), &[], 0.0);
+            // the link drops: its last position is from well before the heartbeat that says disarmed
+            v.seen.position = v.seen.position.map(|t| t - 2.0 * DISARM_FRESH_S);
+            v.apply(&hb(false, apm::MavState::MAV_STATE_STANDBY), &[], 0.0);
+            v
+        };
+        let mut landed = up(true);
+        assert!(landed.damage.is_none(), "not read from an altitude before the gap");
+        landed.apply(&gpi(37.8, -122.4, 10.2, 0.2), &[], 0.0);
+        assert!(landed.damage.is_none(), "on the ground after the gap: it landed");
+        let mut fell = up(true);
+        fell.apply(&gpi(37.8, -122.4, 40.0, 28.0), &[], 0.0);
+        assert_eq!(fell.damage.and_then(|d| d.how), Some(DISARMED_ALOFT_HOW), "still up and disarmed: it came down");
+        assert_eq!(up(false).damage.and_then(|d| d.how), Some(DISARMED_ALOFT_HOW), "rules 27 read the old altitude");
+        let mut crashed = Vehicle { gap_aware: true, ..Vehicle::default() };
+        crashed.apply(&hb(false, apm::MavState::MAV_STATE_EMERGENCY), &[], 0.0);
+        assert_eq!(crashed.damage.and_then(|d| d.how), Some(EMERGENCY_HOW));
+        let words = MavMessage::STATUSTEXT(apm::STATUSTEXT_DATA { severity: apm::MavSeverity::MAV_SEVERITY_EMERGENCY, text: mav::char_array("Potential Thrust Loss (1)"), ..Default::default() });
+        crashed.apply(&words, &[], 0.0);
+        assert!(crashed.damage.and_then(|d| d.how).is_some_and(|h| h.contains("thrust")), "its own words say more");
+        let mut old = Vehicle::default();
+        old.apply(&hb(false, apm::MavState::MAV_STATE_EMERGENCY), &[], 0.0);
+        assert!(old.damage.is_none() && old.emergency_since.is_some(), "rules 27: noted, not a down");
     }
 
     #[test]

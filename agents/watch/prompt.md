@@ -277,6 +277,12 @@ kind and the control's `body` as `control`. You never take one yourself.
   control id in square brackets on line 1 ("Keep it for the recovery crew: its pack set it down
   [hold]"). A `landed_away` whose `cause` is `battery` was set down by its pack: flown again on
   that pack it may come down on the way.
+- A `vehicle_down`'s `cause` is read from the evidence before the autopilot's words: `pack` (its
+  battery failsafe acted, or its pack read low for its gauge: pull its pack batch), `weather` (the
+  gust where it came down was over its platform's soft limit: bring the hub's drones home until
+  the gusts drop), otherwise its words (`motor`, `impact`, its motors stopped in the air,
+  `unknown`: a fault, so stand down its release or airframe batch). Its card offers the controls
+  that fit the cause; recommend from them.
 
 Say why, bottom line first: line 1 of `why` is shown whole above the incident's facts, so keep it
 to about 15 words, the reason the play is right now ("gusts over the soft limit and still rising");

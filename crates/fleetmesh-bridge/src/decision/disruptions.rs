@@ -537,6 +537,11 @@ impl super::Decision {
             };
             let uid = super::snapshot::duid(cell.uid);
             let id = format!("down:{}", cell.uid);
+            // rules 28: a down only its heartbeat's emergency says waits a moment for the
+            // autopilot's own words (sent with it, often a frame behind), which say more
+            if d.how == Some(crate::vehicle::EMERGENCY_HOW) && crate::clock::wall() - d.since < crate::vehicle::EMERGENCY_WORDS_S {
+                continue;
+            }
             if !self.rt().down_raised.insert(uid.clone()) {
                 continue;
             }
@@ -551,12 +556,24 @@ impl super::Decision {
                 let hub = self.places.hubs.values().find(|h| fleetmesh_decide::geo::haversine_m(p, h.at()) <= h.radius_m + 60.0).map(|h| h.id.clone());
                 hub.or_else(|| self.places.drop_zones.values().find(|z| fleetmesh_decide::geo::haversine_m(p, z.at()) <= z.radius_m + 60.0).map(|z| z.id.clone()))
             });
+            // rules 28: why, from the pack and the weather before its words, fixed now; and the
+            // flag of people near said either way (false: not near a place the bridge knows people
+            // at; a road or a crowd it does not know is not in it)
+            let r28 = self.rules.down_evidence();
+            let cause = r28.then(|| self.classify_down(&uid, &d));
+            if let Some(c) = cause {
+                self.rt().controls.down_causes.insert(uid.clone(), c);
+            }
             self.log_delivery(
                 "down",
                 Some(&uid),
                 parcel.as_deref(),
-                &format!("{name} came down {place}: {}", d.how.unwrap_or("")),
-                json!({ "how": d.how, "at": d.at.map(|(lat, lon)| [lon, lat]), "parcel": parcel, "over_people": near_people.as_ref().map(|_| true), "near_people": near_people }),
+                &format!("{name} came down {place}: {}{}", d.how.unwrap_or(""), cause.map_or(String::new(), |c| format!(" (cause: {c})"))),
+                if r28 {
+                    json!({ "how": d.how, "cause": cause, "at": d.at.map(|(lat, lon)| [lon, lat]), "parcel": parcel, "over_people": near_people.is_some(), "near_people": near_people })
+                } else {
+                    json!({ "how": d.how, "at": d.at.map(|(lat, lon)| [lon, lat]), "parcel": parcel, "over_people": near_people.as_ref().map(|_| true), "near_people": near_people })
+                },
             );
             // the parcel aboard is lost with it: failed, never offered again
             if let Some(p) = &parcel {
@@ -584,14 +601,25 @@ impl super::Decision {
             let (_, release, batch) = self.roster_of(&uid);
             let shared = release.map(|r| format!("release {r}")).or_else(|| batch.map(|b| format!("airframe batch {b}")));
             let others = shared.as_ref().map_or("others of its type".to_string(), |s| format!("the others on {s}"));
+            // rules 28: what the evidence says it was, and the remedy that fits it
+            let why = match cause {
+                Some("pack") => "; its pack was low (its battery failsafe, or its voltage under its gauge's)",
+                Some("weather") => "; the gust where it came down was over its platform's soft limit",
+                _ => "",
+            };
             self.raise(
                 id,
                 super::delivery_rt::Issue {
                     kind: "vehicle_down",
                     uid: Some(uid.clone()),
-                    problem: format!("{name} came down {place}: {how}{aboard}"),
+                    problem: format!("{name} came down {place}: {how}{why}{aboard}"),
                     did: "it takes no more orders until it is recovered; the dispatcher sends it nothing".into(),
-                    recommend: if self.rules.at_least(fleetmesh_decide::FAULT_DECISIONS_SINCE) {
+                    recommend: if cause == Some("pack") {
+                        let pb = self.pack_batch_of(&uid).map_or("its pack".to_string(), |b| format!("pack batch {b}"));
+                        format!("send a crew to recover it and keep people clear of where it lies (close the area round it); pull {pb} from service until its packs are checked")
+                    } else if cause == Some("weather") {
+                        "send a crew to recover it and keep people clear of where it lies (close the area round it); bring its hub's drones home until the gusts drop (a ground stop that recalls)".into()
+                    } else if self.rules.at_least(fleetmesh_decide::FAULT_DECISIONS_SINCE) {
                         format!("send a crew to recover it and keep people clear of where it lies (close the area round it); if what brought it down could be in {others}, stand them down until they are inspected")
                     } else {
                         "send a crew to recover it and keep people clear of where it lies; tell the customer if a parcel was aboard; if another of its type comes down, consider grounding the type".into()

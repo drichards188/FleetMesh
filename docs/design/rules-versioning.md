@@ -230,6 +230,10 @@ on its battery failsafe gets a pack, one waiting in the air short of energy is b
 with no charged pack charges a waiting vehicle's own), and lets a recall in first at a hub. The
 policy grows `[alerts]` (schema 12), dropped under older rules and found by its marker
 (`policy.alerts`) under an older header; the rest is the bridge's, logged by value.
+`DOWN_EVIDENCE_SINCE`: a disarm across a link gap is read from the altitude after the gap, a
+heartbeat's emergency is a vehicle down and never landed away, and a down's cause (`pack`,
+`weather`, else its words) is fixed when raised with the remedy that fits; the bridge's, logged by
+value (the `down` record's `cause` and `over_people`).
 Replay
 flags a log whose version is older than a
 marker it contains (an event that

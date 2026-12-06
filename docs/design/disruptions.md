@@ -732,3 +732,27 @@ each part has its own named constant (rules-versioning.md) and is the bridge's u
 - *The hub's queue lets a recall in first*: a return a person's recalling ground stop or
   stand-down brought home takes its place in the queue the separation rule reads as if it had
   queued from the run's start, ahead of the hub's routine traffic.
+
+**A coming down read from its evidence** (`DOWN_EVIDENCE_SINCE`; the audit's B3 and B5):
+
+- *Across a link gap.* An aircraft found disarmed when its link comes back is read from its
+  altitude after the gap, not before it: an altitude more than `DISARM_FRESH_S` (3 s, three
+  report intervals) old when the disarm is seen waits for the next position. Still 5 m or more up
+  and disarmed, it came down; on the ground, it landed in the gap (a `landed` vehicle event).
+  Under rules 27 a normal landing in a dropout read as "its motors stopped in the air".
+- *A heartbeat's emergency.* `MAV_STATE_EMERGENCY` is the crashed state every heartbeat repeats
+  (the stand-ins' crashed or downed vehicle, ArduPlane's crash state), so it is damage evidence of
+  its own: a crash whose one text frame was lost in the gap is still a vehicle down
+  (`its heartbeat reports an emergency`, raised after `EMERGENCY_WORDS_S`, 2 s, so the
+  autopilot's own words, which say more, replace it when they come), and a vehicle in emergency
+  is never landed away.
+- *Its cause, and the remedy that fits.* The `down` record and the card's `cause` are fixed when
+  it is raised, from the evidence before the words: `pack` when its battery failsafe acted or its
+  pack read low for its gauge (the card offers the pack batch's stand-down, and a down pattern is
+  of its pack batch), `weather` when the gust where it came down, as the bridge's own weather reads
+  it, was over its platform's soft limit (a ground stop of its hub that recalls, lifted by the
+  gust's code; no release or airframe stand-down), else its words (`motor`, `impact`,
+  `disarmed_aloft`, `unknown`: a fault, with the release's and the airframe batch's stand-downs).
+  A `landed_away`'s cause (`battery`, `failsafe`) is fixed when it is raised, so its field and
+  its words agree after a swap. The `down` record's `over_people` is true or false (false: not
+  within 60 m of a hub or drop point; a road or a crowd the bridge does not know is not in it).

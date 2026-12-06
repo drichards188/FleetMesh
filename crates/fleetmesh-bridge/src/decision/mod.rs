@@ -795,6 +795,9 @@ impl Decision {
     pub fn from_parts(world: Arc<World>, p: Parts) -> Result<Arc<Decision>, String> {
         let clock = SharedClock(p.clock);
         let rules = p.policy.rules.clone();
+        // rules 28: the vehicles read their coming down across link gaps and from their
+        // heartbeat's emergency
+        world.set_gap_aware(rules.down_evidence());
         let places = load_places(&world)?;
         let scenario = Decision::load_scenario(&world.cfg.root, &rules)?;
         let queue_cfg = p.policy.queue();
@@ -2635,7 +2638,20 @@ impl Decision {
             all_alerts
                 .iter()
                 .map(|a| {
+                    // rules 28: the cause fixed when it was raised (the pack, the weather, its words)
+                    let fixed = if self.rules.down_evidence() {
+                        let rt = self.rt();
+                        let u = duid(a.uid);
+                        match a.kind {
+                            "vehicle_down" => rt.controls.down_causes.get(&u).copied(),
+                            "landed_away" => rt.controls.landed_causes.get(&u).copied(),
+                            _ => None,
+                        }
+                    } else {
+                        None
+                    };
                     let cause = match a.kind {
+                        _ if fixed.is_some() => fixed,
                         "vehicle_down" => {
                             let how = self.world.vehicles().into_iter().find(|c| c.uid == a.uid).and_then(|c| c.read(|v| v.damage.and_then(|d| d.how)));
                             Some(controls::down_cause(how))
