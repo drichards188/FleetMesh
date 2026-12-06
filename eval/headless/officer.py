@@ -41,23 +41,23 @@ instant, t0, unless a turn is running.
 
 While the officer thinks the world goes on, and so does the operator:
 
-- **Charged clock.** Each tool call the officer makes is answered at t0 plus the officer's own
-  thinking time so far: the wall time its CLI took, at 1x (a live officer's world moves while it
-  thinks), less every moment it waited on the runner for an answer. Before answering, the runner
-  moves the world to that instant, stopping at every operator stop and officer poll on the way:
-  the operator reads its Inbox, decides, and its decisions land meanwhile, so the officer's turn
-  never freezes the operator. The turn ends at t0 plus all of its own time; the officer may wake
-  again from then.
-- **The two never think at the same wall moment**, so neither is charged for the other: while
-  the officer's CLI thinks the runner waits for its next call, and while the runner moves the
-  world (an operator's model call included) the officer's call waits, which is not its time.
+- **Charged clock, by tokens (2026-12-06).** A turn is charged what its tokens say (latency.py:
+  `a_s` per model call, plus its input and output tokens and its tool calls), never the wall time
+  its CLI took, so a result does not depend on the API's latency or the machine's load. The CLI
+  reports a turn's tokens only when the turn ends, so the k-th tool call inside a turn is answered
+  at t0 plus k times the run's own token charge per tool call so far (the earlier turns' charges
+  over their calls; `a_s + c_s` before the first turn), and the turn ends at t0 plus its own token
+  charge, or at its last call when that came later. Before answering a call, the runner moves the
+  world to its instant, stopping at every operator stop and officer poll on the way: the operator
+  reads its Inbox, decides, and its decisions land meanwhile, so the officer's turn never freezes
+  the operator. The officer may wake again from the turn's end. The wall time is recorded beside
+  each turn's charge (`wall_s`, `own_wall_s`) for comparison, and charges nothing.
 - **The operator's charge** is unchanged (its arm's: latency.py's token charge for the ai arm,
   `handling_s` for the scripts): its look starts at its stop and lands later, whatever the
   officer is doing.
-- **Why wall time for the officer.** A turn is several model calls with tool calls between them,
-  and the CLI reports tokens only when the turn ends, so the instant of a call inside a turn
-  cannot be priced from tokens. Each turn's token charge (latency.py: `a_s` per model call plus
-  its tokens and tool calls) is recorded beside its wall charge, for comparison.
+- **Before 2026-12-06** the model officer was charged its wall time at 1x less its waits on the
+  runner (`charge_basis` "wall" in model_calls.jsonl), so its runs depended on the API's latency;
+  the token charge was recorded beside it.
 - **The fake officer** thinks `a_s` before its first call, `c_s` between calls and `a_s` after
   the last (latency.toml): its turns are deterministic.
 - **Paused clock.** The world waits for both: every call of a turn is answered at t0 and the
@@ -357,6 +357,18 @@ class HeadlessOfficer:
         self.verdicts: dict[str, dict[str, int]] = {}
         self.other_tools: dict[str, int] = {}
         self._files: dict[str, Any] = {}
+        # the model's token charge so far and the tool calls it covered: the step between a turn's
+        # calls (`call_step_s`)
+        self.charged_calls = 0
+        self.charged_call_s = 0.0
+
+    def call_step_s(self) -> float:
+        """The simulated seconds between two tool calls inside a turn: the run's token charge per
+        tool call over its turns so far, else one model call's least (`a_s + c_s`). Read from
+        tokens alone, so the same model output gives the same instants on any machine."""
+        if self.charged_calls > 0:
+            return self.charged_call_s / self.charged_calls
+        return self.latency.a_s + self.latency.c_s
 
     # ---- lifecycle ------------------------------------------------------------------------
 
@@ -492,7 +504,8 @@ class HeadlessOfficer:
                 "model": self.cfg.model if self.kind == "ai" else None,
                 "strong_model": (self.cfg.strong_model or self.cfg.model) if self.kind == "ai" else None,
                 "effort": self.cfg.effort if self.kind == "ai" else None, "escalation": self.waker.escalation,
-                "clock": self.clock, "charge": ("wall time at 1x, less its waits on the runner" if self.kind == "ai"
+                "clock": self.clock, "charge": ("tokens (latency.py): each turn its token charge, its k-th call at k "
+                                                 "times the run's token charge per call so far" if self.kind == "ai"
                                                  else "a_s before the first call, c_s between, a_s after the last"),
                 "latency": self.latency.as_dict(), "poll_s": self.cfg.poll_s, "budgets": asdict(self.cfg.budgets()),
                 "patterns": self.cfg.patterns, "repeat_window_s": self.cfg.repeat_window_s,
@@ -785,10 +798,12 @@ class HeadlessOfficer:
             return getattr(e, "turn", None), e, time.monotonic()
 
     def _cli_turn(self, wake: Wake, t0: float, rt: Any, text: str, escalate: bool, purpose: str):
-        """One CLI turn: serve its calls as they come, each at t0 plus the officer's own time."""
+        """One CLI turn: serve its calls as they come, the k-th at t0 plus k times the run's token
+        charge per call so far; the turn ends at t0 plus its own token charge (the module's
+        docstring: the clock never reads the wall)."""
         self.n += 1
         rec = TurnRecord(n=self.n, wake=wake.n, purpose=purpose, t_s=round(t0, 3),
-                         charge_basis="wall" if self.clock == "charged" else "paused", update_sha256=_sha(text))
+                         charge_basis="tokens" if self.clock == "charged" else "paused", update_sha256=_sha(text))
         if self._files.get("prompts"):
             self._write("prompts", {"actor": "officer", "n": self.n, "kind": "update", "sha256": rec.update_sha256,
                                     "text": text})
@@ -796,6 +811,8 @@ class HeadlessOfficer:
         w0 = time.monotonic()
         fut = self.loop_thread.submit(self._cli(text, time.time() + self.cfg.turn_timeout_s, escalate))
         calls: "queue.Queue" = self.relay.calls
+        step = self.call_step_s()
+        k = 0
         while True:
             try:
                 call = calls.get(timeout=0.05)
@@ -803,8 +820,8 @@ class HeadlessOfficer:
                 if fut.done():
                     break
                 continue
-            own = own_time(w0, call.wall, held)
-            at = t0 + own if self.clock == "charged" else t0
+            k += 1
+            at = t0 + k * step if self.clock == "charged" else t0
             out = self._serve(rt, at, call.tool, call.args, rec)
             call.answer(out)
             held.add(call.wall, call.answered_wall or time.monotonic())
@@ -820,10 +837,6 @@ class HeadlessOfficer:
         rec.wall_s = round(w_end - w0, 3)
         rec.own_wall_s = round(own_total, 3)
         rec.held_wall_s = round(held.covered(w0, w_end), 3)
-        end = t0 + own_total if self.clock == "charged" else t0
-        rt.advance_to(min(max(end, rt.t), rt.end_s))
-        rec.end_s = round(rt.t, 3)
-        rec.charge_s = round(rt.t - t0, 3)
         if turn is not None:
             rec.model = getattr(turn, "model", None)
             rec.usage = getattr(turn, "usage", None) or None
@@ -835,9 +848,17 @@ class HeadlessOfficer:
             rec.error = f"{type(err).__name__}: {err}"
         tok = _tokens(rec.usage)
         n_model = int(rec.num_turns or (1 if turn is not None else 0))
-        if rec.usage:
-            rec.token_charge_s = round(self.latency.a_s * max(0, n_model - 1)
-                                       + self.latency.call_s(tok, len(rec.calls)), 3)
+        # its token charge (latency.py); a turn with no usage reported (it failed) is charged a_s,
+        # as a failed model call is
+        rec.token_charge_s = round(self.latency.a_s * max(0, n_model - 1) + self.latency.call_s(tok, len(rec.calls))
+                                   if rec.usage else self.latency.a_s, 3)
+        end = t0 + max(rec.token_charge_s, k * step) if self.clock == "charged" else t0
+        rt.advance_to(min(max(end, rt.t), rt.end_s))
+        rec.end_s = round(rt.t, 3)
+        rec.charge_s = round(rt.t - t0, 3)
+        if rec.usage and rec.calls:
+            self.charged_calls += len(rec.calls)
+            self.charged_call_s += rec.token_charge_s
         spent_before = self.totals["usd"] or 0.0
         spent_now = (getattr(self.backend, "session_cost_usd", 0.0) or 0.0) + (getattr(self.backend, "consult_cost_usd", 0.0) or 0.0)
         if spent_now or self.totals["usd"] is not None:

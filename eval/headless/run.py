@@ -53,6 +53,15 @@ must be of the old one's type, and the copy is checked to parse to exactly the o
 the overrides applied. The copy keeps the original's text and comments where the key can be
 edited in place; otherwise it is the policy written out again from its parsed form.
 
+The order window and the drain (METRICS.md section 2.9): the run takes orders until the
+scenario's end (or `--end-s`; a scenario whose demand runs longer is stopped there, in a copy of
+its files in the run directory's `scenario/`), then goes on with no new order, the person, the
+officer and the world still running, until every order placed in the window is due:
+`--drain-s`, by default the longest time from an order to its due time that the scenario's
+demand and the price list give (`default_drain_s`). run.json says `orders_until_s`, `drain_s`
+(and where it came from) and `end_s` (the two together). `--drain-s 0` runs as before the drain;
+the measures then score the run to its end only and say so.
+
 Seeds: `--seed N` goes to `FLEETMESH_SCENARIO_SEED` (the bridge: demand, observations) and to
 `scripts/scenario_spec.py --seed` (the stand-ins and the link emulator); without it, the
 scenario's own seed. A binary older than the seed override ignores the variable (run.json says
@@ -511,6 +520,112 @@ def disruption_regime(scenario_dir: Path) -> dict:
     }
 
 
+# the price list the bridge reads (its classes' due times apply to a parcel its scenario gives none)
+PRICES = REPO / "sim" / "prices.toml"
+# a parcel's class from its priority when its scenario names none (sim/prices.toml's header)
+PRIORITY_CLASS = ("standard", "standard", "urgent", "medical_emergency")
+
+
+def _dispatch_file(scenario_dir: Path) -> Path:
+    sc = tomllib.loads((Path(scenario_dir) / "scenario.toml").read_text())
+    return Path(scenario_dir) / (sc.get("dispatch") or "dispatch.toml")
+
+
+def due_windows(scenario_dir: Path, prices_path: Path = PRICES) -> list[tuple[float, str]]:
+    """Every time from an order to its due time the scenario's demand can give (the bridge's rule,
+    crates/fleetmesh-bridge delivery_rt.rs: a named due time, else its class's in the price list),
+    each with what gives it: `[demand]` due_s (else its classes' by `priority_mix` or `service`),
+    each `due_by_hub`, each commitment's due_s, each fixed `[[parcel]]`'s."""
+    d = tomllib.loads(_dispatch_file(scenario_dir).read_text())
+    try:
+        classes = tomllib.loads(Path(prices_path).read_text()).get("last_mile") or {}
+    except (OSError, tomllib.TOMLDecodeError):
+        classes = {}
+
+    def class_due(service: Any, priority: Any) -> tuple[float, str] | None:
+        p = int(priority) if isinstance(priority, (int, float)) and not isinstance(priority, bool) else 1
+        name = str(service) if service else PRIORITY_CLASS[min(3, max(0, p))]
+        due = (classes.get(name) or {}).get("due_s")
+        return (float(due), f"the price list's {name} due_s") if isinstance(due, (int, float)) else None
+
+    out: list[tuple[float, str]] = []
+    dm = d.get("demand")
+    if isinstance(dm, dict):
+        if isinstance(dm.get("due_s"), (int, float)):
+            out.append((float(dm["due_s"]), "[demand] due_s"))
+        else:
+            mix = dm.get("priority_mix") or [0.1, 0.6, 0.25, 0.05]
+            for p, w in enumerate(mix):
+                got = class_due(dm.get("service"), p) if w and w > 0 else None
+                if got:
+                    out.append(got)
+        for hub, s in (dm.get("due_by_hub") or {}).items():
+            out.append((float(s), f"[demand] due_by_hub {hub}"))
+        for name, c in (dm.get("commitments") or {}).items():
+            if isinstance(c, dict) and isinstance(c.get("due_s"), (int, float)):
+                out.append((float(c["due_s"]), f"[demand.commitments] {name}"))
+    for p in d.get("parcel") or []:
+        if isinstance(p.get("due_s"), (int, float)):
+            out.append((float(p["due_s"]), f"[[parcel]] {p.get('id')}"))
+        else:
+            got = class_due(p.get("service"), p.get("priority", 1))
+            if got:
+                out.append(got)
+    return out
+
+
+def default_drain_s(scenario_dir: Path, step_s: float = 5.0) -> tuple[float, str]:
+    """The drain after orders stop (METRICS.md section 2.9): the longest time from an order to its
+    due time (`due_windows`), up to the stepping grid, so every order placed before the stop is due
+    by the run's end. (0, why) for a scenario with no demand to drain."""
+    ws = due_windows(scenario_dir)
+    if not ws:
+        return 0.0, "no due time in the scenario's demand"
+    s, what = max(ws)
+    return math.ceil(s / step_s - 1e-9) * step_s, f"the longest due window, {s:g} s ({what})"
+
+
+def orders_end_s(scenario_dir: Path, duration_s: float) -> float:
+    """When the scenario's own demand stops drawing orders: `[demand] until_s`, else its duration."""
+    dm = tomllib.loads(_dispatch_file(scenario_dir).read_text()).get("demand")
+    if isinstance(dm, dict) and isinstance(dm.get("until_s"), (int, float)):
+        return float(dm["until_s"])
+    return float(duration_s)
+
+
+def stop_orders_at(src_dir: Path, out: Path, until_s: float, copied: bool) -> None:
+    """The scenario with its demand stopping at `until_s` (`[demand] until_s`), so the bridge takes
+    no order after the run's order window: the copy already in `out` (more sites) edited in place,
+    else a copy of the scenario's own files written there, every file it names but the dispatch
+    file read from where it is (absolute paths)."""
+    out = Path(out)
+    if not copied:
+        out.mkdir(parents=True, exist_ok=True)
+        text = (Path(src_dir) / "scenario.toml").read_text()
+        sc = tomllib.loads(text)
+        sets: dict[str, Any] = {}
+        for key, default in (("fleet", "fleet.toml"), ("events", "events.toml"), ("traffic", "traffic.toml"),
+                             ("areas", "areas"), ("reference", "reference.toml")):
+            name = sc.get(key) or default
+            if (Path(src_dir) / name).exists():
+                sets[key] = str((Path(src_dir) / name).resolve())
+        sets["dispatch"] = "dispatch.toml"
+        new, _, _ = apply_overrides(text, sets, allow_new=True)
+        (out / "scenario.toml").write_text(new)
+        # the measures read the reference beside the scenario file (eval/measure/scenario.py)
+        ref = Path(src_dir) / (sc.get("reference") or "reference.toml")
+        if ref.exists():
+            shutil.copyfile(ref, out / "reference.toml")
+        disp = (Path(src_dir) / (sc.get("dispatch") or "dispatch.toml")).read_text()
+        target = out / "dispatch.toml"
+    else:
+        target = _dispatch_file(out)
+        disp = target.read_text()
+    if isinstance(tomllib.loads(disp).get("demand"), dict):
+        disp, _, _ = apply_overrides(disp, {"demand.until_s": float(until_s)}, allow_new=True)
+    target.write_text(disp)
+
+
 def port_block(slot: int) -> dict:
     slot = int(slot) % PORT_SLOTS
     vehicle = 20000 + 2000 * slot
@@ -566,6 +681,10 @@ class RunConfig:
     set_new: bool = False
     env: dict[str, str] = field(default_factory=dict)
     end_s: float | None = None
+    # after the order window (the scenario's end, or `end_s`) the run goes on, taking no new order,
+    # until every order placed in it is due: None derives it from the demand and the price list
+    # (`default_drain_s`), 0 ends the run with the window (scored as before, flagged)
+    drain_s: float | None = None
     step_s: float = 5.0
     handling_s: float = 10.0
     clock: str = "charged"
@@ -602,7 +721,8 @@ class RunConfig:
     officer_strong_model: str | None = None
     officer_escalation: bool = True
     officer_poll_s: float = 2.0
-    officer_max_wakes: int = Budgets.max_wakes
+    # None: by the run's sites and length (`officer_max_wakes`)
+    officer_max_wakes: int | None = None
     # None: by the run's sites (`officer_wakes_per_hour`)
     officer_max_wakes_per_hour: int | None = None
     # None: by the run's sites (`officer_max_tokens`)
@@ -621,15 +741,19 @@ class RunConfig:
         """The run's group: the arm, with the officer named when there is one."""
         return label(self.arm, self.officer)
 
-    def officer_config(self) -> OfficerConfig:
+    def officer_config(self, run_s: float = 3600.0) -> OfficerConfig:
+        """The officer's configuration for a run of `run_s` simulated seconds (its order window and
+        drain): its budgets by the run's sites and length where not given."""
         per_hour = (self.officer_max_wakes_per_hour if self.officer_max_wakes_per_hour is not None
                     else officer_wakes_per_hour(self.sites, self.officer_triage_batch_s))
         return OfficerConfig(kind=self.officer, backend="claude", model=self.officer_model, effort=self.officer_effort,
                              strong_model=self.officer_strong_model, escalation=self.officer_escalation,
-                             poll_s=self.officer_poll_s, max_wakes=self.officer_max_wakes,
+                             poll_s=self.officer_poll_s,
+                             max_wakes=(self.officer_max_wakes if self.officer_max_wakes is not None
+                                        else officer_max_wakes(per_hour, run_s)),
                              max_wakes_per_hour=per_hour,
                              max_tokens=(self.officer_max_tokens if self.officer_max_tokens is not None
-                                         else officer_max_tokens(self.sites)),
+                                         else officer_max_tokens(self.sites, run_s)),
                              max_usd=self.officer_max_usd,
                              turn_timeout_s=self.officer_turn_timeout_s, allow_other_auth=self.allow_other_auth,
                              triage_batch_s=self.officer_triage_batch_s,
@@ -648,13 +772,21 @@ def officer_wakes_per_hour(sites: int, triage_batch_s: float) -> int:
 OFFICER_TOKENS_PER_SITE = 40_000_000
 
 
-def officer_max_tokens(sites: int) -> int:
-    """The officer's token budget for a run of `sites` (2026-12-05): 40 million a site. Each wake
+def officer_max_tokens(sites: int, run_s: float = 3600.0) -> int:
+    """The officer's token budget for a run of `sites` and `run_s` simulated seconds (2026-12-05):
+    40 million a site an hour, the hours rounded up (a run's order window and its drain). Each wake
     reads an update and the items it lists, both of which grow with the sites; a one-site
     harbour-city hour used about 25 million, and both four-site AI runs of the expert demo ran out
     of a flat 40 million before their hour was out (at 3,317 s and 3,547 s), after which every item
-    reached the person untriaged. A run's spend is still capped by `--officer-max-usd`."""
-    return OFFICER_TOKENS_PER_SITE * max(1, sites)
+    reached the person untriaged. A run whose officer goes off watch before its end is flagged by
+    the measures and left out of group means. A run's spend is still capped by `--officer-max-usd`."""
+    return OFFICER_TOKENS_PER_SITE * max(1, sites) * max(1, math.ceil(run_s / 3600.0 - 1e-9))
+
+
+def officer_max_wakes(per_hour: int, run_s: float = 3600.0) -> int:
+    """The officer's wakes for the whole run: its hourly budget for every hour the run lasts (its
+    drain included), and never fewer than the live driver's own 400."""
+    return max(Budgets.max_wakes, per_hour * max(1, math.ceil(run_s / 3600.0 - 1e-9)))
 
 
 def _now_rfc3339() -> str:
@@ -888,6 +1020,10 @@ def run_episode(cfg: RunConfig) -> dict:
         # the scenario as written, or with its drone hubs copied (eval/headless/sites.py)
         scenario_dir = run_dir / "scenario"
         land_water = sc["land_water"]
+        # the scenario the run reads is a copy in the run directory (more sites, or orders stopped
+        # early), and its areas
+        copied = cfg.sites > 1
+        areas_dir = None
         if cfg.sites > 1:
             from .sites import write as write_sites
             about = write_sites(sc["dir"], int(cfg.sites), scenario_dir, overrides=site_sets)
@@ -912,7 +1048,31 @@ def run_episode(cfg: RunConfig) -> dict:
             info["disruption"] = {"type": info["disruptions"]["type"], "seed": seed}
         info["scenario_seed"] = sc["seed"]
         info["duration_s"] = sc["duration_s"]
-        end_s = sc["duration_s"] if cfg.end_s is None else float(cfg.end_s)
+        # the order window: the scenario's end, or --end-s. No order is taken after it (a scenario
+        # whose demand runs longer is stopped there in the run's copy), and the run then drains
+        # until every order placed in it is due (METRICS.md section 2.9), the person, the officer
+        # and the world still running
+        orders_until = sc["duration_s"] if cfg.end_s is None else float(cfg.end_s)
+        own_end = orders_end_s(Path(scenario_dir), sc["duration_s"])
+        if orders_until < own_end - 1e-9:
+            stop_orders_at(sc["dir"], run_dir / "scenario", orders_until, copied)
+            if not copied:
+                areas_dir = (sc["dir"] / sc["areas"]).resolve()
+                scenario_dir = run_dir / "scenario"
+                info["scenario_dir"] = "scenario"
+                copied = True
+            info["orders_stopped"] = (f"the scenario's demand draws orders to {own_end:g} s: stopped at "
+                                      f"{orders_until:g} s ([demand] until_s in the run's copy)")
+        if cfg.drain_s is not None:
+            if cfg.drain_s < 0:
+                raise ValueError("--drain-s is 0 or more")
+            drain, drain_how = float(cfg.drain_s), "given (--drain-s)"
+        else:
+            drain, drain_how = default_drain_s(Path(scenario_dir), cfg.step_s)
+        end_s = orders_until + drain
+        info["orders_until_s"] = orders_until
+        info["drain_s"] = drain
+        info["drain_from"] = drain_how
         info["end_s"] = end_s
 
         # the policy, modified where asked
@@ -947,7 +1107,7 @@ def run_episode(cfg: RunConfig) -> dict:
                 arm.preflight()  # type: ignore[attr-defined]
             info["operator"] = arm.describe()
         # the watch officer, if any (its CLI's version and login checked here too)
-        officer = make_officer(cfg.officer_config(), clock=cfg.clock, keep_prompts=cfg.keep_prompts)
+        officer = make_officer(cfg.officer_config(end_s), clock=cfg.clock, keep_prompts=cfg.keep_prompts)
         if officer is not None:
             if not isinstance(policy_doc.get("officer"), dict):
                 raise ValueError(f"{info['policy']} has no [officer]: an officer arm needs one (rules 7)")
@@ -964,7 +1124,7 @@ def run_episode(cfg: RunConfig) -> dict:
                     "--workdir", str(work), "--http-port", str(ports["http_port"]),
                     "--vehicle-base", str(ports["vehicle_base"]), "--bridge-base", str(ports["bridge_base"]),
                     "--seed", str(seed), "--water", cfg.water]
-        if cfg.sites > 1:
+        if copied:
             spec_cmd += ["--scenario-dir", str(scenario_dir)]
         p = subprocess.run(spec_cmd, cwd=REPO, capture_output=True, text=True, timeout=300)
         if p.returncode != 0:
@@ -980,10 +1140,10 @@ def run_episode(cfg: RunConfig) -> dict:
         env = {k: v for k, v in os.environ.items() if not k.startswith("FLEETMESH_")}
         env.update({
             "FLEETMESH_ROOT": str(REPO),
-            "FLEETMESH_SCENARIO_DIR": str(scenario_dir) if cfg.sites > 1 else f"sim/scenarios/{cfg.scenario}",
+            "FLEETMESH_SCENARIO_DIR": str(scenario_dir) if copied else f"sim/scenarios/{cfg.scenario}",
             "FLEETMESH_SCENARIO_SCALE": str(cfg.scale),
             "FLEETMESH_SCENARIO_SEED": str(seed),
-            "FLEETMESH_AREAS": (str(scenario_dir / sc["areas"]) if cfg.sites > 1
+            "FLEETMESH_AREAS": (str(areas_dir) if areas_dir is not None else str(scenario_dir / sc["areas"]) if copied
                                 else f"sim/scenarios/{cfg.scenario}/{sc['areas']}"),
             "FLEETMESH_WEATHER_ARCHIVE": "on",
             "FLEETMESH_LAND_WATER_GRID": str(land_water),
@@ -1000,7 +1160,9 @@ def run_episode(cfg: RunConfig) -> dict:
         audit_src = work / f"{run_id}.jsonl"
         _write_json(run_dir / "run.json", info)
         sites_note = f", {cfg.sites} sites" if cfg.sites > 1 else ""
-        log(cfg, f"starting: scale {cfg.scale}{sites_note}, to {end_s:.0f} s, {info['vehicles']} vehicles, {binary.name}")
+        drain_note = f" and a drain to {end_s:.0f} s" if drain > 0 else ""
+        log(cfg, f"starting: scale {cfg.scale}{sites_note}, orders to {orders_until:.0f} s{drain_note}, "
+                 f"{info['vehicles']} vehicles, {binary.name}")
         sim = Sim(spec, env, binary=binary, log=run_dir / "sim.log")
         get = lambda path: sim.api("GET", path)  # noqa: E731
         epoch = float(spec["epoch"])
@@ -1146,6 +1308,14 @@ def run_episode(cfg: RunConfig) -> dict:
             try:
                 info.update(officer.summary())
                 info["officer"] = officer.describe()
+                off = getattr(officer, "off", None)
+                if (isinstance(off, dict) and isinstance(info.get("end_s"), (int, float))
+                        and float(off.get("at_s") or 0.0) < float(info["end_s"]) - 1e-6):
+                    # said loudly: the measures flag the run and leave it out of group means
+                    info["officer_off_watch_before_end"] = {**off, "end_s": info["end_s"]}
+                    print(f"WARNING [{cfg.scenario} {cfg.label} s{cfg.seed}]: the officer went off watch at "
+                          f"{off.get('at_s')} s of {info['end_s']:.0f} s ({off.get('why')}): the measures flag this "
+                          "run and leave it out of group means", file=sys.stderr, flush=True)
             finally:
                 officer.close()
         if audit_src is not None and audit_src.exists():
@@ -1204,7 +1374,13 @@ def default_out(scenario: str, arm: str, seed: int | None, scale: float, variant
 
 def add_run_args(ap: argparse.ArgumentParser) -> None:
     """The options a run and a batch share."""
-    ap.add_argument("--end-s", type=float, default=None, help="simulated seconds to run (default: the scenario's)")
+    ap.add_argument("--end-s", type=float, default=None,
+                    help="simulated seconds of orders (default: the scenario's duration); the run then drains")
+    ap.add_argument("--drain-s", type=float, default=None,
+                    help="simulated seconds after the order window with no new order, the person, the officer and "
+                         "the world still running, so every order placed in it is due by the end (default: the "
+                         "longest due window of the scenario's demand; 0: none, and the measures score the run to "
+                         "its end only)")
     ap.add_argument("--step-s", type=float, default=5.0, help="the stepping grid, simulated seconds (default 5)")
     ap.add_argument("--handling-s", type=float, default=10.0,
                     help="script arms: simulated seconds per decision (default 10)")
@@ -1236,15 +1412,18 @@ def add_run_args(ap: argparse.ArgumentParser) -> None:
                    help="the model the officer consults for a grave item (default: the officer's own model)")
     g.add_argument("--officer-no-escalation", action="store_true", help="the officer never consults a stronger model")
     g.add_argument("--officer-poll-s", type=float, default=2.0, help="simulated seconds between its polls (default 2)")
-    g.add_argument("--officer-max-wakes", type=int, default=400, help="its wakes per run at most (default 400)")
+    g.add_argument("--officer-max-wakes", type=int, default=None,
+                   help="its wakes per run at most (default: its hourly budget for every hour of the run, drain "
+                        "included, and at least 400)")
     g.add_argument("--officer-max-wakes-per-hour", type=int, default=None,
                    help="its wakes per simulated hour at most (default: 90, the live driver's, at one site; with more "
                         "sites, the most its batching can use, one wake per held order's batch wait, 180 at 20 s): "
                         "past it the officer stays on watch unwoken and what it holds reaches the person at each "
                         "item's deadline")
     g.add_argument("--officer-max-tokens", type=int, default=None,
-                   help="its tokens per run at most, cache reads included (default 40,000,000 a site: its one "
-                        "long session rereads its context at every model call, and the update grows with the sites)")
+                   help="its tokens per run at most, cache reads included (default 40,000,000 a site for each "
+                        "hour of the run, drain included: its one long session rereads its context at every model "
+                        "call, and the update grows with the sites)")
     g.add_argument("--officer-max-usd", type=float, default=None, help="its spend per run at most (the CLI's estimate)")
     g.add_argument("--officer-turn-timeout-s", type=float, default=900.0, help="wall seconds a turn may take at most")
     g.add_argument("--officer-triage-batch-s", type=float, default=Budgets.triage_batch_s,
@@ -1297,7 +1476,7 @@ def main(argv: list[str] | None = None) -> int:
     out = Path(a.out) if a.out else default_out(a.scenario, label(a.arm, a.officer), a.seed, a.scale, a.variant,
                                                 a.sites)
     cfg = RunConfig(scenario=a.scenario, arm=a.arm, out=out, seed=a.seed, scale=a.scale, sites=a.sites, policy=a.policy,
-                    sets=sets, set_new=a.set_new, env=envs, end_s=a.end_s, step_s=a.step_s,
+                    sets=sets, set_new=a.set_new, env=envs, end_s=a.end_s, drain_s=a.drain_s, step_s=a.step_s,
                     handling_s=a.handling_s, clock=a.clock, variant=a.variant, water=a.water, port_slot=a.port_slot,
                     binary=a.binary, measure=not a.no_measure, backend=a.backend, model=a.model,
                     effort=a.effort or None, max_calls=a.max_calls, max_tokens=a.max_tokens, max_usd=a.max_usd,

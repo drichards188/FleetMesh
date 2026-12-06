@@ -96,3 +96,17 @@ def test_the_type_is_kept():
 def test_the_writer_round_trips_the_whole_policy():
     data = tomllib.loads(POLICY)
     assert tomllib.loads(dumps_toml(data)) == data
+
+
+def test_the_drain_is_the_longest_due_window_the_demand_can_give(tmp_path):
+    from eval.headless.run import default_drain_s, orders_end_s
+
+    (tmp_path / "scenario.toml").write_text('dispatch = "d.toml"\n')
+    (tmp_path / "d.toml").write_text('[demand]\nuntil_s = 1200\npriority_mix = [0.5, 0.5, 0.0, 0.0]\n'
+                                     '[demand.due_by_hub]\nhub-a = 4000\n')
+    drain, why = default_drain_s(tmp_path)
+    assert drain == 4000.0 and "due_by_hub hub-a" in why
+    assert orders_end_s(tmp_path, 3600.0) == 1200.0, "orders stop at the demand's own end when it has one"
+    (tmp_path / "d.toml").write_text('[demand]\npriority_mix = [0.0, 0.0, 1.0, 0.0]\n')
+    drain, why = default_drain_s(tmp_path)
+    assert drain == 1800.0 and "urgent" in why, "the price list's due time for the classes drawn"

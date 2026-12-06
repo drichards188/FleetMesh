@@ -78,6 +78,13 @@ A config file (TOML); every key is optional and the command line overrides it:
     policy = "sim/policy.toml"   # default: the scenario's
     set = { "risk.marginal_from" = 0.85 }
     env = { }
+    run = { handling_s = 30 }    # the run's own options (end_s, drain_s, handling_s, ...), over the batch's
+    seeds = [21, 22]             # only at these seeds and sites (default: the batch's): a repeat of a
+    sites = [4]                  # few cells, or a setting tried at one size
+
+`drain_s` (and `--drain-s`): after the order window each run goes on with no new order until
+every order placed in it is due (eval/headless/run.py); by default the longest due window of the
+scenario's demand.
 """
 
 from __future__ import annotations
@@ -99,7 +106,7 @@ from .officer import OFFICERS, label, parse_label
 from .run import (PORT_SLOTS, PY, PolicyOverrideError, add_run_args, dump_value, parse_env, parse_overrides,
                   scenario_info, size_tag)
 
-RUN_KEYS = ("end_s", "step_s", "handling_s", "clock", "binary", "careful_table")
+RUN_KEYS = ("end_s", "drain_s", "step_s", "handling_s", "clock", "binary", "careful_table")
 AI_KEYS = ("backend", "model", "effort", "max_calls", "max_tokens", "max_usd", "batch_max", "call_timeout_s")
 # the [officer] table's keys, and the run's options they become (`--officer-<key>`)
 OFFICER_KEYS = ("model", "effort", "strong_model", "poll_s", "max_wakes", "max_wakes_per_hour", "max_tokens", "max_usd",
@@ -115,6 +122,12 @@ class Variant:
     sets: dict[str, Any] = field(default_factory=dict)
     set_new: bool = False
     env: dict[str, str] = field(default_factory=dict)
+    # the run's own options for this variant (RUN_KEYS: `handling_s = 30`), over the batch's
+    run: dict[str, Any] = field(default_factory=dict)
+    # only at these seeds and site counts (default: the batch's): a variant that repeats a few
+    # cells, or tries a setting at one size
+    seeds: list[int] | None = None
+    sites: list[int] | None = None
 
 
 @dataclass
@@ -189,7 +202,7 @@ def _list(v: Any, cast=str) -> list:
 def variants_of(raw: list[dict]) -> list[Variant]:
     out = []
     for v in raw:
-        unknown = set(v) - {"name", "policy", "set", "set_new", "env"}
+        unknown = set(v) - {"name", "policy", "set", "set_new", "env", "run", "seeds", "sites"}
         if unknown:
             raise ValueError(f"variant {v.get('name')!r}: unknown key(s) {sorted(unknown)}")
         if not v.get("name"):
@@ -197,9 +210,16 @@ def variants_of(raw: list[dict]) -> list[Variant]:
         sets = v.get("set") or {}
         if not isinstance(sets, dict):
             raise ValueError(f"variant {v['name']}: set is a table of key.path = value")
+        run = v.get("run") or {}
+        if not isinstance(run, dict) or set(run) - set(RUN_KEYS):
+            raise ValueError(f"variant {v['name']}: run is a table of {', '.join(RUN_KEYS)}")
+        for k in ("seeds", "sites"):
+            if k in v and not (isinstance(v[k], list) and all(isinstance(x, int) for x in v[k])):
+                raise ValueError(f"variant {v['name']}: {k} is a list of whole numbers")
         out.append(Variant(name=str(v["name"]), policy=v.get("policy"), sets=dict(sets),
                            set_new=bool(v.get("set_new", False)),
-                           env={str(k): str(x) for k, x in (v.get("env") or {}).items()}))
+                           env={str(k): str(x) for k, x in (v.get("env") or {}).items()},
+                           run=dict(run), seeds=v.get("seeds"), sites=v.get("sites")))
     names = [v.name for v in out]
     if len(set(names)) != len(names):
         raise ValueError(f"variant names repeat: {names}")
@@ -217,8 +237,12 @@ def plan(cfg: dict) -> list[Job]:
             # days), else the batch's, else the scenario's own
             seeds = (cfg.get("scenario_seeds") or {}).get(scenario) or cfg["seeds"] or [sc["seed"]]
             for seed in seeds:
+                if variant.seeds is not None and int(seed) not in variant.seeds:
+                    continue
                 for scale in cfg["scales"]:
                     for sites in cfg.get("sites") or [1]:
+                        if variant.sites is not None and int(sites) not in variant.sites:
+                            continue
                         for arm, officer in arm_officers(cfg):
                             if not model_officer_here(cfg, officer, int(seed), int(sites)):
                                 continue
@@ -290,7 +314,7 @@ def argv_of(job: Job, cfg: dict, slot: int) -> list[str]:
         a.append("--set-new")
     for k, v in job.variant.env.items():
         a += ["--env", f"{k}={v}"]
-    run = cfg["run"]
+    run = {**cfg["run"], **{k: v for k, v in job.variant.run.items() if v is not None}}
     for k in RUN_KEYS:
         if run.get(k) is not None:
             a += [f"--{k.replace('_', '-')}", str(run[k])]

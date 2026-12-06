@@ -173,3 +173,18 @@ def test_a_rerun_starts_from_a_clean_run_directory(tmp_path):
     (d / "runner.log").write_text("the batch's, kept")
     clear_run_dir(d)
     assert sorted(p.name for p in d.iterdir()) == ["runner.log"]
+
+
+def test_a_variant_at_its_own_seeds_and_sites_with_its_own_run_settings(tmp_path):
+    f = tmp_path / "b.toml"
+    f.write_text('arms = ["careful"]\nseeds = [21, 22]\nsites = [1, 4]\ndrain_s = 1800\n'
+                 '[[variant]]\nname = "base"\n'
+                 '[[variant]]\nname = "slow"\nrun = { handling_s = 30 }\nsites = [4]\nseeds = [21]\n')
+    cfg = batch.load_config(args(config=str(f), scenarios="harbour-city", out=str(tmp_path / "out")))
+    jobs = batch.plan(cfg)
+    assert sorted((j.variant.name, j.seed, j.sites) for j in jobs) == [
+        ("base", 21, 1), ("base", 21, 4), ("base", 22, 1), ("base", 22, 4), ("slow", 21, 4)]
+    slow = batch.argv_of(next(j for j in jobs if j.variant.name == "slow"), cfg, slot=0)
+    assert slow[slow.index("--handling-s") + 1] == "30" and slow[slow.index("--drain-s") + 1] == "1800"
+    base = batch.argv_of(jobs[0], cfg, slot=0)
+    assert "--handling-s" not in base

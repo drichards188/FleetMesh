@@ -16,6 +16,7 @@ import pytest
 from eval.headless.arms import ScriptArm
 from eval.headless.officer import (FAKE_RECOMMEND_HELD, HeadlessOfficer, Intervals, OfficerConfig, fake_verdict,
                                    label, own_time, parse_label, waiting_items)
+from eval.headless.latency import Latency
 from eval.headless.run import PY, RunConfig, Stepper, resolve_binary, run_episode
 from watch.backend import Turn
 from watch.wake import Wake
@@ -347,31 +348,43 @@ class EchoEpisode:
         return {"ok": True, "is_error": False, "structured": {"tool": tool}}
 
 
-def test_the_officers_time_is_its_own_wall_time_less_its_waits():
+def test_the_officers_time_is_its_token_charge_whatever_the_wall():
+    """The clock reads tokens, never the wall: two turns that think for different wall times give
+    the same simulated instants (2026-12-06)."""
     from eval.headless.mcp_relay import LoopThread
 
-    officer = HeadlessOfficer(OfficerConfig(kind="ai"), clock="charged")
-    officer.sim = EchoEpisode()
-    officer.relay = FakeRelay()
-    officer.loop_thread = LoopThread("test")
-    officer.backend = CliStandIn(officer.relay, (0.3, 0.2, 0.1))
-    rt = SlowRunner(delay_s=0.5)
-    wake = Wake(n=1, reason="changes", changes=[], why=["x"], escalate=False, escalate_why=[], t=0.0)
-    try:
-        rec, turn, err = officer._cli_turn(wake, rt.t, rt, "update", False, "wake")
-    finally:
-        officer.loop_thread.close()
-    assert err is None and turn.text == "no action"
-    calls = [(c["name"], c["t_s"]) for c in rec.calls]
+    lat = Latency(a_s=2.0, b_in_s=2e-5, b_out_s=0.02, c_s=0.5)
+    got = []
+    for think in ((0.3, 0.2, 0.1), (0.05, 0.6, 0.0)):
+        officer = HeadlessOfficer(OfficerConfig(kind="ai"), clock="charged", latency=lat)
+        officer.sim = EchoEpisode()
+        officer.relay = FakeRelay()
+        officer.loop_thread = LoopThread("test")
+        officer.backend = CliStandIn(officer.relay, think)
+        rt = SlowRunner(delay_s=0.2)
+        wake = Wake(n=1, reason="changes", changes=[], why=["x"], escalate=False, escalate_why=[], t=0.0)
+        try:
+            rec, turn, err = officer._cli_turn(wake, rt.t, rt, "update", False, "wake")
+            rec2, _, _ = officer._cli_turn(wake, rt.t, rt, "update", False, "wake")
+        finally:
+            officer.loop_thread.close()
+        assert err is None and turn.text == "no action" and rec.charge_basis == "tokens"
+        got.append(([(c["name"], c["t_s"]) for c in rec.calls], rec.end_s, [c["t_s"] for c in rec2.calls], rec2.end_s))
+        # the wall is recorded beside it, and charges nothing
+        assert rec.wall_s > 0 and rec.own_wall_s == pytest.approx(rec.wall_s - rec.held_wall_s, abs=2e-3)
+        spend = officer.summary()["officer_spend"]
+        assert spend["model_calls"] == 6 and spend["tool_calls"] == 4
+    assert got[0] == got[1]
+    calls, end, calls2, end2 = got[0]
     assert [n for n, _ in calls] == ["get_inbox", "post_summary"]
-    # each call at t0 + the time it thought, the runner's 0.5 s per move excluded
-    assert calls[0][1] == pytest.approx(100.3, abs=0.12)
-    assert calls[1][1] == pytest.approx(100.5, abs=0.15)
-    assert rec.end_s == pytest.approx(100.6, abs=0.18)
-    assert rec.held_wall_s >= 1.0 and rec.wall_s >= 1.5
-    assert rec.own_wall_s == pytest.approx(rec.wall_s - rec.held_wall_s, abs=2e-3)
-    spend = officer.summary()["officer_spend"]
-    assert spend["model_calls"] == 3 and spend["cache_read_tokens"] == 1000 and spend["tool_calls"] == 2
+    # before any turn the step is a_s + c_s; the turn ends at its token charge:
+    # a_s x 2 more model calls + a_s + b_in x 1,010 + b_out x 50 + c_s x 2 calls
+    assert [t for _, t in calls] == pytest.approx([102.5, 105.0])
+    charge = 2.0 * 2 + 2.0 + 2e-5 * 1010 + 0.02 * 50 + 0.5 * 2
+    assert end == pytest.approx(100.0 + charge, abs=1e-3)
+    # the next turn's calls step by the charge per call so far
+    assert calls2 == pytest.approx([end + charge / 2, end + charge], abs=1e-3)
+    assert end2 == pytest.approx(end + charge, abs=1e-3)
 
 
 def test_the_relay_answers_the_sdk_client_with_the_runners_answers():
