@@ -93,6 +93,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
+from .patterns import choose as choose_play, default_play_codes, family_parts, ground_stop_body, load_plays
+
 ARMS = ("silent", "approve-all", "reject-all", "careful", "cautious", "careless", "careful-follows", "ai")
 CAREFUL_TABLE = Path(__file__).resolve().parent / "careful.toml"
 # the cautious arm: the careful person with a table turned toward caution (cautious.toml)
@@ -103,6 +105,9 @@ CARELESS_TABLE = Path(__file__).resolve().parent / "careless.toml"
 FOLLOWS_TABLE = Path(__file__).resolve().parent / "careful-follows.toml"
 # the kinds of item a person's time is charged by (policy `[console] script_handling_s`)
 HANDLING_KINDS = ("order", "alert", "pattern", "control")
+# a pattern that outlasts the play adopted for it (a ground stop for a while, a limits play's hour)
+# is answered again once no play stands at its hub, at most this often (s)
+REPLAY_AFTER_S = 300.0
 SCRIPT_OPERATOR = "op-script"
 AI_OPERATOR = "op-ai"
 
@@ -448,18 +453,23 @@ def load_table(path: Path | str | None = None) -> dict:
     if not isinstance(frac, (int, float)) or isinstance(frac, bool) or frac < 0:
         raise TableError(f"{path}: min_margin_frac is a number, 0 or more")
     play = raw.get("play")
+    plays_table = None
     if play is not None:
         bad = set(play) - {"families", "after_items", "prefer_recommended", "recommended_at_once", "kind", "lift",
-                           "recall", "reason"}
+                           "recall", "reason", "table"}
         if bad:
             raise TableError(f"{path}: [play]: unknown key(s) {sorted(bad)}")
-        if play.get("kind", "ground_stop") not in ("ground_stop", "limits"):
-            raise TableError(f"{path}: [play] kind is ground_stop or limits")
+        if play.get("kind", "ground_stop") not in ("ground_stop", "limits", "table"):
+            raise TableError(f"{path}: [play] kind is ground_stop, limits or table")
+        if play.get("kind") == "table" and not play.get("table"):
+            raise TableError(f"{path}: [play] kind = \"table\" names its table")
         if not isinstance(play.get("after_items", 3), int) or play.get("after_items", 3) < 1:
             raise TableError(f"{path}: [play] after_items is a whole number, 1 or more")
+        if play.get("table"):
+            plays_table = load_plays(path.parent / str(play["table"]))
     return {"name": raw.get("name") or path.stem, "min_margin_frac": float(frac), "rules": rules,
-            "default": default, "play": play, "alerts": alerts, "alert_default": alert_default, "path": str(path),
-            "sha256": hashlib.sha256(text.encode()).hexdigest()}
+            "default": default, "play": play, "plays": plays_table, "alerts": alerts, "alert_default": alert_default,
+            "path": str(path), "sha256": hashlib.sha256(text.encode()).hexdigest()}
 
 
 def fact_margins(card: dict | None) -> dict[str, list[dict]]:
@@ -517,6 +527,10 @@ def officer_says(card: dict | None) -> str | None:
     if not isinstance(rec, str) or not rec.strip():
         return None
     line = rec.strip().splitlines()[0].strip().lower()
+    # "Not read: Don't send, ..." says what to do after the officer's own caveat (agents/watch/
+    # prompt.md): read past it, and a line that then says neither is no recommendation
+    if line.startswith("not read:"):
+        line = line[len("not read:"):].strip().lstrip(",").strip()
     if line.startswith(("don't", "dont", "do not", "reject", "turn it down", "not ")):
         return "reject"
     if line.startswith(("send", "approve", "land", "hold", "go", "let it")):
@@ -615,24 +629,35 @@ class CarefulArm(Arm):
         self.current: _Task | None = None
         self.free_at = 0.0
         self.in_incident: dict[str, set[str]] = {}  # incident id -> items of it this person decided
-        self.played: set[str] = set()  # incidents a play was tried for
+        # incidents a play was tried for, and when (a pattern that outlasts its play is answered again
+        # once no play stands at its hub, `REPLAY_AFTER_S` after the last look)
+        self.played: dict[str, float] = {}
         self.counts: dict[str, Any] = {"decided": 0, "dropped": 0, "busy_s": 0.0, "max_queue": 0, "by_rule": {},
                                        "plays": 0, "alerts": 0, "controls": 0}
         # decision rules 25: the time each kind of item takes (begin() reads the policy's)
         self.hk = {k: self.h for k in HANDLING_KINDS}
         self.alerts_done: dict[str, float] = {}  # alert id -> when it may be looked at again (inf: done)
         self.followups: list[_Task] = []  # controls decided on, taken one after another
+        # the codes a limits play may answer (the run's `[plays] codes`, read at begin) and each
+        # hub's least margin over time (the play table's worsening)
+        self.play_codes: list[str] | None = None
+        self.trend: dict[str, list[tuple[float, float]]] = {}
 
     def begin(self, ctx: dict) -> None:
         super().begin(ctx)
         get = ctx.get("get")
-        if self.clock != "charged" or get is None:
+        if get is None:
             return
         try:
             st, pol = get("/api/policy")
         except Exception:  # noqa: BLE001
             return
         doc = (pol.get("policy") or pol) if st == 200 and isinstance(pol, dict) else {}
+        plays = (doc if isinstance(doc, dict) else {}).get("plays")
+        if isinstance(plays, dict):
+            self.play_codes = [str(c) for c in plays.get("codes") or []]
+        if self.clock != "charged":
+            return
         per = ((doc if isinstance(doc, dict) else {}).get("console") or {}).get("script_handling_s")
         if isinstance(per, dict):
             for k in HANDLING_KINDS:
@@ -728,7 +753,73 @@ class CarefulArm(Arm):
 
     # ---- the play ----
 
-    def _play_task(self, inbox: dict) -> tuple[dict, dict, str] | None:
+    def _codes_of(self, inc: dict) -> list[str]:
+        """The codes of a pattern a limits play may answer: its codes among the run's `[plays]
+        codes` (sim/policy.toml's where the run's were not read)."""
+        allowed = self.play_codes if self.play_codes is not None else default_play_codes()
+        return sorted(c for c in inc.get("codes") or [] if c in allowed)
+
+    def _from_recommendation(self, rec: dict, inc: dict) -> dict | None:
+        """The play the officer recommended for a pattern, as this person adopts it: a limits play
+        for the pattern's codes (the recommendation's, else the pattern's that a play may answer), a
+        ground stop as recommended (its lift or length; else this person's table's), or the control
+        of a fault family's card it names. None when it cannot be taken as it stands."""
+        play = self.table.get("play") or {}
+        hub = rec.get("hub") or inc.get("hub")
+        kind = rec.get("kind")
+        if kind == "limits":
+            codes = [c for c in rec.get("codes") or self._codes_of(inc)]
+            lim = {k: v for k, v in (rec.get("limits") or {}).items() if v is not None}
+            return {"kind": "limits", "hub": hub, "codes": codes, "limits": lim} if codes and lim else None
+        if kind == "ground_stop":
+            body: dict[str, Any] = {"kind": "ground_stop", "hub": hub,
+                                    "recall": bool(rec["recall"]) if "recall" in rec else bool(play.get("recall", False))}
+            if rec.get("lift"):
+                body["lift"] = rec["lift"]
+                if rec["lift"] == "codes":
+                    body["codes"] = list(rec.get("codes") or self._codes_of(inc))
+            elif rec.get("for_s"):
+                body["for_s"] = int(rec["for_s"])
+            elif self.table.get("plays") is not None:
+                gs = ground_stop_body(self.table["plays"], hub, self._codes_of(inc), recall=body["recall"])
+                body.update({k: v for k, v in gs.items() if k in ("lift", "codes", "for_s")})
+            elif play.get("lift"):
+                body["lift"] = play["lift"]
+            return body
+        for c in inc.get("controls") or []:
+            b = c.get("body") if isinstance(c, dict) else None
+            if isinstance(b, dict) and b.get("kind") == kind and (rec.get("scope") is None or b.get("scope") == rec.get("scope")):
+                return dict(b)
+        return None
+
+    def _from_table(self, inc: dict, cards: list[dict], t: float) -> dict | None:
+        """The play this person's own table gives a pattern: by the play table (`kind = "table"`:
+        a limits play well inside the hard limits, a ground stop at them or worsening, none for
+        what no play answers), else its fixed kind (a ground stop, its lift by the play table where
+        it names one)."""
+        play = self.table.get("play") or {}
+        hub = inc.get("hub")
+        pt = self.table.get("plays")
+        kind = play.get("kind", "ground_stop")
+        if kind == "table" and pt is not None:
+            allowed = self.play_codes if self.play_codes is not None else default_play_codes()
+            c = choose_play(pt, inc, cards, allowed, self.trend, t)
+            if c["kind"] in ("limits", "ground_stop"):
+                return dict(c["body"])
+            if c["kind"] == "controls" and c["controls"]:
+                return dict(c["controls"][0].get("body") or {}) or None
+            return None
+        body: dict[str, Any] = {"kind": kind, "hub": hub}
+        if kind == "ground_stop":
+            body["recall"] = bool(play.get("recall", False))
+            if pt is not None:
+                gs = ground_stop_body(pt, hub, self._codes_of(inc), recall=body["recall"])
+                body.update({k: v for k, v in gs.items() if k in ("lift", "codes", "for_s")})
+            elif play.get("lift"):
+                body["lift"] = play["lift"]
+        return body
+
+    def _play_task(self, inbox: dict, t: float = 0.0) -> tuple[dict, dict, str] | None:
         """An incident whose pattern this person answers with a play now: (incident, body, why)."""
         play = self.table.get("play")
         if not play:
@@ -738,11 +829,16 @@ class CarefulArm(Arm):
         in_force = {(p.get("hub"), p.get("kind")) for p in inbox.get("plays") or [] if isinstance(p, dict)}
         hubs_in_force = {h for h, _ in in_force}
         recs = {r.get("incident"): r for r in inbox.get("recommended_plays") or [] if isinstance(r, dict)}
+        cards = [c for c in inbox.get("pending") or [] if isinstance(c, dict)]
         for inc in inbox.get("incidents") or []:
             if not isinstance(inc, dict):
                 continue
             iid = str(inc.get("id"))
-            if inc.get("family") not in families or iid in self.played or inc.get("hub") in hubs_in_force:
+            # a pattern of several causes is one of its families' too ("traffic and weather")
+            fam = str(inc.get("family"))
+            if not (fam in families or any(p in families for p in family_parts(fam))):
+                continue
+            if inc.get("hub") in hubs_in_force or t - self.played.get(iid, float("-inf")) < REPLAY_AFTER_S:
                 continue
             rec = recs.get(iid) if play.get("prefer_recommended", True) else None
             # the officer's pattern card leads with its play: adopted at the first look
@@ -750,18 +846,15 @@ class CarefulArm(Arm):
             at_once = bool(play.get("recommended_at_once")) and rec is not None
             if not at_once and len(self.in_incident.get(iid, set())) < after:
                 continue
-            if rec is not None and rec.get("kind") in ("ground_stop", "limits"):
-                body: dict[str, Any] = {"kind": rec["kind"], "hub": rec.get("hub") or inc.get("hub")}
-                if rec["kind"] == "limits":
-                    body["limits"] = {k: v for k, v in (rec.get("limits") or {}).items() if v is not None}
-                why = f"the officer's recommended {rec['kind']} for {iid}"
-            else:
-                body = {"kind": play.get("kind", "ground_stop"), "hub": inc.get("hub")}
-                why = f"the table's {body['kind']} for {iid}"
-            if play.get("lift"):
-                body["lift"] = play["lift"]
-            if body["kind"] == "ground_stop":
-                body["recall"] = bool(play.get("recall", False))
+            body = self._from_recommendation(rec, inc) if rec is not None else None
+            why = f"the officer's recommended {rec.get('kind')} for {iid}" if body is not None and rec is not None else ""
+            if body is None:
+                body = self._from_table(inc, cards, t)
+                why = f"the table's {(body or {}).get('kind')} for {iid}"
+            if body is None:
+                # no play answers it: its items are decided one by one, as before
+                self.played[iid] = t
+                continue
             return inc, body, why
         return None
 
@@ -830,11 +923,11 @@ class CarefulArm(Arm):
                                   handling_s=spent, card=card, body=body,
                                   extra={**extra, "rule": r["rule"], "cell": r["cell"], "margins": r["margins"]}))
                 continue
-            play = self._play_task(inbox)
+            play = self._play_task(inbox, t)
             if play is not None:
                 inc, body, why = play
                 iid = str(inc.get("id"))
-                self.played.add(iid)
+                self.played[iid] = t
                 start = max(self.free_at, t)
                 reason = f"{str((self.table.get('play') or {}).get('reason') or 'one decision for the pattern').strip()} ({why})"
                 self.current = _Task("play", f"incident:{iid}", start, start + self.hk["pattern"], incident=iid,

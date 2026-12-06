@@ -39,7 +39,8 @@ ack = true
 reason = "no recommendation: acknowledged"
 
 [play]
-families = ["weather", "traffic", "separation", "navigation", "link", "energy", "airspace", "drop zone", "vehicle down"]
+families = ["weather", "traffic", "separation", "navigation", "link", "energy", "airspace", "drop zone", "vehicle down",
+            "pack batch"]
 after_items = 1000000
 prefer_recommended = true
 recommended_at_once = true

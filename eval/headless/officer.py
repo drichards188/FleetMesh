@@ -23,9 +23,16 @@ the person. Here the same officer runs beside any operator arm, so that "the per
            policy and logged (`triage.*`).
     fake   a deterministic stand-in, no model: at each wake it reads `get_inbox` and gives every
            item that waits for it a verdict, soonest deadline first: `handled` for an alert the
-           policy lets it settle (`[officer.handle] alerts`), `escalated` with a fixed line for a
-           held order and for any other alert. It turns nothing down, recommends no play and
-           posts no summary. For tests and script batches that need triage without a model.
+           policy lets it settle (`[officer.handle] alerts`; a failed delivery of an urgent or
+           medical parcel excepted, which it passes on); `turned_down` for a dispatcher's held
+           order the policy lets it turn down (`[officer.handle] turn_down`), unless its parcel is
+           urgent or it turned that parcel down before; `escalated` with a fixed line for the rest.
+           Pattern first (2026-12-06), it recommends the play its table (eval/headless/plays.toml,
+           patterns.py) gives each pattern: a limits play for marginal conditions well inside the
+           hard limits, a ground stop at them or worsening, the controls the bridge offers for a
+           fault family, none for the rest; and the controls its rule table gives each decision
+           alert. It posts no summary. For tests and script batches that need triage without a
+           model.
 
 The run's group is the arm with the officer named (`label`): `ai+officer`, `silent+officer`,
 `approve-all+fake-officer`; run.json's `arm` is that label (eval/measure groups by variant and
@@ -94,6 +101,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from . import REPO
+from . import patterns as plays_by_pattern
 from .latency import Latency
 
 if str(REPO / "agents") not in sys.path:
@@ -113,11 +121,13 @@ FAKE_HANDLED = "fake officer: a notice the policy lets the officer settle ({kind
 FAKE_ESCALATED_NOTE = "fake officer: escalates every held order and every alert it may not settle"
 FAKE_RECOMMEND_HELD = "Not read: decide this held order yourself (fake officer)"
 FAKE_RECOMMEND_ALERT = "Not read: this alert is yours to judge (fake officer)"
-FAKE_RECOMMEND_PATTERN = "Not read: part of pattern {incident}; {play} (fake officer)"
-FAKE_PLAY_WHY = ("fake officer: {n} items of one weather cause at {hub} in ten minutes\n"
-                 "- codes {codes}\n- not read: a ground stop is this stand-in's answer to every weather pattern")
-# the families the fake officer answers with a play (a ground stop), pattern-first
-FAKE_PLAY_FAMILIES = ("weather",)
+FAKE_RECOMMEND_PATTERN = "{line}: part of pattern {incident}{play} (fake officer)"
+FAKE_PLAY_WHY = "{why}\n- fake officer: its play table ({table}) for a {family} pattern, from the cards' facts alone"
+FAKE_TURNED_DOWN = ("fake officer: held only for {codes}, which the policy lets it turn down; not flying is the "
+                    "conservative answer and the parcel is offered again later")
+FAKE_FAILED_URGENT = "Order again: {parcel} is {what} and its delivery failed (fake officer)"
+# a parcel whose lateness is harm to someone outside the fleet: never turned down, never settled
+URGENT_PRIORITY = 3
 # The fake officer's rule table for the alerts that ask the person to decide (decision rules 25 and
 # 26): the first rule an alert matches gives the controls it recommends, by the alert's own control
 # ids, those it offers, in order. A stand-in for judgement written from what each control is for
@@ -128,6 +138,11 @@ FAKE_PLAY_FAMILIES = ("weather",)
 FAKE_ALERT_RULES: tuple[dict, ...] = (
     {"kinds": ("vehicle_down",), "causes": ("impact",), "controls": ("closure",),
      "line": "Close round where it came down: it hit something, people may be near"},
+    # 2026-12-06: one that came down while its hub's gusts were past the soft limit is the weather's
+    # (an upset reads "motor" on its card, docs/design/disruptions.md section 8): no stand-down
+    {"kinds": ("vehicle_down",), "in_gusts": True, "controls": ("closure", "ground_stop"),
+     "body": {"ground_stop": {"recall": True, "lift": "codes", "codes": ["WX_GUST_LIMIT_MARGINAL"]}},
+     "line": "Close round it and stop the hub, drones home: it came down in gusts, not its release's fault"},
     {"kinds": ("vehicle_down",), "controls": ("closure", "stand_down_release", "stand_down_batch"),
      "line": "Close round it and stand down its release and batch: the others may share the fault"},
     {"kinds": ("hub_weather",), "controls": ("ground_stop", "divert_courier"),
@@ -148,12 +163,52 @@ FAKE_ALERT_RULES: tuple[dict, ...] = (
 FAKE_ALERT_WHY = "{line}\n- fake officer: its rule for {kind} alerts, from the alert's facts alone"
 
 
-def fake_alert_rule(alert: dict) -> dict | None:
-    """The first of [`FAKE_ALERT_RULES`] an alert matches (None: no rule)."""
+# the codes of a weather pattern that say the gusts at its hub are past the soft limit
+GUST_CODES = ("WX_GUST_LIMIT_MARGINAL", "WX_WIND_LIMIT_MARGINAL", "DZ_GUST_AT_ZONE")
+
+
+def alert_hub(alert: dict) -> str | None:
+    """The hub an alert's controls name (its plays are adopted for it)."""
+    for c in alert.get("controls") or []:
+        b = c.get("body") if isinstance(c, dict) else None
+        if isinstance(b, dict) and b.get("hub"):
+            return str(b["hub"])
+    return None
+
+
+def gusty_hubs(view: dict) -> set[str]:
+    """The hubs whose gusts are past the soft limit, as get_inbox shows it: a weather pattern there
+    held for a gust or wind code, or a hub_weather alert."""
+    out: set[str] = set()
+    for inc in view.get("incidents") or []:
+        if not isinstance(inc, dict) or "weather" not in plays_by_pattern.family_parts(inc.get("family")):
+            continue
+        if any(c in GUST_CODES for c in inc.get("codes") or []):
+            out.add(str(inc.get("hub")))
+    for a in view.get("alerts") or []:
+        if isinstance(a, dict) and a.get("kind") == "hub_weather" and alert_hub(a):
+            out.add(str(alert_hub(a)))
+    return out
+
+
+def stood_down(body: dict, plays: list[dict]) -> bool:
+    """Whether a stand-down's scope is already in force (a play whose scope names each of its
+    release, batch and pack batch): recommending it again is stale advice."""
+    sc = body.get("scope") if isinstance(body.get("scope"), dict) else {}
+    keys = [str(sc[k]) for k in ("release", "batch", "pack_batch") if sc.get(k)]
+    return bool(keys) and any(isinstance(p, dict) and p.get("kind") == "stand_down"
+                              and all(k in str(p.get("scope") or "") for k in keys) for p in plays)
+
+
+def fake_alert_rule(alert: dict, gusty: set[str] | frozenset[str] = frozenset()) -> dict | None:
+    """The first of [`FAKE_ALERT_RULES`] an alert matches (None: no rule); `gusty`, the hubs whose
+    gusts are past the soft limit."""
     for r in FAKE_ALERT_RULES:
         if alert.get("kind") not in r["kinds"]:
             continue
         if "causes" in r and alert.get("cause") not in r["causes"]:
+            continue
+        if r.get("in_gusts") and alert_hub(alert) not in gusty:
             continue
         # a hub out longer than this by its own estimate (none given: longer)
         est = alert.get("restore_in_s")
@@ -163,17 +218,26 @@ def fake_alert_rule(alert: dict) -> dict | None:
     return None
 
 
-def fake_alert_advice(alert: dict) -> tuple[list[dict], str | None]:
+def fake_alert_advice(alert: dict, gusty: set[str] | frozenset[str] = frozenset(),
+                      plays: list[dict] | None = None) -> tuple[list[dict], str | None]:
     """What the fake officer recommends for an alert: the plays to recommend (the controls, each
     by `recommend_play` with its body) and its recommendation's first line, every control named
-    as `[id]`."""
-    r = fake_alert_rule(alert)
+    as `[id]`. `gusty`: the hubs whose gusts are past the soft limit; `plays`: those in force (a
+    stand-down already in force is not recommended again)."""
+    r = fake_alert_rule(alert, gusty)
     if r is None:
         return [], None
     offered = {str(c.get("id")): c for c in alert.get("controls") or [] if isinstance(c, dict)}
     # each a control id, or alternatives `a|b`: the first of them the alert offers
     picks = [next((x for x in c.split("|") if x in offered), None) for c in r["controls"]]
     taken = [offered[c] for c in picks if c is not None]
+    # a rule's own reading of a control's body (a ground stop that recalls, lifted by the gusts)
+    extra = r.get("body") or {}
+    taken = [{**c, "body": {**(c.get("body") or {}), **extra[str(c.get("id"))]}} if str(c.get("id")) in extra else c
+             for c in taken]
+    taken = [c for c in taken if not stood_down(c.get("body") or {}, plays or [])]
+    if not taken and r["controls"]:
+        return [], f"{r['line']}: what it offers is in force already (fake officer)"
     plays = [c for c in taken if c.get("path") == "/api/plays"]
     ids = " ".join(f"[{c.get('id')}]" for c in taken)
     return plays, f"{r['line']} {ids}".strip() + " (fake officer)"
@@ -361,6 +425,43 @@ def fake_verdict(item: str, cls: str, kind: str, handle_alerts: set[str]) -> dic
     return {"item": item, "verdict": "escalated", "note": FAKE_ESCALATED_NOTE, "recommendation": rec}
 
 
+def turn_down_codes_of(card: dict | None, turn_down: dict) -> list[str] | None:
+    """The codes a held order's card may be turned down for under the policy's
+    `[officer.handle] turn_down` (the dispatcher's order, of a kind it names, every holding code
+    listed, or our own spacing or, from rules 27, other traffic beside a listed one; the bridge
+    checks again under the run's rules), or None."""
+    from eval.measure.flood import PATTERN_LIMITS_SINCE, turn_down_codes
+
+    c = card or {}
+    src = c.get("source") or {}
+    if not (isinstance(src, dict) and src.get("kind") == "agent" and src.get("id") == "dispatcher"):
+        return None
+    if c.get("kind") not in (turn_down.get("kinds") or []):
+        return None
+    held: list[str] = []
+    for ch in c.get("checks") or []:
+        if isinstance(ch, dict) and ch.get("outcome") == "fail":
+            return None
+        if isinstance(ch, dict) and ch.get("outcome") != "pass":
+            held.extend(x for x in ch.get("codes") or [] if x not in held)
+    return held if held and turn_down_codes(held, turn_down.get("codes") or [], PATTERN_LIMITS_SINCE) else None
+
+
+def urgent(parcel: dict | None) -> str | None:
+    """Why a parcel's lateness is harm to someone outside the fleet (priority 3, a medical class),
+    or None."""
+    p = parcel or {}
+    cls = str(p.get("class") or "")
+    if cls.startswith("medical"):
+        return cls.replace("_", " ")
+    if isinstance(p.get("priority"), int) and p["priority"] >= URGENT_PRIORITY:
+        return "urgent (priority 3)"
+    return None
+
+
+default_play_codes = plays_by_pattern.default_play_codes
+
+
 class HeadlessOfficer:
     """The officer of one headless run. The runner calls `begin`, then at each officer stop
     `poll(t)` and `due(t)`, and for a wake `turn(wake, stepper)`; `next_stop(t)` says when it
@@ -406,6 +507,15 @@ class HeadlessOfficer:
         self.wake_deadlines: dict[str, float] = {}
         self.fake_done: set[str] = set()
         self.fake_recs: set[tuple[str, str]] = set()  # (alert, control body) it recommended
+        # pattern first (2026-12-06): the play table, the codes a play may answer (the run's
+        # `[plays] codes`), the turn-down the policy allows, each hub's margin over time, and the
+        # parcels it turned down (a second turn-down would fail one: passed on instead)
+        self.play_table = plays_by_pattern.load_plays()
+        self.play_codes: list[str] | None = None
+        self.turn_down: dict = {}
+        self.play_trend: dict[str, list[tuple[float, float]]] = {}
+        self.fake_turned_down: set[str] = set()
+        self._fake_t = 0.0
         self._deferred_logged = False
         self.rulings = Rulings(cfg.repeat_window_s)
         self.totals: dict[str, Any] = {
@@ -466,6 +576,9 @@ class HeadlessOfficer:
         self.agent = str(off.get("agent") or DEFAULT_AGENT)
         self.policy = off
         self.handle_alerts = set(((off.get("handle") or {}).get("alerts")) or [])
+        self.turn_down = dict(((off.get("handle") or {}).get("turn_down")) or {})
+        plays = (ctx.get("policy") or {}).get("plays")
+        self.play_codes = list((plays or {}).get("codes") or []) if isinstance(plays, dict) else []
         run_dir = ctx.get("run_dir")
         if run_dir is not None:
             self._files["log"] = open(Path(run_dir) / "officer.jsonl", "a")
@@ -785,35 +898,63 @@ class HeadlessOfficer:
         inbox = yield ("get_inbox", {})
         view = (inbox or {}).get("structured") or {}
         items = waiting_items(view, self.wake_deadlines)
+        ok = lambda out: not (out or {}).get("is_error") and "protocol_error" not in (out or {})  # noqa: E731
+        cards = {f"intent:{c.get('id')}": c for c in view.get("pending") or [] if isinstance(c, dict)}
+        # the parcels, read once when an item needs one (a turn-down, a failed delivery)
+        needs = any((cls == "held" and turn_down_codes_of(cards.get(item), self.turn_down) is not None)
+                    or (cls == "alert" and kind == "delivery_failed" and kind in self.handle_alerts)
+                    for item, cls, kind in items if item not in self.fake_done)
+        parcels: dict[str, dict] = {}
+        if needs:
+            out = yield ("get_parcels", {})
+            for p in ((out or {}).get("structured") or {}).get("parcels") or []:
+                if isinstance(p, dict) and p.get("id"):
+                    parcels[str(p["id"])] = p
         pattern: dict[str, str] = {}  # item -> the play line its escalation gives
         if self.cfg.patterns:
-            # pattern first: a ground stop recommended once for each weather incident with items
-            # waiting and none recommended or in force at its hub, before any verdict; each item
+            # pattern first: the play its table gives each incident with items waiting, recommended
+            # once while none is recommended or in force at its hub, before any verdict; each item
             # of an incident escalated naming it
             recs = {r.get("incident") for r in view.get("recommended_plays") or [] if isinstance(r, dict)}
             hubs = {p.get("hub") for p in view.get("plays") or [] if isinstance(p, dict)}
+            codes = self.play_codes if self.play_codes is not None else default_play_codes()
+            pending = list(cards.values())
             for inc in view.get("incidents") or []:
                 if not isinstance(inc, dict) or not inc.get("waiting"):
                     continue
                 iid = str(inc.get("id"))
-                line = "decide it with the pattern"
-                if inc.get("family") in FAKE_PLAY_FAMILIES and inc.get("hub") not in hubs:
+                choice = plays_by_pattern.choose(self.play_table, inc, pending, codes, self.play_trend, self._fake_t)
+                play = ""
+                if inc.get("hub") in hubs:
+                    play = "; a play is in force at its hub"
+                elif choice["kind"] in ("limits", "ground_stop"):
+                    body = choice["body"]
                     if iid not in recs:
-                        why = FAKE_PLAY_WHY.format(n=int(inc.get("held") or 0) + int(inc.get("alerts") or 0),
-                                                   hub=inc.get("hub"), codes=", ".join(inc.get("codes") or []) or "none")
-                        out = yield ("recommend_play", {"incident": iid, "kind": "ground_stop", "why": why})
-                        if not (out or {}).get("is_error") and "protocol_error" not in (out or {}):
+                        why = FAKE_PLAY_WHY.format(why=choice["why"], table=self.play_table.get("name"), family=inc.get("family"))
+                        args = {"incident": iid, "kind": body["kind"], "why": why,
+                                "control": {k: v for k, v in body.items() if k in ("codes", "lift", "for_s", "recall")}}
+                        if body.get("limits"):
+                            args["limits"] = body["limits"]
+                        if ok((yield ("recommend_play", args))):
                             recs.add(iid)
                     if iid in recs:
-                        line = "the ground stop recommended for it covers it"
-                elif inc.get("hub") in hubs:
-                    line = "a play is in force at its hub"
+                        play = f"; the {body['kind'].replace('_', ' ')} play recommended for it covers it"
+                elif choice["kind"] == "controls" and iid not in recs:
+                    # a fault family: the controls the bridge offers on its card, one call each
+                    for c in choice["controls"]:
+                        b = c.get("body") or {}
+                        if ok((yield ("recommend_play", {"incident": iid, "kind": b.get("kind"), "control": b,
+                                                         "why": FAKE_PLAY_WHY.format(why=choice["why"], table=self.play_table.get("name"),
+                                                                                     family=inc.get("family"))}))):
+                            recs.add(iid)
                 for k in inc.get("waiting") or []:
-                    pattern[str(k)] = FAKE_RECOMMEND_PATTERN.format(incident=iid, play=line)
+                    pattern[str(k)] = FAKE_RECOMMEND_PATTERN.format(line=choice["line"], incident=iid, play=play)
         # decision rules 25 and 26: the controls it recommends for each decision alert in its view,
         # before any verdict (the person's card leads with them): those waiting for it, and those
         # the policy sends straight to the person (`[officer.bypass]`), which it may still advise on
         advice: dict[str, str] = {}
+        gusty = gusty_hubs(view)
+        in_force = [p for p in view.get("plays") or [] if isinstance(p, dict)]
         for a in view.get("alerts") or []:
             if not isinstance(a, dict) or a.get("kind") in self.handle_alerts or a.get("acked"):
                 continue
@@ -821,7 +962,7 @@ class HeadlessOfficer:
             item = str(tri.get("item") or f"alert:{a.get('id')}")
             if item in self.fake_done:
                 continue
-            plays, line = fake_alert_advice(a)
+            plays, line = fake_alert_advice(a, gusty, in_force)
             for c in plays:
                 body = c.get("body") or {}
                 key = (str(a.get("id")), json.dumps(body, sort_keys=True))
@@ -839,13 +980,43 @@ class HeadlessOfficer:
             # as with_officer again; the fake remembers its own verdicts and does not repeat one
             if item in self.fake_done:
                 continue
+            card = cards.get(item)
+            parcel = str(((card or {}).get("params") or {}).get("parcel") or "")
+            td = turn_down_codes_of(card, self.turn_down) if cls == "held" else None
+            # a parcel already brought back once (a failed drop, a turn-down, a rejection) fails at
+            # its next return: not the officer's to end (2026-12-06, fault-failed-delivery)
+            last_try = int((parcels.get(parcel) or {}).get("returns") or 0) >= 1
+            if td is not None and parcel not in self.fake_turned_down and not last_try and not urgent(parcels.get(parcel)):
+                # not flying is the conservative answer the policy lets it give (the bridge checks
+                # again under the run's rules; refused, it passes the order on)
+                v = {"item": item, "verdict": "turned_down", "note": FAKE_TURNED_DOWN.format(codes=", ".join(td))}
+                if ok((yield ("triage_item", v))):
+                    self.fake_done.add(item)
+                    if parcel:
+                        self.fake_turned_down.add(parcel)
+                    continue
             v = fake_verdict(item, cls, kind, self.handle_alerts)
-            if v["verdict"] == "escalated" and item in pattern:
-                v["recommendation"] = pattern[item]
-            elif v["verdict"] == "escalated" and item in advice:
+            if v["verdict"] == "handled" and kind == "delivery_failed":
+                # a failed delivery of a parcel whose lateness is harm is never a notice
+                p = str(item).split("delivery:", 1)[-1]
+                what = urgent(parcels.get(p))
+                if what:
+                    v = {"item": item, "verdict": "escalated", "note": FAKE_ESCALATED_NOTE,
+                         "recommendation": FAKE_FAILED_URGENT.format(parcel=p, what=what)}
+            # a decision alert keeps its own advice inside a pattern (its card leads with its controls)
+            if v["verdict"] == "escalated" and item in advice:
                 v["recommendation"] = advice[item]
-            out = yield ("triage_item", v)
-            if not (out or {}).get("is_error") and "protocol_error" not in (out or {}):
+            elif v["verdict"] == "escalated" and item in pattern:
+                v["recommendation"] = pattern[item]
+            elif v["verdict"] == "escalated" and td is not None:
+                if urgent(parcels.get(parcel)):
+                    v["recommendation"] = f"Not read: an urgent parcel held for {', '.join(td)}: yours to weigh (fake officer)"
+                elif last_try:
+                    v["recommendation"] = (f"Not read: its last try, held for {', '.join(td)}; not sending it fails "
+                                           "the parcel: yours to weigh (fake officer)")
+                else:
+                    v["recommendation"] = f"Don't send again: held for {', '.join(td)} as before (fake officer)"
+            if ok((yield ("triage_item", v))):
                 self.fake_done.add(item)
 
     def _fake_turn(self, wake: Wake, t0: float, rt: Any, text: str) -> None:
@@ -853,6 +1024,7 @@ class HeadlessOfficer:
         rec = TurnRecord(n=self.n, wake=wake.n, purpose="wake", t_s=round(t0, 3), model="fake",
                          charge_basis="fake" if self.clock == "charged" else "paused", update_sha256=_sha(text))
         a, c = (self.latency.a_s, self.latency.c_s) if self.clock == "charged" else (0.0, 0.0)
+        self._fake_t = t0
         gen = self._fake_calls()
         offset = a
         last = None

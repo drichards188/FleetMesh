@@ -233,7 +233,10 @@ class PatternEpisode:
     def mcp_http(self, agent, client, tool, args):
         self.calls.append((tool, args))
         if tool == "get_inbox":
-            pend = [held_card(1, "with_officer"), held_card(2, "with_officer"), held_card(3, "with_officer")]
+            gust = [{"rule": "weather", "uid": "7", "outcome": "hold", "codes": ["WX_GUST_LIMIT_MARGINAL"],
+                     "facts": [{"code": "WX_GUST_LIMIT_MARGINAL", "what": "gust", "value": 11.5, "soft": 11.0, "hard": 14.0}]}]
+            pend = [{**held_card(1, "with_officer"), "checks": gust}, {**held_card(2, "with_officer"), "checks": gust},
+                    held_card(3, "with_officer")]
             return {"ok": True, "is_error": False, "structured": {
                 "pending": pend, "alerts": [],
                 "incidents": [{"id": "weather@hub-a", "family": "weather", "hub": "hub-a", "held": 3, "alerts": 0,
@@ -263,8 +266,11 @@ def test_the_fake_officer_answers_a_pattern_first(patterns):
     if patterns:
         assert tools == ["get_inbox", "recommend_play", "triage_item", "triage_item", "triage_item"]
         rec = officer.sim.calls[1][1]
-        assert rec["incident"] == "weather@hub-a" and rec["kind"] == "ground_stop" and rec["why"]
+        # the gust well inside its hard limit (2.5 of a 3 m/s band): a limits play for its code
+        assert rec["incident"] == "weather@hub-a" and rec["kind"] == "limits" and rec["why"]
+        assert rec["control"]["codes"] == ["WX_GUST_LIMIT_MARGINAL"] and rec["limits"]["max_trip_m"] == 3000.0
         assert "pattern weather@hub-a" in verdicts["intent:1"]["recommendation"]
+        assert verdicts["intent:1"]["recommendation"].startswith("Send under the limits play")
         assert verdicts["intent:3"]["recommendation"] == FAKE_RECOMMEND_HELD, "the odd one out on its own"
     else:
         assert "recommend_play" not in tools
@@ -290,6 +296,45 @@ def test_what_the_fake_officer_does():
     assert v == {"item": "intent:3", "verdict": "escalated", "note": v["note"], "recommendation": FAKE_RECOMMEND_HELD}
 
 
+def test_the_fake_officer_turns_down_what_the_policy_lets_it_unless_the_parcel_is_urgent():
+    """2026-12-06: the dispatcher's order held only for turn-down codes (other traffic beside them,
+    rules 27) is turned down; an urgent parcel's, or one it turned down before, is passed on; a
+    failed delivery of a medical parcel is never settled."""
+    from eval.headless.officer import turn_down_codes_of, urgent
+
+    td = {"kinds": ["deliver", "pickup"], "codes": ["GEOFENCE_RESTRICTED", "ENERGY_MARGIN_THIN"]}
+    c = {**held_card(5, "with_officer"), "source": {"kind": "agent", "id": "dispatcher"},
+         "checks": [{"rule": "geofence", "outcome": "hold", "codes": ["GEOFENCE_RESTRICTED"]},
+                    {"rule": "separation", "outcome": "hold", "codes": ["SEP_TRAFFIC_NONCOOP"]}]}
+    assert turn_down_codes_of(c, td) == ["GEOFENCE_RESTRICTED", "SEP_TRAFFIC_NONCOOP"]
+    assert turn_down_codes_of({**c, "source": {"kind": "agent", "id": "agent-planner"}}, td) is None, "only the dispatcher's"
+    vis = {**c, "checks": [{"rule": "weather", "outcome": "hold", "codes": ["WX_VISIBILITY_MARGINAL"]}]}
+    assert turn_down_codes_of(vis, td) is None, "a marginal-weather hold is the person's"
+    assert urgent({"priority": 3}) and urgent({"class": "medical_emergency"}) and not urgent({"priority": 1})
+
+    class Ep:
+        def __init__(self, parcel):
+            self.calls, self.parcel = [], parcel
+
+        def mcp_http(self, agent, client, tool, args):
+            self.calls.append((tool, args))
+            if tool == "get_inbox":
+                return {"ok": True, "is_error": False, "structured": {"pending": [c], "alerts": [], "incidents": []}}
+            if tool == "get_parcels":
+                return {"ok": True, "is_error": False, "structured": {"parcels": [self.parcel]}}
+            return {"ok": True, "is_error": False, "structured": {}}
+
+    wake = Wake(n=1, reason="changes", changes=[], why=["x"], escalate=False, escalate_why=[], t=0.0)
+    # a parcel already brought back once fails at its next return: escalated, not turned down
+    for parcel, want in (({"id": "p-0005", "priority": 1}, "turned_down"), ({"id": "p-0005", "priority": 3}, "escalated"),
+                         ({"id": "p-0005", "priority": 1, "returns": 1}, "escalated")):
+        officer = HeadlessOfficer(OfficerConfig(kind="fake"), clock="charged")
+        officer.sim, officer.turn_down = Ep(parcel), td
+        officer._fake_turn(wake, 100.0, Rt(), "update")
+        verdicts = [a for t, a in officer.sim.calls if t == "triage_item"]
+        assert [v["verdict"] for v in verdicts] == [want], verdicts
+
+
 def test_the_fake_officers_rule_table_for_decision_alerts():
     def ctl(cid, path="/api/plays", **body):
         return {"id": cid, "path": path, "body": body}
@@ -299,6 +344,15 @@ def test_the_fake_officers_rule_table_for_decision_alerts():
     plays, line = fake_alert_advice(down)
     assert [c["id"] for c in plays] == ["closure", "stand_down_release"], "the batch one is not offered; no ground stop"
     assert "[closure] [stand_down_release]" in line
+    # 2026-12-06: in gusts past the soft limit at its hub it is the weather's: a recalling ground
+    # stop lifted by the gusts, no stand-down; and a scope already stood down is not advised again
+    gusty = {**down, "controls": [{**c, "body": {**c["body"], "hub": "hub-a"}} for c in down["controls"]]}
+    plays, line = fake_alert_advice(gusty, {"hub-a"})
+    assert [c["id"] for c in plays] == ["closure", "ground_stop"] and "gusts" in line
+    assert plays[1]["body"] == {"kind": "ground_stop", "hub": "hub-a", "recall": True, "lift": "codes",
+                                "codes": ["WX_GUST_LIMIT_MARGINAL"]}
+    plays, _ = fake_alert_advice(down, plays=[{"kind": "stand_down", "scope": "delivery drone release 4.2.1"}])
+    assert [c["id"] for c in plays] == ["closure"]
     hub = {"id": "hub:a", "kind": "hub_outage", "restore_in_s": 600,
            "controls": [ctl("divert_hub", kind="divert", to="hub-b"), ctl("divert_courier", kind="divert", to="courier")]}
     assert fake_alert_advice(hub)[0] == [], "back soon by its estimate: keep flying"
@@ -490,10 +544,16 @@ def test_the_fake_officer_over_a_real_episode(tmp_path):
     verdicts = [e for e in audit if e["type"] == "triage.verdict"]
     assert verdicts and all(e["by"] == "agent-watch" for e in verdicts)
     routed = {e["item"]: e for e in audit if e["type"] == "triage.routed"}
+    td = run["officer"]["policy_officer"]["handle"]["turn_down"]
     for v in verdicts:
         kind = routed[v["item"]]["input"]["kind"]
         cls = routed[v["item"]]["input"]["class"]
         handle = set(run["officer"]["policy_officer"]["handle"]["alerts"])
+        if v["verdict"] == "turned_down":
+            # 2026-12-06: the dispatcher's order held for codes the policy lets it turn down
+            assert cls == "held" and kind in td["kinds"], v
+            assert any(c in td["codes"] for c in routed[v["item"]]["input"]["codes"]), v
+            continue
         assert v["verdict"] == ("handled" if cls == "alert" and kind in handle else "escalated"), v
     spend = run["officer_spend"]
     assert spend["verdicts"].get("escalated", {}).get("refused", 0) == 0

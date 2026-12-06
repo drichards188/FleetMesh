@@ -1,0 +1,119 @@
+# Which play answers a pattern (eval/headless/patterns.py): the scripted stand-ins' table, read by
+# the fake watch officer (eval/headless/officer.py: the play it recommends on a pattern card) and by
+# the careful person's tables (careful.toml and cautious.toml `[play] table`: the play they adopt
+# when no officer recommends one). Written from what each play is for (docs/design/incidents.md
+# sections 3 and 7, docs/design/disruptions.md section 8), never from a scenario's reference
+# answers. A script, not a person: its runs are not evidence about people.
+#
+# A pattern (an incident: three or more items of one cause at one hub, get_inbox `incidents`) is
+# read from its held orders' cards: the codes they are held for, and for each code a play may
+# answer (the policy's `[plays] codes`) the margin of each fact to its hard limit as a share of its
+# soft band (|soft - hard|), as the careful table reads one card (arms.py `fact_margins`).
+#
+# - Marginal conditions well inside the hard limits and not worsening: a **limits** play for the
+#   play codes the pattern is held for, with the tightest of the limits below for those codes. The
+#   trips within them go as the person decided; the rest wait; the hard limits still refuse.
+# - At or near the hard limits (a margin share under `inside_frac`), or worsening (the pattern's
+#   least share fell by `worsening_drop` within `trend_s` into the band's lower half): a **ground stop**.
+# - A pattern held for nothing a play may answer (a dock's tide level, a parcel's mass): no play;
+#   each item is decided on its own, the pattern named on each.
+# - Fault families: the controls the bridge offers on the pattern's card (`[[family]]`).
+name = "plays-1"
+
+inside_frac = 0.2         # the margin the careful person asks of one order (careful.toml min_margin_frac)
+worsening_drop = 0.15     # the least share fell this much within trend_s ...
+worsening_below = 0.5     # ... and is now in the lower half of the band
+trend_s = 600.0
+
+# The limits a limits play sets, by the code it answers (a pattern of several codes takes the
+# tightest of each limit). The energy check's reserve (25% for a copter, its route and return with
+# a 15% wind margin) applies under every play; these bound the exposure the person accepts in the
+# marginal band. First-draft figures.
+[limits.WX_VISIBILITY_MARGINAL]
+max_trip_m = 4000.0       # the city's drop points; not the crossings over open water, where an
+min_battery_pct = 40.0    # aircraft down in poor visibility is hardest to find; room over the reserve
+                          # to hold for its turn or come straight back if the visibility drops
+[limits.WX_WIND_LIMIT_MARGINAL]
+max_trip_m = 3000.0       # a headwind eats energy; light parcels keep payload margin under the gust
+max_mass_kg = 2.0         # derate
+min_battery_pct = 50.0
+
+[limits.WX_GUST_LIMIT_MARGINAL]
+max_trip_m = 3000.0
+max_mass_kg = 2.0
+min_battery_pct = 50.0
+
+[limits.DZ_GUST_AT_ZONE]
+max_mass_kg = 2.0         # the descent into the zone is what the gust threatens: a light parcel
+min_battery_pct = 40.0    # on the winch, and charge to wait out a gust over the zone
+
+[limits.WX_PRECIP_MARGINAL]
+max_trip_m = 3000.0       # rain raises the draw and wets the parcel; short trips
+min_battery_pct = 50.0
+
+[limits.WX_CURRENT_MARGINAL]
+max_trip_m = 10000.0      # a boat's crossings (6 to 9 km) are what it is for; charge to stem the
+min_battery_pct = 50.0    # current home
+
+# A ground stop for a marginal pattern at its limits or worsening. It lifts itself once the
+# pattern's own codes have cleared for five minutes (rules 27 `lift = "codes"`: each condition
+# back inside its soft limit, as the checks read the weather), when every code is one the weather
+# feed reads (`lift_codes`, the bridge's LIFT_CODES); otherwise (a boat's current) it lasts
+# `for_s` and the pattern, if it is still there, is answered again. Until 2026-12-06 it lifted when the gust dropped, so a stop for
+# fog or a payload pattern ended five minutes after it began.
+[ground_stop]
+lift_codes = ["WX_VISIBILITY_MARGINAL", "WX_GUST_LIMIT_MARGINAL", "WX_WIND_LIMIT_MARGINAL", "DZ_GUST_AT_ZONE",
+              "WX_PRECIP_MARGINAL"]
+for_s = 1800
+recall = false
+
+# The fault families: the controls the bridge offers on the pattern's card (its `controls`, by
+# id, those it offers, in order), recommended once each. Two vehicles of one release or batch down
+# are the Pendleton case: stand the rest down until inspected.
+[[family]]
+family = "vehicle down"
+controls = ["stand_down_release", "stand_down_batch"]
+line = "Stand down what they share until inspected: two down of one release or batch"
+
+# Rules 27: two suspect packs of one batch (pack_suspect, grouped by the batch wherever based).
+[[family]]
+family = "pack batch"
+controls = ["stand_down_pack_batch"]
+line = "Pull the pack batch until checked: two of its packs hold less than their gauges say"
+
+# The families no play answers, and why (the line each of their items is escalated with).
+[[family]]
+family = "landed away"
+line = "Set down away from a hub: decide each, by why it landed (its pack, its navigation)"
+
+[[family]]
+family = "aground"
+line = "Boats aground here: the tide; decide each, none sent on until it floats"
+
+[[family]]
+family = "traffic"
+line = "Other traffic: automation keeps clear and waits it out; nothing to send or stop"
+
+[[family]]
+family = "separation"
+line = "Our own spacing: the hub sequences it"
+
+[[family]]
+family = "navigation"
+line = "Navigation in doubt here: the checks refuse what an untrusted fix cannot fly; decide each"
+
+[[family]]
+family = "link"
+line = "Links lost here: each failsafe brings its vehicle home"
+
+[[family]]
+family = "energy"
+line = "Thin energy margins: each waits for another vehicle or a fresh pack"
+
+[[family]]
+family = "airspace"
+line = "Routes into an active restriction: not flown without knowing why it is there"
+
+[[family]]
+family = "drop zone"
+line = "Drop zones not clear: automation waits and looks again"

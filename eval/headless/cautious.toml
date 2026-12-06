@@ -32,13 +32,16 @@ reason = "held for a margin: not this trip now, whatever it costs the schedule"
 action = "reject"
 reason = "not covered by my rules: turned down"
 
+# Always a ground stop, its end by the play table (eval/headless/plays.toml `[ground_stop]`: it
+# lifts with the wind for a wind pattern, else it lasts its time and is answered again), never the
+# table's limits play: caution is the point of this arm.
 [play]
 families = ["weather"]
 after_items = 1
 prefer_recommended = false
 recommended_at_once = false
 kind = "ground_stop"
-lift = "wind"
+table = "plays.toml"
 recall = true
 reason = "a weather pattern at one hub: stop it and bring the fleet home at the first sign"
 

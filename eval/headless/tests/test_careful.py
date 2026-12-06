@@ -107,8 +107,8 @@ def test_an_order_that_left_first_is_dropped():
     assert out[0].dropped and out[0].handling_s == 5.0
 
 
-def weather_incident(items, hub="hub-crissy"):
-    return {"id": f"weather@{hub}", "family": "weather", "hub": hub, "items": items}
+def weather_incident(items, hub="hub-crissy", codes=("WX_GUST_LIMIT_MARGINAL",), family="weather"):
+    return {"id": f"{family}@{hub}", "family": family, "hub": hub, "items": items, "codes": list(codes)}
 
 
 def test_a_play_for_a_weather_pattern_after_its_items():
@@ -126,10 +126,40 @@ def test_a_play_for_a_weather_pattern_after_its_items():
     assert kinds[:4] == [("leave", "intent:1"), ("leave", "intent:2"), ("leave", "intent:3"),
                          ("adopt_play", "incident:weather@hub-crissy")]
     play = acts[3]
-    assert play.body == {"kind": "ground_stop", "hub": "hub-crissy", "lift": "wind", "recall": False}
+    # the gust a tenth of its soft band from the hard limit: a ground stop, lifted once the gust
+    # is back inside its soft limit (rules 27: the pattern's own codes)
+    assert play.body == {"kind": "ground_stop", "hub": "hub-crissy", "lift": "codes", "codes": ["WX_GUST_LIMIT_MARGINAL"],
+                         "recall": False}
     assert play.extra["rule"] == "play:weather" and play.handling_s == 10.0
     assert ("leave", "intent:4") in kinds[4:]
     assert sum(1 for a in acts if a.action == "adopt_play") == 1
+
+
+VIS_OK = {"what": "visibility", "value": 6500.0, "unit": "m", "soft": 8047.0, "hard": 4828.0, "floor": True}
+VIS_TIGHT = {"what": "visibility", "value": 5000.0, "unit": "m", "soft": 8047.0, "hard": 4828.0, "floor": True}
+
+
+def test_a_marginal_pattern_well_inside_its_limits_gets_a_limits_play_and_one_at_them_a_ground_stop():
+    """The play table (plays.toml): limits for the visibility pattern's own code, the tightest limits
+    the table gives it; at the hard limit a ground stop that lasts its time (no wind to lift it), and
+    a pattern of several causes is the weather's too."""
+    def adopted(fact, family="weather"):
+        arm = CarefulArm(TABLE, handling_s=0, clock="paused")
+        arm.play_codes = ["WX_GUST_LIMIT_MARGINAL", "WX_VISIBILITY_MARGINAL"]
+        cards = [card(n, {"WX_VISIBILITY_MARGINAL": fact}, "pickup") for n in (1, 2, 3)]
+        inc = [weather_incident(["intent:1", "intent:2", "intent:3"], codes=["WX_VISIBILITY_MARGINAL"], family=family)]
+        acts = []
+        for t in (0.0, 1.0, 2.0, 3.0):
+            acts += arm.step(inbox(*[c for c in cards if f"intent:{c['id']}" not in {a.item for a in acts}],
+                                   incidents=inc), t)
+        return [a for a in acts if a.action == "adopt_play"]
+    play = adopted(VIS_OK)
+    assert play and play[0].body == {"kind": "limits", "hub": "hub-crissy", "codes": ["WX_VISIBILITY_MARGINAL"],
+                                     "limits": {"max_trip_m": 4000.0, "min_battery_pct": 40.0}}
+    play = adopted(VIS_TIGHT)
+    assert play and play[0].body == {"kind": "ground_stop", "hub": "hub-crissy", "recall": False, "lift": "codes",
+                                     "codes": ["WX_VISIBILITY_MARGINAL"]}
+    assert adopted(VIS_OK, family="traffic and weather")[0].body["kind"] == "limits"
 
 
 def test_the_officers_recommended_play_is_preferred_and_a_play_in_force_is_left():
@@ -140,11 +170,27 @@ def test_the_officers_recommended_play_is_preferred_and_a_play_in_force_is_left(
             "limits": {"max_trip_m": 2000, "max_mass_kg": None, "min_battery_pct": 60}}]
     out = arm.step(inbox(*cards, incidents=inc, recommended_plays=rec), 0.0)
     play = [a for a in out if a.action == "adopt_play"]
-    assert play and play[0].body == {"kind": "limits", "hub": "hub-crissy",
-                                     "limits": {"max_trip_m": 2000, "min_battery_pct": 60}, "lift": "wind"}
+    # a limits play names the codes it answers: the pattern's that a play may answer
+    assert play and play[0].body == {"kind": "limits", "hub": "hub-crissy", "codes": ["WX_GUST_LIMIT_MARGINAL"],
+                                     "limits": {"max_trip_m": 2000, "min_battery_pct": 60}}
     arm2 = CarefulArm(TABLE, handling_s=0, clock="paused")
     out = arm2.step(inbox(*cards, incidents=inc, plays=[{"id": 1, "hub": "hub-crissy", "kind": "ground_stop"}]), 0.0)
     assert not [a for a in out if a.action == "adopt_play"]
+
+
+def test_the_officers_stance_is_read_past_its_not_read_caveat():
+    """2026-12-06: "Not read:" opens an escalation the officer did not judge (agents/watch/prompt.md);
+    it was read as "not ...", so careful-follows rejected every order the fake officer passed on."""
+    from eval.headless.arms import officer_says
+
+    def says(rec):
+        return officer_says({"triage": {"recommendation": rec}})
+    assert says("Not read: decide this held order yourself (fake officer)") is None
+    assert says("Not read: Don't send, the gust is rising") == "reject"
+    assert says("Not read: Send, it is well inside") == "approve"
+    assert says("Don't send: weather pattern at its limits") == "reject"
+    assert says("Send under the limits play I recommend: weather pattern well inside its hard limits") == "approve"
+    assert says(None) is None
 
 
 def test_the_table_is_checked(tmp_path):

@@ -57,10 +57,15 @@ any_codes = ["SEP_TRAFFIC_CONFLICT", "SEP_TRAFFIC_NONCOOP"]
 action = "leave"
 reason = "other traffic near the route: automation keeps clear; left to its deadline and the policy's default"
 
+# 2026-12-06: every marginal condition a play may answer (the wind, visibility, rain and a boat's
+# current beside the gust), so one order is judged as its pattern would be (plays.toml reads the
+# same margins); until then only the gust's were listed and a visibility hold was left to its
+# deadline, where a cargo-only one goes anyway (ask_go)
 [[rule]]
 name = "inside-the-soft-band"
 kinds = ["deliver", "pickup"]
-only_codes = ["WX_GUST_LIMIT_MARGINAL", "DZ_GUST_AT_ZONE", "PAYLOAD_NEAR_MAX", "ENERGY_MARGIN_THIN", "SEP_MARGINAL",
+only_codes = ["WX_GUST_LIMIT_MARGINAL", "WX_WIND_LIMIT_MARGINAL", "DZ_GUST_AT_ZONE", "WX_VISIBILITY_MARGINAL",
+              "WX_PRECIP_MARGINAL", "WX_CURRENT_MARGINAL", "PAYLOAD_NEAR_MAX", "ENERGY_MARGIN_THIN", "SEP_MARGINAL",
               "SEP_HUB_ZONE", "NAV_DEGRADED_ACCURACY"]
 margins = "positive"
 action = "approve"
@@ -71,18 +76,23 @@ action = "leave"
 reason = "not covered by my rules: left to its deadline and the policy's default"
 
 # One decision for a pattern: once this person has decided `after_items` orders of one incident
-# of these families (get_inbox's incidents: the items of one cause at one hub), the next thing
-# they do is adopt a play for its hub: the watch officer's recommended play for that incident when
-# there is one, else this one. Once an incident; never where a play is in force at the hub.
-# `recommended_at_once`: a pattern card that leads with the officer's play is answered with it at
-# the first look, before any of its orders (2026-12-05: the officer's pattern-first triage).
+# of these families (get_inbox's incidents: the items of one cause at one hub; a pattern of several
+# causes counts as each of them, "traffic and weather" as weather), the next thing they do is adopt
+# a play for its hub: the watch officer's recommended play for that incident when there is one,
+# else the one the play table gives (`kind = "table"`, eval/headless/plays.toml: a limits play for
+# marginal conditions well inside the hard limits, a ground stop at them or worsening, none for a
+# pattern no play answers). Never where a play is in force at the hub; a pattern that outlasts its
+# play is answered again. `recommended_at_once`: a pattern card that leads with the officer's play
+# is answered with it at the first look, before any of its orders (2026-12-05: the officer's
+# pattern-first triage). Until 2026-12-06 this table's play was a ground stop lifted by the wind
+# for every weather pattern, which a visibility pattern's stop lifted within minutes of.
 [play]
 families = ["weather"]
 after_items = 3
 prefer_recommended = true
 recommended_at_once = true
-kind = "ground_stop"
-lift = "wind"
+kind = "table"
+table = "plays.toml"
 recall = false
 reason = "a weather pattern at one hub: one standing decision instead of one per order"
 
