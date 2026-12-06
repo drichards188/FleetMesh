@@ -111,6 +111,14 @@ fn kind_family(kind: &str, under: Under) -> Option<&'static str> {
     if under.signals && kind == "parcel_at_risk" {
         return Some("commitments");
     }
+    // rules 31: the two that grouped with nothing and flooded the officer on wind-event
+    if under.fleet_kinds {
+        match kind {
+            "fleet_conflict" => return Some("separation"),
+            "parcel_no_vehicle" => return Some("commitments"),
+            _ => {}
+        }
+    }
     if under.more_kinds {
         match kind {
             "pack_suspect" => return Some("pack batch"),
@@ -154,6 +162,10 @@ pub struct Under {
     /// Rules 28 ([`fleetmesh_decide::SILENT_SIGNALS_SINCE`]): parcels at risk are a pattern of their
     /// hub (`commitments`).
     pub signals: bool,
+    /// Rules 31 ([`fleetmesh_decide::PATTERN_VERDICTS_SINCE`]): a wait for another of the fleet's
+    /// vehicles (`fleet_conflict`) is the fleet's own spacing (`separation`), and a parcel no
+    /// vehicle can take (`parcel_no_vehicle`) is of its hub's commitments.
+    pub fleet_kinds: bool,
 }
 
 impl Under {
@@ -163,6 +175,7 @@ impl Under {
             down_pair: version >= fleetmesh_decide::FAULT_RESPONSE_SINCE,
             more_kinds: version >= fleetmesh_decide::PATTERN_LIMITS_SINCE,
             signals: version >= fleetmesh_decide::SILENT_SIGNALS_SINCE,
+            fleet_kinds: version >= fleetmesh_decide::PATTERN_VERDICTS_SINCE,
         }
     }
 }

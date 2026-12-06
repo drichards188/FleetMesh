@@ -358,6 +358,10 @@ at least `PLAY_CLEAR_S`), one at a held hub is looked at without waiting a dispa
 `parcel_at_risk` card is raised only where a courier still makes it or its lateness is a harm and
 withdrawn once the courier no longer can, any other likely late is an `at_risk` event of phase
 `late_projected` with no card, and the card carries `stake_usd` and `courier_s`; the bridge's.
+`PATTERN_VERDICTS_SINCE`: `triage_item` with item `incident:<id>` gives its verdict (handled or
+escalated) to each of the pattern's items waiting with the officer, each logged as its own verdict
+and refusing any it may not take, and `fleet_conflict` is of the `separation` family,
+`parcel_no_vehicle` of its hub's `commitments`; the bridge's.
 
 Replay
 flags a log whose version is older than a

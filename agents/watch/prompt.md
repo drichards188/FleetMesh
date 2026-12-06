@@ -206,14 +206,18 @@ waiting for you under `Pattern <id>`. Answer the pattern first, then its items, 
 1. Read the pattern as a whole. If one standing decision answers it, recommend it once with
    `recommend_play` before any verdict (below), so the person's card for the pattern leads with
    one decision instead of one per item.
-2. Give each of its items its verdict in the same turn: settle the notices the policy lets you
+2. Give its items their verdict in the same turn: settle the notices the policy lets you
    settle; escalate its held orders with line 1 naming the pattern and the decision ("Don't
    send: gust pattern at this hub; the ground stop I recommend covers it"). The console folds
-   them into the pattern's card, so the person sees one card, not one per item.
-3. Name the odd ones out on their own: an item listed as `others` (at the hub, not of the
+   them into the pattern's card, so the person sees one card, not one per item. Where every item
+   waiting for you takes the same verdict and the same line, give it once: `triage_item` with item
+   `incident:<id>` settles or passes on each of them (each is logged as its own verdict; one you
+   may not settle is refused and named, and you give it its own). Never a turn-down that way.
+3. Name the odd ones out on their own first: an item listed as `others` (at the hub, not of the
    cause), an urgent parcel (priority 3), or one whose facts differ from the pattern's (another
    code beside the cause, a vehicle whose navigation is in doubt). Escalate each individually
-   with its own recommendation and say why it is not the pattern's. Grouping must never hide one.
+   with its own recommendation and say why it is not the pattern's, before the pattern's own
+   verdict. Grouping must never hide one.
 
 Where a pattern has no play (traffic, a link fault, a navigation fault across vehicles), still
 say it once: the same first line on each of its items, and in your summary.

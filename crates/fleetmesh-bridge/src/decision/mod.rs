@@ -2518,6 +2518,42 @@ impl Decision {
     /// section 4): logged, or refused with why.
     pub fn triage_verdict(&self, by: &fleetmesh_decide::AgentId, item: &str, mut v: triage::VerdictIn) -> Result<Value, String> {
         let verdict = v.verdict;
+        // rules 31: one verdict for a pattern (`incident:<id>`): each of its items waiting with the
+        // officer now gets it, logged as its own; one it may not give (a decision for the person
+        // settled) is refused and named, to be given on its own
+        if let Some(inc) = item.strip_prefix("incident:") {
+            if !self.rules.pattern_verdicts() {
+                return Err(format!("these decision rules take a verdict on each item, not on a pattern (rules {})", fleetmesh_decide::PATTERN_VERDICTS_SINCE));
+            }
+            if verdict == fleetmesh_decide::officer::Verdict::TurnedDown {
+                return Err("a pattern is settled or passed on, not turned down: turn down each held order on its own".into());
+            }
+            let view = self.inbox_view(true);
+            let waiting: Vec<String> = view["incidents"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|i| i["id"] == inc)
+                .ok_or_else(|| format!("no pattern {inc} now"))?["waiting"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|k| k.as_str().map(str::to_string))
+                .collect();
+            if waiting.is_empty() {
+                return Err(format!("pattern {inc} has nothing waiting for you"));
+            }
+            let mut done = Vec::new();
+            let mut refused = Vec::new();
+            for it in waiting {
+                let each = triage::VerdictIn { verdict, note: v.note.clone(), recommendation: v.recommendation.clone(), intents: Vec::new() };
+                match self.triage_verdict(by, &it, each) {
+                    Ok(_) => done.push(it),
+                    Err(why) => refused.push(json!({ "item": it, "why": why })),
+                }
+            }
+            return Ok(json!({ "incident": inc, "verdict": verdict, "items": done, "refused": refused }));
+        }
         let (officer, rules) = {
             let core = self.lock();
             (core.engine.policy().officer.clone(), core.engine.policy().rules.clone())

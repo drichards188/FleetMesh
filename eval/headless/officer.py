@@ -60,7 +60,9 @@ medical one, turn down only for the policy's codes and never an urgent parcel or
 soonest deadline first, one play per pattern from its table, the controls its rule table names on
 decision alerts (a closure only where a vehicle struck something, the stand-down its card offers
 where the evidence points at a carrier and "an isolated fault" where it offers none (rules 31), a
-weak pack out of service, a recalling ground stop for the gusts).
+weak pack out of service, a recalling ground stop for the gusts), and (rules 31) one verdict for a
+pattern (`incident:<id>`) where most of its waiting items take the same one, the odd ones out given
+theirs first.
 
 The run's group is the arm with the officer named (`label`): `ai+officer`, `silent+officer`,
 `approve-all+fake-officer`; run.json's `arm` is that label (eval/measure groups by variant and
@@ -1219,6 +1221,9 @@ class HeadlessOfficer:
                     self.fake_recs.add(key)
             if line:
                 advice[item] = line
+        # decision rules 31: the verdicts, given at the end, one per pattern where every item of it
+        # waiting gets the same one (the prompt's "one verdict for a pattern")
+        verdicts: list[tuple[str, dict]] = []
         for item, cls, kind in items:
             # the bridge's view (decision/mod.rs `inbox_json`) marks an alert the officer handled
             # as with_officer again; the fake remembers its own verdicts and does not repeat one
@@ -1296,7 +1301,40 @@ class HeadlessOfficer:
                                            "the parcel: yours to weigh (fake officer)")
                 else:
                     v["recommendation"] = f"Don't send again: held for {', '.join(td)} as before (fake officer)"
-            if ok((yield ("triage_item", v))):
+            verdicts.append((item, v))
+        by_item = dict(verdicts)
+        if self.cfg.patterns:
+            for inc in view.get("incidents") or []:
+                if not isinstance(inc, dict):
+                    continue
+                waiting = [str(k) for k in inc.get("waiting") or [] if str(k) in by_item]
+                groups: dict[tuple, list[str]] = {}
+                for k in waiting:
+                    groups.setdefault((by_item[k]["verdict"], by_item[k].get("note"), by_item[k].get("recommendation")), []).append(k)
+                main = max(groups.values(), key=len) if groups else []
+                if len(main) < 2 or by_item[main[0]]["verdict"] == "turned_down":
+                    continue
+                # the odd ones out first, on their own (the prompt's step 3), then the pattern's
+                odd_ok = True
+                for k in [k for k in waiting if k not in main]:
+                    if ok((yield ("triage_item", by_item[k]))):
+                        self.fake_done.add(k)
+                        by_item.pop(k, None)
+                    else:
+                        odd_ok = False
+                if not odd_ok:
+                    continue
+                out = yield ("triage_item", {**by_item[main[0]], "item": f"incident:{inc.get('id')}"})
+                if not ok(out):
+                    continue  # (older rules: each on its own, below)
+                refused = {str(r.get("item")) for r in ((out or {}).get("structured") or {}).get("refused") or []
+                           if isinstance(r, dict)}
+                for k in main:
+                    if k not in refused:
+                        self.fake_done.add(k)
+                        by_item.pop(k, None)
+        for item, v in verdicts:
+            if item in by_item and ok((yield ("triage_item", v))):
                 self.fake_done.add(item)
 
     def _fake_turn(self, wake: Wake, t0: float, rt: Any, text: str) -> None:

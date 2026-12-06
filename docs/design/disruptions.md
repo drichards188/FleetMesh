@@ -1262,3 +1262,13 @@ lateness is no harm, and carries what is at stake (`stake_usd`: a cut-off's pric
 else the late charge's cap) and what a courier takes (`courier_s`), so the person can rent the
 courier or buy the loss. Any other parcel likely late is logged once (`at_risk`, phase
 `late_projected`) for the measure, with no card.
+
+**One verdict for a pattern** (`PATTERN_VERDICTS_SINCE`). The officer gave a verdict on each item,
+one call each, and the alerts of the fleet's own spacing (`fleet_conflict`) and of parcels no
+vehicle could take grouped with nothing; on wind-event it fell behind, and 98 items reached the
+person untriaged at their deadline, 94 of them alerts. Now a pattern's items waiting with the
+officer take one verdict (`triage_item` with item `incident:<id>`, handled or escalated, never a
+turn-down), each logged as its own so replay and the measure read them as before, any it may not
+take refused and named; the fleet's spacing waits are a `separation` pattern of their hub, and a
+parcel no vehicle can take is of its hub's `commitments`. Grouping across hubs (an area) is not
+done here: a pattern is still of one hub.

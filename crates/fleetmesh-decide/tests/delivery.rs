@@ -3019,6 +3019,9 @@ mod plays {
     // AT_RISK_EARLY_SINCE is the bridge's: a parcel at risk raised while a remedy works
     assert!(RulesConfig::default().at_risk_early());
     assert!(!RulesConfig { rules_version: fleetmesh_decide::AT_RISK_EARLY_SINCE - 1, ..RulesConfig::default() }.at_risk_early());
+    // PATTERN_VERDICTS_SINCE is the bridge's: one verdict for a pattern
+    assert!(RulesConfig::default().pattern_verdicts());
+    assert!(!RulesConfig { rules_version: fleetmesh_decide::PATTERN_VERDICTS_SINCE - 1, ..RulesConfig::default() }.pattern_verdicts());
     // RETURN_EXPIRED_AGAIN_SINCE is the bridge's: a return left unanswered is proposed again
         assert!(RulesConfig::default().return_expired_again());
         assert!(!RulesConfig { rules_version: fleetmesh_decide::RETURN_EXPIRED_AGAIN_SINCE - 1, ..RulesConfig::default() }.return_expired_again());

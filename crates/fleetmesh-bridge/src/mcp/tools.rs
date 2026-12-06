@@ -610,7 +610,10 @@ pub fn tools() -> Vec<Tool> {
              in the audit trail. escalated: the person decides it; your recommendation leads its \
              card. turned_down: a dispatcher's held order the policy lets you turn down. The \
              policy's [officer.handle] limits what you may settle; anything else, escalate. An \
-             item you leave reaches the person at its deadline, marked untriaged. Every verdict \
+             item you leave reaches the person at its deadline, marked untriaged. From rules 31 \
+             item `incident:<id>` (get_inbox: incidents) gives one handled or escalated verdict \
+             to each item of that pattern waiting for you, each logged as its own; any it may \
+             not take (a decision for the person settled) is refused and named. Every verdict \
              goes to the audit log. Only the run's watch officer may use it."
                 .into(),
             false,

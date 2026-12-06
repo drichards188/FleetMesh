@@ -91,6 +91,32 @@ async fn an_alert_goes_to_the_officer_first_and_reaches_the_person_only_as_it_sa
     r.replays();
 }
 
+/// Rules 31 (`PATTERN_VERDICTS_SINCE`): one verdict for a pattern settles each of its items waiting
+/// with the officer, each logged as its own; the fleet's own spacing waits are one pattern.
+#[tokio::test(start_paused = true)]
+async fn from_rules_31_one_verdict_settles_a_pattern() {
+    let r = rig();
+    let hub = r.d.places.hubs["hub-presidio"].at();
+    r.vehicle(7, Firmware::Copter, "delivery_drone", (hub.lat, hub.lon));
+    sleep(Duration::from_millis(500)).await;
+    r.d.agent_seen(&officer());
+    r.d.tick();
+    for p in ["p-1", "p-2", "p-3"] {
+        issue(&r, "fleet_conflict", &format!("fleet:{p}"));
+    }
+    r.d.tick();
+    let view = r.d.inbox_json_for_agents();
+    let inc = view["incidents"].as_array().expect("incidents").iter().find(|i| i["family"] == "separation").cloned().expect("one pattern of the fleet's spacing");
+    assert_eq!(inc["waiting"].as_array().map(Vec::len), Some(3), "{inc}");
+    let v = VerdictIn { verdict: Verdict::Handled, note: "automation sequences them".into(), recommendation: None, intents: vec![] };
+    let out = r.d.triage_verdict(&officer(), &format!("incident:{}", inc["id"].as_str().expect("id")), v).expect("one verdict");
+    assert_eq!(out["items"].as_array().map(Vec::len), Some(3), "{out}");
+    assert_eq!(r.d.triage_json()["counts"]["handled"], 3);
+    let v = VerdictIn { verdict: Verdict::TurnedDown, note: "no".into(), recommendation: None, intents: vec![] };
+    assert!(r.d.triage_verdict(&officer(), "incident:separation@hub-presidio", v).is_err(), "never a turn-down");
+    r.replays();
+}
+
 #[tokio::test(start_paused = true)]
 async fn the_officer_settles_a_notice_of_traffic_automation_keeps_clear_of() {
     // 2026-12-02: a notice asks the person nothing; under the shipped policy unidentified traffic

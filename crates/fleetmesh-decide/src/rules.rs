@@ -1247,6 +1247,17 @@ pub const ENERGY_FIRST_SINCE: u32 = 31;
 /// carries what is at stake and what a courier takes. The bridge's.
 pub const AT_RISK_EARLY_SINCE: u32 = 31;
 
+/// Rules 31: the officer may give one verdict for a pattern. Rules 7 to 30 took a verdict on each
+/// item, and the alerts of the fleet's own spacing and of parcels no vehicle could take grouped with
+/// nothing, so on wind-event the officer, one call per item, fell behind: 98 items reached the
+/// person untriaged at their deadline, 94 of them alerts (audit 2, finding 7). From rules 31
+/// `triage_item` with item `incident:<id>` gives its verdict (handled or escalated, never a
+/// turn-down) to each of the pattern's items waiting with the officer, each logged as its own
+/// verdict, refusing and naming any it may not give that one (a decision for the person settled);
+/// and `fleet_conflict` is of the `separation` family, `parcel_no_vehicle` of its hub's
+/// `commitments`. The bridge's (each verdict is logged and replayed as before).
+pub const PATTERN_VERDICTS_SINCE: u32 = 31;
+
 /// Rules 28: how far from the order's points a visibility sample still counts, m: the weather
 /// grid's spacing (sim/scenarios' `[terrain]`, about a kilometre), so the cell an order crosses is
 /// read and no other.
@@ -1739,6 +1750,12 @@ impl RulesConfig {
     /// something can be done ([`AT_RISK_EARLY_SINCE`]).
     pub fn at_risk_early(&self) -> bool {
         self.at_least(AT_RISK_EARLY_SINCE)
+    }
+
+    /// Rules 31: whether the officer may give one verdict for a pattern
+    /// ([`PATTERN_VERDICTS_SINCE`]).
+    pub fn pattern_verdicts(&self) -> bool {
+        self.at_least(PATTERN_VERDICTS_SINCE)
     }
 }
 
