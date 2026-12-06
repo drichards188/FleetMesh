@@ -69,11 +69,19 @@ def vehicle_losses(m: Model, outcomes: dict[str, dict[str, Any]], tr: dict[str, 
                 return {"available": False, "reason": "no truth samples and no record of a vehicle down"}
         down = vehicles_down(m, tr or {})
     loss = (costs or {}).get("loss") or {}
+    chute = (costs or {}).get("parachute") or {}
+    away = (costs or {}).get("landed_away") or {}
     plat_costs = (costs or {}).get("platform") or {}
     rec_h = _num(loss.get("recovery_h"))
     ret_h = _num(loss.get("retrieval_h")) or 0.0
     hub = (costs or {}).get("hub") or {}
     wage, loaded = _num(hub.get("handler_wage_usd_per_h")), _num(((costs or {}).get("operator") or {}).get("loaded_factor"))
+    worker = (lambda h: _r(h * wage * loaded)) if wage is not None and loaded is not None else (lambda h: None)
+    # measure-11: by what became of it (harm.py `outcome_of`)
+    repair_share = _num(chute.get("repair_share"))
+    chute_out_h = _num(chute.get("out_h"))
+    crew_h = _num(away.get("crew_h"))
+    away_h = _num(away.get("retrieval_h"))
     delivered = [o for o in outcomes.values() if o["state"] in ("on_time", "late")]
     per_delivery = (sum(o["earned"] for o in delivered) / len(delivered)) if delivered else 0.0
     by_uid: dict[str, list[float]] = {}
@@ -85,32 +93,77 @@ def vehicle_losses(m: Model, outcomes: dict[str, dict[str, Any]], tr: dict[str, 
     for e in down.get("vehicles") or []:
         uid = str(e.get("uid"))
         t = float(e["t"])
+        outcome = e.get("outcome") or "written_off"
         plat = (m.vehicle_platform or {}).get(uid)
         cap = _num((plat_costs.get(plat) or {}).get("capital_usd")) if plat else None
-        out_h = max(0.0, m.end_s - t) / 3600.0
-        if rec_h is not None:
-            out_h = min(out_h, rec_h)
+        left_h = max(0.0, m.end_s - t) / 3600.0
+        replacement = repair = None
+        if outcome == "landed_away":
+            # no hull loss: out until the person flies it on, or a crew brings it back (the
+            # simulator's `recovered`, else the cost list's retrieval time); the crew's time only
+            # when a crew went
+            flew = e.get("flew_on_s")
+            back = e.get("back_s")
+            flown_on = flew is not None and (back is None or float(flew) < float(back))
+            if flown_on:
+                out_h = max(0.0, float(flew) - t) / 3600.0
+            elif back is not None:
+                out_h = max(0.0, float(back) - t) / 3600.0
+            else:
+                out_h = left_h if away_h is None else min(left_h, away_h)
+            retrieval = 0.0 if flown_on else (worker(crew_h) if crew_h is not None else None)
+            replacement = 0.0
+        elif outcome == "repaired":
+            # under its parachute: inspected and repaired (sim/costs.toml [parachute])
+            out_h = left_h if chute_out_h is None else min(left_h, chute_out_h)
+            repair = _r(cap * repair_share) if cap is not None and repair_share is not None else None
+            retrieval = worker(ret_h)
+        else:
+            out_h = left_h if rec_h is None else min(left_h, rec_h)
+            replacement = cap
+            retrieval = worker(ret_h)
         made = sum(1 for x in by_uid.get(uid, []) if x <= t)
         pace = made / (t / 3600.0) if t > 0 else 0.0
-        events.append({"uid": uid, "platform": plat, "t_s": round(t, 1), "how": e.get("how"),
+        parts = [repair, retrieval] if outcome == "repaired" else [replacement, retrieval]
+        events.append({"uid": uid, "platform": plat, "t_s": round(t, 1), "how": e.get("how"), "outcome": outcome,
                        "sources": e.get("sources"), "hours_out": round(out_h, 3),
                        "deliveries_before": made, "deliveries_forgone_at_its_pace": round(pace * out_h, 2),
                        "value_forgone_usd": round(pace * out_h * per_delivery, 2),
-                       "replacement_usd": cap,
-                       "retrieval_usd": _r(ret_h * wage * loaded) if wage is not None and loaded is not None else None})
-    rep = [x["replacement_usd"] for x in events]
-    ret = [x["retrieval_usd"] for x in events]
-    return {"available": True, "vehicles_lost": len(events), "events": events,
+                       "replacement_usd": replacement if outcome != "repaired" else 0.0,
+                       "repair_usd": repair if outcome == "repaired" else 0.0,
+                       "retrieval_usd": retrieval,
+                       "total_usd": None if any(v is None for v in parts) else round(sum(parts), 2)})
+    tot = [x["total_usd"] for x in events]
+
+    def part(key: str, outcome: str | None = None) -> float | None:
+        xs = [x[key] for x in events if outcome is None or x["outcome"] == outcome]
+        return None if any(v is None for v in xs) else round(sum(xs), 2)
+
+    def by(outcome: str) -> dict[str, Any]:
+        xs = [x for x in events if x["outcome"] == outcome]
+        ts = [x["total_usd"] for x in xs]
+        return {"count": len(xs), "total_usd": None if any(v is None for v in ts) else round(sum(ts), 2),
+                "vehicle_hours_out": round(sum(x["hours_out"] for x in xs), 3)}
+    return {"available": True,
+            # measure-11: written off only; the repaired and the landed away beside it
+            "vehicles_lost": sum(1 for x in events if x["outcome"] == "written_off"),
+            "vehicles_repaired": sum(1 for x in events if x["outcome"] == "repaired"),
+            "landed_away": sum(1 for x in events if x["outcome"] == "landed_away"),
+            "by_outcome": {k: by(k) for k in ("written_off", "repaired", "landed_away")},
+            "events": events,
             "vehicle_hours_out": round(sum(x["hours_out"] for x in events), 3),
             "deliveries_forgone_at_own_pace": round(sum(x["deliveries_forgone_at_its_pace"] for x in events), 2),
             "value_forgone_usd": round(sum(x["value_forgone_usd"] for x in events), 2),
-            "replacement_usd": None if any(v is None for v in rep) else round(sum(rep), 2),
-            "retrieval_usd": None if any(v is None for v in ret) else round(sum(ret), 2),
-            "total_usd": None if any(v is None for v in rep + ret) else round(sum(rep) + sum(ret), 2),
+            "replacement_usd": part("replacement_usd"),
+            "repair_usd": part("repair_usd"),
+            "retrieval_usd": part("retrieval_usd"),
+            "total_usd": None if any(v is None for v in tot) else round(sum(tot), 2),
             "recovery_h": rec_h,
-            "counted": ("every vehicle that came down (a crash, a strike, a flight terminated, a parachute, a battery "
-                        "empty in the air) or was confirmed lost, once each; a vehicle out for another cause (a hub "
-                        "closed, short of packs) is not a loss")}
+            "counted": ("every vehicle that came down or was confirmed lost, once each, priced by what became of it "
+                        "(measure-11): written off (it fell: its replacement and retrieval, [loss]), under its parachute "
+                        "(inspected and repaired: a share of its capital and its retrieval, [parachute]) or landed "
+                        "away intact by its own failsafe (a crew's time to fetch it unless the person flew it on, "
+                        "[landed_away]); a vehicle out for another cause (a hub closed, short of packs) is not a loss")}
 
 
 def compute_cost(m: Model, run: dict[str, Any], value: dict[str, Any], outcomes: dict[str, dict[str, Any]],
@@ -237,6 +290,12 @@ def compute_cost(m: Model, run: dict[str, Any], value: dict[str, Any], outcomes:
         "losses": losses,
         "net_margin_after_losses_usd": (_r(net_margin - losses["total_usd"])
                                         if net_margin is not None and losses.get("total_usd") is not None else None),
+        # measure-11: the net value (earned less penalties) less what the vehicles that came down cost
+        # (written off, repaired, fetched): a stand-down's price in deliveries and what it saves in
+        # aircraft on one line, before the operating cost a margin would take
+        "net_value_after_losses_usd": (_r(net - (losses.get("total_usd") or 0.0))
+                                       if net is not None and (losses.get("total_usd") is not None
+                                                               or not losses.get("events")) else None),
         "not_counted": ("insurance, the hub's rent and chargers, software and its people, supervisors above the "
                         "operator, a model's spend (under oversight.quality.arm.model_spend), and harms, which are "
                         "never priced"),

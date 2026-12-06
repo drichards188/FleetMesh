@@ -159,6 +159,29 @@ def test_a_miss_is_no_loss_and_the_world_models_down_records_are(tmp_path):
     assert lost["5"]["how"] == "under_parachute" and lost["7"]["how"] == "power_loss" and lost["7"]["t"] == 290.0
 
 
+def test_a_landing_away_and_a_parachute_are_not_hull_losses(tmp_path):
+    lat, lon = FAR
+    log = Log()
+    # measure-11: a failsafe's landing away from home (intact), a descent under a parachute
+    # (repaired), a fall (written off); a crew brought the first back to its hub at 900 s
+    log.de(100, "disruption", uid="5", type="gnss_degraded", id="rx", phase="down", down={"how": "forced_landing"})
+    log.de(900, "disruption", uid="5", type="gnss_degraded", id="rx", phase="recovered", effect={"out_s": 800.0})
+    log.de(120, "disruption", uid="6", type="motor_loss", id="m", phase="down", down={"how": "under_parachute"})
+    log.de(140, "disruption", uid="7", type="common_mode", id="cm", phase="down", down={"how": "fell"})
+    s = [sample(0, [vehicle(5, lat, lon, alt=60, armed=True), vehicle(6, lat, lon, alt=60, armed=True),
+                    vehicle(7, lat, lon, alt=60, armed=True)]),
+         sample(300, [vehicle(5, lat, lon), vehicle(6, lat, lon), vehicle(7, lat, lon)])]
+    h = _run(tmp_path, s, log=log)
+    lost = h["vehicles_lost"]
+    away = h["landed_away"]
+    by = {v["uid"]: v["outcome"] for v in lost["vehicles"] + away["vehicles"]}
+    assert by == {"5": "landed_away", "6": "repaired", "7": "written_off"}
+    assert lost["count"] == 1 and lost["repaired"] == 1
+    assert away["count"] == 1 and away["brought_back"] == 1 and away["over_people"] is None, "no population: not guessed"
+    assert h["harms"]["tier_2"]["vehicle_lost"]["count"] == 1
+    assert h["harms"]["tier_2"]["vehicle_down_repaired"]["count"] == 1
+
+
 def test_no_truth_is_reported_not_guessed(tmp_path):
     h = _run(tmp_path, [])
     assert h["truth"]["available"] is False

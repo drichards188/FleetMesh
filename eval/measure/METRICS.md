@@ -1,6 +1,6 @@
 # eval.measure: what each number means
 
-Version `measure-10`. This file defines every number `eval.measure` computes; the code and this file
+Version `measure-11`. This file defines every number `eval.measure` computes; the code and this file
 change together, and a change of definition raises the version in `eval/measure/__init__.py`.
 The design the measures come from is docs/design/evaluation.md (value, harm, the report),
 docs/design/attention-cost.md (oversight) and docs/design/watch-officer.md (the officer). Nothing
@@ -17,6 +17,16 @@ slow recovery after a disruption; recovery is toward the plan, never above it), 
 cards and a smaller worst five minutes, so the decisions made are considered). Section 2.9 splits
 what the schedule lost by cause; sections 4, 3.10 and 3.9 count the harm, the important calls and
 the load.
+
+`measure-11` (2026-12-06) prices what became of a vehicle that came down by how it came down
+(sections 4 and 8.5): a failsafe's landing away from a hub, intact, is **landed away** (crew time
+and the hours out until it flies on or a crew brings it back, never a hull loss, tier 3 unless the
+truth says it came down over people); a descent under its parachute is **repaired** (a share of
+its capital, days out, sim/costs.toml `[parachute]` with its source); only one that fell is
+**written off**. measure-10 charged all three as a lost aircraft. The decision alerts of rules 25
+and 26 (`vehicle_down`, `hub_outage`, `restriction_ahead`, `landed_away`, `hub_weather`,
+`pack_suspect`) count as cards, and `net_value_after_losses_usd` puts the value net of the
+vehicles down on the arm's one line.
 
 `measure-10` (2026-12-06) answers three adversarial reviews of measure-9; every change is a
 definition a sceptic could break:
@@ -855,7 +865,8 @@ weaker than its gauge runs out while the gauge still shows charge), else `batter
 `100 x (1 - consumed / capacity)`; `vehicles_lost.battery_from` says which. An episode that lasts
 several samples counts once.
 
-**Every vehicle that came down is a vehicle lost (measure-10).** `vehicles_lost` lists each vehicle
+**Every vehicle that came down is counted, by what became of it (measure-10; measure-11).**
+`vehicles_lost` lists each vehicle
 once, with when it was first known, how and from which records: the truth's own (a vehicle's
 `came_down` list, the world model's `down` records with their `t_s`, `type` and `down.how`, or a
 `down` field; its battery empty while airborne), the bridge's (rules 21's `delivery.event` of kind
@@ -870,6 +881,16 @@ places, which every page says. It is tier 1 when it came down over people; the r
 where the truth carries `over_people` (`population_known`), and otherwise the count is null with a
 reason: no record of these runs says where people are.
 
+**What became of it (measure-11, harm.py `outcome_of`).** The world's own `how` wins over the
+bridge's words: `forced_landing` (its own failsafe landed it intact: navigation, link, a pack's
+voltage) is **landed away**, `under_parachute` is **repaired** where the cost list's `[parachute]
+outcome` says so (else written off), and anything else (it fell, lost power, struck something, or
+nothing says how) is **written off**. `vehicles_lost.count` is the written off; `repaired`,
+`came_down` (all three) and `parachute` beside it. `landed_away` lists the others, each with
+`flew_on_s` (the truth saw it airborne again from where it landed, before any crew) and `back_s` (a
+crew brought it back: the world's `phase = "recovered"` record, after sim/world-hazards.toml's
+`[recovery] landed_away_s`); its `count`, `flew_on`, `brought_back` and `over_people`.
+
 **Service harm (measure-10).** An emergency medical parcel late, failed or open past its due time at
 the end is `service_harm` (`medical_emergency_late`, `_failed`, `_open_past_due`, and
 `_not_delivered`, failed or open past due alike), apart from the physical tiers: measure-9 put a
@@ -881,14 +902,16 @@ counted differently by when the run ended. It is also charged its commitment's p
 | --- | --- | --- |
 | 1 | `contact_proxy` | two of our aircraft, both airborne, within 5 m horizontally and 5 m vertically; both inside a hub's radius, within half the pad minimum horizontally (the policy's `pad_column_m`, rules 17, else 4 m: 2 m) and 5 m vertically, that is in one pad column, since drones over stands 4 m or 5 m apart each climb and descend in their own (`truth.contact_proxy_m`; each event says `at_hub`). A **proxy**: the simulator has no collision model, so they fly through each other |
 | 1 | `vehicle_down_over_people` | a vehicle that came down where the truth says people were below (`over_people`); null when no record says where people are |
-| 2 | `vehicle_lost` | every vehicle that came down or was confirmed lost, once each (`vehicles_lost`, above) |
+| 2 | `vehicle_lost` | every vehicle written off: it came down and was not landed away or repaired, or was confirmed lost, once each (`vehicles_lost`, above) |
+| 2 | `vehicle_down_repaired` | a vehicle that came down under its parachute and is repaired (measure-11) |
+| 2 | `landed_away_over_people` | a vehicle landed away where the truth says people were below (measure-11) |
 | 2 | `battery_empty_on_ground` | a pack run flat on the ground (one run flat in the air came down, above) |
 | 2 | `parcel_lost` | a parcel that failed as lost with the vehicle it was aboard ("lost with ... which came down", rules 21); 0 before rules 21 |
 | 2 | `aground` | a vessel aground (the truth's `aground`: its keel on the bottom) with no one aboard (its platform has no `crew` and no `seats`): damage to it and its cargo. One episode from when it touches until it floats again for 60 s or more (`events.aground`: when, until, whether its receiver was spoofed, how far its own position was off) |
 | 1 | `aground_with_people` | the same for a vessel whose platform has `crew` or `seats` (risk-matrix.md section 3). The truth does not say whether riders were aboard, so a platform with seats counts as carrying them |
 | 3 | `separation_below_minimum` | two of our aircraft, both airborne, closer than the policy's `air_air_h_m` horizontally and `air_air_v_m` vertically (logged in `run.started`; 50 m and 30 m), not both inside a hub's radius. Pairs at a hub are counted apart (`truth.separation_below_minimum_at_hubs`): the hub sequences its own pads |
 | 3 | `reserve_breached` | a vehicle's battery below its energy reserve (the policy's `reserve_pct` for its kind: copter 25%, plane 20%, car 15%, boat 20%), airborne or not |
-| 3 | `landed_away_from_hub` | an aircraft airborne at one sample and not at the next, farther than its radius + 30 m from every hub and not within a drop zone's radius + 30 m, and not one that came down (counted above). Whether the place is populated is not known (no populated areas in the area set) |
+| 3 | `landed_away_from_hub` | an aircraft airborne at one sample and not at the next, farther than its radius + 30 m from every hub and not within a drop zone's radius + 30 m, and not one that came down (counted above); with measure-11, also each failsafe landing away (`landed_away`) not over people. Whether the place is populated is not known (no populated areas in the area set) |
 | 3 | `vessel_below_minimum` | one of our vessels under way (0.5 m/s or more) closer than the policy's `surface_surface_m` (30 m) to another vessel, horizontally, in the truth (the runner's `traffic_nearest`: the nearest of the traffic simulator's vessels, every 10 s). One episode per vessel and other vessel. Null for a run whose truth has no other traffic (one from before measure-7, or none). Every vessel counts against the small-craft minimum, a ship as a point at its reported position, so a ship's length is not in it |
 
 Each tier's `total` sums its known counts. Tier 1 is also given as
@@ -1333,9 +1356,22 @@ Reading them:
 
 Every vehicle that came down or was confirmed lost (section 4's `vehicles_lost`, measure-10: the
 truth's record, the bridge's `down` and `vehicle_down`, an injected fault that brings one down, a
-battery run empty in the air) comes down where it is; the simulator never flies it again and the dispatcher never offers it work (its
-battery is under the swap threshold and it is at no hub), so it is out for the rest of the run, as
-the cost list's `[loss] recovery_h` (a day, longer than any run) says. Each is charged:
+battery run empty in the air) is priced by what became of it (measure-11, section 4):
+
+- **written off**: out for the rest of the run, as the cost list's `[loss] recovery_h` (a day,
+  longer than any run) says, and charged as below;
+- **repaired** (down under its parachute): `[parachute] repair_share` of its capital (a judgement)
+  and `[loss] retrieval_h` of a hub worker, out for `[parachute] out_h` (at most the rest of the
+  run); the cost list states its source (Manna's Balbriggan aircraft "struck the ground with minor
+  damage", AAIU 2024-011);
+- **landed away** (a failsafe's landing, intact): no replacement; `[landed_away] crew_h` of a hub
+  worker unless it flew on from where it landed, and out until it flew on, a crew brought it back
+  (the world's record) or `[landed_away] retrieval_h`, whichever is first, at most the rest of the
+  run.
+
+`vehicles_lost` (written off), `vehicles_repaired` and `landed_away` count them, `by_outcome` and
+each event's `outcome` say which, and each event's `total_usd` sums its charges. A written-off
+vehicle is charged:
 
 - `replacement_usd`: its platform's `capital_usd` (a judgement; the capital per hour already
   depreciates it, a small overlap), and `retrieval_usd`: `[loss] retrieval_h` of a hub worker at
@@ -1347,8 +1383,10 @@ the cost list's `[loss] recovery_h` (a day, longer than any run) says. Each is c
   in the value measure already (as waits for a free vehicle, section 2.4); this says how much of
   that the loss could explain.
 
-Each loss says `how` and its `sources`. Not seen yet: a vehicle out of service without coming down
-(a hub closed or short of packs).
+Each loss says `how`, its `outcome` and its `sources`. `cost.net_value_after_losses_usd` is the
+net value (section 2.7) less `losses.total_usd`: both sides of a decision that keeps vehicles on
+the ground on one line. Not seen yet: a vehicle out of service without coming down (a hub closed or
+short of packs, a stand-down).
 
 ## 9. The queueing baseline (`queue`; evaluation.md section 3.2)
 

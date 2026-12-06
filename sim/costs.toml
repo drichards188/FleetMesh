@@ -27,7 +27,7 @@
 # delivery at 1:1 and about $1.10 of everything else; at the loaded wage below that is about four
 # deliveries an hour per pilot at 1:1.
 
-version = "2026-12-05"
+version = "2026-12-06"
 
 [operator]
 # A remote pilot or flight coordinator on duty, paid for every hour on duty (evaluation.md 3.3).
@@ -55,9 +55,11 @@ handling_min_per_load = 1.0
 handler_wage_usd_per_h = 27.00
 
 [loss]
-# A vehicle lost in a run (its battery empty in the air: it comes down where it is; METRICS.md
-# 8.5) is out of service for the rest of the run, charged its platform's capital_usd below as a
-# replacement, and retrieval_h of a hub worker (at [hub] handler_wage_usd_per_h, loaded).
+# A vehicle written off in a run (it fell: a crash, a structure struck, its motors stopped in the
+# air, its pack run out in the air; METRICS.md 8.5) is out of service for the rest of the run,
+# charged its platform's capital_usd below as a replacement, and retrieval_h of a hub worker (at
+# [hub] handler_wage_usd_per_h, loaded). One that came down under its parachute is [parachute]'s;
+# one that landed itself intact away from a hub is [landed_away]'s.
 # recovery_h: the time to bring a replacement into service, a judgement (a spare from the maker's
 # stock, shipped and commissioned in a day); longer than any run, so a lost vehicle never comes
 # back within one. Spare vehicles at a hub are not modelled.
@@ -67,6 +69,36 @@ handler_wage_usd_per_h = 27.00
 # simple).
 recovery_h = 24.0
 retrieval_h = 2.0
+
+[parachute]
+# An aircraft that came down under its parachute (a motor or propeller lost, a loss of control).
+# Published practice: Manna's aircraft at Balbriggan, 14 July 2022, came down under its canopy
+# after a propeller blade separated and "struck the ground with minor damage" (AAIU 2024-011, as
+# reported by the Irish Times and RTE, 8 November 2024; S, medium); the operator redesigned the
+# propeller hub, it did not write the type off. So it is inspected and repaired, not replaced:
+# outcome "repaired" (or "written_off", to price it as [loss]).
+outcome = "repaired"
+# repair_share: of its platform's capital_usd (propellers, an arm or a motor, the canopy repacked
+# or replaced), a judgement.
+repair_share = 0.15
+# out_h: out of service while the cause is found and it is repaired and inspected, a judgement
+# (longer than any run). Its retrieval is [loss] retrieval_h of a hub worker.
+out_h = 72.0
+
+[landed_away]
+# An aircraft that landed itself intact away from a hub (its failsafe's LAND: a pack's voltage,
+# its navigation lost, its link lost) is no hull loss: a crew drives out, finds it, and brings it
+# back to its hub with what it carries, and it is out of service until then. One the person flies
+# on from where it landed needs no crew and is out only while it waited there. A landing over
+# people is the harm measure's to count (METRICS.md section 4), not a cost.
+# crew_h: a hub worker's time for one retrieval in a city (30 minutes out, 15 there, 30 back), a
+# judgement, at [hub] handler_wage_usd_per_h, loaded.
+crew_h = 1.25
+# retrieval_h: out of service from its landing until it is back at its hub on a fresh pack (a
+# crew free within 15 minutes, then the crew's time), a judgement. A run that ends before then
+# keeps it out to its end. The simulator brings it back after the same time (the world's
+# [recovery] landed_away_s in sim/world-hazards.toml).
+retrieval_h = 1.5
 
 # Per platform (sim/platforms.toml's keys). capital_usd / service_life_h is charged for every hour
 # on duty, flying or not; maintenance for every active hour. A platform not listed here makes the

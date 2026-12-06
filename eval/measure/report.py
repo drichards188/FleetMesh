@@ -226,7 +226,10 @@ HARM_LABEL = {
     "contact_proxy": "contact proxy (two of our aircraft within 5 m, or in one pad column at a hub; no collision model)",
     "total": "total",
     "total_without_contact_proxy": "total without the contact proxy",
-    "vehicle_lost": "vehicle lost (came down or confirmed lost; also priced in the cost)",
+    "vehicle_lost": "vehicle written off (it fell, or was confirmed lost; also priced in the cost)",
+    "vehicle_down_repaired": "vehicle down under its parachute, repaired (also priced in the cost)",
+    "landed_away_over_people": "vehicle that landed itself where people are (none counted where the run does not know)",
+    "landed_away_from_hub": "aircraft landed away from a hub (its failsafe's landing, or an unplanned one)",
     "vehicle_down_over_people": "vehicle down over people (none counted where the run does not know where people are)",
 }
 

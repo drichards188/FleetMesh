@@ -187,10 +187,16 @@ HEADLINE: list[tuple[str, str, Callable[[dict[str, Any]], Any], bool | None]] = 
      lambda m: _g(m, "value", "lost_to_decisions", "total_usd"), False),
     ("lost_to_ground_stops_usd", "lost while a ground stop held its hub (value and penalties), $",
      lambda m: _g(m, "value", "lost_to_decisions", "ground_stops_total_usd"), None),
-    ("vehicles_lost", "vehicles lost (came down or confirmed lost; also tier 2 harm)",
+    ("vehicles_lost", "vehicles written off (fell, or confirmed lost; also tier 2 harm)",
      lambda m: _vehicles_lost(m), False),
-    ("vehicles_lost_usd", "vehicles lost: replacement and retrieval, $", lambda m: _g(m, "cost", "losses", "total_usd"),
-     False),
+    ("vehicles_repaired", "vehicles down under a parachute, repaired (also tier 2 harm)",
+     lambda m: _g(m, "harm", "vehicles_lost", "repaired"), False),
+    ("landed_away", "vehicles landed away by their own failsafe, intact (tier 3)",
+     lambda m: _g(m, "harm", "landed_away", "count"), False),
+    ("vehicles_lost_usd", "vehicles down: replacement, repair and retrieval, $",
+     lambda m: _g(m, "cost", "losses", "total_usd"), False),
+    ("net_after_losses_usd", "net value less the vehicles down, $", lambda m: _g(m, "cost", "net_value_after_losses_usd"),
+     True),
     ("vehicles_lost_forgone_usd", "deliveries forgone while they were out (at most), $",
      lambda m: _g(m, "cost", "losses", "value_forgone_usd"), False),
     # service harm, apart from the physical tiers (METRICS.md 4): each also charged its penalty
@@ -204,8 +210,8 @@ HEADLINE: list[tuple[str, str, Callable[[dict[str, Any]], Any], bool | None]] = 
 
 
 def _vehicles_lost(m: dict[str, Any]) -> Any:
-    """Every vehicle that came down or was confirmed lost (measure-10), else the cost measure's
-    count from before it."""
+    """The vehicles written off (measure-11: a parachute's and a landing away are counted apart),
+    else the cost measure's count from before it."""
     v = _g(m, "harm", "vehicles_lost", "count")
     return v if v is not None else _g(m, "cost", "losses", "vehicles_lost")
 

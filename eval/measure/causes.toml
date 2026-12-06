@@ -119,6 +119,7 @@ capacity = "our own limits: the hub's sequencing and spacing, launch rate, no fr
 in_progress = "no cause above in its history: travel alone outlasted its due time, or it was on its way when the run ended"
 penalty = "what a commitment charges on top of the price not earned (METRICS.md section 2.7): its miss, or its lateness by the minute; each penalty is also kept under the cause its parcel was charged to"
 unexplained = "a code, an order's end or a failure this table does not name, or a parcel with no history in the log"
+declined = "an order the bridge declined as it arrived (its hub under a ground stop, the weather there past a hard limit, a closure over its hub or drop point): a lost sale on its own line, outside the schedule"
 
 # A wait counts as one of a parcel's causes only when it is material: at least `min_wait_s` and
 # at least `min_share` of the parcel's time not in service (an expiry, a rejection, a turn-down or

@@ -193,11 +193,17 @@ FIELDS: list[tuple[str, str, Callable[[dict[str, Any]], Any], int, str]] = [
     ("tier_1_without_proxy", "tier 1 harms without the contact proxy",
      lambda m: _g(m, "harm", "harms", "tier_1", "total_without_contact_proxy", "count"), 1, "num"),
     ("tier_2", "tier 2 harms", lambda m: _g(m, "harm", "harms", "tier_2", "total", "count"), 1, "num"),
-    ("vehicles_lost", "vehicles lost (came down or confirmed lost)",
+    ("vehicles_lost", "vehicles written off (fell, or confirmed lost)",
      lambda m: _g(m, "harm", "vehicles_lost", "count") if _g(m, "harm", "vehicles_lost", "count") is not None
      else _g(m, "cost", "losses", "vehicles_lost"), 1, "num"),
-    ("vehicles_lost_usd", "vehicles lost: replacement and retrieval", lambda m: _g(m, "cost", "losses", "total_usd"), 0,
-     "usd"),
+    ("vehicles_repaired", "vehicles down under a parachute, repaired",
+     lambda m: _g(m, "harm", "vehicles_lost", "repaired"), 1, "num"),
+    ("landed_away", "vehicles landed away by their own failsafe, intact",
+     lambda m: _g(m, "harm", "landed_away", "count"), 1, "num"),
+    ("vehicles_lost_usd", "vehicles down: replacement, repair and retrieval",
+     lambda m: _g(m, "cost", "losses", "total_usd"), 0, "usd"),
+    ("net_after_losses_usd", "net value less the vehicles down (earned less penalties, replacement, repair, retrieval)",
+     lambda m: _g(m, "cost", "net_value_after_losses_usd"), 0, "usd"),
     ("medical_late", "emergency medical parcels late",
      lambda m: _g(m, "harm", "service_harm", "medical_emergency_late", "count"), 1, "num"),
     ("medical_not_delivered", "emergency medical parcels not delivered",
@@ -812,8 +818,9 @@ def _intro(groups: list[dict[str, Any]], runs: list[dict[str, Any]], ops: list[s
         "the vehicles are doing. The question here is economic: how much of the schedule the fleet delivers, at what "
         "risk, and what it asks of the one person, as the fleet grows by adding sites. An AI watch officer can stand "
         "between the fleet and the person: it settles the notices the policy lets it settle, turns down some orders the "
-        "policy lets it turn down, recommends ground stops, and passes the rest on, a pattern of one cause as one card "
-        "where it can and an item on its own where it must. It never approves anything.</p>"
+        "policy lets it turn down, recommends plays (a ground stop for a pattern; a closure, a stand-down or a "
+        "divert for one alert), and passes the rest on, a pattern of one cause as one card where it can and an item "
+        "on its own where it must. It never approves anything.</p>"
         f"<p>Arms compared: {names}. The person in every arm is "
         f"{', '.join(_e(o) for o in ops)} (a script, below). {len(runs)} runs; seeds {', '.join(str(x) for x in seeds)}; "
         f"sizes {', '.join(_e(f'{n} site' + ('s' if n != 1 else '') + (f' x{sc:g}' if sc not in (1, 1.0) else '')) for sc, n in sizes)}. "
@@ -833,9 +840,12 @@ def _reading() -> str:
         ("tier 1 harms", "two of our aircraft within 5 m (a contact proxy: the simulator has no collision model), a "
                          "vessel that carries people aground, or a vehicle down over people where the run knows where "
                          "people are"),
-        ("tier 2 harms", "a vehicle lost (every vehicle that came down, whatever brought it down, or was confirmed lost), "
-                         "a parcel lost with it, a battery run flat on the ground, a cargo vessel aground"),
-        ("vehicles lost", "the same vehicles, priced at replacement and retrieval (sim/costs.toml [loss])"),
+        ("tier 2 harms", "a vehicle written off (it fell, or was confirmed lost), one down under its parachute and "
+                         "repaired, one landed away over people, a parcel lost with it, a battery run flat on the "
+                         "ground, a cargo vessel aground"),
+        ("vehicles down", "every vehicle that came down, priced by what became of it (sim/costs.toml): written off at "
+                          "replacement and retrieval, repaired under a parachute at a share of its capital, landed "
+                          "away intact at a crew's time; a landing away not over people is tier 3"),
         ("service harm", "emergency medical parcels late, and not delivered (failed, or open past their due time): "
                          "apart from the physical tiers; each is also charged its penalty"),
         ("failed parcels", "parcels not delivered after all their tries"),
@@ -921,7 +931,9 @@ MONEY: tuple[tuple[str, str], ...] = (
     ("net_share_low", "net of value due, penalties halved"), ("net_share_central", "net, as listed"),
     ("net_share_high", "net, penalties doubled"),
     ("tier_1_without_proxy", "tier 1 harms (no contact proxy)"), ("tier_1", "tier 1 harms"),
-    ("tier_2", "tier 2 harms"), ("vehicles_lost", "vehicles lost"), ("vehicles_lost_usd", "vehicles lost, $"),
+    ("tier_2", "tier 2 harms"), ("vehicles_lost", "vehicles written off"),
+    ("vehicles_repaired", "down under a parachute, repaired"), ("landed_away", "landed away, intact"),
+    ("vehicles_lost_usd", "vehicles down, $"), ("net_after_losses_usd", "net value less vehicles down, $"),
     ("medical_late", "medical late"), ("medical_not_delivered", "medical not delivered"),
     ("parcels_failed", "failed parcels"),
     ("lost_to_decisions_per_hour_usd", "lost to rejections and waiting, an hour"))
@@ -947,7 +959,11 @@ def _money_html(gs: list[dict[str, Any]], many_ops: bool, many_variants: bool, s
             "which), so the net of the value due is given with the penalty list halved, as set and doubled, from the "
             "same logs. Harm is counted and never priced, so a column of money alone would put the arm that sends "
             "everything first: the harms follow in each row, and every money figure is read against them. A vehicle "
-            "lost is tier 2 harm and is also priced at replacement and retrieval; an emergency medical parcel late or "
+            "that fell is written off: tier 2 harm, also priced at replacement and retrieval; one that came down under "
+            "its parachute is tier 2 and priced at a repair and its retrieval; one whose own failsafe landed it intact "
+            "away from a hub is no loss: a crew's time to fetch it, unless the person flew it on (sim/costs.toml says "
+            "which figures are judgements). \"Net value less vehicles down\" sets what a stand-down costs in deliveries "
+            "beside what it saves in aircraft. An emergency medical parcel late or "
             "not delivered is service harm and also charged its penalty: the same event in two columns, said here so "
             "it is not added twice. \"Lost to rejections and waiting\" is the value and penalties the measures charge "
             "to a person's rejections and to waiting for a person; what a rejection or a stop avoided cannot be seen in "
@@ -1030,7 +1046,8 @@ def _misses(s: str, runs: list[dict[str, Any]], many_ops: bool, many_variants: b
             why = x.get("reserved") or ", ".join(x.get("harm_followed") or []) or "-"
             items.append(f"{_who(g, many_ops, many_variants)}, {_size(g, scales)}, seed {r['seed']}: {x.get('item')} "
                          f"({x.get('kind')}{'; ' + ', '.join(x.get('codes') or []) if x.get('codes') else ''}) at "
-                         f"{x.get('t_s')} s, the officer's verdict {x.get('officer')}"
+                         f"{x.get('t_s')} s, "
+                         + (f"the officer's verdict {x['officer']}" if x.get("officer") else "no officer's verdict on it")
                          + ("; ended while with the officer" if x.get("missed_with_officer") else "")
                          + f"; important because {why}; its note: {(x.get('note') or '-')[:300]}")
     head = "<h3>Important calls that did not reach the person</h3>"
@@ -1127,9 +1144,11 @@ def _limits(runs: list[dict[str, Any]], ops: list[str], groups: list[dict[str, A
         "\"at least\" to \"at most\" in each schedule table is the honest figure, the charged one a point inside it.",
         f"<b>Rules version {', '.join(rules)}.</b> The rules engine and the policy decide what is held for the person; a "
         "different rules version or policy changes every figure here.",
-        "<b>The officers.</b> The scripted officer is a deterministic stand-in that reads nothing: it settles every "
-        "notice the policy lets it settle, escalates every held order, and recommends a ground stop for any weather "
-        "pattern. The AI officer is a language model"
+        "<b>The officers.</b> The scripted officer is a deterministic stand-in that reads no order: it settles every "
+        "notice the policy lets it settle, escalates every held order, recommends a ground stop for any weather "
+        "pattern, and for each alert that asks a decision the control its fixed rule table names from the alert's "
+        "kind and facts (a closure and stand-downs for a vehicle down, a divert for a long outage, the pack batch for "
+        "a suspect pack). The AI officer is a language model"
         + (f" ({', '.join(_e(m) for m in models)})" if models else "")
         + " reading the same tools a live officer reads, with its time charged to the simulated clock by the tokens it "
           "used, not by how fast the machine answered.",

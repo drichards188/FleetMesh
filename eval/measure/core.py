@@ -191,7 +191,9 @@ def compute_dir(rd: RunDir, costs_path: Path | None = None) -> dict[str, Any]:
             outcomes[i.parcel]["price"] for i in m.items
             if i.cls == "held" and i.outcome in ("approve", "reject") and i.by and i.parcel in outcomes), 2) if dec else 0.0
     tr = truth_harms(m, rd.truth, pl, platforms)
-    down = vehicles_down(m, tr)
+    costs, sha, why = load_costs(costs_path)
+    # what becomes of an aircraft that came down under its parachute is the cost list's (measure-11)
+    down = vehicles_down(m, tr, str(((costs or {}).get("parachute") or {}).get("outcome") or "repaired"))
     harm = compute_harm(m, value, outcomes, tr, n_veh, over["quality"]["decisions_by_operator"],
                         over["quality"].get("approvals_in_flagged_streaks"), down)
     impacts = decision_impacts(m, outcomes, decisions, harm.get("events") or {})
@@ -200,7 +202,6 @@ def compute_dir(rd: RunDir, costs_path: Path | None = None) -> dict[str, Any]:
     ref = score_reference(m, load_reference(sd), uid_names(rd.fleet, rd.truth),
                           officer_on=bool(run.get("officer")) or m.officer_seen)
     act = vehicle_activity(m, rd.truth, platforms, rd.fleet)
-    costs, sha, why = load_costs(costs_path)
     cost = compute_cost(m, run, value, outcomes, act, costs, sha, why, tr, down)
     cost["activity"] = act
     hub = compute_hub(m, rd.truth, pl, platforms, costs, tr)

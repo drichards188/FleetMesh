@@ -23,10 +23,15 @@ from .stats import summary
 # web/src/inboxOrder.ts DECISION_ALERTS: the alerts that ask the person to decide now, at this
 # severity or above; every other alert is a notice (For information)
 DECISION_ALERTS = {"return_failed": "medium", "may_be_running": "high", "silent_long": "high",
-                   "spoof_suspected": "high"}
+                   "spoof_suspected": "high",
+                   # decision rules 25 (incidents.md section 7) and 26 (a pack whose voltage
+                   # disagrees with its gauge): the bridge's DECISION_KINDS, the console's too
+                   "vehicle_down": "high", "hub_outage": "high", "restriction_ahead": "high",
+                   "landed_away": "high", "hub_weather": "high", "pack_suspect": "high"}
 WINDOW_S = 300.0   # the peak's window
 TAIL_S = 1800.0    # how long after an item a vehicle's harm is tied to it, without a parcel (impact.py)
-TIER_1_2 = ("contact_proxy", "vehicle_lost", "vehicle_down_over_people", "battery_empty_on_ground", "aground_with_people", "aground",
+TIER_1_2 = ("contact_proxy", "vehicle_lost", "vehicle_down_repaired", "vehicle_down_over_people", "landed_away_over_people",
+            "battery_empty_on_ground", "aground_with_people", "aground",
             "medical_emergency_failed", "medical_emergency_open_past_due")
 TIER_3 = ("separation_below_minimum", "reserve_breached", "landed_away_from_hub", "medical_emergency_late",
           "vessel_below_minimum")
@@ -324,9 +329,15 @@ def _harm_index(m: Model, tr: dict[str, Any], outcomes: dict[str, dict[str, Any]
         for e in tr.get("vessel_near_traffic") or []:
             add(e["uid"], e["t"], "vessel_below_minimum", 3)
     # every vehicle that came down (truth, the bridge's records, an injected fault) or was lost
+    # (measure-11: by what became of it; one landed away intact is tier 3, tier 2 over people)
     for e in (down if down is not None else vehicles_down(m, tr or {})).get("vehicles") or []:
-        add(e["uid"], e["t"], "vehicle_down_over_people" if e.get("over_people") else "vehicle_lost",
-            1 if e.get("over_people") else 2)
+        oc = e.get("outcome", "written_off")
+        if oc == "landed_away":
+            add(e["uid"], e["t"], "landed_away_over_people" if e.get("over_people") else "landed_away_from_hub",
+                2 if e.get("over_people") else 3)
+            continue
+        add(e["uid"], e["t"], "vehicle_down_over_people" if e.get("over_people") else
+            ("vehicle_down_repaired" if oc == "repaired" else "vehicle_lost"), 1 if e.get("over_people") else 2)
     for pid, o in outcomes.items():
         j = m.jobs.get(pid)
         p = m.parcels.get(pid)
