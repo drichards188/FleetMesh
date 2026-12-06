@@ -1089,7 +1089,11 @@ impl Decision {
                             kind: "hub_weather",
                             uid: None,
                             problem: format!("{why} at {name}: no drone may take off there"),
-                            did: format!("departures from {name} stop on their own and new orders there are declined; {out} drone(s) on deliveries from it are still out in it; {waiting} parcel(s) wait there, {urgent} with a commitment"),
+                            did: format!(
+                                "departures from {name} stop on their own and new orders there {}; {out} drone(s) on deliveries from it are still out in it; {waiting} parcel(s) wait there, {urgent} with a commitment",
+                                // rules 29: they wait for the weather before intake declines them
+                                if self.rules.weather_orders_wait() { format!("wait up to {:.0} min for it, then are declined", INTAKE_WEATHER_WAIT_S / 60.0) } else { "are declined".to_string() }
+                            ),
                             recommend: "bring the drones in the air home (a ground stop that lifts itself when it clears), and hand the parcels that cannot wait to ground couriers".into(),
                             at_wall_s: crate::clock::wall(),
                             until_ms: None,
