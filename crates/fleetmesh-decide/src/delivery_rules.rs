@@ -392,7 +392,7 @@ pub fn order(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -> Vec
             };
         };
         let pos = v.position.as_ref().map(|p| p.value);
-        // rules 21: a vehicle that reported its propulsion lost (it came down: a motor lost, its
+        // rules 24: a vehicle that reported its propulsion lost (it came down: a motor lost, its
         // parachute out, its crash check, its motors stopped in the air) is not moved by an order
         // until it is recovered; a hold, a landing or an abort are its own
         if cfg.at_least(crate::rules::FAULT_RESPONSE_SINCE)

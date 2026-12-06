@@ -289,7 +289,7 @@ pub enum UnknownEndurance {
 /// with the rules it was produced under. `run.started` records it. FleetMesh starts at 1;
 /// new behaviour is gated on a named `*_SINCE` constant set to the version that adds it
 /// (never a literal), and replay is taught the same gate in the same change.
-pub const RULES_VERSION: u32 = COMMITMENTS_SINCE;
+pub const RULES_VERSION: u32 = FAULT_RESPONSE_SINCE;
 
 /// Rules 2: delivery points are approved ahead of time and a person is asked only about an
 /// exception (docs/DECISIONS.md, 2026-11-25, "Routine deliveries need no person"). A drop zone
@@ -610,40 +610,14 @@ pub const ENERGY_PRIORITY_SINCE: u32 = 18;
 /// The policy grows `[rules.delivery.nav.cross_check]` and the two traffic keys (schema 9).
 pub const VESSEL_WATCH_SINCE: u32 = 19;
 
-/// Rules 20: the watch officer may turn down a dispatcher's order
-/// held for one of `[officer.handle.turn_down] codes` with our own fleet's spacing beside it
-/// ([`crate::officer::SPACING_CODES`]: the hub's sequencing, our own routes crossing), as that
-/// spacing rides along in a pattern (incidents.md section 2): automation keeps it whatever the
-/// order, and an order not sent needs none. Under older rules every code had to be listed, so a
-/// route into an active restriction that also met the hub's sequencing was the person's (3 of the
-/// 22 held orders the AI officer escalated in a one-site harbour-city hour, 3 of 13 in the first
-/// half hour at four sites, 2026-12-05). Spacing alone is still never turned down. Logs nothing
-/// new: replay checks a turn-down under the log's rules ([`RulesConfig::turn_down_spacing`]).
-pub const TURN_DOWN_SPACING_SINCE: u32 = 20;
-
-/// Rules 21: the bridge's response to the disruptions of docs/design/disruptions.md (the seeded
-/// draw and the faults the simulator puts on the world; rules 20 and 22 are other changes).
-///
-/// - **A vehicle that came down.** A vehicle that reports it lost its propulsion in its own words
-///   (ArduPilot's "Potential Thrust Loss", "Parachute: Released", a crash check's "Crash:
-///   Disarming"), or whose motors stopped while it was in the air, carries its damage fact
-///   (`VehicleFacts::damage`, `mobility`), logged with the decision's inputs from rules 21 (older
-///   rules' inputs leave it out). The order rule refuses an order that would move it
-///   (`ORDER_VEHICLE_DOWN`: a pickup, a delivery, a reroute, a return, an RTL, a swap) until it is
-///   recovered; a hold, a landing or an abort stay its own.
-/// - **A hub that reports itself out** (its power: no charging, nothing loaded or swapped) is
-///   closed in the places the checks and the dispatcher read while it is out (`ORDER_HUB_CLOSED`, as
-///   any closed hub), and the person is told (`hub_outage`).
-/// - **A pop-up restriction** the authority publishes during a run joins the area set the checks
-///   read when it is published (`areas.loaded`), never before; a vehicle whose way ahead enters it
-///   is held where it is and the person told (`restriction_ahead`).
-/// - A vehicle that came down is raised once (`vehicle_down`) and its other alerts fold into it.
-pub const FAULT_RESPONSE_SINCE: u32 = 21;
-
 /// Rules 22: the dispatcher knows each parcel's commitment (docs/design/decision-stakes.md steps 3
-/// and 5, docs/DECISIONS.md 2026-12-05, "Commitments with penalties"). Rules 20
-/// ([`TURN_DOWN_SPACING_SINCE`]) and 21 ([`FAULT_RESPONSE_SINCE`]) are other changes built beside
-/// this one.
+/// and 5, docs/DECISIONS.md 2026-12-05, "Commitments with penalties"). It shipped
+/// first of the three changes built together on 2026-12-05, so a log that says rules 22 has this
+/// and neither of the others: the officer's turn-down beside our own spacing is rules 23
+/// ([`TURN_DOWN_SPACING_SINCE`]) and the response to faults rules 24 ([`FAULT_RESPONSE_SINCE`]).
+/// (They were numbered 20 and 21 at first and gated below 22, so one "rules 22" header could mean
+/// three behaviours; they were renumbered on 2026-12-06. A log made in between says rules 22 and
+/// replays as rules 22: one with a vehicle's damage fact is flagged by its marker.)
 ///
 /// - **The order parcels are placed in.** A parcel's job carries a commitment from the price list
 ///   (`sim/prices.toml`, measurement only until now): its cut-off (when the commitment is lost) and
@@ -666,6 +640,41 @@ pub const FAULT_RESPONSE_SINCE: u32 = 21;
 ///
 /// No check, threshold, outcome or policy key changed; the policy schema stays 9.
 pub const COMMITMENTS_SINCE: u32 = 22;
+
+/// Rules 23: the watch officer may turn down a dispatcher's order
+/// held for one of `[officer.handle.turn_down] codes` with our own fleet's spacing beside it
+/// ([`crate::officer::SPACING_CODES`]: the hub's sequencing, our own routes crossing), as that
+/// spacing rides along in a pattern (incidents.md section 2): automation keeps it whatever the
+/// order, and an order not sent needs none. Under older rules every code had to be listed, so a
+/// route into an active restriction that also met the hub's sequencing was the person's (3 of the
+/// 22 held orders the AI officer escalated in a one-site harbour-city hour, 3 of 13 in the first
+/// half hour at four sites, 2026-12-05). Spacing alone is still never turned down. Logs nothing
+/// new: replay checks a turn-down under the log's rules ([`RulesConfig::turn_down_spacing`]).
+///
+/// The same version gates the incidents' grouping by a whole cause (the bridge's incidents.rs,
+/// 2026-12-05): an item whose codes span families is a pattern of that whole set ("traffic and
+/// weather") from rules 23, and in no pattern under older rules. A view, never logged, but it
+/// changes what the officer and the person are shown, so it moves with a version.
+pub const TURN_DOWN_SPACING_SINCE: u32 = 23;
+
+/// Rules 24: the bridge's response to the disruptions of docs/design/disruptions.md (the seeded
+/// draw and the faults the simulator puts on the world).
+///
+/// - **A vehicle that came down.** A vehicle that reports it lost its propulsion in its own words
+///   (ArduPilot's "Potential Thrust Loss", "Parachute: Released", a crash check's "Crash:
+///   Disarming"), or whose motors stopped while it was in the air, carries its damage fact
+///   (`VehicleFacts::damage`, `mobility`), logged with the decision's inputs from rules 24 (older
+///   rules' inputs leave it out). The order rule refuses an order that would move it
+///   (`ORDER_VEHICLE_DOWN`: a pickup, a delivery, a reroute, a return, an RTL, a swap) until it is
+///   recovered; a hold, a landing or an abort stay its own.
+/// - **A hub that reports itself out** (its power: no charging, nothing loaded or swapped) is
+///   closed in the places the checks and the dispatcher read while it is out (`ORDER_HUB_CLOSED`, as
+///   any closed hub), and the person is told (`hub_outage`).
+/// - **A pop-up restriction** the authority publishes during a run joins the area set the checks
+///   read when it is published (`areas.loaded`), never before; a vehicle whose way ahead enters it
+///   is held where it is and the person told (`restriction_ahead`).
+/// - A vehicle that came down is raised once (`vehicle_down`) and its other alerts fold into it.
+pub const FAULT_RESPONSE_SINCE: u32 = 24;
 
 /// The fields each rules version added to what a log carries: (the version that added it, where
 /// it is). Replay flags a log whose `run.started` claims an older version but that carries one of
@@ -703,9 +712,9 @@ pub const RULES_MARKERS: &[(u32, &str)] = &[
     (VESSEL_WATCH_SINCE, "policy.rules.delivery.nav.cross_check"),
     (VESSEL_WATCH_SINCE, "policy.rules.delivery.separation.traffic.surface_sigma_mps"),
     (VESSEL_WATCH_SINCE, "check.result.inputs.delivery.nav.dr_offset_m"),
-    (FAULT_RESPONSE_SINCE, "check.result.inputs.vehicles.damage"),
     (COMMITMENTS_SINCE, "dispatch.plan.input.parcels.cutoff"),
     (COMMITMENTS_SINCE, "dispatch.plan.input.parcels.stake_usd"),
+    (FAULT_RESPONSE_SINCE, "check.result.inputs.vehicles.damage"),
 ];
 
 /// The newest decision rules this build can decide under and replay: [`RULES_VERSION`] itself,
@@ -877,7 +886,7 @@ impl RulesConfig {
             && self.delivery.as_ref().is_none_or(|d| d.dropzone.standing_approvals != Some(false))
     }
 
-    /// Rules 20: whether our own spacing may stand beside the codes the officer may turn an order
+    /// Rules 23: whether our own spacing may stand beside the codes the officer may turn an order
     /// down for ([`TURN_DOWN_SPACING_SINCE`], [`crate::officer::TurnDown::allows_codes`]).
     pub fn turn_down_spacing(&self) -> bool {
         self.at_least(TURN_DOWN_SPACING_SINCE)

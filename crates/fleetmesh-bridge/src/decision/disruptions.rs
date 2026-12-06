@@ -16,7 +16,7 @@
 //!   brings it home, tries again later and tells the person).
 //! - **`[[fault]]`** placed at `at_s`: `{ delivery = "failed_attempt" }` with `parcel` (that
 //!   parcel's first attempt), `{ hub = "outage" }` with `hub`, `duration_s` and `restore_est_s`
-//!   (the hub reports its power out: its chargers stop; from rules 21 the bridge closes the hub to
+//!   (the hub reports its power out: its chargers stop; from rules 24 the bridge closes the hub to
 //!   orders and tells the person), `{ restriction = "no_go" | "restricted" }` with a `circle` or a
 //!   `polygon`, `notice_s` and `duration_s` (a pop-up restriction: the authority publishes it at
 //!   `at_s`, in force `notice_s` later; the bridge's area set gains it then, never before), and
@@ -354,7 +354,7 @@ impl World {
 }
 
 impl super::Decision {
-    /// Rules 21 ([`fleetmesh_decide::FAULT_RESPONSE_SINCE`]): the hubs closed to orders now,
+    /// Rules 24 ([`fleetmesh_decide::FAULT_RESPONSE_SINCE`]): the hubs closed to orders now,
     /// because they report themselves out. Under older rules none: the bridge took no notice.
     pub(super) fn hubs_closed(&self) -> std::collections::BTreeSet<String> {
         if !self.rules.at_least(fleetmesh_decide::FAULT_RESPONSE_SINCE) {
@@ -364,7 +364,7 @@ impl super::Decision {
     }
 
     /// The places as the checks and the dispatcher read them now: the world's, with every hub
-    /// that is out closed (rules 21: no pickup, swap or return goes to it, and the way back is to
+    /// that is out closed (rules 24: no pickup, swap or return goes to it, and the way back is to
     /// the nearest open hub; `ORDER_HUB_CLOSED` refuses an order that names it).
     pub(super) fn places_now(&self) -> fleetmesh_decide::delivery::Places {
         let mut p = self.places.clone();
@@ -420,7 +420,7 @@ impl super::Decision {
         Some("not usable on arrival (something on the drop point; nobody to take it)".into())
     }
 
-    /// Rules 21: a vehicle that came down (its damage fact from its own words or its motors
+    /// Rules 24: a vehicle that came down (its damage fact from its own words or its motors
     /// stopping aloft, vehicle.rs) is the person's: one `vehicle_down` issue each, for the run,
     /// saying where it is, what it carried and what automation did. Its derived alerts (the damage,
     /// a failed or abandoned task) fold into it ([`super::Decision::current_alerts`]).
@@ -482,7 +482,7 @@ impl super::Decision {
     }
 
     /// Each second: the placed faults and the scenario's set pieces that start or end now, acted
-    /// on and recorded; and (rules 21) the vehicles that came down.
+    /// on and recorded; and (rules 24) the vehicles that came down.
     pub(super) fn disruption_step(&self, now: fleetmesh_decide::Time) {
         self.watch_down();
         let el = self.scenario_s(now);
@@ -529,7 +529,7 @@ impl super::Decision {
                     rec["ring"] = json!(ring);
                     let from = fleetmesh_decide::Time(now.0 + (notice_s * 1000.0) as i64);
                     let until = duration_s.map(|d| fleetmesh_decide::Time(from.0 + (d * 1000.0) as i64));
-                    // rules 21: the bridge takes the notice into the area set the checks read (from
+                    // rules 24: the bridge takes the notice into the area set the checks read (from
                     // when it is published, never before); under older rules it took none at run time
                     if respond {
                         match restriction_area(&f.id, name, kind, ring, from, until) {
@@ -569,7 +569,7 @@ impl super::Decision {
         self.log_delivery("disruption", None, None, &detail, rec);
     }
 
-    /// Rules 21: a restriction published during the run, ahead of the fleet: each vehicle whose way
+    /// Rules 24: a restriction published during the run, ahead of the fleet: each vehicle whose way
     /// still ahead (the fleet's routes, its planned waypoints included) enters it while it is in
     /// force is held where it is (a hold, which policy sends at once) and the person is told
     /// (`restriction_ahead`): which way round, or home, is theirs. Once each, for each
@@ -645,7 +645,7 @@ impl super::Decision {
         }
     }
 
-    /// Rules 21: a hub out of action is the person's to plan around (where its fleet works from):
+    /// Rules 24: a hub out of action is the person's to plan around (where its fleet works from):
     /// what is closed, what automation does, what is left to decide.
     fn raise_hub_outage(&self, id: &str, hub: &str, what: &str, restore_est_s: Option<f64>, now: fleetmesh_decide::Time) {
         let at = self.places.hubs.get(hub).map(|h| h.at());

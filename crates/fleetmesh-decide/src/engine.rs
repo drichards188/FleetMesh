@@ -2948,7 +2948,7 @@ impl Engine {
         // rules 30: a loss whose vehicle these facts show heard again is revoked before the
         // decision that reads the report is logged
         self.revoke_heard(&inputs.vehicles, inputs.t, None)?;
-        // rules 21 ([`rules::FAULT_RESPONSE_SINCE`]): no build of older rules logged a vehicle's
+        // rules 24 ([`rules::FAULT_RESPONSE_SINCE`]): no build of older rules logged a vehicle's
         // damage report (and none of their decisions reads it); rules 30: nor its lost-link
         // failsafe, nor our vehicles confirmed lost
         let drop_damage = !self.policy.rules.at_least(rules::FAULT_RESPONSE_SINCE) && inputs.vehicles.values().any(|v| v.damage.is_some());

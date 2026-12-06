@@ -1247,9 +1247,9 @@ pub struct Runtime {
     /// The hubs that report themselves out (a hub outage, [`super::disruptions`]): hub to the
     /// fault that put it out, while it is.
     pub hubs_out: BTreeMap<String, String>,
-    /// Rules 21: the vehicles whose coming down was raised as an issue (once each).
+    /// Rules 24: the vehicles whose coming down was raised as an issue (once each).
     pub down_raised: BTreeSet<DUid>,
-    /// Rules 21: the restrictions published during the run, while they are (id, name, area), and
+    /// Rules 24: the restrictions published during the run, while they are (id, name, area), and
     /// the vehicles held for each (once each).
     pub restrictions: Vec<(String, String, fleetmesh_decide::areas::Area)>,
     pub keepout_held: BTreeSet<(String, DUid)>,
@@ -1462,7 +1462,7 @@ impl Decision {
         // rules 9: a recalling ground stop brings the hub's deliveries in the air home
         self.recall_for_plays(now).await;
         self.watch_navigation(now).await;
-        // rules 21: a restriction published ahead of the fleet's routes
+        // rules 24: a restriction published ahead of the fleet's routes
         self.watch_restrictions(now).await;
         // rules 3: other traffic (the monitor under way, and the picture's own issues)
         self.watch_traffic(now).await;
@@ -1660,7 +1660,7 @@ impl Decision {
         }
     }
 
-    /// Rules 21: the routes of the vehicles that still fly them: one that came down flies none,
+    /// Rules 24: the routes of the vehicles that still fly them: one that came down flies none,
     /// whatever its order still says (its way ahead held the corridor it fell in against the next).
     fn flying(&self, mut routes: BTreeMap<DUid, Vec<LonLat>>) -> BTreeMap<DUid, Vec<LonLat>> {
         if self.rules.at_least(fleetmesh_decide::FAULT_RESPONSE_SINCE) {
@@ -1963,7 +1963,7 @@ impl Decision {
             if self.rt().cooldown.get(uid).is_some_and(|until| world.t.0 < *until) {
                 continue;
             }
-            // rules 21: one that came down (it reported its propulsion lost) is offered nothing
+            // rules 24: one that came down (it reported its propulsion lost) is offered nothing
             if self.rules.at_least(fleetmesh_decide::FAULT_RESPONSE_SINCE) && v.damage.as_ref().is_some_and(|d| d.value.mobility) {
                 continue;
             }
@@ -3940,7 +3940,7 @@ impl Decision {
             let open = rt
                 .parcels
                 .values()
-                // rules 21: a parcel at a hub that is out waits there: nothing can be loaded
+                // rules 24: a parcel at a hub that is out waits there: nothing can be loaded
                 .filter(|p| p.state == PState::Ready && p.vehicle.is_none() && now.0 >= p.not_before_ms && !closed.contains(&p.spec.from))
                 .map(|p| {
                     // rules 22: a class with a cut-off gives the assigner its cut-off and stake
@@ -4924,7 +4924,7 @@ impl Decision {
     /// after hold_retry_max_s it goes as it is).
     async fn propose_return(&self, uid: &DUid, now: Time, parcel: Option<&str>) -> Option<String> {
         let b = bridge_uid(uid)?;
-        // rules 21: one that came down goes nowhere by an order (`ORDER_VEHICLE_DOWN`): its
+        // rules 24: one that came down goes nowhere by an order (`ORDER_VEHICLE_DOWN`): its
         // recovery is the person's, and the dispatcher lets its job go
         if self.rules.at_least(fleetmesh_decide::FAULT_RESPONSE_SINCE)
             && self.world.vehicles().into_iter().find(|c| c.uid == b).is_some_and(|c| c.read(|v| v.damage.is_some_and(|d| d.mobility)))
@@ -5068,7 +5068,7 @@ impl Decision {
     /// once (its dry run is refused, or held for a limit a person judges: the battery, the
     /// weather): then the hub nearest it, as before rules 4.
     async fn return_target(&self, uid: &DUid, pos: LonLat, ap_home: Option<LonLat>) -> Option<(String, bool)> {
-        // rules 21: a hub out is closed: the way back is to an open one
+        // rules 24: a hub out is closed: the way back is to an open one
         let places = self.places_now();
         let nearest = places.nearest_hub(pos).map(|(h, _)| h.id.clone());
         if !self.rules.at_least(fleetmesh_decide::HOME_BASE_SINCE) {
@@ -5247,7 +5247,7 @@ impl Decision {
     async fn propose_swaps(&self, world: &fleetmesh_decide::WorldSnapshot, busy: &BTreeSet<DUid>, below: f64, now: Time) {
         // bd fleetmesh-7ad: and one that wants a fresh pack for a delivery, whatever its battery
         let want = self.rt().want_pack.clone();
-        // rules 21: no swap at a hub that is out (its packs cannot be handed over in the dark)
+        // rules 24: no swap at a hub that is out (its packs cannot be handed over in the dark)
         let places = self.places_now();
         let low: Vec<(DUid, String)> = world
             .vehicles

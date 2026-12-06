@@ -87,7 +87,7 @@ pub struct Handle {
     /// Alert kinds it may mark handled.
     pub alerts: Vec<String>,
     /// The dispatcher's held orders it may turn down: by kind, and only when every holding
-    /// check's code is one of `codes` (from rules 20, our own spacing may stand beside them:
+    /// check's code is one of `codes` (from rules 23, our own spacing may stand beside them:
     /// [`TurnDown::allows_codes`]). Never a safety kind ([`SAFETY_KINDS`]).
     pub turn_down: TurnDown,
 }
@@ -106,7 +106,7 @@ pub const SPACING_CODES: [&str; 3] = ["SEP_HUB_ZONE", "SEP_MARGINAL", "SEP_ROUTE
 
 impl TurnDown {
     /// Whether an order held for `codes` may be turned down by its codes (its kind and proposer
-    /// are checked beside this): every code is one of `codes`, or, from rules 20
+    /// are checked beside this): every code is one of `codes`, or, from rules 23
     /// ([`crate::rules::TURN_DOWN_SPACING_SINCE`]), our own spacing ([`SPACING_CODES`]) beside at
     /// least one that is. The bridge asks under its rules, replay under the log's.
     pub fn allows_codes(&self, held: &[String], rules: &crate::rules::RulesConfig) -> bool {
@@ -330,7 +330,7 @@ mod tests {
     }
 
     #[test]
-    fn our_own_spacing_rides_along_in_a_turn_down_from_rules_20() {
+    fn our_own_spacing_rides_along_in_a_turn_down_from_rules_23() {
         let t = TurnDown { kinds: vec!["deliver".into()], codes: vec!["GEOFENCE_RESTRICTED".into()] };
         let codes = |c: &[&str]| c.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let now = crate::rules::RulesConfig::default();

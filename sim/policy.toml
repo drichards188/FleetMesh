@@ -121,7 +121,7 @@ severity = []
 alerts = ["drop_not_clear", "delivery_failed", "return_failed", "parcel_no_vehicle", "zone_not_approved", "fleet_conflict", "return_held", "traffic_conflict",
           "lost_link", "not_moving", "left_task", "task_failed", "ack_timeout", "traffic_noncooperative_near"]
 # the dispatcher's held pickups and deliveries it may turn down, when every holding code is one of
-# these, or from rules 20 our own spacing beside one of them (SEP_HUB_ZONE, SEP_MARGINAL,
+# these, or from rules 23 our own spacing beside one of them (SEP_HUB_ZONE, SEP_MARGINAL,
 # SEP_ROUTE_CONFLICT: TURN_DOWN_SPACING_SINCE, which automation keeps whatever the order; never
 # alone): the dispatcher withdraws its own order and offers the parcel again after the scenario's
 # retry_after_s, the turn-down counting as a try, as a person's rejection does; never a safety

@@ -237,7 +237,7 @@ aircraft lingering at the Marina, each escalated with "Look at the silent aircra
   (`GEOFENCE_RESTRICTED` in `[officer.handle.turn_down] codes`): not flying answers it, and a
   turn-down counts as a try as the person's rejection does. A hold of it beside other traffic is
   still the person's.
-- **Our own spacing rides along in a turn-down** (rules 20, `TURN_DOWN_SPACING_SINCE`): an order
+- **Our own spacing rides along in a turn-down** (rules 23, `TURN_DOWN_SPACING_SINCE`): an order
   held for a code the officer may turn down and for the hub's sequencing or our own routes
   (`SEP_HUB_ZONE`, `SEP_MARGINAL`, `SEP_ROUTE_CONFLICT`) is the officer's to turn down, as that
   spacing rides along in a pattern; spacing alone never is. In the first AI runs with the changes

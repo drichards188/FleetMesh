@@ -394,7 +394,7 @@ pub struct VehicleEvent {
     pub text: String,
 }
 
-/// Rules 21: an aircraft that disarms at least this high above its home came down: no landing
+/// Rules 24: an aircraft that disarms at least this high above its home came down: no landing
 /// disarms it there, m.
 pub const DISARM_ALOFT_M: f64 = 5.0;
 
@@ -406,7 +406,7 @@ pub struct DamageReport {
     pub payload_loss: bool,
     pub since: f64,
     pub last: f64,
-    /// Rules 21: how it said it came down, in the autopilot's own words (a thrust loss, its
+    /// Rules 24: how it said it came down, in the autopilot's own words (a thrust loss, its
     /// parachute out, its crash check, its motors stopped in the air), and where it was then.
     pub how: Option<&'static str>,
     pub at: Option<(f64, f64)>,
@@ -428,7 +428,7 @@ impl DamageReport {
         }
     }
 
-    /// Rules 21: whether a STATUSTEXT is ArduPilot's own word that the vehicle lost its
+    /// Rules 24: whether a STATUSTEXT is ArduPilot's own word that the vehicle lost its
     /// propulsion and is coming down, and which: Copter's thrust loss check ("Potential Thrust
     /// Loss (n)"), AP_Parachute's release ("Parachute: Released"), a crash check that disarmed
     /// ("Crash: Disarming", ArduPlane's "Crash detected").
@@ -497,7 +497,7 @@ impl Vehicle {
                 self.system_status = Some(m.system_status);
                 self.seen.heartbeat = Some(clock::wall());
                 let armed = m.base_mode.contains(apm::MavModeFlag::MAV_MODE_FLAG_SAFETY_ARMED);
-                // rules 21: an aircraft whose motors stop while it is well up in the air came down
+                // rules 24: an aircraft whose motors stop while it is well up in the air came down
                 // (a land detector that tripped in the air, a parachute's release): its damage fact
                 if self.armed && !armed && self.airborne() && self.alt_rel.is_some_and(|a| a >= DISARM_ALOFT_M) {
                     let now = clock::wall();
@@ -1279,7 +1279,7 @@ mod tests {
         assert_eq!(DamageReport::parse("DAMAGE destroyed"), None);
     }
 
-    /// Rules 21: ArduPilot's own words that a vehicle came down are its damage fact, and so is an
+    /// Rules 24: ArduPilot's own words that a vehicle came down are its damage fact, and so is an
     /// aircraft whose motors stop well up in the air; a landing's disarm on the ground is not.
     #[test]
     fn coming_down_in_the_autopilots_own_words_is_a_damage_fact() {

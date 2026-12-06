@@ -2108,8 +2108,8 @@ fn a_rules_22_dispatch_plan_with_commitments_replays_and_given_a_rules_19_header
 // ---- rules 21: a vehicle that came down ---------------------------------------------------------
 
 #[test]
-fn a_rules_21_order_for_a_vehicle_that_came_down_is_refused_and_replays_and_rules_19_logs_no_damage() {
-    use fleetmesh_decide::{FAULT_RESPONSE_SINCE, VESSEL_WATCH_SINCE};
+fn a_rules_24_order_for_a_vehicle_that_came_down_is_refused_and_replays_and_rules_22_logs_no_damage() {
+    use fleetmesh_decide::{COMMITMENTS_SINCE, FAULT_RESPONSE_SINCE};
     let down = |w: &mut WorldSnapshot| {
         w.vehicles.get_mut(&sky()).expect("sky-1").damage = Some(Fact::new(VehicleDamage { mobility: true, payload_loss: false }, t0()));
     };
@@ -2121,23 +2121,23 @@ fn a_rules_21_order_for_a_vehicle_that_came_down_is_refused_and_replays_and_rule
     assert!(text.contains("\"damage\":{") && text.contains("\"mobility\":true"), "the damage fact is in the inputs");
     let report = r.replays();
     assert!(report.rules_version >= FAULT_RESPONSE_SINCE, "{}", report.rules_version);
-    // the same log under a rules 19 header: the damage fact is newer than it
+    // the same log under a rules 22 header (commitments only): the damage fact is newer than it
     let mut events = fleetmesh_decide::audit::parse_log(&text).expect("parses");
     let Some(EventBody::RunStarted { rules_version, .. }) = events.first_mut().map(|e| &mut e.body) else {
         panic!("a log starts with run.started");
     };
-    *rules_version = Some(VESSEL_WATCH_SINCE);
+    *rules_version = Some(COMMITMENTS_SINCE);
     let opts = fleetmesh_decide::replay::ReplayOptions { rules: fleetmesh_decide::replay::RulesAccepted::AtLeast(1), ..Default::default() };
     let rep = fleetmesh_decide::replay::replay_with(&events, &opts);
     assert!(rep.mismatches.iter().any(|m| m.what.contains("rules markers") && m.logged.contains("damage")), "{:?}", rep.mismatches);
-    // under rules 19 the order is decided as before: the damage is neither read nor logged
+    // under rules 22 the order is decided as before: the damage is neither read nor logged
     let mut p = Policy::load(&root().join("sim/policy.toml")).expect("the shipped policy");
-    p.rules.rules_version = VESSEL_WATCH_SINCE;
+    p.rules.rules_version = COMMITMENTS_SINCE;
     let mut before = Rig::with_policy(p);
     down(&mut before.world);
     let b = before.agent(deliver());
     assert!(!before.codes(b).contains(&"ORDER_VEHICLE_DOWN".to_string()), "{:?}", before.codes(b));
-    assert!(!before.log.text().contains("\"damage\""), "rules 19 logs no damage");
+    assert!(!before.log.text().contains("\"damage\""), "rules 22 logs no damage");
     assert!(replay_any(&before.log.text()).ok());
 }
 
@@ -2564,7 +2564,7 @@ mod triage {
     }
 
     #[test]
-    fn a_turn_down_with_our_own_spacing_beside_its_code_is_the_officers_from_rules_20() {
+    fn a_turn_down_with_our_own_spacing_beside_its_code_is_the_officers_from_rules_23() {
         // TURN_DOWN_SPACING_SINCE: a route into a restriction that also meets the hub's sequencing
         let turned_down = |version: u32| {
             let mut p = Policy::load(&root().join("sim/policy.toml")).expect("the shipped policy");
@@ -2578,7 +2578,7 @@ mod triage {
             rec(&mut r, EventBody::TriageVerdict { item: "intent:8".into(), by: officer(), verdict: Verdict::TurnedDown, note: "the street fair's restriction".into(), recommendation: None, intents: vec![] });
             r
         };
-        // a log at rules 20 replays under its own rules (the default replay takes the newest only)
+        // a log at rules 23 replays under its own rules (the default replay takes the newest only)
         let at = replay_any(&turned_down(fleetmesh_decide::TURN_DOWN_SPACING_SINCE).log.text());
         assert!(at.ok(), "{:?}", at.mismatches);
         turned_down(fleetmesh_decide::RULES_VERSION).replays();

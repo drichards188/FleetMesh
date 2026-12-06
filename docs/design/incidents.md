@@ -35,7 +35,7 @@ family; other traffic, navigation and the rest never ride along. In wind-event, 
 holds also carried the hub's sequencing and stood apart as odd ones out, so the person saw a
 pattern card with a few items and a dozen single cards of the same cause.
 
-An item whose reasons span families has as its cause the whole set of them (2026-12-05), named in
+An item whose reasons span families has as its cause the whole set of them (2026-12-05; from rules 23, `TURN_DOWN_SPACING_SINCE`: under older rules it is in no pattern), named in
 order: "traffic and weather". It is still never in an incident of one of those families, and an
 incident of one of them still lists it among the items of another cause; but three items of the
 same whole set at one hub are an incident of their own. In harbour-city the boats of the Pier 39

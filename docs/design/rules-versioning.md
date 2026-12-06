@@ -162,13 +162,24 @@ Rules 19 marks a vessel's cross-check against its own sensors
 `policy.rules.delivery.separation.traffic.surface_sigma_mps` and `moored_sigma_m`, policy schema 9;
 `check.result.inputs.delivery.nav.dr_offset_m`, `dr_span_s`, `sounded_depth_m`, `chart_depth_m`:
 `VESSEL_WATCH_SINCE`), flagged in a log that claims rules 18 or older.
-Rules 20 adds no field, as rules 6 did not: the watch officer may turn down an order held for a
+Rules 22 marks a parcel's commitment in the assigner's input (`dispatch.plan.input.parcels.cutoff`
+and `stake_usd`: `COMMITMENTS_SINCE`, docs/design/decision-stakes.md), flagged in a log that claims
+rules 21 or older. Rules 20 and 21 are not used: the two changes built beside commitments were
+numbered 20 and 21 at first and gated below 22, which had shipped first, so a "rules 22" header
+could mean three behaviours. They were renumbered on 2026-12-06 to 23 and 24, above it. A log that
+says rules 22 now replays as commitments alone; one made between 2026-12-05 and the renumbering
+with a vehicle's damage fact in it is flagged by that fact's marker, as a newer log under an older
+header is.
+Rules 23 adds no field, as rules 6 did not: the watch officer may turn down an order held for a
 code `[officer.handle.turn_down]` lists with our own spacing beside it (`TURN_DOWN_SPACING_SINCE`,
 docs/design/watch-officer.md section 9), and replay checks each turn-down under the log's rules, so
-such a turn-down in a log that claims rules 19 is found as one outside the policy.
-Rules 21 marks a vehicle's damage fact in a decision's inputs
+such a turn-down in a log that claims rules 22 is found as one outside the policy. The same version
+gates the incidents' grouping by a whole cause (docs/design/incidents.md section 2: an item whose
+codes span families is a pattern of the whole set from rules 23, and of none before), a view
+that is never logged but changes what the officer and the person are shown.
+Rules 24 marks a vehicle's damage fact in a decision's inputs
 (`check.result.inputs.vehicles.damage`: a vehicle that came down, docs/design/disruptions.md
-section 3.1: `FAULT_RESPONSE_SINCE`), flagged in a log that claims rules 20 or older; a run under
+section 3.1: `FAULT_RESPONSE_SINCE`), flagged in a log that claims rules 23 or older; a run under
 older rules drops the fact before the decision is logged. Its other behaviour (a hub that reports
 itself out closed in the places the checks read, a restriction published during a run in the area
 set) changes only inputs that are logged by value, so it needs no marker of its own.

@@ -5811,7 +5811,7 @@ fn check_markers(r: &mut ReplayReport, e: &Event, id: IntentId, w: &WorldSnapsho
             );
         }
     }
-    // rules 21: a vehicle's damage fact (it came down); older rules' inputs leave it out
+    // rules 24: a vehicle's damage fact (it came down); older rules' inputs leave it out
     if !rules.at_least(crate::rules::FAULT_RESPONSE_SINCE) {
         let damaged: Vec<String> =
             w.vehicles.iter().filter(|(_, v)| v.damage.is_some()).map(|(u, _)| format!("check.result.inputs.vehicles.damage on {u}")).collect();

@@ -449,7 +449,7 @@ pub struct Decision {
     world: Arc<World>,
     clock: SharedClock,
     catalog: Catalog,
-    /// The areas in force: the scenario's, and (rules 21) a pop-up restriction the authority
+    /// The areas in force: the scenario's, and (rules 24) a pop-up restriction the authority
     /// publishes during the run, from when it is published ([`disruptions`]).
     areas: std::sync::RwLock<AreaSet>,
     operators: Vec<OperatorId>,
@@ -2347,7 +2347,7 @@ impl Decision {
         // command with no answer): automation handles it, and tells the person if it cannot
         alerts.retain(|a| !(matches!(a.kind, "task_failed" | "ack_timeout") && self.dispatcher_retrying(a.uid, a.intent_id)));
         alerts.extend(self.issue_alerts());
-        // rules 21: a vehicle that came down is said by its `vehicle_down` issue: its damage, and
+        // rules 24: a vehicle that came down is said by its `vehicle_down` issue: its damage, and
         // the task it failed or left as it fell, are not said again; nor its damage in the moment
         // before the issue is raised (the dispatcher's next step)
         if self.rules.at_least(fleetmesh_decide::FAULT_RESPONSE_SINCE) {
