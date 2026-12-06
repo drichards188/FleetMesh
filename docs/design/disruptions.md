@@ -455,3 +455,239 @@ larger fleets and longer sessions, as well.
    if so, it is reported apart from the plants.
 3. How to model a crowd, a utility or a regulator: a scripted reply per request, or the officer's
    model speaking as them (which would make runs less repeatable).
+
+## 8. What the officer may do with each (2026-12-06)
+
+The watch officer (watch-officer.md) sees every held order and alert first and gives each a
+verdict: it settles a notice (`handled`), turns an order down (`turned_down`), or passes it to the
+person (`escalated`) with its advice; for a pattern (incidents.md) it recommends one play. It never
+approves or sends an order and never adopts or lifts a play. The policy says what it may settle
+(sim/policy.toml `[officer.handle] alerts`), what it may turn down (`[officer.handle.turn_down]`),
+what never waits for it (`[officer.bypass]`), and which held codes a person may answer for a whole
+pattern with one limits play (`[plays] codes`). The scripted stand-ins read the same split from
+tables: eval/headless/plays.toml (which play fits a pattern), officer.py `FAKE_ALERT_RULES` (the
+controls for a decision alert), careful.toml (the person). This section is the audit behind
+decision rules 27 (`PATTERN_LIMITS_SINCE`, rules-versioning.md).
+
+### 8.1 Where the person's load came from
+
+Before rules 27: the careful person with the fake officer, seeds 21 to 26 of the light officer
+batch (about 13 logged hours in each column), what reached the person an hour:
+
+| reaching the person, an hour | harbour-city, 4 sites | harbour-city-day, 1 site | harbour-city-day, 4 sites |
+| --- | --- | --- | --- |
+| everything | 358.5 | 35.7 | 375.8 |
+| held for `WX_VISIBILITY_MARGINAL` alone | 316.7 | 13.9 | 302.0 |
+| held for visibility and another code (other traffic, spacing) | 21.3 | 1.3 | 37.2 |
+| held for `SEP_TRAFFIC_UNKNOWN` alone | under 0.2 | 2.3 | 8.1 |
+| `hold_energy` alerts | 5.5 | 2.6 | 5.6 |
+| `nav_monitor` alerts | under 0.2 | 0.6 | 3.0 |
+| `landed_away` and `pack_suspect`, one card each | 0.5 | 1.9 | 3.1 |
+| held for `TIDE_DOCK_LEVEL` alone | 1.9 | 0.9 | 1.2 |
+| the rest (decision alerts, safety orders, mixed holds) | 11 | 12 | 15 |
+
+The gaps, by load:
+
+1. **Marginal visibility** (about 317 an hour at 4 sites). Every cargo-only order held for it is
+   in the `ask_go` cell (with no answer by its deadline it is checked again and goes). The
+   pattern was seen, about 20 orders to a card, but nothing a person adopted could settle it:
+   `[plays] codes` named only the gust and the wind, so no limits play could answer visibility;
+   the scripts' ground stop lifted with the wind, five minutes after it began; and a limits play
+   adopted at last sent new orders only, never those already waiting. At 4 sites 80 to 83% of
+   the held orders reaching the person expired unread, and those in `ask_go` went anyway.
+2. **Visibility beside other traffic or our own spacing** (21 to 37 an hour). Automation waits the
+   traffic out, but a limits play answered only an order held for its codes alone.
+3. **`SEP_TRAFFIC_UNKNOWN` after the wait** (2 to 8 an hour): an order automation waited minutes
+   for, still held because another of ours near the route reports an old position or the traffic
+   picture is missing. Not flying it is the conservative answer; the officer could not give it.
+4. **`hold_energy`** (3 to 6 an hour): a notice of what automation already did (the aircraft
+   first into its hub, a divert if it would not last its turn), kept for the person.
+5. **`nav_monitor`** (up to 3 an hour): the monitor's hold or landing is itself an order, decided
+   and shown as one; its alert told the person the same thing twice.
+6. **Fault evidence that never grouped** (1 to 3 an hour): suspect packs of one batch and aircraft
+   set down away from a hub reached the person one card each (fault-battery-gap: five).
+
+### 8.2 Alerts, by kind
+
+"Officer" settles a notice (it acts on nothing); "person" means the officer passes it on with its
+advice; "straight" means it never waits for the officer (`[officer.bypass]`), though the officer
+may still recommend a control on its card. Changed on 2026-12-06 in bold.
+
+| kind | what it says | for | why |
+| --- | --- | --- | --- |
+| `lost_link` | a vehicle's link is lost; its failsafe brings it home after 30 s | officer | the failsafe is the response |
+| `not_moving`, `left_task`, `task_failed`, `ack_timeout` | an order running is stalled, left for a failsafe, failed, or unconfirmed (sent again) | officer | automation retries; nothing to decide |
+| `drop_not_clear` | the drop point was not clear; automation waits and looks again | officer | the policy's retry |
+| `delivery_failed` | a parcel failed its tries | officer, the person's when the parcel is urgent | lateness of an urgent or medical parcel is harm; the officer looks the parcel up first |
+| `parcel_no_vehicle`, `zone_not_approved` | no vehicle can carry it yet; a drop point not approved | officer | kept at the hub until something changes |
+| `fleet_conflict`, `return_held` | one of ours waited minutes for another of ours, or a return for traffic | officer | the hub sequences them; nothing is sent to the person for it |
+| `traffic_conflict`, `traffic_noncooperative_near` | other traffic automation keeps clear of | officer | automation holds clear and tries again |
+| `nav_monitor` | the navigation monitor held or landed a vehicle | **officer** (was the person's) | its order is decided as any order is, and one away from a hub reaches the person as its own card |
+| `hold_energy` | automation put an aircraft first into its hub, and diverts it if it would not last | **officer** (was the person's) | a notice of what automation did; the vehicle that lands away is its own card |
+| `return_failed` | automation stopped bringing a vehicle home | **person** (was the officer's) | where it goes now is a new decision, and nothing else answers it |
+| `may_be_running` | an order the vehicle never confirmed may be running | person | what the vehicle is doing is unknown |
+| `spoof_suspected` | a healthy-looking fix that disagrees with dead reckoning; the vehicle is stopped | person | its position must be found by other means |
+| `aground` | a boat in water shallower than its draft | person | not cheap to undo |
+| `nav_wait` | an order has waited minutes for a trusted position | person | whether to bring it home or land it instead |
+| `traffic_picture_degraded`, `traffic_broadcast_disagrees` | the traffic picture itself is in doubt | person | the officer's reading is no better than the data |
+| `path_crosses_land` | a boat's path crosses land | person | a route to change |
+| `restore_pending`, `node_lost` | a failsafe not confirmed back; a vehicle confirmed lost | person | the person's own confirmation |
+| `restriction_ahead`, `landed_away`, `hub_weather`, `pack_suspect` | decisions with controls (send round, keep for the crew, divert, pull a pack batch) | person | each a decision of risk against service |
+| `vehicle_down`, `hub_outage`, `silent_long`, `damaged`, `node_reported_again`; `land_now`, `abort` | a vehicle down, a hub out, a vehicle presumed lost; safety orders | straight | never delayed by a triage round |
+
+### 8.3 Held orders, by code
+
+An order held for codes of several kinds waits for the strictest of them. "Turn down" is the
+officer's only verdict on a held order short of passing it on; a turned-down parcel is offered
+again later, and a parcel already brought back once (a failed drop, a turn-down, a rejection)
+fails at its next return, so the officer escalates such a parcel's order, and an urgent one's,
+instead. (The first check turned down fault-failed-delivery's parcel after its failed drop and
+failed it.)
+
+| codes | for | why |
+| --- | --- | --- |
+| `WX_WIND_LIMIT_MARGINAL`, `WX_GUST_LIMIT_MARGINAL`, `DZ_GUST_AT_ZONE`, `WX_VISIBILITY_MARGINAL`, `WX_PRECIP_MARGINAL`, `WX_CURRENT_MARGINAL` | the person; for a pattern, one limits play (**visibility, rain and the current added to `[plays] codes`**); the officer may never turn one down (**gust removed from `turn_down`**) | risk against service, by the matrix cell (cargo-only `ask_go`, people near `ask_safe`, passengers `stop`) |
+| `TIDE_SHALLOW`, `WX_FLOOD_RISK`, `NAV_DEGRADED_ACCURACY` | the person, each on its own | a boat over a shoal or a flood is not cheap to undo; a degraded fix is facts not to be trusted |
+| `TIDE_DOCK_LEVEL` | officer may turn down (**added**) | a dock near awash at this tide: wait for the tide |
+| `ENERGY_MARGIN_THIN`, `PAYLOAD_NEAR_MAX`, `GEOFENCE_RESTRICTED` | officer may turn down | another vehicle or a fresh pack; a restriction is not flown without knowing why it is there |
+| `SEP_TRAFFIC_UNKNOWN` | officer may turn down (**added**) | held after automation's wait: not flown blind |
+| `SEP_TRAFFIC_CONFLICT`, `SEP_TRAFFIC_NONCOOP`, `SEP_SHIP_CPA`, `SEP_SHIP_AHEAD`, `SEP_PICTURE_DEGRADED` | automation waits them out; beside a turn-down code the officer may turn the order down, beside a limits play's codes the play sends it after the wait (**both rules 27**); alone, the person's after the wait | not flying is never riskier for other traffic |
+| `SEP_MARGINAL`, `SEP_HUB_ZONE`, `SEP_ROUTE_CONFLICT` | ride along with any other cause (rules 23) | our own spacing, sequenced by the hub |
+| `NAV_*` (untrusted, recovering, no fix, a jump) | the person | facts that cannot be trusted |
+| `LINK_*`, `DZ_*` (people near, occupied, not approved, unconfirmed, stale), `GEOFENCE_TEMP_SOON`, `GEOFENCE_LOITER_POPULATED`, `HUB_NO_PACKS`, `*_UNKNOWN` | the person | a missing fact or a judgement about people on the ground |
+
+### 8.4 Patterns, by family
+
+| family | play the officer recommends | from |
+| --- | --- | --- |
+| weather, or several causes with weather among them | a **limits** play for the pattern's play codes when its facts sit well inside the hard limits (each margin at least a fifth of its soft band) and it is not worsening; a **ground stop** at or near them or worsening, lifted when **the pattern's own codes clear** for five minutes, as the checks read the weather (**rules 27 `lift = "codes"`**: until now the scripts' stop lifted with the wind); **none** for a pattern held only for codes no play answers (a dock's tide, a parcel's mass) | plays.toml |
+| vehicle down (two of one release or batch) | stand down what they share, close round each | the card's controls |
+| pack batch (two suspect packs of one batch; **rules 27**) | pull the pack batch | the card's controls |
+| traffic, separation, drop zone, link | none: automation is on it | |
+| navigation (a spoof joins it, **rules 27**) | none: the checks refuse what an untrusted fix cannot fly; each held order and each spoof escalated | |
+| energy (an energy hold joins it, **rules 27**), airspace | none: turned down where the policy lets it | |
+| landed away, aground (**rules 27**) | none: each the person's, by why it happened | |
+
+A hub's weather past its limits (`hub_weather`) is one alert per hub and stays its own card. One
+area-wide cause still reaches the person as one pattern per hub (8 to 9 at 4 sites): a play scoped
+to several hubs is not built.
+
+### 8.5 Every disruption, and who answers it
+
+| disruption (where) | what reaches whom | the answer |
+| --- | --- | --- |
+| link dropout (fault-link-loss, harbour-city-day) | `lost_link` to the officer; `silent_long` straight; `may_be_running` the person's | the failsafe RTL; the person confirms a loss |
+| tower outage (fault-tower-outage) | many `lost_link` at once: a link pattern | no play; failsafes |
+| GNSS degraded (fault-gnss-degraded, harbour-city-day) | `NAV_*` holds the person's; `nav_monitor` the officer's; the monitor's `land_now` straight | the monitor holds or lands; the person decides each order |
+| GNSS spoof (fault-gnss-spoof) | `spoof_suspected` the person's | find it by other means, keep it stopped |
+| motor loss (fault-motor-loss, harbour-city-day) | `vehicle_down` straight | close round it; stand down its release and batch, unless its hub's gusts were past the soft limit, when the weather is the cause: a ground stop that recalls, lifted by the gust (the down card's cause reads "motor" for an upset under a parachute) |
+| common mode (fault-common-mode) | two `vehicle_down`: a vehicle down pattern | stand down the release |
+| weak pack (fault-battery-gap, harbour-city-day) | `pack_suspect` the person's (two of a batch a pattern); `landed_away` cause battery the person's; `hold_energy` the officer's | pull the pack batch; keep the aircraft for the crew |
+| failed attempt (fault-failed-delivery, harbour-city-day) | `drop_not_clear`, `delivery_failed` the officer's | retried; an urgent parcel's failure escalated ("Order again") |
+| hub outage (fault-hub-outage) | `hub_outage` straight | fly on its charged packs if back soon, divert if its estimate is longer than its packs last |
+| obstacle (fault-obstacle), fog or gust low strike (every scenario) | `vehicle_down` cause impact straight | close round it |
+| restriction (fault-restriction) | `restriction_ahead` the person's; `GEOFENCE_RESTRICTED` holds turned down | send it round, or home |
+| fog (fault-fog) and the day's marginal visibility (harbour-city-day) | `WX_VISIBILITY_MARGINAL` holds the person's, as a pattern; `hub_weather` past the hard limit the person's | limits well inside the limits, a ground stop lifted when the visibility clears at or past them |
+| wind upset (every scenario) | `vehicle_down` straight | as a motor loss in gusts |
+| traffic, ships, tide (harbour-city-day) | waited out by automation; `SEP_TRAFFIC_UNKNOWN` and `TIDE_DOCK_LEVEL` turned down; the rest the person's | as 8.3 |
+
+### 8.6 What the officer is not allowed, and why
+
+- It never approves or sends a held order, and never adopts or lifts a play. A limits play that
+  settles 300 orders an hour is still one decision, the person's, logged as theirs.
+- It never turns down a hold for marginal weather. Whether to fly a cargo-only order in fog well
+  inside the limits is risk against service: the matrix says a person may stop it and silence
+  sends it, and an agent picking which of those go would be approving by omission.
+- It never turns down a safety order (`land_now`, `abort`), an urgent or medical parcel's order,
+  or the order of a parcel on its last try.
+- It never settles a notice whose facts it cannot trust (a spoof, a degraded traffic picture, an
+  unconfirmed order), a vehicle that stopped coming home (`return_failed`), or a boat aground.
+- It never stands between the person and a vehicle down, a hub out, a vehicle presumed lost or a
+  safety order: those reach the person at once and the officer only advises.
+
+### 8.7 Decided here, and left open
+
+- **A `default` verdict was not adopted.** The audit of 2026-12-06 proposed one that lets an order
+  in an `ask_go` or `ask_safe` cell run to its policy default off the person's screen. For
+  `ask_go` that is an agent choosing, order by order, which held orders go without a person
+  having seen them: the cell says a person may stop it, so removing the chance is the officer's
+  decision to send. For `ask_safe` the default is not sending, which the turn-down already gives
+  sooner (the parcel offered again at once, not at its deadline). The limits play answers the same
+  flood with a person's decision on record, sends at once instead of at each deadline, and keeps
+  the long or low-charge trips for the person. If cargo-only orders in marginal visibility should
+  go without anyone, the honest switch is the matrix (`[risk.class.cargo_only] marginal = "go"`),
+  a policy change visible in the log.
+- **Visibility under Part 107.51** (3 statute miles, 4,828 m) is the drones' hard limit and is
+  unchanged; whether the soft limit (8,047 m) belongs where it is is the maintainer's pending
+  decision. Until then a person may answer a pattern of marginal-visibility holds as a group:
+  `[plays] visibility_as_group = true` (rules 27, schema 11). Set false, a limits play that
+  names `WX_VISIBILITY_MARGINAL` is refused and each such hold is decided on its own.
+- **Visibility is read as the worst fresh sample anywhere** (delivery_rules.rs `weather`), not
+  along the order's route as the ground and the water are (rules 6): one fog bank holds every
+  hub's departures at once, at every site, so the 4-site flood is one cause seen at eight hubs.
+  Reading it where the order flies is a rules change left for the maintainer. A play lifted by
+  its codes reads the weather as the rule does (the worst fresh sample), so it is not lifted while
+  departures are still held for the same fog elsewhere: lifted by the hub's own point, the first
+  4-site check ended every visibility ground stop in five minutes.
+- **The important-call measure moves by construction.** eval/measure/flood.py counts as reserved
+  what the run's own policy keeps for the person, so the kinds and codes moved here move the
+  recall denominator: `nav_monitor` and `hold_energy` leave it, `return_failed` joins it;
+  `TIDE_DOCK_LEVEL` and `SEP_TRAFFIC_UNKNOWN` held alone leave it (now turnable), so does a held
+  order whose other codes are only other traffic beside a turn-down code (rules 27);
+  `WX_GUST_LIMIT_MARGINAL` held alone (or with turn-down codes) joins it. Freeze the definition
+  apart from the run's policy before comparing recall across this change.
+
+### 8.8 What it did (checked 2026-12-06)
+
+The careful person, alone and with the fake officer (scripts, never evidence about people), seeds
+21 to 26 at the light batch's lengths; before is the officer-measure-light batch (rules 26 and the
+old scripts), after is rules 27 with eval/headless/plays.toml. Means over the six seeds; harms
+summed:
+
+| | harbour-city 4 sites, with officer | 4 sites, person alone | harbour-city-day 1 site, with officer | 1 site, person alone |
+| --- | --- | --- | --- | --- |
+| held orders reaching the person, an hour | 783 to 213 | 777 to 216 | 62.7 to 30.7 | 79.7 to 52.3 |
+| cards reaching Needs you, an hour | 100 to 71 | 112 to 100 | 49 to 34 | 55 to 101 |
+| the person's decisions, an hour (plays too) | 17.7 to 39.3 | 16.3 to 68.0 | 11.3 to 13.3 | 10.3 to 16.7 |
+| held items unanswered at their deadline | 93% to 25% | 90% to 24% | 72% to 31% | 63% to 40% |
+| plays a run | 8.8 ground stops; 9.5 limits and 7.3 ground stops | 8.5; 12 and 3.7 | 1.5; 1.3 and 0.5 | 1.2; 1.2 and 0.8 |
+| capture ratio | 0.405 to 0.465 | 0.409 to 0.501 | 0.647 to 0.606 | 0.599 to 0.597 |
+| value earned, $ | 1,624 to 2,015 | 1,640 to 2,168 | 848 to 794 | 746 to 723 |
+| net value an hour, $ | -267 to 306 | -244 to 503 | 501 to 418 | 375 to 365 |
+| tier 1 (contact proxy; none without it) | 2 to 4 | 116 to 114 | 1 to 0 | 0 to 0 |
+| tier 2 | 5 to 17 | 6 to 12 | 29 to 31 | 19 to 21 |
+| vehicles written off | 0 to 0 | 0 to 0 | 0 to 1 | 0 to 0 |
+| down under a parachute, repaired | 0 to 0 | 0 to 0 | 12 to 11 | 7 to 9 |
+| landed away by a failsafe | 7 to 15 | 6 to 16 | 20 to 20 | 20 to 25 |
+
+How to read it:
+
+- **The person is no longer buried by held orders at 4 sites**: a quarter expire unanswered
+  instead of nine in ten, and most that reach the person are answered by a play they adopted
+  (seed 21 with the officer: of 173 orders held for a person, 130 answered by plays, 11 turned
+  down by the officer, 15 decided one by one, 14 left to their deadline). They still get about 71
+  cards an hour, one a minute, and adopt about seven plays an hour: one per hub per pattern,
+  because a play covers one hub and one fog is read at every hub (8.7). A play over an area or a
+  set of hubs would cut that most.
+- **Value**: up a quarter at 4 sites (ground stops now last until the fog the checks read
+  clears, 19 minutes each on seed 21 against 5 before, and limits plays send the short trips at
+  once). Down 6% at one site: there the old ground stops lasted minutes and 72% of held orders
+  expired unread and flew anyway, long trips included; a limits play sends trips within 4 km on
+  packs over 40% at once and the dispatcher proposes nothing outside its limits for its hour
+  (seed 21: value lost to parcels still open at the end, $67 to $178). The person now owns that
+  envelope; its figures are the table's first draft.
+- **Harm follows exposure, through gaps this change does not touch.** Airborne hours rose 14 to
+  21% at 4 sites. Every added tier 2 harm there is a pack drained on the ground after a battery
+  failsafe set a healthy aircraft down away from a hub (the measure counts the idle drain as tier
+  2, which the audit of 2026-12-06 calls an artefact). The landings come from aircraft the hub's
+  sequencing keeps hovering with no alert and no energy check (seed 21: DRONE 160 hovered 12
+  minutes at 10 m waiting for its turn, 63% to 20%, then its failsafe landed it). The one
+  vehicle written off at one site is a normal landing during a link dropout that the bridge read
+  as "motors stopped in the air". Nothing was written off at 4 sites; tier 1 without the contact
+  proxy is 0 throughout.
+- **Recall is not comparable across this change**: an order the person's play answered is
+  scored a missed call, and the denominator moved with the policy (8.7).
+- **The twelve fault scenarios** are unchanged for the careful person with the officer.
+  careful-follows fails fault-failed-delivery's parcel: on its last try the officer, which has
+  not read it, says it is the person's to weigh, and a follower with no stance leaves it to its
+  deadline (the careful table sends it, inside the soft band).

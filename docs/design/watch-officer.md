@@ -63,16 +63,17 @@ The policy sets the most the officer may handle (which item kinds and reason cod
 all, section 6). The officer's own confidence can only lower that, never raise it: an officer
 unsure of an item escalates it.
 
-How the current items sort (to be settled per reason code in the policy file):
+How the current items sort (the policy file settles each; disruptions.md section 8 has every
+alert kind, held code, pattern family and disruption, and the load behind each choice):
 
 | The officer handles | The person decides |
 | --- | --- |
-| `drop_not_clear`, `delivery_failed`: a retry later, or another approved delivery point | `TIDE_SHALLOW`, `TIDE_DOCK_LEVEL`: send the boat or wait |
-| `parcel_no_vehicle`: wait, or offer the parcel again | `ENERGY_MARGIN_THIN` on an urgent parcel: service against safety |
-| many alerts with one cause (a tower out, a gust front): one incident | `nav_monitor`, a suspected spoof or jam, `spoof_suspected` (rules 19: a vessel's own sensors contradict its position; the stronger model wakes at once): the inputs are in doubt |
-| a traffic conflict automation is already waiting out | `traffic_broadcast_disagrees`, a degraded picture: the inputs are in doubt |
-| the notices (2026-12-02): `lost_link` its failsafe answers, `not_moving`, `left_task`, `task_failed`, `ack_timeout`, `traffic_noncooperative_near` automation keeps clear of | a vehicle silent past the limit: a loss to confirm (the Review) |
-| a held order it rejects or replaces with a safer one (section 4) | a `land_now` away from a hub or landing area; an `abort` |
+| `drop_not_clear`, `delivery_failed`: a retry later, or another approved delivery point (an urgent parcel's failure is the person's) | `TIDE_SHALLOW`: send the boat or wait; a hold for marginal weather (risk against service, one limits play for a pattern) |
+| `parcel_no_vehicle`, `zone_not_approved`: wait, or offer the parcel again | `ENERGY_MARGIN_THIN` on an urgent parcel: service against safety |
+| many alerts with one cause (a tower out, a gust front): one incident | a suspected spoof or jam, `spoof_suspected` (rules 19: a vessel's own sensors contradict its position; the stronger model wakes at once): the inputs are in doubt |
+| a traffic conflict automation is already waiting out; `fleet_conflict`, `return_held` | `traffic_broadcast_disagrees`, a degraded picture: the inputs are in doubt |
+| the notices (2026-12-02): `lost_link` its failsafe answers, `not_moving`, `left_task`, `task_failed`, `ack_timeout`, `traffic_noncooperative_near` automation keeps clear of; from 2026-12-06 `nav_monitor` (the monitor's own order is decided as any order is) and `hold_energy` (automation put the aircraft first into its hub) | a vehicle silent past the limit: a loss to confirm (the Review); `return_failed`, a vehicle automation stopped bringing home (the officer's until 2026-12-06) |
+| a held order it turns down (section 4): `GEOFENCE_RESTRICTED`, `ENERGY_MARGIN_THIN`, `PAYLOAD_NEAR_MAX`, and from 2026-12-06 `SEP_TRAFFIC_UNKNOWN` and `TIDE_DOCK_LEVEL` (the gust's margin left the list: that is the person's call) | a `land_now` away from a hub or landing area; an `abort` |
 | | anything where rules conflict, or its own proposal was refused |
 
 ## 4. What the officer may do
