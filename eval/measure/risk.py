@@ -33,6 +33,7 @@ import math
 import sys
 import tomllib
 from array import array
+from collections import defaultdict
 from pathlib import Path
 from typing import Any, Callable
 
@@ -481,6 +482,92 @@ def realised(losses: dict[str, Any], costs: dict[str, Any], where: Places, price
             "events": rows, "checks": checks}
 
 
+# ---- margins flown thin: the loss each risked (measure-15) ---------------------------------------
+
+NEAR_MISS_KINDS = (("contact", "contact_proxy", 2), ("separation", "separation_below_minimum", 2),
+                   ("reserve", "reserve_breached", 1))
+SEP_IN_CONTACT_S = 300.0     # a loss of separation that became a contact is priced as the contact
+DOWN_AFTER_RESERVE_S = 1800.0  # a breach whose vehicle came down after it: the down is priced instead
+
+
+def near_misses(tr: dict[str, Any] | None, costs: dict[str, Any], where: Places,
+                schedule_per_hour: float | None) -> dict[str, Any]:
+    """measure-15: each margin flown thin that did not end in a loss in the run, priced as the loss
+    it risked (sim/costs.toml [near_miss]): P(loss | the event), at each level of its range, x what
+    the loss costs, the vehicles it would bring down falling where it was (`airframe_per_strike`,
+    `harm_per_strike` and the pause near people). A contact proxy risks both aircraft; a loss of
+    separation both (one that became a contact within SEP_IN_CONTACT_S is priced as the contact); a
+    pack below its reserve in the air the one (one that came down within DOWN_AFTER_RESERVE_S is
+    priced as its down)."""
+    nm = costs.get("near_miss") or {}
+    if not tr or not tr.get("available"):
+        return {"available": False, "reason": "no truth samples", "usd": 0.0}
+    if not nm:
+        return {"available": False, "reason": "the cost list has no [near_miss]", "usd": 0.0}
+    contact_at = defaultdict(list)
+    for c in tr.get("contact_proxy") or []:
+        contact_at[tuple(sorted(str(u) for u in c.get("uids") or []))].append(float(c["t"]))
+    down_at: dict[str, list[float]] = defaultdict(list)
+    for d in tr.get("down") or []:
+        down_at[str(d.get("uid"))].append(float(d.get("t") or 0.0))
+    for d in tr.get("battery_empty") or []:
+        if d.get("airborne"):
+            down_at[str(d.get("uid"))].append(float(d.get("t") or 0.0))
+    out: dict[str, Any] = {"available": True, "by_kind": {}, "usd_range": {lv: 0.0 for lv in PAUSE_LEVELS}}
+    sigma = nm.get("reserve_sigma_pct") or {}
+
+    def reserve_p(e: dict[str, Any], lv: str) -> float:
+        """P(a real pack runs out | the least true charge it flew at): the chance the real pack held
+        less than the model by more than that, its shortfall half-normal with `reserve_sigma_pct`."""
+        s = _num(sigma.get(lv)) or _num(sigma.get("central"))
+        low = _num(e.get("min_air_pct"))
+        if s is None or s <= 0 or low is None:
+            return 0.0
+        return 0.5 * math.erfc(max(0.0, low) / (s * math.sqrt(2.0)))
+    for kind, key, n_air in NEAR_MISS_KINDS:
+        prob = nm.get(f"{kind}_probability") or ({lv: None for lv in PAUSE_LEVELS} if kind == "reserve" and sigma else {})
+        if not isinstance(prob, dict) or (kind != "reserve" and _num(prob.get("central")) is None):
+            continue
+        rows, skipped = [], 0
+        for e in tr.get(key) or []:
+            t = float(e.get("t") or 0.0)
+            if kind == "separation" and any(t <= x <= t + SEP_IN_CONTACT_S
+                                            for x in contact_at.get(tuple(sorted(str(u) for u in e.get("uids") or [])), [])):
+                skipped += 1
+                continue
+            if kind == "reserve" and (e.get("min_air_pct") is None or any(
+                    t <= x <= t + DOWN_AFTER_RESERVE_S for x in down_at.get(str(e.get("uid")), []))):
+                skipped += 1
+                continue
+            at = e.get("min_air_at") or e.get("at")
+            cls = where.of(float(at[0]), float(at[1])) if isinstance(at, (list, tuple)) and len(at) == 2 else "city"
+            plats = (e.get("platforms") or [e.get("platform")] * n_air)[:n_air]
+            loss = 0.0
+            for p in plats:
+                loss += (airframe_per_strike(costs, p or "delivery_drone", "fall") or 0.0) + \
+                    (harm_per_strike(costs, "fall", cls) or 0.0)
+            pause_lv = {lv: (pause_per_event(costs, schedule_per_hour, kind="fall", cls=cls, level=lv) or 0.0)
+                        for lv in PAUSE_LEVELS}
+            p_lv = {lv: (reserve_p(e, lv) if kind == "reserve" else
+                         float(_num(prob.get(lv)) or _num(prob.get("central")) or 0.0)) for lv in PAUSE_LEVELS}
+            usd = {lv: p_lv[lv] * (loss + pause_lv["central"]) for lv in PAUSE_LEVELS}
+            rows.append({"t_s": round(t, 1), "uids": e.get("uids") or [e.get("uid")], "place": cls,
+                         "probability": round(p_lv["central"], 6),
+                         **({"min_air_pct": e.get("min_air_pct")} if kind == "reserve" else {}),
+                         "loss_usd": round(loss + pause_lv["central"], 2), "usd": round(usd["central"], 2),
+                         "usd_low": round(usd["low"], 2), "usd_high": round(usd["high"], 2)})
+        tot = {lv: sum(r["usd" if lv == "central" else f"usd_{lv}"] for r in rows) for lv in PAUSE_LEVELS}
+        for lv in PAUSE_LEVELS:
+            out["usd_range"][lv] += tot[lv]
+        out["by_kind"][kind] = {"events": len(rows), "not_priced_here": skipped,
+                                "probability": prob if kind != "reserve" else {"reserve_sigma_pct": sigma},
+                                "usd": round(tot["central"], 2), "usd_range": {lv: round(x, 2) for lv, x in tot.items()},
+                                "rows": rows[:50]}
+    out["usd"] = round(out["usd_range"]["central"], 2)
+    out["usd_range"] = {lv: round(x, 2) for lv, x in out["usd_range"].items()}
+    return out
+
+
 # ---- flights into an active restriction ------------------------------------------------------------
 
 def incursions(m: Model, truth: list[dict[str, Any]], sd: Path | None, costs: dict[str, Any],
@@ -573,7 +660,7 @@ def compression_adjustment(shortfall: dict[str, Any], regime: dict[str, Any] | N
 def compute_risk(m: Model, run: dict[str, Any], truth: list[dict[str, Any]], value: dict[str, Any],
                  shortfall: dict[str, Any], cost: dict[str, Any], costs: dict[str, Any] | None,
                  platforms: dict[str, dict[str, Any]], places: dict[str, list[dict[str, Any]]],
-                 sd: Path | None) -> dict[str, Any]:
+                 sd: Path | None, tr: dict[str, Any] | None = None) -> dict[str, Any]:
     """The `risk` section: exposure, realised losses at the real rate, harm to people, the pause,
     incursions, and the bottom line with its sensitivity (METRICS.md section 8.6)."""
     if costs is None or not cost.get("available"):
@@ -587,6 +674,7 @@ def compute_risk(m: Model, run: dict[str, Any], truth: list[dict[str, Any]], val
     priced = set(exp.get("priced_by_exposure") or [])
     real = realised(cost.get("losses") or {}, costs, where, priced, sched_ph, regime)
     inc = incursions(m, truth, sd, costs, platforms)
+    near = near_misses(tr, costs, where, sched_ph)
     adj = compression_adjustment(shortfall, regime)
     others = cost.get("other_losses") or {}
     earned = _num(value.get("value_earned_usd")) if value.get("available") else None
@@ -602,9 +690,11 @@ def compute_risk(m: Model, run: dict[str, Any], truth: list[dict[str, Any]], val
         "third_party_harm": -(real["third_party_usd"] + float(exp.get("expected_third_party_usd") or 0.0)),
         "pause": -(real["pause_usd"] + float(exp.get("expected_pause_usd") or 0.0)),
         "regulatory": -float(inc.get("usd") or 0.0),
+        # measure-15: margins flown thin, the loss each risked (judged probabilities)
+        "near_misses": -float(near.get("usd") or 0.0),
         "compression_adjustment": adj["usd"],
     }
-    judged = ("third_party_harm", "pause", "regulatory")
+    judged = ("third_party_harm", "pause", "regulatory", "near_misses")
     ok = all(v is not None for v in lines.values())
 
     def total(scale_pen: float, scale_harm: float) -> float | None:
@@ -626,6 +716,7 @@ def compute_risk(m: Model, run: dict[str, Any], truth: list[dict[str, Any]], val
         "exposure": exp,
         "realised": real,
         "incursions": inc,
+        "near_misses": near,
         "compression_adjustment": adj,
         "third_party": {"usd": -lines["third_party_harm"], "realised_usd": real["third_party_usd"],
                         "expected_usd": exp.get("expected_third_party_usd"),
@@ -658,12 +749,13 @@ def compute_risk(m: Model, run: dict[str, Any], truth: list[dict[str, Any]], val
             "order_hours": None if oh is None else round(oh, 4),
             "sensitivity": sens,
             "sensitivity_note": ("low and high scale the commitments' penalties and the judged harm lines (harm to "
-                                 "people, the pause, the regulatory) by 0.5 and 2 together; a single bottom line is "
-                                 "never a ranking without this range and the interval over seeds"),
+                                 "people, the pause, the regulatory, the margins flown thin) by 0.5 and 2 together; a "
+                                 "single bottom line is never a ranking without this range and the interval over seeds"),
             "how": ("value earned less the penalties, the operating cost counted here (the rostered operator, the "
                     "vehicles, energy, hub handling), the vehicles down that exposure does not price (at the real "
                     "rate), every other priced loss, the airframe risk by exposure (at the real rate), the expected "
-                    "harm to people, the expected pause and the expected regulatory penalty; plus the value and "
+                    "harm to people, the expected pause, the expected regulatory penalty and the loss the margins "
+                    "flown thin risked (contacts, separation below its minimum, a reserve breached); plus the value and "
                     "penalties a compressed hazard's parcels lost, scaled to the real rate. A contribution, not an "
                     "operator's margin: no overheads"),
         },

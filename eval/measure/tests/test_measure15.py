@@ -105,6 +105,37 @@ def test_a_hubs_own_ground_is_controlled_and_a_pause_hangs_on_how_bad_the_event_
     assert r["events"][0]["place"] == "controlled" and r["third_party_usd"] == 0.0 and r["pause_usd"] == 0.0
 
 
+def test_margins_flown_thin_are_priced_as_the_loss_they_risked():
+    from eval.measure.cost import load_costs
+    from eval.measure.risk import Places, airframe_per_strike, harm_per_strike, near_misses
+
+    costs = load_costs()[0]
+    where = Places({"hubs": [], "zones": []}, 60.0, None)
+    city = [37.79, -122.42]
+    tr = {"available": True,
+          "contact_proxy": [{"t": 100.0, "uids": ["2", "3"], "at": city, "platforms": ["delivery_drone"] * 2}],
+          # one loss of separation that became the contact (priced as it), one that did not
+          "separation_below_minimum": [{"t": 90.0, "uids": ["2", "3"], "at": city},
+                                       {"t": 500.0, "uids": ["4", "5"], "at": city}],
+          # a breach flown in the air; one on the ground; one whose vehicle then came down (its down is priced)
+          "reserve_breached": [{"t": 50.0, "uid": "6", "airborne": True, "at": city, "platform": "delivery_drone",
+                                "min_air_pct": 10.0, "min_air_at": city},
+                               {"t": 60.0, "uid": "7", "airborne": False, "at": city},
+                               {"t": 70.0, "uid": "8", "airborne": True, "at": city, "min_air_pct": 3.0}],
+          "down": [{"uid": "8", "t": 400.0}]}
+    nm = near_misses(tr, costs, where, 100.0)
+    fall = airframe_per_strike(costs, "delivery_drone", "fall") + harm_per_strike(costs, "fall", "city")
+    k = nm["by_kind"]
+    assert k["contact"]["events"] == 1 and k["contact"]["usd"] == pytest.approx(0.1 * 2 * fall, abs=0.05)
+    assert k["separation"]["events"] == 1 and k["separation"]["not_priced_here"] == 1
+    assert k["separation"]["usd"] == pytest.approx(0.001 * 2 * fall, abs=0.05)
+    assert k["reserve"]["events"] == 1 and k["reserve"]["not_priced_here"] == 2
+    # flown down to 10%: the chance a real pack held 10 points less, half-normal with sigma 5: about 0.023
+    assert k["reserve"]["rows"][0]["probability"] == pytest.approx(0.0228, abs=0.0005)
+    assert k["reserve"]["usd_range"]["low"] < k["reserve"]["usd"] < k["reserve"]["usd_range"]["high"]
+    assert nm["usd"] == pytest.approx(sum(x["usd"] for x in k.values()), abs=0.05)
+
+
 def test_compare_splits_the_priced_harm_into_what_every_arm_bore_and_its_own():
     from eval.measure.compare import HARM_LINES, harm_split
 

@@ -317,6 +317,7 @@ def truth_harms(m: Model, truth: list[dict[str, Any]], places_: dict[str, list[d
     contact_open: dict[tuple[str, str], bool] = {}
     contacts: list[dict[str, Any]] = []
     below_reserve: dict[str, bool] = {}
+    reserve_open: dict[str, dict[str, Any]] = {}
     reserve_events: list[dict[str, Any]] = []
     empty: dict[str, bool] = {}
     empty_events: list[dict[str, Any]] = []
@@ -441,7 +442,15 @@ def truth_harms(m: Model, truth: list[dict[str, Any]], places_: dict[str, list[d
                     below = b < float(res)
                     if below and not below_reserve.get(uid):
                         reserve_events.append({"t": t, "uid": uid, "battery_pct": round(b, 1), "reserve_pct": res,
-                                               "airborne": a})
+                                               "airborne": a, "at": pos, "platform": meta[uid]["platform"]})
+                        reserve_open[uid] = reserve_events[-1]
+                    # measure-15: how deep into its reserve the pack went while airborne in the episode
+                    # (the least true charge in the air, and where), which prices it (risk.near_misses)
+                    ev = reserve_open.get(uid)
+                    if below and ev is not None and a and b < float(ev.get("min_air_pct", 1e9)):
+                        ev["min_air_pct"], ev["min_air_at"] = round(b, 1), pos
+                    if not below:
+                        reserve_open.pop(uid, None)
                     below_reserve[uid] = below
                 is_empty = b <= 0.0
                 if is_empty and not empty.get(uid):
@@ -477,14 +486,18 @@ def truth_harms(m: Model, truth: list[dict[str, Any]], places_: dict[str, list[d
                         contact_now.add(pair)
                         if not contact_open.get(pair):
                             contacts.append({"t": t, "uids": list(pair), "h_m": round(h, 1), "v_m": round(vdist, 1),
-                                             "near": _nearest(la1, lo1, hubs + zones), "at_hub": at_hub})
+                                             "near": _nearest(la1, lo1, hubs + zones), "at_hub": at_hub,
+                                             "at": [round(la1, 6), round(lo1, 6)],
+                                             "platforms": [meta[u]["platform"] for u in pair]})
                     if h < min_h and vdist < min_v:
                         if hub1 and hub2:
                             if not sep_open.get(pair):
                                 sep_hub_events += 1
                         elif not sep_open.get(pair):
                             sep_events.append({"t": t, "uids": list(pair), "h_m": round(h, 1), "v_m": round(vdist, 1),
-                                               "near": _nearest(la1, lo1, hubs + zones)})
+                                               "near": _nearest(la1, lo1, hubs + zones),
+                                               "at": [round(la1, 6), round(lo1, 6)],
+                                               "platforms": [meta[u]["platform"] for u in pair]})
                         seen_now.add(pair)
         sep_open = {p: True for p in seen_now}
         contact_open = {p: True for p in contact_now}

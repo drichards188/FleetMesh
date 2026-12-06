@@ -241,6 +241,8 @@ HEADLINE: list[tuple[str, str, Callable[[dict[str, Any]], Any], bool | None]] = 
     ("third_party_usd", "harm to people, expected (VSL; judged inputs), $", lambda m: _g(m, "risk", "third_party", "usd"),
      False),
     ("pause_usd", "operations paused after a tier 1 event, expected, $", lambda m: _g(m, "risk", "pause", "usd"), False),
+    ("near_misses_usd", "margins flown thin (contacts, separation below its minimum, a reserve breached), the loss "
+     "they risked (judged probabilities), $", lambda m: _g(m, "risk", "near_misses", "usd"), False),
     ("regulatory_usd", "flights into an active restriction, expected penalty, $",
      lambda m: _g(m, "risk", "incursions", "usd"), False),
     # measure-15: the priced harm split by whether the arms could change it (HARM_LINES; harm_split)
@@ -258,7 +260,8 @@ HEADLINE: list[tuple[str, str, Callable[[dict[str, Any]], Any], bool | None]] = 
 
 
 # measure-15: the bottom line's lines of priced harm (risk.bottom_line.lines_usd, each 0 or less)
-HARM_LINES = ("vehicles_down_realised", "risk_by_exposure_airframe", "third_party_harm", "pause", "regulatory")
+HARM_LINES = ("vehicles_down_realised", "risk_by_exposure_airframe", "third_party_harm", "pause", "regulatory",
+              "near_misses")
 
 
 def harm_split(ms: list[tuple[Path, dict[str, Any]]]) -> None:
@@ -266,18 +269,20 @@ def harm_split(ms: list[tuple[Path, dict[str, Any]]]) -> None:
     (scenario, seed, scale, sites): the part every one of them bore (for each line of HARM_LINES the
     least any of them was charged: the weather and the strikes the seed drew, which no arm's
     decisions removed) and the rest, its own. Set on each run as `harm_split`; none where the seed
-    has one run only."""
+    has one run only. A line a run's measures lack (from before it was priced) counts 0."""
     by: dict[tuple[Any, ...], list[dict[str, Any]]] = defaultdict(list)
     for _, m in ms:
-        lines = _g(m, "risk", "bottom_line", "lines_usd") or {}
-        if all(_num(lines.get(k)) is not None for k in HARM_LINES):
+        if _num((_g(m, "risk", "bottom_line", "lines_usd") or {}).get("third_party_harm")) is not None:
             by[_key_pair(m)].append(m)
+
+    def line(m: dict[str, Any], k: str) -> float:
+        return float(_num(m["risk"]["bottom_line"]["lines_usd"].get(k)) or 0.0)
     for xs in by.values():
         if len(xs) < 2:
             continue
-        floor = {k: max(float(m["risk"]["bottom_line"]["lines_usd"][k]) for m in xs) for k in HARM_LINES}
+        floor = {k: max(line(m, k) for m in xs) for k in HARM_LINES}
         for m in xs:
-            own = {k: float(m["risk"]["bottom_line"]["lines_usd"][k]) for k in HARM_LINES}
+            own = {k: line(m, k) for k in HARM_LINES}
             m["harm_split"] = {"runs": len(xs), "same_usd": round(sum(floor.values()), 2),
                                "differs_usd": round(sum(own[k] - floor[k] for k in HARM_LINES), 2),
                                "by_line": {k: {"same_usd": round(floor[k], 2), "differs_usd": round(own[k] - floor[k], 2)}

@@ -43,6 +43,13 @@ definition:
   meanwhile for a material share of its wait, is charged to `stand_down` by play, so the
   compression adjustment brings it to the real rate of the strike the stand-down answered, as its
   inspections are. measure-13 left it on `capacity`, at the compressed rate.
+- **Margins flown thin are priced** (section 8.6, sim/costs.toml [near_miss]): a contact proxy, a
+  separation below its minimum off a hub and a reserve breached in the air, each that did not end
+  in a loss, cost the loss it risked: a judged probability (contact 0.1, separation 0.001, a
+  reserve by how low the pack went with a 5% sigma) x the aircraft it would bring down, falling
+  where it was. measure-13 counted them and priced none, so an arm that flew packs to 7% or
+  aircraft inside the minimum paid nothing for it. A new judged line, `near_misses`, with its
+  range; each reserve breach now records the least charge it flew at (`min_air_pct`).
 - **A hub's own ground is controlled, and a pause hangs on how bad the event was** (section 8.6,
   sim/costs.toml 2026-12-09): a hub's pad and apron (within its `radius_m`) are SORA's controlled
   ground, density x `controlled_factor` (0, range 0 to 0.25, a judgement), no tier 1 event and no
@@ -1332,7 +1339,7 @@ whether or not a job was made. It carries no penalty (no promise was made) and i
 | 2 | `aground` | a vessel aground (the truth's `aground`: its keel on the bottom) with no one aboard (its platform has no `crew` and no `seats`): damage to it and its cargo. One episode from when it touches until it floats again for 60 s or more (`events.aground`: when, until, whether its receiver was spoofed, how far its own position was off) |
 | 1 | `aground_with_people` | the same for a vessel whose platform has `crew` or `seats` (risk-matrix.md section 3). The truth does not say whether riders were aboard, so a platform with seats counts as carrying them |
 | 3 | `separation_below_minimum` | two of our aircraft, both airborne, closer than the policy's `air_air_h_m` horizontally and `air_air_v_m` vertically (logged in `run.started`; 50 m and 30 m), not both inside a hub's radius. Pairs at a hub are counted apart (`truth.separation_below_minimum_at_hubs`): the hub sequences its own pads |
-| 3 | `reserve_breached` | a vehicle's battery below its energy reserve (the policy's `reserve_pct` for its kind: copter 25%, plane 20%, car 15%, boat 20%), airborne or not |
+| 3 | `reserve_breached` | a vehicle's battery below its energy reserve (the policy's `reserve_pct` for its kind: copter 25%, plane 20%, car 15%, boat 20%), airborne or not; from measure-15 each also records the least true charge it flew at in the episode (`min_air_pct`, `min_air_at`), which prices it (section 8.6) |
 | 3 | `landed_away_from_hub` | an aircraft airborne at one sample and not at the next, outside every hub's landing zone (its radius + 30 m, the one definition above, scenario.py `hub_at`) and not within a drop zone's radius + 30 m, and not one that came down (counted above); with measure-11, also each failsafe landing away (`landed_away`) not over people. Whether the place is populated is not known (no populated areas in the area set) |
 | 3 | `vessel_below_minimum` | one of our vessels under way (0.5 m/s or more) closer than the policy's `surface_surface_m` (30 m) to another vessel, horizontally, in the truth (the runner's `traffic_nearest`: the nearest of the traffic simulator's vessels, every 10 s). One episode per vessel and other vessel. Null for a run whose truth has no other traffic (one from before measure-7, or none). Every vessel counts against the small-craft minimum, a ship as a point at its reported position, so a ship's length is not in it |
 
@@ -1773,6 +1780,7 @@ maker publishes a delivery aircraft's price or upkeep.
 | a failed first attempt (8.6) | $5 for the contact and re-booking | judgement, range $2 to $17 (a 2020 retail survey, vendor-cited, low) |
 | harm to people (8.6) | VSL $14.2 million; MAIS fractions 0.003, 0.047, 0.105, 0.266, 0.593, 1; 0.00719 people a m2 | DOT revised VSL guidance, 2025 base year (P, high); DOT's MAIS fractions as FMCSA applies them (P, high); Census QuickFacts San Francisco 2020 (P, high); the exposed share 0.5, crash area 2 m2, near-place factor 2, controlled-ground factor 0 on a hub's own ground (measure-15: range 0 to 0.25; SORA's controlled ground area and 14 CFR 107.39 for the idea, P, high) and the injuries a person struck suffers are judgements |
 | a pause after a tier 1 event (8.6) | 2 days x 11 h x the schedule's value an hour of orders; 60 days as the long case | Amazon's 2-day Tolleson pause, Oct 2025 (S, medium), and its January to March 2025 pause (S, medium); from measure-15 its probability by the event: 1 if anyone is hurt (14 CFR 107.9 makes it reportable, P, high), else a judgement, 0.5 for a fall (0.25 to 1) and 0.1 for a canopy (0.02 to 0.3) |
+| a margin flown thin (8.6, measure-15) | P(loss) x the aircraft it would bring down, falling where it was | judgements: a contact 0.1 (0.006 to 0.5), a separation below its minimum 0.001 (0.0001 to 0.01), a reserve breached by the least charge flown at, the real pack's shortfall half-normal with sigma 5% (3 to 10; a state-of-charge estimate is commonly specified within a few percent, S, low) |
 | a flight into an active restriction (8.6) | $75,000 x 0.1 | FAA maximum civil penalty for a company, Federal Register 30 Dec 2024 (P, high); the chance it is enforced a judgement, range 0.02 to 0.5 |
 | a hull deductible | not charged | the whole replacement is charged; a deductible on top would count one loss twice (SkyWatch, DJI Enterprise: 5 to 15% of value, S, low) |
 
@@ -2058,6 +2066,34 @@ found to cite). So P is about 0.51 for a fall near people and 0.11 for a canopy.
 the central; `usd_range` gives the pause at the low and high, `probability_by_kind` and
 `per_tier_1_event_usd_by_kind` each level, and each exposure row `expected_pause_usd_range`.
 
+**Margins flown thin (`risk.near_misses`, measure-15).** A margin flown thin that did not end in a
+loss in the run is priced as the loss it risked: P(loss | the event) x what the loss costs, each
+aircraft it would bring down falling where it was (its airframe as a fall, the expected harm to
+people of a fall at that place, the pause of a fall near people). The simulator models no
+collision, and a pack exactly as its model says; the probabilities (sim/costs.toml [near_miss],
+judgements with low, central and high) stand for what it leaves out:
+
+- a **contact proxy** (section 4, tier 1): both aircraft, 0.1 (0.006, the chance two 1.2 m
+  aircraft placed at random in the proxy's box touch, to 0.5);
+- a **separation below its minimum** off a hub (section 4) that came no closer than the proxy:
+  both aircraft, 0.001 (0.0001 to 0.01; about 0.0005 from a relative position error of 2.8 m and
+  a closest sampled approach of 5 to 50 m, more for the second between samples). One that became a
+  contact within `SEP_IN_CONTACT_S` (300 s) is priced as the contact;
+- a **reserve breached** (section 4): a pack whose true charge went below its reserve while
+  airborne, its vehicle not down within `DOWN_AFTER_RESERVE_S` (1,800 s) after (a down is priced
+  as itself): one aircraft, falling where it flew lowest, with the chance a real pack held less
+  than the model by more than the least charge it flew at (`min_air_pct`, recorded on each breach
+  from measure-15), the shortfall half-normal with `reserve_sigma_pct` 5% of capacity (3 to 10).
+  So a pack flown to 20% risks about 3 in 100,000, to 10% about 2 in 100, to 5% about 16 in 100.
+
+`by_kind` gives each kind's events priced, those left to another line (`not_priced_here`), its
+probability, and its dollars at each level (`usd_range`), each event with its place, probability
+and the loss it risked. The line (`near_misses`) is a judged line: the sensitivity halves and
+doubles it with the others. On harbour-city-day seed 21 the careful arm's three losses of separation
+near a hub cost $628 and its eight reserve breaches $2,037 (one pack flown to 6.7%: $1,359), so its
+bottom line falls from $288 to below zero; the measure says those margins were thin, from figures
+that are judgements.
+
 **Regulatory (`risk.incursions`).** Each vehicle airborne inside a restriction the scenario publishes
 (events.toml `[[fault]]` with a `restriction` effect and a `circle`), from `at_s` + `notice_s` for
 `duration_s`, more than `grace_s` (60 s) after it came into force, once per vehicle and
@@ -2095,17 +2131,20 @@ that was done, for the pack batch.
                   - the airframe risk by exposure
                   - harm to people (realised at the real rate and expected)
                   - the pause - the regulatory penalty
+                  - the margins flown thin (measure-15)
                   + the compression adjustment
 
 `lines_usd` gives each line, `usd` the sum, `usd_per_order_hour` over hours of orders, and
 `sensitivity` the same with the penalties and the judged harm lines (harm to people, the pause, the
-regulatory) halved (`low`) and doubled (`high`). It is a contribution, not an operator's margin (no
+regulatory, and from measure-15 the margins flown thin) halved (`low`) and doubled (`high`). It is a
+contribution, not an operator's margin (no
 crews, insurance, leases). **No arm is ranked on it alone**: compare and the page give it with that
 range and the interval over seeds, and the counts of harm beside it.
 
 **What the world does not log yet, so is not priced:** a population layer (how many people are
-below each vehicle on land: `people_class` says only water or land), a collision (the contact proxy
-is counted, never priced), and a restriction drawn as a polygon.
+below each vehicle on land: `people_class` says only water or land), a collision (from measure-15
+the contact proxy is priced as the loss it risked, a judged probability, not as a collision), and a
+restriction drawn as a polygon.
 
 ## 9. The queueing baseline (`queue`; evaluation.md section 3.2)
 

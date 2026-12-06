@@ -453,6 +453,15 @@ def _text_risk(r: dict[str, Any]) -> list[str]:
             L.append(f"  {h['id']} ({h['type']}): {h.get('reason')}")
     tp = r.get("third_party") or {}
     L.append(f"  harm to people per fall: {tp.get('per_fall_usd')}; under a canopy: {tp.get('per_canopy_usd')}")
+    # measure-15: the pause's range, and the margins flown thin with theirs
+    pr = (r.get("pause") or {}).get("usd_range") or {}
+    if pr:
+        L.append(f"  pause: {_usd(pr.get('central'))} (low {_usd(pr.get('low'))}, high {_usd(pr.get('high'))})")
+    nm = r.get("near_misses") or {}
+    for k, x in (nm.get("by_kind") or {}).items():
+        rg = x.get("usd_range") or {}
+        L.append(f"  margins flown thin, {k}: {x.get('events')} priced, {_usd(rg.get('central'))} (low "
+                 f"{_usd(rg.get('low'))}, high {_usd(rg.get('high'))})")
     return L
 
 

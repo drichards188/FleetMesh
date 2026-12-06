@@ -263,7 +263,7 @@ def compute_dir(rd: RunDir, costs_path: Path | None = None) -> dict[str, Any]:
     shortfall = compute_shortfall(m, outcomes, rd.audit.records)
     by_parcel = shortfall.pop("_cause_by_parcel", {})
     # measure-12: risk priced by exposure and at the real rate, harm to people, and the bottom line
-    risk = compute_risk(m, run, rd.truth, value, shortfall, cost, costs, platforms, pl, sd)
+    risk = compute_risk(m, run, rd.truth, value, shortfall, cost, costs, platforms, pl, sd, tr=tr)
     return {
         "version": VERSION,
         "header": header(rd, m, n_veh, cost),
