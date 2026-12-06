@@ -411,7 +411,15 @@ CAREFUL_ACTIONS = ("approve", "reject", "leave")
 # of these, look again after `relook_s`), `controls` (the alert's controls to take, by id, those it
 # offers, in order; `a|b`: the first of them it offers), `follow` (take the control the officer
 # recommended for it), `ack`.
-ALERT_KEYS = {"name", "kinds", "causes", "nav", "relook_s", "controls", "follow", "ack", "reason", "longer_than_s"}
+ALERT_KEYS = {"name", "kinds", "causes", "nav", "relook_s", "controls", "follow", "ack", "reason", "longer_than_s",
+              "severities", "open_for_s", "again_when_open_s"}
+# 2026-12-07: `severities` (the alert's severity is one of these: a parcel at risk is high when its
+# lateness is a harm, medium when only a courier still makes it); `open_for_s` (the alert has stood
+# at least this long, s, or "courier": as long as a ground courier takes, read from the card's
+# divert control, else the policy's [couriers]); `again_when_open_s` (after its controls, look again
+# once the alert has stood this long, same values): together a rent-or-buy rule, a slow remedy
+# bought only once waiting has cost as long as the remedy takes
+COURIER_TRIP_M = 2000.0  # the card states a courier's time for a 2 km trip (rules 28 COURIER_TIMES_SINCE)
 
 
 class TableError(ValueError):
@@ -460,9 +468,13 @@ def load_table(path: Path | str | None = None) -> dict:
             raise TableError(f"{path}: alert rule {i} ({r.get('name')}): unknown key(s) {sorted(bad)}")
         if not r.get("name") or not str(r.get("reason") or "").strip():
             raise TableError(f"{path}: alert rule {i} needs a name and a reason")
-        for k in ("kinds", "causes", "nav", "controls"):
+        for k in ("kinds", "causes", "nav", "controls", "severities"):
             if k in r and not (isinstance(r[k], list) and all(isinstance(x, str) for x in r[k])):
                 raise TableError(f"{path}: alert rule {r['name']}: {k} is a list of strings")
+        for k in ("open_for_s", "again_when_open_s"):
+            v = r.get(k)
+            if k in r and not (v == "courier" or (isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0)):
+                raise TableError(f"{path}: alert rule {r['name']}: {k} is seconds, 0 or more, or \"courier\"")
     alert_default = raw.get("alert_default") or (after or {}).get("alert_default") \
         or {"ack": True, "reason": "read it: no rule of mine answers it"}
     default = raw.get("default") or (after or {}).get("default") or {"action": "leave", "reason": "not covered by the table"}
@@ -597,10 +609,44 @@ def careful_rule(card: dict | None, table: dict) -> dict:
             "margins": margins_read}
 
 
-def alert_rule(alert: dict, table: dict, advised: bool = True) -> dict:
+def courier_s_of(alert: dict | None, fallback: float | None = None) -> float | None:
+    """How long a ground courier takes, as the card says it (rules 28: a divert-to-courier control
+    says "about N min for a 2 km trip"), else `fallback` (the policy's [couriers])."""
+    for c in (alert or {}).get("controls") or []:
+        if not isinstance(c, dict) or c.get("id") != "divert_courier":
+            continue
+        m = re.search(r"about (\d+(?:\.\d+)?) min for a", str(c.get("why") or ""))
+        if m:
+            return float(m.group(1)) * 60.0
+    return fallback
+
+
+def policy_courier_s(policy: dict | None) -> float | None:
+    """A courier's time for the card's 2 km trip from the policy's `[couriers]` (rules 28: collection,
+    then the streets' detour at the courier's speed), or None where the policy names none."""
+    c = (policy or {}).get("couriers")
+    if not isinstance(c, dict):
+        return None
+    try:
+        return float(c["pickup_s"]) + COURIER_TRIP_M * float(c.get("detour", 1.0)) / float(c["speed_mps"])
+    except (KeyError, TypeError, ValueError, ZeroDivisionError):
+        return None
+
+
+def stood_s(alert: dict | None, now_epoch: float | None) -> float | None:
+    """How long an alert has stood (its `since_t` to now), or None where either is unknown."""
+    since = (alert or {}).get("since_t")
+    if now_epoch is None or not isinstance(since, (int, float)) or isinstance(since, bool):
+        return None
+    return max(0.0, now_epoch - float(since))
+
+
+def alert_rule(alert: dict, table: dict, advised: bool = True, now_epoch: float | None = None,
+               courier_s: float | None = None) -> dict:
     """The first `[[alert]]` rule an alert matches (else `[alert_default]`). A `follow` rule matches
     only an alert the officer `advised` on (a control recommended for it): with none, the person's
-    own rules answer it (2026-12-06; until then the follower acknowledged it and did nothing)."""
+    own rules answer it (2026-12-06; until then the follower acknowledged it and did nothing).
+    `now_epoch` and `courier_s` (a courier's time, s) are what `open_for_s` reads."""
     for r in table.get("alerts") or []:
         if r.get("follow") and not advised:
             continue
@@ -608,10 +654,17 @@ def alert_rule(alert: dict, table: dict, advised: bool = True) -> dict:
             continue
         if "causes" in r and alert.get("cause") not in r["causes"]:
             continue
+        if "severities" in r and alert.get("severity") not in r["severities"]:
+            continue
         # a hub out for longer than this by its own estimate (none given: longer)
         if "longer_than_s" in r and isinstance(alert.get("restore_in_s"), (int, float)) \
                 and alert["restore_in_s"] <= float(r["longer_than_s"]):
             continue
+        if "open_for_s" in r:
+            need = courier_s if r["open_for_s"] == "courier" else float(r["open_for_s"])
+            age = stood_s(alert, now_epoch)
+            if need is None or age is None or age + 1e-6 < need:
+                continue
         return {"name": r["name"], **r}
     return {"name": "alert-default", **(table.get("alert_default") or {"ack": True, "reason": "read"})}
 
@@ -690,9 +743,12 @@ class CarefulArm(Arm):
         # hub's least margin over time (the play table's worsening)
         self.play_codes: list[str] | None = None
         self.trend: dict[str, list[tuple[float, float]]] = {}
+        self.epoch = 0.0
+        self.courier_fallback_s: float | None = None
 
     def begin(self, ctx: dict) -> None:
         super().begin(ctx)
+        self.epoch = float(ctx.get("epoch") or 0.0)
         get = ctx.get("get")
         if get is None:
             return
@@ -704,6 +760,8 @@ class CarefulArm(Arm):
         plays = (doc if isinstance(doc, dict) else {}).get("plays")
         if isinstance(plays, dict):
             self.play_codes = [str(c) for c in plays.get("codes") or []]
+        # a courier's time where a card does not say it (rules 28 [couriers])
+        self.courier_fallback_s = policy_courier_s(doc if isinstance(doc, dict) else {})
         if self.clock != "charged":
             return
         per = ((doc if isinstance(doc, dict) else {}).get("console") or {}).get("script_handling_s")
@@ -754,7 +812,10 @@ class CarefulArm(Arm):
             return [Action("ack", task.key, reason="", handling_s=self.hk["alert"], card=task.card,
                            dropped="left the Inbox before the decision", extra=extra)]
         offered0 = {str(c.get("id")): c for c in now.get("controls") or [] if isinstance(c, dict)}
-        r = alert_rule(now, self.table, advised=bool(self._recommended_controls(inbox, aid, offered0)))
+        now_epoch = self.epoch + t
+        courier_s = courier_s_of(now, self.courier_fallback_s)
+        r = alert_rule(now, self.table, advised=bool(self._recommended_controls(inbox, aid, offered0)),
+                       now_epoch=now_epoch, courier_s=courier_s)
         reason = str(r.get("reason") or "").strip()
         if r.get("nav") and now.get("nav") not in r["nav"]:
             # not yet: look again after a while (the time spent reading is spent)
@@ -762,6 +823,13 @@ class CarefulArm(Arm):
             return [Action("leave", task.key, reason=f"{reason} (its navigation is {now.get('nav')}: look again)",
                            handling_s=self.hk["alert"], card=now, extra={**extra, "rule": r["name"]})]
         self.alerts_done[aid] = float("inf")
+        if "again_when_open_s" in r:
+            # look again once the alert has stood this long (a remedy bought only once waiting has
+            # cost as much time as it takes)
+            want = courier_s if r["again_when_open_s"] == "courier" else float(r["again_when_open_s"])
+            age = stood_s(now, now_epoch)
+            if want is not None and age is not None and want > age:
+                self.alerts_done[aid] = t + (want - age)
         offered = {str(c.get("id")): c for c in now.get("controls") or [] if isinstance(c, dict)}
         wanted: list[dict] = []
         if r.get("follow"):
@@ -932,6 +1000,12 @@ class CarefulArm(Arm):
         pend = {item_key(c): c for c in cards}
         for k in pend:
             self.seen.setdefault(k, t)
+        # an alert that left the Inbox and is raised again under the same id is a new one, read
+        # afresh (2026-12-07: until then a second failed return of one vehicle was never read)
+        present = {str(a.get("id")) for a in inbox.get("alerts") or [] if isinstance(a, dict)}
+        for aid in [a for a in self.alerts_done if a not in present]:
+            del self.alerts_done[aid]
+        self.notices_read = {k for k in self.notices_read if k[0] in present}
         self.counts["max_queue"] = max(self.counts["max_queue"], sum(1 for k in pend if k not in self.attempted))
         incidents = [i for i in inbox.get("incidents") or [] if isinstance(i, dict)]
         out: list[Action] = []

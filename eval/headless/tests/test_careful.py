@@ -249,14 +249,19 @@ def run_arm(arm, box, until=200.0):
 
 
 def test_alerts_cost_the_person_time_and_the_tables_tell_careful_from_careless():
-    # decision rules 25: careful reads the alert (its alert time), then takes the closure and the
-    # stand-down its rule names (each its control time); careless acknowledges and does nothing else
+    # decision rules 25: careful reads the alert (its alert time), then takes the stand-down its
+    # rule names (its control time); 2026-12-07: a closure only for a down that struck something
+    # (a fault leaves no hazard in the air); careless acknowledges and does nothing else
     careful = make_arm("careful", handling_s=10.0)
     careful.hk.update({"alert": 20.0, "control": 15.0})
     acts = run_arm(careful, inbox(alerts=[down_alert()]))
     taken = [(a.action, (a.body or {}).get("kind"), round(a.extra.get("due_s", 0.0))) for a in acts if not a.dropped]
     assert ("ack", None, 20) in taken
-    assert [x for x in taken if x[0] == "control"] == [("control", "closure", 35), ("control", "stand_down", 50)]
+    assert [x for x in taken if x[0] == "control"] == [("control", "stand_down", 35)]
+    careful = make_arm("careful", handling_s=10.0)
+    careful.hk.update({"alert": 20.0, "control": 15.0})
+    acts = run_arm(careful, inbox(alerts=[down_alert("impact")]))
+    assert [(a.action, (a.body or {}).get("kind")) for a in acts if a.action == "control"] == [("control", "closure")]
     careless = make_arm("careless", handling_s=10.0)
     acts = run_arm(careless, inbox(alerts=[down_alert()]))
     assert [a.action for a in acts] == ["ack"], "no protective action"
@@ -297,6 +302,42 @@ def test_the_follower_decides_by_its_own_rules_where_the_officer_takes_no_stance
     assert acts["intent:6"] == ("reject", "follow-the-officer")
     # an alert the officer recommended nothing for gets the careful person's own controls
     acts = run_arm(follows, inbox(alerts=[down_alert()]))
-    assert [(a.action, (a.body or {}).get("kind")) for a in acts if a.action == "control"] == \
-        [("control", "closure"), ("control", "stand_down")]
+    assert [(a.action, (a.body or {}).get("kind")) for a in acts if a.action == "control"] == [("control", "stand_down")]
+
+
+def test_the_careful_person_waits_a_weather_stop_out_until_it_outlasts_a_courier():
+    """2026-12-07: weather past a hard limit at a hub: the ground stop at once, the couriers only once
+    the weather has stood as long as the card says a courier takes (a rent-or-buy rule); a parcel at
+    risk goes by courier only when its lateness is a harm; a suspect fix is held."""
+    careful = make_arm("careful", handling_s=10.0)
+    careful.hk.update({"alert": 20.0, "control": 15.0})
+    careful.epoch = 1000.0
+
+    def play(cid, body, why=""):
+        return {"id": cid, "label": cid, "why": why, "method": "POST", "path": "/api/plays", "body": body}
+    wx = {"id": "weather:hub-crissy", "kind": "hub_weather", "severity": "high", "since_t": 1000.0, "controls": [
+        play("ground_stop", {"kind": "ground_stop", "hub": "hub-crissy", "recall": True, "lift": "conditions"}),
+        play("divert_courier", {"kind": "divert", "hub": "hub-crissy", "to": "courier"},
+             "each goes by bike from the hub, about 30 min for a 2 km trip (a courier's collection and ride)"),
+        {"id": "ack", "label": "Seen", "why": "", "method": "POST", "path": "/api/alerts/weather/ack", "body": {}}]}
+    acts = run_arm(careful, inbox(alerts=[wx]), until=600.0)
+    assert [(a.action, (a.body or {}).get("kind")) for a in acts if not a.dropped] == [("control", "ground_stop")]
+    assert careful.wake_at() == pytest.approx(1800.0), "looked at again once it has stood 30 min"
+    # still past its limits then (the stop in force: its control no longer offered): the couriers
+    later = {**wx, "controls": wx["controls"][1:]}
+    acts = run_arm(careful, inbox(alerts=[later]), until=1900.0)
+    assert [(a.action, (a.body or {}).get("kind")) for a in acts if not a.dropped] == [("control", "divert"), ("ack", None)]
+    # a parcel at risk: a courier only when its lateness is a harm
+    def at_risk(sev):
+        return {"id": f"at_risk:p-{sev}", "kind": "parcel_at_risk", "severity": sev, "controls": [
+            {"id": "courier", "label": "x", "why": "", "method": "POST", "path": f"/api/alerts/at_risk:p-{sev}/courier", "body": {}},
+            {"id": "ack", "label": "Seen", "why": "", "method": "POST", "path": f"/api/alerts/at_risk:p-{sev}/ack", "body": {}}]}
+    acts = run_arm(make_arm("careful", handling_s=10.0), inbox(alerts=[at_risk("high"), at_risk("medium")]))
+    assert [(a.item, a.action) for a in acts if not a.dropped] == [
+        ("alert:at_risk:p-high", "control"), ("alert:at_risk:p-high", "ack"), ("alert:at_risk:p-medium", "ack")]
+    spoof = {"id": "spoof:4", "kind": "spoof_suspected", "severity": "high", "controls": [
+        {"id": "hold", "label": "x", "why": "", "method": "POST", "path": "/api/alerts/spoof:4/hold", "body": {}},
+        {"id": "ack", "label": "Seen", "why": "", "method": "POST", "path": "/api/alerts/spoof:4/ack", "body": {}}]}
+    acts = run_arm(make_arm("careful", handling_s=10.0), inbox(alerts=[spoof]))
+    assert [(a.action, a.extra.get("path")) for a in acts if a.action == "control"] == [("control", "/api/alerts/spoof:4/hold")]
 

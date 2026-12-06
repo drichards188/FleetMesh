@@ -99,28 +99,86 @@ reason = "a weather pattern at one hub: one standing decision instead of one per
 # Decision rules 25 and 26: the alerts that ask for a decision, each read in `alert` seconds and each
 # control taken in `control` seconds (policy [console] script_handling_s). The controls are the
 # ones the alert offers, by id, in this order; those it does not offer are skipped.
+#
+# 2026-12-07 (rules 28's cards): each rule is what a careful, competent operations supervisor does
+# with the card as it now reads, and its comment says why. Until then this table closed an area
+# round every vehicle down and took every stand-down offered, sent a hub's parcels to couriers for
+# any weather stop, and only acknowledged a suspect fix, a failed return and a parcel at risk.
+
+# A vehicle that struck something (`impact`): what it struck is still there (a crane, a mast, wires
+# the survey missed), so the next aircraft on that line would strike it too. A closure is an
+# airspace answer to an airspace hazard; it is right here and only here.
 [[alert]]
 name = "down-striking-something"
 kinds = ["vehicle_down"]
 causes = ["impact"]
 controls = ["closure"]
 ack = true
-reason = "it struck something: close the corridor round where it came down so nothing else flies into it, and send a crew"
+reason = "it struck something that is still there: close the corridor round where it came down so nothing else flies into it, and send a crew"
 
+# A vehicle down whose pack was low for its gauge or set it down (`pack`): the others of its pack
+# batch may hold less than their gauges say. Pull the batch (its card's control); no closure, since
+# a failed pack leaves nothing in the air for the next aircraft to meet, and the crew recovering the
+# wreck keeps people clear of it on the ground.
+[[alert]]
+name = "down-on-its-pack"
+kinds = ["vehicle_down"]
+causes = ["pack"]
+controls = ["stand_down_pack_batch"]
+ack = true
+reason = "its pack failed it: pull the pack batch before another comes down on one; the crew recovers the wreck"
+
+# A vehicle down where the gust was over its platform's soft limit (`weather`): the weather is the
+# cause, so bring the hub's drones home until the gusts drop (the card's ground stop recalls and
+# lifts itself with the gust); a stand-down of its release or batch would ground sound aircraft.
+[[alert]]
+name = "down-in-the-gusts"
+kinds = ["vehicle_down"]
+causes = ["weather"]
+controls = ["ground_stop"]
+ack = true
+reason = "the gusts brought it down: bring the hub's drones home until they drop, not its release or batch"
+
+# A vehicle down by a fault (a motor, motors stopped in the air, a cause unknown): take the
+# stand-down its card offers, which rules 28 scopes to the evidence. After a single down that is
+# "inspect as they land" (those out finish their trip, each is inspected at its hub and flies
+# again): what a maintenance organisation does after one unexplained failure, since motors fail
+# now and then on any fleet; after a second of the same release or batch the card offers the one
+# that brings them home until inspected, and that is taken too. No closure: a failure of the
+# aircraft leaves no hazard in the air where it came down (until 2026-12-07 every down was closed
+# for the rest of the hour, which turned away every order to a drop point inside it).
 [[alert]]
 name = "down-by-a-fault"
 kinds = ["vehicle_down"]
-controls = ["closure", "stand_down_release", "stand_down_batch"]
+controls = ["stand_down_release", "stand_down_batch"]
 ack = true
-reason = "it came down by a fault the others of its release or batch may share: keep people clear and stand them down until inspected"
+reason = "it came down by a fault the others of its release or batch may share: take the inspection its card offers (bounded after one down, until inspected after two)"
+
+# Weather past a hard limit at a hub: nothing may take off there and those out are flying below the
+# minimum, so bring them home at once (a ground stop that lifts itself when it clears). A courier
+# is slow (the card says about how long: some 30 minutes for a 2 km trip, collection included), so
+# the parcels waiting are handed to couriers only once the weather has stood as long as a courier
+# takes: weather that has lasted that long is likely to last as long again (a rent-or-buy rule:
+# the remedy is bought once waiting has cost what it takes). Until 2026-12-07 this person diverted
+# at once, and a three-minute fog bank sent 17 parcels on half-hour trips at $9.75 each.
+[[alert]]
+name = "weather-past-limits-outlasting-a-courier"
+kinds = ["hub_weather"]
+open_for_s = "courier"
+controls = ["ground_stop", "divert_courier"]
+ack = true
+reason = "it has stood as long as a courier takes: send what waits by ground courier until it clears (and those out home)"
 
 [[alert]]
 name = "weather-past-limits"
 kinds = ["hub_weather"]
-controls = ["ground_stop", "divert_courier"]
-ack = true
-reason = "nothing may fly there: bring those out home, and send what waits by ground courier until it clears"
+controls = ["ground_stop"]
+again_when_open_s = "courier"
+ack = false
+reason = "nothing may fly there: bring those out home now; look again once it has stood as long as a courier would take"
 
+# A hub out of power: its estimate against how long its charged packs last. Longer, the parcels
+# and drones go to the nearest hub by van before they run out; back soon, fly on what it has.
 [[alert]]
 name = "hub-out-long"
 kinds = ["hub_outage"]
@@ -135,6 +193,7 @@ kinds = ["hub_outage"]
 ack = true
 reason = "back soon by its own estimate: keep flying on the packs it has rather than move everything"
 
+# A pack reading lower than its gauge: the others of its batch may too. Pull the batch.
 [[alert]]
 name = "pack-weaker-than-its-gauge"
 kinds = ["pack_suspect"]
@@ -142,6 +201,8 @@ controls = ["stand_down_pack_batch", "stand_down_vehicle"]
 ack = true
 reason = "a pack holds less than its gauge says: pull its batch from service before another comes down on one"
 
+# A vehicle held short of a restriction: round it (its route is planned clear), home when its drop
+# point is inside it.
 [[alert]]
 name = "area-ahead"
 kinds = ["restriction_ahead"]
@@ -165,6 +226,37 @@ relook_s = 30.0
 controls = ["deliver"]
 ack = false
 reason = "fly it on once its navigation is trusted again, not before"
+
+# A fix that disagrees with the vehicle's own reckoning (rules 28's `hold`): keep it stopped
+# whatever its fix says meanwhile; this person has no other means to confirm where it is, so it
+# stays held (its `release` is not taken).
+[[alert]]
+name = "fix-in-doubt"
+kinds = ["spoof_suspected"]
+controls = ["hold"]
+ack = true
+reason = "its position cannot be trusted: keep it stopped until it is found by other means"
+
+# A return automation stopped trying after three failures (rules 28's `land` and `home`): it
+# hovers where it is on its pack meanwhile, and the same return tried again would likely fail for
+# the same reason. Land it under this person's own order and send a crew.
+[[alert]]
+name = "return-failed"
+kinds = ["return_failed"]
+controls = ["land"]
+ack = true
+reason = "its return failed three times and it hovers on its pack: land it where it is and send a crew"
+
+# A parcel about to miss its commitment (rules 28): a courier when its lateness is a harm (the
+# alert is high: an urgent or medical parcel) and the card still offers one. A standard parcel's
+# late charge is a few dollars, less than a courier's fee, so it is read and left to the drone.
+[[alert]]
+name = "harm-if-late"
+kinds = ["parcel_at_risk"]
+severities = ["high"]
+controls = ["courier"]
+ack = true
+reason = "its lateness is a harm and a courier still makes it in time: send it by courier"
 
 [alert_default]
 ack = true

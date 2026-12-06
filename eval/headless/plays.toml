@@ -102,9 +102,19 @@ line = "Our own spacing: the hub sequences it"
 family = "navigation"
 line = "Navigation in doubt here: the checks refuse what an untrusted fix cannot fly; decide each"
 
+# Rules 28 offers a ground stop on a lost-link pattern's card (a tower's outage); no play is taken:
+# the checks already hold a departure the link cannot carry (LINK_* holds, the person's), so a
+# ground stop would add only a stop someone must remember to lift
 [[family]]
 family = "link"
-line = "Links lost here: each failsafe brings its vehicle home"
+line = "Links lost here: each failsafe brings its vehicle home; departures the link cannot carry are held"
+
+# Rules 28: parcels at risk at one hub. The dispatcher already sends them first; the pattern's
+# courier control is for those whose stake is worth a courier, each passed on on its own (the
+# officer's rule for parcel_at_risk), so the pattern itself takes no play
+[[family]]
+family = "commitments"
+line = "Parcels at risk here: the dispatcher sends them first; a courier only where the stake is worth one"
 
 [[family]]
 family = "energy"

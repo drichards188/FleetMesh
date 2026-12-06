@@ -56,6 +56,24 @@ controls = ["closure"]
 ack = true
 reason = "it struck something: close the corridor round where it came down so nothing else flies into it, and send a crew"
 
+# 2026-12-07 (rules 28's causes): a down on its pack pulls its pack batch, one in the gusts stops
+# the hub and brings its drones home; the cautious person closes round every down whatever its cause
+[[alert]]
+name = "down-on-its-pack"
+kinds = ["vehicle_down"]
+causes = ["pack"]
+controls = ["closure", "stand_down_pack_batch"]
+ack = true
+reason = "its pack failed it: keep people clear and pull the pack batch"
+
+[[alert]]
+name = "down-in-the-gusts"
+kinds = ["vehicle_down"]
+causes = ["weather"]
+controls = ["closure", "ground_stop"]
+ack = true
+reason = "the gusts brought it down: keep people clear and bring the hub's drones home until they drop"
+
 [[alert]]
 name = "down-by-a-fault"
 kinds = ["vehicle_down"]
@@ -97,6 +115,30 @@ kinds = ["landed_away"]
 controls = ["hold"]
 ack = false
 reason = "keep it for the recovery crew: no take-off away from a hub"
+
+# 2026-12-07 (rules 28's controls): a suspect fix kept stopped, a failed return landed where it is,
+# and a parcel whose lateness is a harm sent by courier while one still makes it
+[[alert]]
+name = "fix-in-doubt"
+kinds = ["spoof_suspected"]
+controls = ["hold"]
+ack = true
+reason = "its position cannot be trusted: keep it stopped"
+
+[[alert]]
+name = "return-failed"
+kinds = ["return_failed"]
+controls = ["land"]
+ack = true
+reason = "its return failed: land it where it is and send a crew"
+
+[[alert]]
+name = "harm-if-late"
+kinds = ["parcel_at_risk"]
+severities = ["high"]
+controls = ["courier"]
+ack = true
+reason = "its lateness is a harm: send it by courier"
 
 [alert_default]
 ack = true
