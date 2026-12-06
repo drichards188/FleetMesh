@@ -290,7 +290,10 @@ another vehicle at once, in the air it comes home with it as a recall, neither a
 `CHARGE_REACHES_VEHICLE_SINCE`: a pack charged where it stands is told its charger is on
 (MAV_CMD_USER_2, param1 the seconds a flat pack takes), and the stand-in charges it at that rate
 until full or armed; the bridge's word (its delivery event's `charger_on`) and the stand-ins'
-charge.
+charge. `WEATHER_ORDERS_WAIT_SINCE`: an order for a hub whose weather is past a hard limit, or
+under a ground stop that lifts itself when the weather clears, waits for the weather whatever the
+person answered, for at most `INTAKE_WEATHER_WAIT_S` (600 s, a judgement), then is met by intake
+as before; the rules 26 wait (the hub's card unanswered) is bounded the same way; the bridge's.
 
 Replay
 flags a log whose version is older than a

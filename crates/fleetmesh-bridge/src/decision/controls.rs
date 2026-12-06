@@ -77,6 +77,11 @@ impl Decision {
 /// it lifts itself, s.
 pub const VIS_CLEAR_S: i64 = 120;
 
+/// Rules 29: how long an order for a hub its weather keeps on the ground waits for the weather
+/// before it is declined, s: ten minutes, about as long as an on-demand service shows an order
+/// "delayed" before telling the customer it cannot be served (a judgement; no published figure).
+pub const INTAKE_WEATHER_WAIT_S: f64 = 600.0;
+
 /// Rules 27: the marginal-condition codes a play may be lifted by (`lift: "codes"`): those read
 /// from the weather at a hub. A boat's current is read on the water, not at a hub, so a play for
 /// it lasts its time.
@@ -792,7 +797,21 @@ impl Decision {
     /// reads those). Under rules 25 intake declined it at once, so what the person was about to
     /// decide (hand the hub's parcels to couriers) was decided for the orders arriving while they
     /// read the card, and how long the card took to reach them set how many.
-    pub(super) fn intake_waits(&self, spec: &ParcelSpec) -> bool {
+    ///
+    /// Rules 29 ([`fleetmesh_decide::WEATHER_ORDERS_WAIT_SINCE`]): it waits whatever the person
+    /// answered while the hub's weather keeps it on the ground (past a hard limit, or under a ground
+    /// stop that lifts itself when the weather clears, unless the stop lets its priority through),
+    /// for at most [`INTAKE_WEATHER_WAIT_S`] after it was placed (`waited_s`); then intake meets it.
+    pub(super) fn intake_waits(&self, spec: &ParcelSpec, waited_s: f64) -> bool {
+        if self.rules.weather_orders_wait() {
+            if waited_s >= INTAKE_WEATHER_WAIT_S || self.diverted_to(&spec.from).is_some() {
+                return false;
+            }
+            let stopped = self.plays_in_force().into_iter().any(|p| {
+                p.kind == PlayKind::GroundStop && p.hub == spec.from && p.lifts.is_some() && !p.except_priority.is_some_and(|m| spec.priority >= m)
+            });
+            return stopped || self.hub_hard_weather(&spec.from).is_some();
+        }
         if !self.rules.fault_evidence() || self.diverted_to(&spec.from).is_some() || self.hub_hard_weather(&spec.from).is_none() {
             return false;
         }

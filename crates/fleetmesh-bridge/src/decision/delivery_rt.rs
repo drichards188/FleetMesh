@@ -1645,14 +1645,15 @@ impl Decision {
         // weather past a hard limit, a closure over the hub or the drop zone) is declined at
         // intake, as an on-demand service closes ordering; one a divert moves goes on from there
         if self.rules.at_least(fleetmesh_decide::FAULT_DECISIONS_SINCE) {
-            let arriving: Vec<ParcelSpec> = {
+            let (arriving, el): (Vec<ParcelSpec>, f64) = {
                 let rt = self.rt();
                 let el = self.elapsed(&rt, now);
-                rt.parcels.values().filter(|p| p.state == PState::Waiting && p.spec.ready_s <= el).map(|p| p.spec.clone()).collect()
+                (rt.parcels.values().filter(|p| p.state == PState::Waiting && p.spec.ready_s <= el).map(|p| p.spec.clone()).collect(), el)
             };
             for spec in arriving {
                 // rules 26: one the person is deciding the hub's work for waits for that decision
-                if self.intake_waits(&spec) {
+                // (rules 29: one the hub's weather keeps waits for the weather, a bounded time)
+                if self.intake_waits(&spec, el - spec.ready_s) {
                     waiting.insert(spec.id.clone());
                     continue;
                 }

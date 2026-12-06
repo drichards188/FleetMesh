@@ -2958,6 +2958,9 @@ mod plays {
         // CHARGE_REACHES_VEHICLE_SINCE is the bridge's: a pack charged in place is told its charger is on
         assert!(RulesConfig::default().charge_reaches_vehicle());
         assert!(!RulesConfig { rules_version: fleetmesh_decide::CHARGE_REACHES_VEHICLE_SINCE - 1, ..RulesConfig::default() }.charge_reaches_vehicle());
+        // WEATHER_ORDERS_WAIT_SINCE is the bridge's: an order for a hub kept down by its weather waits
+        assert!(RulesConfig::default().weather_orders_wait());
+        assert!(!RulesConfig { rules_version: fleetmesh_decide::WEATHER_ORDERS_WAIT_SINCE - 1, ..RulesConfig::default() }.weather_orders_wait());
     }
 
     /// Rules 28 (SILENT_SIGNALS_SINCE): the bridge's signals for what went silent; the policy logs

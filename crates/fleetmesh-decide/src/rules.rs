@@ -1017,6 +1017,17 @@ pub const STAND_DOWN_UNLOADS_SINCE: u32 = 29;
 /// bridge's (its word) and the stand-ins' (the charge).
 pub const CHARGE_REACHES_VEHICLE_SINCE: u32 = 29;
 
+/// Rules 29: an order arriving at a hub its weather keeps on the ground waits for the weather,
+/// whatever the person answered. Under rules 26 it waited only while the hub's `hub_weather` card
+/// stood unanswered, and was declined at once after any answer (acknowledged, or a ground stop),
+/// so silence served more customers than a decision: on fault-fog seed 21 nobody answering
+/// declined none of 17 orders and the careful person's ground stop 13, and the silent arm came out
+/// ahead of the careful one. From rules 29 an order for a hub whose weather is past a hard limit,
+/// or under a ground stop that lifts itself when the weather clears (one with `lifts`), waits for
+/// up to `INTAKE_WEATHER_WAIT_S` after it was placed, then is declined as before; the rules 26
+/// wait is bounded the same way. The bridge's.
+pub const WEATHER_ORDERS_WAIT_SINCE: u32 = 29;
+
 /// Rules 28: how far from the order's points a visibility sample still counts, m: the weather
 /// grid's spacing (sim/scenarios' `[terrain]`, about a kilometre), so the cell an order crosses is
 /// read and no other.
@@ -1407,6 +1418,12 @@ impl RulesConfig {
     /// charger is on ([`CHARGE_REACHES_VEHICLE_SINCE`]).
     pub fn charge_reaches_vehicle(&self) -> bool {
         self.at_least(CHARGE_REACHES_VEHICLE_SINCE)
+    }
+
+    /// Rules 29: whether an order for a hub its weather keeps on the ground waits for the weather,
+    /// whatever the person answered, for a bounded time ([`WEATHER_ORDERS_WAIT_SINCE`]).
+    pub fn weather_orders_wait(&self) -> bool {
+        self.at_least(WEATHER_ORDERS_WAIT_SINCE)
     }
 }
 

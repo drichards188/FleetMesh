@@ -1021,3 +1021,18 @@ own message (MAV_CMD_USER_2, param1 the seconds a flat pack takes, `[rules.deliv
 charge_s`: no autopilot has such a command), and the stand-in, disarmed on the ground, charges at
 that rate instead of drawing its idle load, until full or armed. The swap onto its own pack that
 follows is unchanged.
+
+**An order waits for the weather, not for the person's silence** (`WEATHER_ORDERS_WAIT_SINCE`).
+Rules 26 let an order for a hub whose weather is past a hard limit wait while the hub's
+`hub_weather` card stood unanswered, so that the person's decision (couriers or not) was not made
+for them; any answer, an acknowledgement or a ground stop, had intake decline the hub's orders at
+once. Silence therefore served more customers than a decision: on fault-fog seed 21 nobody
+answering declined none of 17 orders, the careful person's ground stop 13, and the silent arm came
+out ahead of the careful one. Now an order for a hub whose weather is past a hard limit, or under a
+ground stop that lifts itself when the weather clears (one with a lift; a stop the person lifts
+themself still closes ordering), waits for the weather whatever the person answered, for at most
+`INTAKE_WEATHER_WAIT_S` (600 s after it was placed: about as long as an on-demand service shows an
+order delayed before telling the customer it cannot serve it, a judgement), then is met by intake
+as before. The rules 26 wait is bounded the same way, so an order no one decides for no longer
+waits for ever (and, unreleased at the run's end, out of the measures' sight). A priority the stop
+lets through is taken at once, as before.

@@ -378,3 +378,42 @@ async fn from_rules_29_a_stood_down_vehicle_leaves_its_parcel_at_its_hub() {
         assert!(report.ok(), "rules {version}: replay mismatches: {:?}", report.mismatches);
     }
 }
+
+/// Rules 29 (`WEATHER_ORDERS_WAIT_SINCE`): an order for a hub under a ground stop that lifts itself
+/// when its weather clears waits for the weather, for at most `INTAKE_WEATHER_WAIT_S`, instead of
+/// being declined at once; one the stop lets through (its priority) and one with no lift are met
+/// by intake as before. Under rules 28 intake never waited after the person had answered.
+#[tokio::test(start_paused = true)]
+async fn from_rules_29_an_order_for_a_hub_its_weather_stops_waits_for_the_weather() {
+    use crate::decision::controls::INTAKE_WEATHER_WAIT_S;
+    for version in [fleetmesh_decide::WEATHER_ORDERS_WAIT_SINCE - 1, fleetmesh_decide::WEATHER_ORDERS_WAIT_SINCE] {
+        let r = super::lost_link::rig_rules(version);
+        let zone = r.d.places().drop_zones.keys().next().expect("a drop zone").clone();
+        let spec = |priority: u8| crate::decision::delivery_rt::ParcelSpec {
+            id: format!("p-{priority}"),
+            from: "hub-presidio".into(),
+            to: zone.clone(),
+            mass_kg: 1.0,
+            ready_s: 0.0,
+            due_s: 1800.0,
+            priority,
+            class: "standard".into(),
+            aboard: None,
+            service: None,
+            due_named: false,
+        };
+        let stop = r.d.adopt_play(&op1(), PlayAsk { lift: Some("conditions".into()), ..ground_stop("hub-presidio") }).expect("adopted");
+        let waits = version >= fleetmesh_decide::WEATHER_ORDERS_WAIT_SINCE;
+        assert_eq!(r.d.intake_waits(&spec(1), 0.0), waits, "rules {version}: a standard order under a stop that lifts with the weather");
+        assert!(!r.d.intake_waits(&spec(1), INTAKE_WEATHER_WAIT_S), "rules {version}: not past the bound");
+        assert!(!r.d.intake_waits(&spec(3), 0.0), "rules {version}: a priority the stop lets through");
+        assert_eq!(r.d.intake_refusal(&spec(1)).map(|(why, _)| why), Some("ground_stop"), "met by intake once it stops waiting");
+        r.d.lift_play(&op1(), stop["id"].as_u64().expect("id")).expect("lifted");
+        // a stop with no lift is the person's closing of ordering: declined at once
+        r.d.adopt_play(&op1(), ground_stop("hub-presidio")).expect("adopted");
+        assert!(!r.d.intake_waits(&spec(1), 0.0), "rules {version}: a stop that does not lift with the weather");
+        let opts = replay::ReplayOptions { rules: replay::RulesAccepted::AtLeast(version), ..replay::ReplayOptions::default() };
+        let report = replay::replay_str_with(&r.log.text(), &opts).expect("log parses");
+        assert!(report.ok(), "rules {version}: replay mismatches: {:?}", report.mismatches);
+    }
+}
