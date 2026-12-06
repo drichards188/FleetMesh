@@ -969,3 +969,20 @@ anywhere from 15 to 60 minutes in a harbour is plausible); the price is sim/cost
 as the inspection's power-cycle is: no autopilot has such a command. Once a tow is on its way
 the card offers "Seen" only, and a second call is refused. A run that ends before the tow arrives
 (fault-gnss-spoof grounds its boat at 1,140 s of 1,800 s) leaves the boat where it is.
+
+**A closure holds back what goes to a drop point it holds** (`CLOSURE_HOLDS_DROPS_SINCE`). On
+harbour-city-day seed 21 at one site the careful person closed 300 m round a drone down near
+hub-marina (adopted at 1,285 s, lifted at 4,885 s), and six parcels failed with `GEOFENCE_NO_GO`,
+each a final refusal at its first try: p-0024, p-0036 and p-0037 (a medical parcel) at 1,292 to
+1,297 s, p-0044 at 1,702 s, p-0077 at 2,652 s and p-0092 at 3,302 s. The cause in each was its
+drop point, not the leg between: dz-city-03 and dz-city-17 (the first three) lie inside the closure
+(54 m and 97 m), so the leg back from the drop started inside a no-go and the planner found no way
+out; dz-city-18 (the last three) lies 18 m outside its edge, within the 30 m buffer the geofence
+rule keeps (plus the fix's accuracy), which no route can help and rules 28 excepted from planning.
+The first three were taken before the closure; the last three after it, because intake declined
+only an order for a drop inside a closure. The dispatcher offered, loaded and proposed all six. Now a person's closure holds back, from every hub, every parcel
+whose drop point is inside it or within an aircraft's geofence buffer and 10 m
+(`CLOSURE_DROP_MARGIN_M`, the fix's accuracy) of its edge, as a ground stop holds back its hub's:
+the dispatcher offers and proposes it nothing until the closure is lifted; one already loaded on its
+stand comes off and waits at its hub, the vehicle free; one in the air comes home with it as a
+recall; neither is a try. Intake declines new orders for such a drop point, as for one inside.

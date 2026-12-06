@@ -970,6 +970,19 @@ pub const NOGO_BUFFER_PLAN_SINCE: u32 = 28;
 /// dock. The bridge's (what a card offers, and the tow's word to the stand-ins when it is done).
 pub const AGROUND_TOW_SINCE: u32 = 29;
 
+/// Rules 29: a parcel whose drop point a person's closure holds waits at its hub while the closure
+/// stands. A parcel taken before the closure was adopted was still offered to the plan, loaded and
+/// proposed, and its delivery refused `GEOFENCE_NO_GO` (a final refusal: the parcel failed): on
+/// harbour-city-day seed 21 the careful person's closure round a drone down near hub-marina (300 m)
+/// failed six parcels whose drop points (dz-city-03 and -17 inside it, dz-city-18 18 m outside its
+/// edge, within the geofence's buffer) no route could reach, a medical parcel among them. Intake
+/// already declined new orders for a drop inside a closure. From rules 29 a closure holds back
+/// (as a ground stop holds back its hub's departures) every parcel whose drop point is inside it or
+/// within an aircraft's geofence buffer and the fix's accuracy of its edge, from every hub: the
+/// dispatcher offers it nothing and proposes it nothing until the closure is lifted (not a try);
+/// one loaded waits at its hub; intake declines new orders for such a drop point. The bridge's.
+pub const CLOSURE_HOLDS_DROPS_SINCE: u32 = 29;
+
 /// Rules 28: how far from the order's points a visibility sample still counts, m: the weather
 /// grid's spacing (sim/scenarios' `[terrain]`, about a kilometre), so the cell an order crosses is
 /// read and no other.
@@ -1336,6 +1349,12 @@ impl RulesConfig {
     /// in by a tow ([`AGROUND_TOW_SINCE`]).
     pub fn aground_tow(&self) -> bool {
         self.at_least(AGROUND_TOW_SINCE)
+    }
+
+    /// Rules 29: whether a person's closure holds back the parcels whose drop point it holds
+    /// ([`CLOSURE_HOLDS_DROPS_SINCE`]).
+    pub fn closure_holds_drops(&self) -> bool {
+        self.at_least(CLOSURE_HOLDS_DROPS_SINCE)
     }
 }
 

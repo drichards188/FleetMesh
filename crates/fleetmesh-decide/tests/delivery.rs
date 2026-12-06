@@ -2945,6 +2945,10 @@ mod plays {
         assert!(RulesConfig::default().landed_state());
         assert!(!RulesConfig { rules_version: fleetmesh_decide::LANDED_STATE_SINCE - 1, ..RulesConfig::default() }.landed_state());
         assert!(!RulesConfig { rules_version: fleetmesh_decide::OWN_IN_GAPS_SINCE - 1, ..RulesConfig::default() }.own_in_gaps());
+        // CLOSURE_HOLDS_DROPS_SINCE is the bridge's: a person's closure holds back the parcels for
+        // a drop point it holds (inside it or within the geofence's buffer of its edge)
+        assert!(RulesConfig::default().closure_holds_drops());
+        assert!(!RulesConfig { rules_version: fleetmesh_decide::CLOSURE_HOLDS_DROPS_SINCE - 1, ..RulesConfig::default() }.closure_holds_drops());
     }
 
     /// Rules 28 (SILENT_SIGNALS_SINCE): the bridge's signals for what went silent; the policy logs

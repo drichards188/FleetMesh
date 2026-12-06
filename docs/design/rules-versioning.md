@@ -278,7 +278,11 @@ Rules 29 (2026-12-06, disruptions.md section 8.10), one named constant for each 
 `AGROUND_TOW_SINCE`: the `aground` card, and a boat's `spoof_suspected` card, offer `tow`, a tow
 boat that brings the boat afloat to its dock `TOW_S` (1,800 s) later; the bridge's, its control
 logged as `operator.action` `alert.tow`, a marker (`operator.action.action alert.tow`) that
-replay finds under an older header.
+replay finds under an older header. `CLOSURE_HOLDS_DROPS_SINCE`: a person's closure holds back,
+from every hub, the parcels for a drop point inside it or within an aircraft's geofence buffer and
+10 m of its edge (none offered or proposed; one loaded leaves its vehicle at the hub, one in the
+air comes home with it as a recall, neither a try), and intake declines new orders for such a
+drop point; the bridge's.
 
 Replay
 flags a log whose version is older than a

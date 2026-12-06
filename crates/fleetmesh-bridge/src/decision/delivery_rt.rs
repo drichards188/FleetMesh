@@ -2263,6 +2263,12 @@ impl Decision {
     /// `except_priority` is never held: it still asks the person.
     pub(super) fn play_holding(&self, plays: &[fleetmesh_decide::plays::Play], hub: &str, zone: &str, mass_kg: f64, priority: u8) -> Option<u64> {
         use fleetmesh_decide::plays::{PlayKind, PlayLimits, within};
+        // rules 29: a person's closure holds back what goes to a drop point it holds, from any hub
+        if let Some(id) = self.closure_holding_drop(zone)
+            && plays.iter().any(|p| p.id == id && p.kind == PlayKind::Closure && !p.except_priority.is_some_and(|m| priority >= m))
+        {
+            return Some(id);
+        }
         for p in plays.iter().filter(|p| p.hub == hub) {
             if p.except_priority.is_some_and(|m| priority >= m) {
                 continue;
@@ -4795,7 +4801,8 @@ impl Decision {
             return;
         }
         // rules 8: a person's play holds it back: it waits at the hub, loaded, until the play ends
-        let held = self.rt().parcels.get(parcel).map(|p| p.spec.clone()).and_then(|p| self.play_holding(&self.plays_in_force(), &p.from, &p.to, p.mass_kg, p.priority));
+        let spec = self.rt().parcels.get(parcel).map(|p| p.spec.clone());
+        let held = spec.and_then(|p| self.play_holding(&self.plays_in_force(), &p.from, &p.to, p.mass_kg, p.priority));
         if held.is_some() {
             // rules 18: one held back in the air (its delivery withdrawn for the play) is watched as
             // one held for a person is: once its battery no longer covers the delivery with margin it
@@ -4816,6 +4823,54 @@ impl Decision {
                     self.home_for_pack(uid, parcel, codes, &why, now).await;
                     return;
                 }
+            }
+            // rules 29: a person's closure holds its drop point: on its stand the parcel comes off and
+            // waits at the hub until the closure is lifted (not a try), the vehicle free for other work
+            let zone = self.rt().parcels.get(parcel).map(|p| p.spec.to.clone()).unwrap_or_default();
+            if let Some(cid) = held.filter(|id| self.closure_holding_drop(&zone) == Some(*id))
+                && let Some(h) = self.on_ground_at_hub(uid)
+            {
+                {
+                    let mut rt = self.rt();
+                    rt.jobs.remove(uid);
+                    rt.waits_said.remove(uid);
+                    if let Some(r) = rt.parcels.get_mut(parcel) {
+                        r.state = PState::Ready;
+                        r.vehicle = None;
+                        r.spec.from = h.clone();
+                        r.not_before_ms = now.0;
+                    }
+                }
+                self.log_delivery(
+                    "parcel",
+                    None,
+                    Some(parcel),
+                    &format!("parcel {parcel} off {uid} at {h}: its drop point {zone} is held by closure play {cid}; it waits at the hub until the closure is lifted (not a try)"),
+                    json!({ "state": "ready", "closure": cid, "zone": zone }),
+                );
+                return;
+            }
+            // rules 29: in the air it comes home with it, as a recall (not a try), rather than hover
+            // until its battery is short
+            if let Some(cid) = held.filter(|id| self.closure_holding_drop(&zone) == Some(*id))
+                && let Some(play) = self.plays_in_force().into_iter().find(|p| p.id == cid)
+            {
+                let reason = format!("play {cid} by {}: its drop point {zone} is held by the person's closure", play.by);
+                let at_s = self.elapsed(&self.rt(), now);
+                let intent = self.rt().jobs.get(uid).and_then(|j| j.intent).map(|i| i.0);
+                {
+                    let mut rt = self.rt();
+                    rt.jobs.remove(uid);
+                    rt.waits_said.remove(uid);
+                    rt.recalled.insert(parcel.to_string(), (cid, play.by.to_string(), play.hub.clone()));
+                    *rt.recall_counts.entry(cid).or_insert(0) += 1;
+                    if let Some(r) = rt.parcels.get_mut(parcel) {
+                        r.ended(TryEnd { stage: "deliver", ended: "recalled", codes: Vec::new(), detail: reason.clone(), vehicle: Some(uid.to_string()), intent, at_s });
+                    }
+                }
+                self.log_delivery("recalled", Some(uid), Some(parcel), &format!("{uid} is brought home with {parcel}: {reason}"), json!({ "play": cid, "closure": cid, "zone": zone }));
+                self.propose_return(uid, now, Some(parcel)).await;
+                return;
             }
             let mut rt = self.rt();
             let j = rt.jobs.entry(uid.clone()).or_insert_with(|| Job::new(Some(parcel.into()), Stage::Deliver, None, now.0));

@@ -284,3 +284,64 @@ async fn a_stand_down_names_its_vehicles_and_a_vehicle_action_needs_a_vehicle_th
     assert_eq!(err.status, 409);
 }
 
+
+/// Rules 29 (`CLOSURE_HOLDS_DROPS_SINCE`): a person's closure holds back a parcel whose drop point
+/// lies within an aircraft's geofence buffer of its edge: loaded on its stand, the parcel comes off
+/// and waits at its hub (not a try) and intake declines new orders for it. Under rules 28 its
+/// delivery was proposed, refused for the no-go and the parcel failed.
+#[tokio::test(start_paused = true)]
+async fn from_rules_29_a_closure_holds_back_a_parcel_whose_drop_point_it_holds() {
+    use fleetmesh_decide::delivery::{DzObservation, ObservedState};
+    for version in [fleetmesh_decide::CLOSURE_HOLDS_DROPS_SINCE - 1, fleetmesh_decide::CLOSURE_HOLDS_DROPS_SINCE] {
+        let r = super::lost_link::rig_rules(version);
+        r.vehicle(7, Firmware::Copter, "delivery_drone", (37.8040, -122.4650));
+        sleep(Duration::from_millis(500)).await;
+        // a closure whose edge passes 20 m north of the drop point (inside the 30 m buffer)
+        let z = r.d.places().drop_zones["dz-harbour-17"].at();
+        let c = fleetmesh_decide::geo::offset(z, 0.0, 320.0);
+        let ask = PlayAsk {
+            kind: PlayKind::Closure,
+            area: Some(fleetmesh_decide::plays::PlayArea { lat: c.lat, lon: c.lon, radius_m: 300.0, name: Some("beside the drop".into()) }),
+            ..ground_stop("hub-presidio")
+        };
+        let pid = r.d.adopt_play(&op1(), ask).expect("adopted")["id"].as_u64().expect("id");
+        r.d.controls_step(r.d.clock.now()).await;
+        let t = fleetmesh_decide::Clock::now(&r.clock);
+        r.d.feed().observations.insert("dz-harbour-17".into(), DzObservation { t, state: ObservedState::Clear, count: 0 });
+        r.d.test_parcel("p-1", "hub-presidio", "dz-harbour-17", 1.0, 1);
+        r.d.test_loaded("7", "p-1");
+        r.d.test_propose_deliver("7", "p-1").await;
+        r.d.test_follow().await;
+        let (state, returns, _, _, _, failure) = r.d.test_parcel_view("p-1").expect("p-1");
+        let spec = crate::decision::delivery_rt::ParcelSpec {
+            id: "p-9".into(),
+            from: "hub-presidio".into(),
+            to: "dz-harbour-17".into(),
+            mass_kg: 1.0,
+            ready_s: 0.0,
+            due_s: 900.0,
+            priority: 1,
+            class: "standard".into(),
+            aboard: None,
+            service: None,
+            due_named: false,
+        };
+        if version < fleetmesh_decide::CLOSURE_HOLDS_DROPS_SINCE {
+            assert_eq!(state, "failed", "rules {version}: refused for the no-go, the parcel failed ({failure:?})");
+            assert!(failure.as_deref().is_some_and(|f| f.contains("of no-go closure-")), "{failure:?}");
+            assert_eq!(r.d.intake_refusal(&spec), None, "rules {version}: the drop is outside the closure");
+        } else {
+            assert_eq!((state, returns, failure), ("ready", 0, None), "rules {version}: off at its hub, not a try");
+            assert_eq!(r.d.test_job_state("7"), None, "the vehicle is free");
+            assert_eq!(r.d.closure_holding_drop("dz-harbour-17"), Some(pid));
+            assert_eq!(r.d.intake_refusal(&spec).map(|(why, _)| why), Some("closure"));
+            // lifted: the drop point is the plan's again
+            r.d.lift_play(&op1(), pid).expect("lifted");
+            r.d.controls_step(r.d.clock.now()).await;
+            assert_eq!(r.d.closure_holding_drop("dz-harbour-17"), None);
+        }
+        let opts = replay::ReplayOptions { rules: replay::RulesAccepted::AtLeast(version), ..replay::ReplayOptions::default() };
+        let report = replay::replay_str_with(&r.log.text(), &opts).expect("log parses");
+        assert!(report.ok(), "rules {version}: replay mismatches: {:?}", report.mismatches);
+    }
+}

@@ -168,6 +168,10 @@ pub const PACK_LOW_S: i64 = 10;
 /// Rules 26: the visibility at a drop point under which the drop-time look cannot tell whether it is
 /// clear (a camera looking down from the hover at 20 to 40 m and round the point: a judgement).
 pub const DROP_LOOK_MIN_VIS_M: f64 = 150.0;
+/// Rules 29: what a drop point keeps from a person's closure's edge beyond an aircraft's geofence
+/// buffer before it is held back with the closure, m: the fix's accuracy the geofence rule adds to
+/// its buffer (a judgement, as the planner's margin).
+pub const CLOSURE_DROP_MARGIN_M: f64 = 10.0;
 
 /// Rules 28: what a person may send with an alert's control: a note, and for a courier the parcels
 /// of the pattern it takes (none: the alert's own).
@@ -757,7 +761,29 @@ impl Decision {
         {
             return Some(("closure", format!("its drop point {} is inside a closure", spec.to)));
         }
+        // rules 29: or so near its edge that no route reaches it
+        if self.closure_holding_drop(&spec.to).is_some() {
+            return Some(("closure", format!("its drop point {} is within the geofence's buffer of a closure", spec.to)));
+        }
         None
+    }
+
+    /// Rules 29 ([`fleetmesh_decide::CLOSURE_HOLDS_DROPS_SINCE`]): the play id of a person's closure
+    /// that holds drop point `zone`: the drop inside it, or within an aircraft's geofence buffer and
+    /// [`CLOSURE_DROP_MARGIN_M`] of its edge (no route reaches it while the closure stands).
+    pub(super) fn closure_holding_drop(&self, zone: &str) -> Option<u64> {
+        if !self.rules.closure_holds_drops() {
+            return None;
+        }
+        let at = self.places.drop_zones.get(zone)?.at();
+        let near = self.rules.delivery_rules().geofence.buffer_m.get(fleetmesh_decide::Domain::Air) + CLOSURE_DROP_MARGIN_M;
+        let rt = self.rt();
+        let aid = rt
+            .restrictions
+            .iter()
+            .find(|(id, _, a)| id.starts_with("closure-") && (a.contains(at) || fleetmesh_decide::geo::boundary_distance(at, a) < near))
+            .map(|(id, _, _)| id.clone())?;
+        rt.controls.closures.iter().find(|(_, a)| **a == aid).map(|(id, _)| *id)
     }
 
     /// Rules 26: whether an order for `hub` waits for the person's decision on the hub's work rather
