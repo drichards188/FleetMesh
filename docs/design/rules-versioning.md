@@ -303,7 +303,9 @@ it has a fresh `landed_state`; with none, the 5 m mark as before; the bridge's.
 (MAV_CMD_DO_SET_HOME, at its present home's altitude), unless it is already within 50 m, so its own
 failsafe return goes where it was sent; the bridge's. `OWN_FAILSAFE_LEFT_SINCE`: a vehicle
 whose battery failsafe has acted and flies it to a home at a hub, or lands where it is, is not
-brought home by the watch on vehicles waiting in the air; the bridge's.
+brought home by the watch on vehicles waiting in the air; the bridge's. `DIVERT_REACH_SINCE`: an
+energy divert goes only to a hub whose way in leaves the vehicle above its reserve, by the hub
+queue's energy model; the bridge's (what each hub tried got is logged with the hold).
 
 Replay
 flags a log whose version is older than a

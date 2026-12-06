@@ -2970,6 +2970,9 @@ mod plays {
         // OWN_FAILSAFE_LEFT_SINCE is the bridge's: a vehicle flying its battery failsafe home is left to it
         assert!(RulesConfig::default().own_failsafe_left());
         assert!(!RulesConfig { rules_version: fleetmesh_decide::OWN_FAILSAFE_LEFT_SINCE - 1, ..RulesConfig::default() }.own_failsafe_left());
+        // DIVERT_REACH_SINCE is the bridge's: an energy divert only to a hub reached above the reserve
+        assert!(RulesConfig::default().divert_reach());
+        assert!(!RulesConfig { rules_version: fleetmesh_decide::DIVERT_REACH_SINCE - 1, ..RulesConfig::default() }.divert_reach());
     }
 
     /// Rules 28 (SILENT_SIGNALS_SINCE): the bridge's signals for what went silent; the policy logs

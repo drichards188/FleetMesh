@@ -3917,19 +3917,22 @@ impl Decision {
     /// (battery, reserve, spare, its hover draw a second), percent; none when the facts are not
     /// there (its draw then unknown).
     pub(super) fn spare_energy(&self, uid: &DUid, hub: &str) -> Option<(f64, f64, f64, f64)> {
+        let stand = self.rt().jobs.get(uid).and_then(|j| j.wants.first().copied());
+        let stand = stand.or_else(|| self.places.hubs.get(hub).map(|h| h.at()))?;
+        self.spare_energy_to(uid, stand)
+    }
+
+    /// [`Self::spare_energy`] for its way in to `stand`.
+    fn spare_energy_to(&self, uid: &DUid, stand: LonLat) -> Option<(f64, f64, f64, f64)> {
         let world = self.snapshot();
         let v = world.vehicles.get(uid)?;
         let ap = v.platform.as_ref()?.autopilot?;
         let battery = self.battery_now(uid)?;
         let pos = v.position.as_ref()?.value;
-        let (stand, mass) = {
+        let mass = {
             let rt = self.rt();
-            let j = rt.jobs.get(uid);
-            let stand = j.and_then(|j| j.wants.first().copied());
-            let mass = j.and_then(|j| j.parcel.as_ref()).and_then(|p| rt.parcels.get(p)).map_or(0.0, |r| r.spec.mass_kg);
-            (stand, mass)
+            rt.jobs.get(uid).and_then(|j| j.parcel.as_ref()).and_then(|p| rt.parcels.get(p)).map_or(0.0, |r| r.spec.mass_kg)
         };
-        let stand = stand.or_else(|| self.places.hubs.get(hub).map(|h| h.at()))?;
         let d = self.rules.delivery_rules();
         let (way, draw) = fleetmesh_decide::delivery_rules::way_energy(&[pos, stand], v, &world, &d, mass)?;
         let alt = world.delivery.as_ref().and_then(|di| di.traffic.get(uid)).and_then(|t| t.alt_m).unwrap_or(0.0).max(0.0);
@@ -4074,7 +4077,9 @@ impl Decision {
     /// Rules 18: a holder energy first that would not last even its turn among those first is
     /// diverted to another hub: the nearest open hub other than its own whose return (to a free
     /// visitor pad there) would go at once, its energy check passing, of the three nearest that
-    /// any aircraft of ours is based at. It is logged (a `hold` event, `divert`, with what each hub
+    /// any aircraft of ours is based at. A return has no energy check of the engine's; from rules
+    /// 30 ([`fleetmesh_decide::DIVERT_REACH_SINCE`]) only a hub its battery reaches above its
+    /// reserve, by [`Self::spare_energy`]'s model, is one. It is logged (a `hold` event, `divert`, with what each hub
     /// tried got), its hold ends, and its return is the dispatcher's as any (a visitor goes home
     /// once it has a fresh pack). None goes: it stays first, said once. Never an unplanned place:
     /// a drop zone is no landing place for it (its order would land it where it is).
@@ -4098,6 +4103,23 @@ impl Decision {
         let battery = self.battery_now(uid);
         for h in hubs.into_iter().take(3) {
             let at = self.stand_at(uid, &h.id).map(|p| [p.lon, p.lat]);
+            // rules 30: only a hub its battery reaches above its reserve (a return has no energy
+            // check of the engine's: under rules 29 a hub 2.6 times as far as its own was taken,
+            // and it arrived on its battery failsafe)
+            if self.rules.divert_reach() {
+                let stand = at.map_or_else(|| h.at(), |[lon, lat]| LonLat::new(lon, lat));
+                match self.spare_energy_to(uid, stand) {
+                    Some((_, reserve, spare, _)) if spare < 0.0 => {
+                        tried.push(format!("{}: it would arrive {:.1} points under its {reserve:.0}% reserve", h.id, -spare));
+                        continue;
+                    }
+                    None => {
+                        tried.push(format!("{}: its energy there is not known", h.id));
+                        continue;
+                    }
+                    Some(_) => {}
+                }
+            }
             let req = IntentRequest {
                 task: "return_to_hub".into(),
                 uids: vec![b],

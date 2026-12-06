@@ -1061,6 +1061,17 @@ pub const HOME_AT_HUB_SINCE: u32 = 30;
 /// rules 28 says once it is on the ground at a hub. The bridge's.
 pub const OWN_FAILSAFE_LEFT_SINCE: u32 = 30;
 
+/// Rules 30: an energy divert goes only to a hub the vehicle's battery reaches above its reserve.
+/// Rules 18 diverted a holder that would not last its turn at its own hub to the nearest other hub
+/// whose return would go at once, and a return has no energy check: on harbour-city seed 21
+/// (careful) DRONE 11, 680 m from Marina Green with 34%, was sent to Pier 39 1,756 m away and
+/// arrived at 20%, where its battery failsafe fired. From rules 30 each candidate hub's way in (to
+/// the pad it would be given, at its cruise through the wind, the parcel's weight, the descent,
+/// the energy rule's wind margin) must leave it above its reserve, by the model the hub's queue
+/// already uses; none does: it stays energy first at its own hub, said once, as when none takes
+/// it. The bridge's; what each hub tried got is logged with the hold.
+pub const DIVERT_REACH_SINCE: u32 = 30;
+
 /// Rules 28: how far from the order's points a visibility sample still counts, m: the weather
 /// grid's spacing (sim/scenarios' `[terrain]`, about a kilometre), so the cell an order crosses is
 /// read and no other.
@@ -1474,6 +1485,12 @@ impl RulesConfig {
     /// ([`OWN_FAILSAFE_LEFT_SINCE`]).
     pub fn own_failsafe_left(&self) -> bool {
         self.at_least(OWN_FAILSAFE_LEFT_SINCE)
+    }
+
+    /// Rules 30: whether an energy divert goes only to a hub reached above the reserve
+    /// ([`DIVERT_REACH_SINCE`]).
+    pub fn divert_reach(&self) -> bool {
+        self.at_least(DIVERT_REACH_SINCE)
     }
 }
 

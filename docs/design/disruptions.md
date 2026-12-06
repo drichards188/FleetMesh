@@ -1071,3 +1071,26 @@ that flies it to a home within a hub's catchment (RTL and its kin), or lands whe
 its kin), is not ordered anywhere by that watch; its return job ends once it is on the ground at a
 hub, as rules 28 says. One whose mission the bridge runs, or whose home is at no hub, is watched as
 before.
+
+**An energy divert goes only where the battery reaches** (`DIVERT_REACH_SINCE`). Rules 18 diverted
+a holder that would not last its turn at its own hub to the nearest other hub whose return would go
+at once, and a return has no energy check of the engine's: DRONE 11, 680 m from Marina Green with
+34%, was sent to Pier 39 1,756 m away and arrived at 20%, where its battery failsafe fired. Now each
+candidate hub's way in (to the pad it would be given, at its cruise through the wind, with the
+parcel's weight, the descent and the energy rule's wind margin: the model the hub's queue already
+uses) must leave the vehicle above its reserve; where none does it stays energy first at its own
+hub, whose departures that meet its way in wait, said once, as when no hub takes it. What each hub
+tried got is logged with the hold ("it would arrive 8.7 points under its 25% reserve").
+
+**When the person hears of it.** The report that found the chain said `hold_energy` reached the
+person only once the drone was flying home on its failsafe. That card came from the watch on
+vehicles waiting in the air, misled by the early "landed" (the drone, still up, had a charge job);
+the parts above remove it. The hub queue's own `hold_energy` is raised once the holder's spare
+would not last one turn (30 s of hover above its reserve), after the point where it is diverted
+(two turns), so a diverted holder's person heard nothing, and one that stays first hears with half
+a minute left. Raising it earlier is cheap but offers nothing to do: the card's only advice is to
+order a landing at a free pad, which is what automation already does, and the officer handles the
+kind. A response of the person's would need a card raised when the holder first goes energy first
+(its spare short of its expected wait and `energy_lead_s`, two to three minutes out) with controls
+to send it to a named pad or hub and the energy each would leave; that is a new decision card, not
+a change of threshold, and is left open.
