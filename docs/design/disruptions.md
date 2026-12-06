@@ -852,6 +852,12 @@ cost (on time 0.737 against the careless person's 0.900). From rules 28:
 | each vehicle | on the ground at a hub and disarmed, inspected by the hub's crew for `inspect_s` (900 s), power-cycled (MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN, param1 1) and released (`play.released`) | the same |
 | the play | ends when every vehicle of it is inspected or down | the same |
 
+What a down is evidence about decides which is offered: a motor or propulsion loss (`motor`) the
+airframe batch (its hardware); motors stopped in the air (`disarmed_aloft`, an autopilot that
+decided it had landed) the software release; a crash into something (`impact`) neither (the closure
+and the ground stop answer it); an unknown cause both. A second down widens only what it is
+evidence about too.
+
 Why an operator would accept it: it is what a maintenance organisation does after a single
 unexplained failure (inspect the type as it comes in, ground it only on a repeat); a motor fails
 now and then on any fleet (about 1.7e-4 per flight-hour, section 7), so one loss is not evidence of

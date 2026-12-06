@@ -25,6 +25,20 @@ use serde_json::json;
 use super::Decision;
 use super::snapshot::bridge_uid;
 
+/// Rules 28: what a down's cause is evidence about: (its software release, its airframe batch). A
+/// motor or propulsion loss is about the hardware (the batch); motors stopped in the air (an
+/// autopilot that decided it had landed: the MK30 case) about the software (the release); a crash
+/// into something about neither (a closure and a ground stop answer it); an unknown cause about
+/// both.
+pub(super) fn evidence_of(cause: Option<&str>) -> (bool, bool) {
+    match cause {
+        Some("motor") => (false, true),
+        Some("disarmed_aloft") => (true, false),
+        Some("impact") => (false, false),
+        _ => (true, true),
+    }
+}
+
 impl Decision {
     /// Rules 28: the policy's `[plays.stand_down]`, under rules that read it.
     pub(super) fn stand_down_policy(&self) -> Option<StandDownScope> {
@@ -46,7 +60,11 @@ impl Decision {
                 .down_at
                 .iter()
                 .filter(|(u, at)| *u != uid && now.0 - **at <= i64::from(within_s) * 1000)
-                .filter(|(u, _)| !matches!(rt.controls.down_causes.get(*u).copied(), Some("pack" | "weather")))
+                .filter(|(u, _)| {
+                    let c = rt.controls.down_causes.get(*u).copied();
+                    let (r, b) = evidence_of(c);
+                    !matches!(c, Some("pack" | "weather")) && if by_release { r } else { b }
+                })
                 .map(|(u, _)| u.clone())
                 .collect()
         };

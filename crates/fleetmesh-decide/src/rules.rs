@@ -887,7 +887,9 @@ pub const LANDED_STATE_SINCE: u32 = 28;
 /// of the play's vehicles, and replay with it); a play whose vehicles are all inspected ends. The
 /// bridge offers on a single down a bounded stand-down that recalls nothing (`first_max_s`), and
 /// the recalled one until lifted only on a second down of the same release or batch within
-/// `widen_within_s`.
+/// `widen_within_s`; and a release's (its software) or an airframe batch's (its hardware) only
+/// where the down's cause is evidence about it (a motor loss: the batch; motors stopped in the
+/// air: the release; a crash into something: neither; unknown: both).
 pub const STAND_DOWN_SCOPE_SINCE: u32 = 28;
 
 /// Rules 28: a hub's stands are off the road. An aircraft of ours parked on a hub's stand (on the

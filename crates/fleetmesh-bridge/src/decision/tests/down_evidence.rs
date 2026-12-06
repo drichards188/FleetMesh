@@ -102,6 +102,10 @@ async fn a_stand_down_ends_by_inspection_and_widens_only_on_a_second_down() {
     };
     down(7, hub.lat + 0.02);
     let first = offer("down:7");
+    // motors stopped in the air is evidence about the software: the release, not the airframe batch
+    let card7 = r.d.inbox_json()["alerts"].as_array().expect("alerts").iter().find(|a| a["id"] == "down:7").cloned().expect("down:7");
+    assert!(!card7["controls"].as_array().into_iter().flatten().any(|c| c["id"] == "stand_down_batch"), "{card7}");
+    assert_eq!(super::super::inspection::evidence_of(Some("motor")), (false, true));
     assert_eq!((first["body"]["recall"].as_bool(), first["body"]["for_s"].as_u64()), (Some(false), Some(u64::from(sd.first_max_s))), "{first}");
     // the person adopts it: 8 and 9, on the ground at the hub, are inspected and released
     let scope = crate::decision::plays::StandDownScope { platform: Some("delivery_drone".into()), release: Some("4.6.0".into()), ..Default::default() };

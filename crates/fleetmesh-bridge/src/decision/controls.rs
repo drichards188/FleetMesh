@@ -1407,10 +1407,15 @@ impl Decision {
                 }
                 let fault = !matches!(cause, Some("pack" | "weather"));
                 // rules 28: scoped to the evidence: a single down is inspected as they land, a
-                // second of the same release or batch brings those out home
+                // second of the same release or batch brings those out home; and a release (its
+                // software) or an airframe batch (its hardware) only where the cause is evidence
+                // about it (inspection.rs `evidence_of`)
                 let scoped = self.stand_down_policy();
+                let (of_release, of_batch) = if scoped.is_some() { super::inspection::evidence_of(cause) } else { (true, true) };
+                let fault_r = fault && of_release;
+                let fault_b = fault && of_batch;
                 let now_t = fleetmesh_decide::Clock::now(&self.clock);
-                if let Some(r) = release.as_ref().filter(|_| fault) {
+                if let Some(r) = release.as_ref().filter(|_| fault_r) {
                     let n = self.roster_match(platform.as_deref(), Some(r), None).len();
                     match scoped.as_ref().filter(|sd| !self.second_fault_down(&u, true, now_t, sd.widen_within_s)) {
                         Some(sd) => out.push(play(
@@ -1435,7 +1440,7 @@ impl Decision {
                         )),
                     }
                 }
-                if let Some(bt) = batch.as_ref().filter(|_| fault) {
+                if let Some(bt) = batch.as_ref().filter(|_| fault_b) {
                     let n = self.roster_match(platform.as_deref(), None, Some(bt)).len();
                     match scoped.as_ref().filter(|sd| !self.second_fault_down(&u, false, now_t, sd.widen_within_s)) {
                         Some(sd) => out.push(play(
