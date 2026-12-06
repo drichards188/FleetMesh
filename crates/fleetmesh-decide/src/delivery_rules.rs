@@ -1332,8 +1332,22 @@ pub fn separation(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -
             }
             _ => None,
         };
+        // rules 28: the hub this order's vehicle is queued for, where it holds a place there
+        let behind_rule = queue && cfg.at_least(crate::rules::QUEUE_BEHIND_SINCE);
+        let hub_at = |p: LonLat| di.places.hubs.values().find(|hb| haversine_m(p, hb.at()) <= hb.radius_m.max(PICKUP_IN_PLACE_M)).map(|hb| hb.id.clone());
+        let my_queue_hub = di.traffic.get(uid).and_then(|me| me.queued_to.last().copied()).and_then(hub_at);
         for (other, tf) in di.traffic.iter().chain(queued.iter().map(|(u, t)| (u, t))) {
             if spec.uids.contains(other) {
+                continue;
+            }
+            // rules 28: one holding for the same hub behind this one holds until it is down
+            if behind_rule
+                && tf.domain == Domain::Air
+                && tf.route.is_empty()
+                && let (Some(m), Some(theirs), Some(h)) = (mine, place(tf), my_queue_hub.as_ref())
+                && (theirs > m || (theirs == m && other > uid))
+                && tf.queued_to.last().copied().and_then(hub_at).as_ref() == Some(h)
+            {
                 continue;
             }
             let near = pts.iter().any(|p| haversine_m(*p, tf.position.value) <= k.relevant_km * 1000.0);

@@ -3611,6 +3611,24 @@ fn from_rules_14_a_later_arrival_waits_for_one_queued_before_it_and_not_the_othe
     expect_pass(&run_with(home, &w, &under(HUB_QUEUE_SINCE)), RuleId::Separation);
 }
 
+/// Rules 28 (QUEUE_BEHIND_SINCE): two of ours holding for one hub do not wait on each other: the
+/// one queued first passes over the one holding behind it by the hub.
+#[test]
+fn rules_28_the_first_in_a_hubs_queue_is_not_held_by_one_holding_behind_it() {
+    let mut w = world();
+    let home = home_from_east(&mut w);
+    di(&mut w).traffic.insert(sky(), queued(east_north(400.0, 0.0), 300));
+    // sky-2 queued two minutes ago, holding 60 m north of the hub, in sky-1's way in
+    di(&mut w).traffic.insert(Uid::new("sky-2"), queued(east_north(0.0, 60.0), 120));
+    let r27 = RulesConfig { rules_version: fleetmesh_decide::QUEUE_BEHIND_SINCE - 1, ..cfg() };
+    let held = run_with(home.clone(), &w, &r27);
+    assert_ne!(result(&held, RuleId::Separation).outcome, Outcome::Pass, "rules 27: held by the one behind");
+    expect_pass(&run_with(home.clone(), &w, &cfg()), RuleId::Separation);
+    // sky-2 queued first: sky-1 still waits for it
+    di(&mut w).traffic.insert(Uid::new("sky-2"), queued(east_north(0.0, 60.0), 600));
+    assert_ne!(result(&run_with(home, &w, &cfg()), RuleId::Separation).outcome, Outcome::Pass);
+}
+
 #[test]
 fn from_rules_14_an_arrival_is_parked_on_its_stand_once_it_is_there() {
     let mut w = world();

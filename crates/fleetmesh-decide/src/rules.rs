@@ -922,6 +922,15 @@ pub const DEPART_LOOK_TIMER_SINCE: u32 = 28;
 /// cruise. The bridge's; what each plan is given is logged with it.
 pub const PARCEL_MOVES_SINCE: u32 = 28;
 
+/// Rules 28: one of ours holding behind this one in the same hub's queue is not traffic for this
+/// one's arrival. Rules 14 made a later arrival wait for one queued before it; the earlier one was
+/// still held by the later one's own position (an aircraft holding near the hub, a fixed wing
+/// orbiting there), so two aircraft holding for one hub waited on each other to the end of the hour
+/// (the runner's two planes). From rules 28 an order whose vehicle holds a place in a hub's queue
+/// passes over the aircraft of ours holding for the same hub behind it (they hold until it is down,
+/// as the hub sequences them). The engine's.
+pub const QUEUE_BEHIND_SINCE: u32 = 28;
+
 /// Rules 28: how far from the order's points a visibility sample still counts, m: the weather
 /// grid's spacing (sim/scenarios' `[terrain]`, about a kilometre), so the cell an order crosses is
 /// read and no other.

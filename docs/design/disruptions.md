@@ -887,6 +887,13 @@ a parcel whose own base has a vehicle that carries it waits up to 300 s from whe
 (`MOVE_AFTER_S`, a judgement), moves at most once, and only to a base whose vehicle's platform
 reaches its drop and back on 80% of its endurance at cruise.
 
+**The first in a hub's queue is not held by those behind it** (`QUEUE_BEHIND_SINCE`). Rules 14
+made a later arrival wait for one queued before it, but the earlier one was still held by the later
+one's own position (an aircraft holding near the hub, a fixed wing orbiting there), so two aircraft
+holding for one hub waited on each other to the end of the hour (the runner's two planes). An order
+whose vehicle holds a place in a hub's queue now passes over the aircraft of ours holding for the
+same hub behind it; they hold until it is down, as the hub sequences them.
+
 **Our own drone in a link gap is not traffic** (`OWN_IN_GAPS_SINCE`; the audit's B1, the "ghost"
 non-cooperative tracks). The cause was the bridge's: the tracker drops sensors' detections of our
 own vehicles against where the bridge knows them, if that is under five seconds old, and in a
