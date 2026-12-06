@@ -112,6 +112,19 @@ def test_the_drain_is_the_longest_due_window_the_demand_can_give(tmp_path):
     assert drain == 1800.0 and "urgent" in why, "the price list's due time for the classes drawn"
 
 
+def test_the_drain_ends_at_the_last_miss_time_of_an_order_in_the_window():
+    from eval.headless.run import last_miss_s
+
+    parcels = {"parcels": [
+        {"id": "a", "ready_s": 100.0, "due_s": 3700.0, "job": {"due_s": 3700.0}},
+        {"id": "b", "ready_s": 3500.0, "due_s": 5300.0, "job": {"due_s": 5300.0, "miss_after_s": 60.0}},
+        {"id": "c", "ready_s": 3700.0, "due_s": 9000.0, "job": {"due_s": 9000.0}},   # after the window
+    ]}
+    assert last_miss_s(parcels, 3600.0) == 5360.0, "b's due time and its miss allowance; c is not in it"
+    assert last_miss_s({"parcels": []}, 3600.0) == 3600.0
+    assert last_miss_s({"parcels": [{"ready_s": 10.0}]}, 3600.0) is None, "no due time: keep the whole window"
+
+
 def test_the_regime_carries_the_worlds_hazards_and_says_which_rates_are_assumed(tmp_path):
     from eval.headless.run import disruption_regime
 

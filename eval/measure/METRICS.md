@@ -167,9 +167,15 @@ those files are read from there; `sim/platforms.toml` gives each platform's doma
   `orders_until_s` (the scenario's `[demand] until_s`, else its `duration_s`, else `--end-s`) and
   then runs on to `end_s` = `orders_until_s` + `drain_s` with no new orders, the person, the officer
   and the world all running, so every order placed in the window reaches its due time inside the
-  run. `drain_s` is by default the longest time from an order to its due time the scenario's demand
-  can give (a named due time, else its class's in sim/prices.toml), rounded up to the step;
-  run.json records it and `drain_from`. The header carries `orders_until_s`, `drain_s`, `rate_s`
+  run. By default the drain runs to the last miss time of an order placed in the window (its due
+  time, plus its commitment's `miss_after_s`), read from the bridge's parcels when orders stop, so
+  it is the same instant in every arm on a seed, and at it every order of the window has resolved
+  (delivered, failed, or past its miss time); at most the longest time from an order to its due
+  time the scenario's demand can give (a named due time, else its class's in sim/prices.toml),
+  rounded up to the step. run.json records `drain_s` as run, `drain_window_s` (the most) and
+  `drain_from`. harbour-city's longest window is 5,400 s; on seed 21 its last order's miss time
+  was 5,313 s after the window and its last delivery or failure about 5,035 s after, so its hour
+  of orders is a run of about 2.5 hours. The header carries `orders_until_s`, `drain_s`, `rate_s`
   and `scored_to_end_only` (no drain recorded: a run from before, scored as measure-9 scored it).
 - **Rates are per hour of orders.** `rate_s` is `orders_until_s` for a drained run, else `end_s`;
   every figure "an hour" divides by `rate_s` / 3600, so the drain finishes the window's orders
@@ -661,6 +667,10 @@ counts are of the audit log's triage rounds (section 3.1), so each equals a coun
   `closed_before_verdict` (`triage.closed`, by `why`); `with_officer_at_end` (rounds still open);
   `orphan_records` (a verdict, release or closing with no round open for its item: none in a
   well-formed log).
+- run.json `officer_spend.verdicts` gives, by verdict, the officer's own `accepted` and `refused`
+  (each a tool call in one of its turns) and `repeated` (2026-12-06: the driver's repeat of the
+  officer's verdict on an alert that came back within its window, with no model call); accepted
+  plus repeated is the log's `triage.verdict` records.
 - `verdicts_refused`: the verdicts the bridge refused, which leave no audit record: run.json
   `officer_spend.verdicts.*.refused`, else the `triage_item` calls with an error in
   model_calls.jsonl's officer lines (`from_model_calls` gives that count, and `calls` the first 20);

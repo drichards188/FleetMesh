@@ -57,9 +57,12 @@ The order window and the drain (METRICS.md section 2.9): the run takes orders un
 scenario's end (or `--end-s`; a scenario whose demand runs longer is stopped there, in a copy of
 its files in the run directory's `scenario/`), then goes on with no new order, the person, the
 officer and the world still running, until every order placed in the window is due:
-`--drain-s`, by default the longest time from an order to its due time that the scenario's
-demand and the price list give (`default_drain_s`). run.json says `orders_until_s`, `drain_s`
-(and where it came from) and `end_s` (the two together). `--drain-s 0` runs as before the drain;
+`--drain-s`, or by default until the last miss time of an order placed in the window (its due
+time, plus its commitment's `miss_after_s`: `last_miss_s`, read from the bridge's parcels when
+orders stop, the same in every arm on a seed), at most the longest time from an order to its due
+time that the scenario's demand and the price list give (`default_drain_s`). run.json says
+`orders_until_s`, `drain_s` (as run, where it came from, and `drain_window_s`, the most it could
+be) and `end_s` (the two together). `--drain-s 0` runs as before the drain;
 the measures then score the run to its end only and say so.
 
 Seeds: `--seed N` goes to `FLEETMESH_SCENARIO_SEED` (the bridge: demand, observations) and to
@@ -622,6 +625,25 @@ def default_drain_s(scenario_dir: Path, step_s: float = 5.0) -> tuple[float, str
         return 0.0, "no due time in the scenario's demand"
     s, what = max(ws)
     return math.ceil(s / step_s - 1e-9) * step_s, f"the longest due window, {s:g} s ({what})"
+
+
+def last_miss_s(parcels: Any, until_s: float) -> float | None:
+    """The last miss time of an order placed by `until_s` (the bridge's `GET /api/parcels`): each
+    one's due time, plus its commitment's `miss_after_s` where it gives one. At it every order of
+    the window has resolved (delivered, failed, or past its miss time). It reads the demand alone,
+    so it is the same in every arm on a seed. None when an order of the window has no due time."""
+    last = until_s
+    for p in (parcels or {}).get("parcels") or []:
+        ready = p.get("ready_s")
+        if not isinstance(ready, (int, float)) or ready > until_s + 1e-6:
+            continue
+        job = p.get("job") if isinstance(p.get("job"), dict) else {}
+        due = job.get("due_s", p.get("due_s"))
+        if not isinstance(due, (int, float)):
+            return None
+        after = job.get("miss_after_s")
+        last = max(last, float(due) + (float(after) if isinstance(after, (int, float)) else 0.0))
+    return last
 
 
 def orders_end_s(scenario_dir: Path, duration_s: float) -> float:
@@ -1219,7 +1241,9 @@ def run_episode(cfg: RunConfig) -> dict:
         inbox_f = open(run_dir / "inbox.jsonl", "a")
         files += [decisions_f, truth_f, inbox_f]
         counts: dict[str, dict[str, int]] = {}
-        state: dict[str, Any] = {"next_truth": 0.0, "next_note": 300.0, "inbox": None}
+        state: dict[str, Any] = {"next_truth": 0.0, "next_note": 300.0, "inbox": None,
+                                 # a default drain is shortened when orders stop (operator_stop)
+                                 "drain_open": cfg.drain_s is None and drain > 0}
 
         def record_inbox(t: float, inbox: dict) -> None:
             """The person's Inbox at this stop, a line when it changed (eval/measure/flood.py)."""
@@ -1278,6 +1302,23 @@ def run_episode(cfg: RunConfig) -> dict:
             c[outcome] = c.get(outcome, 0) + 1
 
         def operator_stop(t: float) -> None:
+            if state.get("drain_open") and t + 1e-9 >= orders_until:
+                # orders have stopped: the default drain ends at the last miss time of an order
+                # placed in the window (the same in every arm), not always the longest due window
+                state["drain_open"] = False
+                st_p, parcels = sim.api("GET", "/api/parcels")
+                last = last_miss_s(parcels, orders_until) if st_p == 200 else None
+                if last is not None:
+                    new_end = min(stepper.end_s, max(t, math.ceil((last - 1e-9) / cfg.step_s) * cfg.step_s))
+                    if new_end < stepper.end_s - 1e-9:
+                        stepper.end_s = new_end
+                        if officer is not None and isinstance(getattr(officer, "ctx", None), dict):
+                            officer.ctx["end_s"] = new_end
+                    info["drain_window_s"] = info["drain_s"]
+                    info["drain_s"] = round(stepper.end_s - orders_until, 3)
+                    info["end_s"] = stepper.end_s
+                    info["drain_from"] = (f"the last miss time of an order placed in the window ({last:g} s), at "
+                                          f"most {info['drain_window_s']:g} s ({info['drain_from']})")
             if t + 1e-9 >= state["next_truth"]:
                 tr = sim.rpc({"op": "truth"})
                 tr.pop("ok", None)
@@ -1417,9 +1458,10 @@ def add_run_args(ap: argparse.ArgumentParser) -> None:
                     help="simulated seconds of orders (default: the scenario's duration); the run then drains")
     ap.add_argument("--drain-s", type=float, default=None,
                     help="simulated seconds after the order window with no new order, the person, the officer and "
-                         "the world still running, so every order placed in it is due by the end (default: the "
-                         "longest due window of the scenario's demand; 0: none, and the measures score the run to "
-                         "its end only)")
+                         "the world still running, so every order placed in it is due by the end (default: until the "
+                         "last miss time of an order placed in the window, read from the bridge when orders stop, at "
+                         "most the longest due window of the scenario's demand; 0: none, and the measures score the "
+                         "run to its end only)")
     ap.add_argument("--step-s", type=float, default=5.0, help="the stepping grid, simulated seconds (default 5)")
     ap.add_argument("--handling-s", type=float, default=10.0,
                     help="script arms: simulated seconds per decision (default 10)")
