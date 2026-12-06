@@ -490,6 +490,19 @@ def compression_adjustment(shortfall: dict[str, Any], regime: dict[str, Any] | N
                 back += add
                 rows.append({"cause": c, "hazard": d, "compress": comp[d], "value_lost_usd": round(float(usd), 2),
                              "penalties_usd": round(pen, 2), "added_back_usd": round(add, 2)})
+    # measure-13: a stand-down the person took because of a compressed hazard's strike (the alert its
+    # play answered, model.play_answered) is a response at the drawn rate too: (1 - 1/compress) of the
+    # value and penalties charged to it (`stand_down`, by play) is added back as well
+    for s in (((shortfall or {}).get("stand_downs") or {}).get("stand_downs") or []):
+        a = s.get("answered") or {}
+        c = float(a.get("compress") or 1.0)
+        usd, pen = float(s.get("charged_usd") or 0.0), float(s.get("penalties_usd") or 0.0)
+        if c <= 1.0 or usd + pen <= 0.0:
+            continue
+        add = (usd + pen) * (1.0 - 1.0 / c)
+        back += add
+        rows.append({"cause": "stand_down", "hazard": a.get("hazard"), "play": s.get("play"), "compress": c,
+                     "value_lost_usd": round(usd, 2), "penalties_usd": round(pen, 2), "added_back_usd": round(add, 2)})
     return {"usd": round(back, 2), "rows": rows}
 
 

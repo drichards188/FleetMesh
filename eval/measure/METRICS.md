@@ -58,6 +58,9 @@ the load.
   time, which measure-12 did not see); a van trip by the trip id the bridge logs, no longer one per
   half-hour window (fault-hub-outage seed 21: the bridge ran two trips, 26 s apart, the second for
   one parcel, where the window counted one); a parcel moved between a site's bases (`transfer`).
+- **A response to a compressed strike is charged at the real rate** (section 8.6): a stand-down's
+  inspections and the value charged to it, when the alert its play answered came from a hazard drawn
+  `compress` times its rate, as the vehicles down and the goods already were.
 - **A remedy that outlasts the run is charged its share inside it** (section 8.6, the matching
   principle): a van trip during a hub outage whose stated estimate ends after the run. measure-12
   charged the whole trip to a run that saw a quarter of the outage it served, which on
@@ -626,8 +629,10 @@ reported:
   `recommended_by_officer`, and each stand-down: its play id, hub, scope, `recall`, `until_s` (its
   time limit; a single fault down's lapses, a second's lasts until lifted), from and to (its
   `play.ended`, else the run's end), why it ended (every vehicle inspected or down, lifted, its
-  time), `released`, `inspections_started`, `adopted_by`, `recommended_by` and `charged_usd`. The
-  crew's time is priced in section 8.6 (`inspection`).
+  time), `released`, `inspections_started`, `adopted_by`, `recommended_by`, `charged_usd`,
+  `penalties_usd` and `answered` (the alert its play answered and the strike and hazard behind it,
+  with the hazard's `compress`: section 8.6). The crew's time is priced in section 8.6
+  (`inspection`).
 - `beyond_schedule`: `ordered_after_window`, `delivered_ahead` and `failed_before_due` (above).
 - `declined_at_intake` (measure-12): an order the bridge declined at intake (a `parcel` delivery
   event of state `declined`, with its `reason` and the job it `would_be`) is in the schedule when it
@@ -1709,7 +1714,7 @@ list's section; `total_usd` sums them.
 | --- | --- |
 | `courier` | parcels handed to a ground courier (a `parcel` event of state `courier`) |
 | `van` | van trips moving parcels between hubs (`diverted`): from measure-13 one per trip id the bridge logs (`trip` van-<n>, rules 28: one each sweep that moves parcels; `trips_logged`), else, for an older log, one per divert's play, from, to and 1,800 s window (`trips_by_window`) |
-| `inspection` (measure-13) | inspections of stood-down vehicles by a hub's crew (rules 28's `inspection` records, phase `started`): `[inspection] crew` workers for the record's `inspect_s` at the hub handler's loaded wage, charged when it starts (`done` and `crew_hours` beside) |
+| `inspection` (measure-13) | inspections of stood-down vehicles by a hub's crew (rules 28's `inspection` records, phase `started`): `[inspection] crew` workers for the record's `inspect_s` at the hub handler's loaded wage, charged when it starts (`done` and `crew_hours` beside); overlapping inspections of one vehicle once (`count`, `records` beside), at the real rate of the strike its stand-down answered (below) |
 | `transfer` (measure-13) | parcels moved between two bases of one site (rules 28's `transfer` records): `[transfer] handling_min` of a hub worker at the handler's loaded wage |
 | `aground` | boats aground (the truth's episodes): a tow and a share of the boat's capital |
 | `pack_flat` | packs run flat on the ground, the same set as section 4's tier 3 count |
@@ -1819,6 +1824,24 @@ A polygon restriction is not read (`unread`). A closure the person took is the o
 **The compression adjustment.** A compressed hazard's parcels lost value and penalties at the drawn
 rate; `compression_adjustment` adds back (1 - 1 / compress) of what the shortfall charged to that
 hazard's id (its detail), so the bottom line sees them at the real rate.
+
+**A response to a compressed strike is at the real rate too (measure-13).** A stand-down the
+person took because a compressed hazard struck happens, in service, as rarely as the strike. So
+each stand-down is linked to what it answered (`shortfall.stand_downs[].answered`): the alert whose
+card made its play (`operator.action` `alert.<control>` with `did.play`), that alert's vehicle, and
+the latest strike on the vehicle at or before the alert was raised whose effect was still in force
+(a link loss over by then is passed by), with its hazard's `compress`; a placed fault, a strike
+with no hazard, or a play made other than from a card stays whole. Its inspections are charged
+divided by that compression (`inspection.usd`, `usd_as_drawn` beside, `by_play`), and
+(1 - 1 / compress) of the value and penalties the shortfall charged to `stand_down` for that play
+is added back in `compression_adjustment` (a row with `cause` `stand_down` and its `play`). One
+vehicle inspected for two plays at overlapping times is one inspection: its crew time is the union
+of the two, divided by the sum of the plays' 1 / compress (at most 1). On harbour-city-day seed 21
+at one site the careful person's three stand-downs answered two motor losses drawn at 600 times
+their rate and a weak pack drawn at 130: their 50 inspections cost $481.61 as drawn and $1.50 at
+the real rates, and the bottom line goes from -$261.38 to +$218.73. None of those 50 overlapped:
+the 12 vehicles inspected twice were inspected for the airframe batch and, 30 minutes or more after
+that was done, for the pack batch.
 
 **The bottom line (`risk.bottom_line`).**
 

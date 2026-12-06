@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .model import GOING, SHORT_RUN_NOTE, Intent, Job, Model, ParcelRec
+from .model import GOING, SHORT_RUN_NOTE, Intent, Job, Model, ParcelRec, play_answered
 
 CAUSES_PATH = Path(__file__).with_name("causes.toml")
 # the parcels listed one by one in the measures, the largest losses first
@@ -486,6 +486,8 @@ def stand_downs(m: Model) -> list[dict[str, Any]]:
         if i.get("phase") == "started" and str(i.get("play")) in out:
             out[str(i.get("play"))]["inspections_started"] += 1
     for s in out.values():
+        # measure-13: the alert it answered and the strike behind it, with that hazard's compression
+        s["answered"] = play_answered(m, s["play"])
         s["minutes"] = round((s["to_s"] - s["from_s"]) / 60.0, 1)
         s["from_s"], s["to_s"] = round(s["from_s"], 1), round(s["to_s"], 1)
     return list(out.values())
@@ -564,6 +566,7 @@ def compute_shortfall(m: Model, outcomes: dict[str, dict[str, Any]], records: li
     decided_by: dict[str, float] = defaultdict(float)
     stop_usd: dict[str, float] = defaultdict(float)
     sd_usd: dict[str, float] = defaultdict(float)
+    sd_pen: dict[str, float] = defaultdict(float)
     parcels: list[dict[str, Any]] = []
     offered = earned = 0.0
     # beyond the schedule: a drained run's orders placed after its window; a run from before the
@@ -636,6 +639,8 @@ def compute_shortfall(m: Model, outcomes: dict[str, dict[str, Any]], records: li
             pen_by_parcel_cause[cause] += pen
             pen_by_detail[cause][detail] += pen
             by_mode[o["mode"]]["penalties"] += pen
+            if cause == "stand_down":
+                sd_pen[_play_of(m, p) or "?"] += pen
         if lost <= 1e-9:
             continue
         usd[cause] += lost
@@ -752,6 +757,7 @@ def compute_shortfall(m: Model, outcomes: dict[str, dict[str, Any]], records: li
     sds = stand_downs(m)
     for s in sds:
         s["charged_usd"] = round(sd_usd.get(s["play"], 0.0), 2)
+        s["penalties_usd"] = round(sd_pen.get(s["play"], 0.0), 2)
     from .knobs import PENALTY_SCALES
     scored = ({"how": "order window and drain", "orders_until_s": window, "drain_s": m.drain_s, "end_s": m.end_s,
                "note": ("every order placed in the order window is in the schedule; the drain after it took no new "

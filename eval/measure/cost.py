@@ -11,7 +11,7 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
-from .model import Model, operators_of, rostered_operators
+from .model import Model, operators_of, play_answered, rostered_operators
 from .scenario import REPO
 
 COMPONENTS = ["operator", "vehicle_capital", "vehicle_maintenance", "energy", "hub_handling"]
@@ -308,14 +308,41 @@ def other_losses(m: Model, tr: dict[str, Any] | None, costs: dict[str, Any] | No
     started = [i for i in getattr(m, "inspections", []) if i.get("phase") == "started"]
     secs = [float(i["inspect_s"]) for i in started if isinstance(i.get("inspect_s"), (int, float))]
     each_insp = None if h_wage is None or h_loaded is None or crew is None else crew * h_wage * h_loaded / 3600.0
-    lines["inspection"] = {"label": "inspections of stood-down vehicles by a hub's crew", "count": len(started),
+    # one vehicle inspected for two plays at overlapping times is one inspection: its crew time is
+    # the union of the two; and each inspection is charged at the real rate of the hazard its play
+    # answered (model.play_answered): divided by its compression (for one serving several plays, by
+    # the sum of their 1/compress, at most 1)
+    comp_of: dict[str, float] = {}
+    for i in started:
+        k = str(i.get("play"))
+        if k not in comp_of:
+            comp_of[k] = float(play_answered(m, i.get("play"))["compress"])
+    groups: list[dict[str, Any]] = []
+    for i in sorted((i for i in started if isinstance(i.get("inspect_s"), (int, float))),
+                    key=lambda i: (str(i.get("uid")), i["t"])):
+        a, b = i["t"], i["t"] + float(i["inspect_s"])
+        g = groups[-1] if groups else None
+        if g is not None and g["uid"] == str(i.get("uid")) and a < g["to"] - 1e-6:
+            g["to"] = max(g["to"], b)
+            g["plays"].add(str(i.get("play")))
+        else:
+            groups.append({"uid": str(i.get("uid")), "from": a, "to": b, "plays": {str(i.get("play"))}})
+    crew_s = sum(g["to"] - g["from"] for g in groups)
+    real_s = sum((g["to"] - g["from"]) * min(1.0, sum(1.0 / comp_of.get(p, 1.0) for p in g["plays"])) for g in groups)
+    whole = each_insp is not None and len(secs) == len(started)
+    lines["inspection"] = {"label": "inspections of stood-down vehicles by a hub's crew", "count": len(groups),
+                           "records": len(started),
                            "unit_usd": None if each_insp is None or not secs else round(each_insp * secs[0], 2),
-                           "usd": (None if each_insp is None or len(secs) < len(started)
-                                   else round(each_insp * sum(secs), 2)),
+                           "usd": round(each_insp * real_s, 2) if whole else None,
+                           "usd_as_drawn": round(each_insp * crew_s, 2) if whole else None,
                            "done": sum(1 for i in getattr(m, "inspections", []) if i.get("phase") == "done"),
-                           "crew_hours": round(sum(secs) * (crew or 0.0) / 3600.0, 3),
+                           "crew_hours": round(crew_s * (crew or 0.0) / 3600.0, 3),
+                           "by_play": {p: {"inspections": sum(1 for i in started if str(i.get("play")) == p),
+                                           "compress": c} for p, c in sorted(comp_of.items())},
                            "basis": ("[inspection] crew x the bridge's inspect_s at [hub] handler_wage_usd_per_h, "
-                                     "loaded; charged when it starts")}
+                                     "loaded; charged when it starts; overlapping inspections of one vehicle once; "
+                                     "divided by the compression of the hazard its stand-down answered (the real "
+                                     "rate; usd_as_drawn beside)")}
     # measure-13: a parcel moved between two bases of one site (rules 28 PARCEL_MOVES_SINCE: at most
     # once, `transfer` records): one more handling at the hub handler's loaded wage
     tr_c = c.get("transfer") or {}

@@ -234,6 +234,9 @@ class Model:
     # measure-13 (rules 28 STAND_DOWN_SCOPE_SINCE): a stood-down vehicle's inspection by its hub's
     # crew (`inspection` delivery events): t, uid, phase (started | done), play, hub, inspect_s
     inspections: list[dict[str, Any]] = field(default_factory=list)
+    # measure-13: each control a person (or the script) took from an alert's card (`operator.action`
+    # of action `alert.<control>`, not `alert.ack`): t, alert id, kind, control, the play it made
+    alert_controls: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def drained(self) -> bool:
@@ -307,6 +310,7 @@ def build(rd: RunDir) -> Model:
     declined: list[dict[str, Any]] = []
     alert_acks: list[dict[str, Any]] = []
     inspections: list[dict[str, Any]] = []
+    alert_controls: list[dict[str, Any]] = []
     watch: list[tuple[float, bool]] = []
     platform: dict[str, str] = {}
     aboard: dict[str, str] = {}      # uid -> parcel aboard now
@@ -515,6 +519,16 @@ def build(rd: RunDir) -> Model:
                 d = {}
             if isinstance(d, dict) and d.get("alert") is not None:
                 alert_acks.append({"t": t, "key": f"alert:{d['alert']}", "operator": r.get("operator")})
+        elif typ == "operator.action" and str(r.get("action") or "").startswith("alert."):
+            try:
+                d = json.loads(r.get("detail") or "{}")
+            except (TypeError, ValueError):
+                d = {}
+            if isinstance(d, dict) and d.get("alert") is not None:
+                did = d.get("did") if isinstance(d.get("did"), dict) else {}
+                alert_controls.append({"t": t, "alert": str(d["alert"]), "kind": d.get("kind"),
+                                       "control": d.get("control"), "operator": r.get("operator"),
+                                       "play": None if did.get("play") is None else str(did.get("play"))})
         elif typ in ("node.presumed", "node.lost", "node.loss_revoked", "node.presumption_cleared"):
             nodes.append({"t": t, "type": typ, "uid": str(r.get("uid"))})
 
@@ -555,7 +569,43 @@ def build(rd: RunDir) -> Model:
                  triage_alerts=triage_alerts, watch=watch, views=views, holds=holds, releases=releases,
                  orders_until_s=num(rd.run.get("orders_until_s")), drain_s=num(rd.run.get("drain_s")),
                  downs=downs, disruptions=disruptions, play_recs=play_recs, alerts=alerts, declined=declined,
-                 fleet_meta=meta, alert_acks=alert_acks, inspections=inspections)
+                 fleet_meta=meta, alert_acks=alert_acks, inspections=inspections, alert_controls=alert_controls)
+
+
+def play_answered(m: Model, play: Any) -> dict[str, Any]:
+    """measure-13: what a play answered: the alert whose card made it (`operator.action` alert.<control>
+    with `did.play`), that alert's vehicle, and the strike that put the vehicle in it: the latest
+    `disruption` strike on that vehicle at or before the alert was raised whose effect was still in
+    force (a passing one, such as a link loss with a `duration_s` over by the raise, is skipped).
+    Its hazard's `compress` (1 for a placed fault, a strike with no hazard, or a play made other than
+    from a card). The play's response is then charged at the hazard's real rate (METRICS.md 8.6)."""
+    out: dict[str, Any] = {"alert": None, "uid": None, "hazard": None, "type": None, "source": None, "compress": 1.0}
+    ctl = next((c for c in m.alert_controls if c.get("play") is not None and str(c["play"]) == str(play)), None)
+    if ctl is None:
+        return out
+    out["alert"] = ctl["alert"]
+    raised = [a for a in m.alerts if a.get("id") == ctl["alert"] and a.get("phase") == "raised" and a["t"] <= ctl["t"] + 1e-6]
+    if not raised or raised[-1].get("uid") is None:
+        return out
+    uid, t_raise = str(raised[-1]["uid"]), raised[-1]["t"]
+    out["uid"] = uid
+    got = None
+    for d in sorted(m.disruptions, key=lambda x: x["t"]):
+        data = d.get("data") or {}
+        if d.get("uid") != uid or data.get("phase") != "strike" or d["t"] > t_raise + 1.0:
+            continue
+        dur = data.get("duration_s")
+        if isinstance(dur, (int, float)) and d["t"] + float(dur) < t_raise - 1.0:
+            continue
+        got = data
+    if got is None:
+        return out
+    hz = got.get("hazard") if isinstance(got.get("hazard"), dict) else {}
+    comp = hz.get("compress")
+    out.update({"hazard": got.get("id"), "type": got.get("type"), "source": got.get("source"),
+                "compress": float(comp) if isinstance(comp, (int, float)) and comp >= 1.0 and got.get("source") != "placed"
+                else 1.0})
+    return out
 
 
 def rostered_operators(run: dict[str, Any]) -> float:

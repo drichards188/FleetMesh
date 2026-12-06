@@ -2,6 +2,8 @@
 person had at once, an alert whose severity changed, the reasons alerts cleared, rules 28's alert
 ids, and where a run stopped."""
 
+import json
+
 import pytest
 
 from eval.measure import compute
@@ -135,6 +137,38 @@ def test_stand_downs_inspections_van_trips_and_transfers_from_rules_28_records(t
     assert lines["inspection"]["usd"] == pytest.approx(2 * 0.25 * 27.0 * 1.427, abs=0.02)
     assert lines["van"]["count"] == 2 and lines["van"]["trips_logged"] == 2, "two trips by their ids, not one window"
     assert lines["transfer"]["count"] == 1 and lines["transfer"]["usd"] == pytest.approx(27.0 * 1.427 / 60, abs=0.01)
+
+
+def test_a_stand_down_answering_a_compressed_strike_is_charged_at_the_real_rate(tmp_path):
+    log = Log()
+    log.run_event()
+    log.job(10, "p-1", price=5.0)
+    # a motor loss drawn at 600 times its rate brings 13 down; a placed fault brings 20 down
+    log.de(100, "disruption", uid="13", detail="motor loss", id="motor-loss", type="motor_loss", source="drawn",
+           phase="strike", hazard={"per": "flight_hour", "rate": 0.00017, "compress": 600.0})
+    log.de(100, "down", uid="13", detail="came down", how="a thrust loss", cause="motor")
+    log.alert(101, "raised", "down:13", "vehicle_down", uid="13", decision=True)
+    log.de(200, "disruption", uid="20", detail="placed", id="f-1", type="motor_loss", source="placed", phase="strike")
+    log.alert(201, "raised", "down:20", "vehicle_down", uid="20", decision=True)
+    for play, t, alert in ((1, 150, "down:13"), (2, 250, "down:20")):
+        log.add(t, "play.adopted", play={"id": play, "kind": "stand_down", "hub": "hub-marina", "by": "op-1",
+                                         "scope": f"batch {play}"}, session=1)
+        log.add(t, "operator.action", operator="op-1", session=1, action="alert.stand_down_batch",
+                detail=json.dumps({"alert": alert, "kind": "vehicle_down", "control": "stand_down_batch",
+                                   "did": {"play": play}}))
+    # vehicle 5 inspected for both plays at overlapping times: one inspection of 1,200 s, whole
+    # (one of its plays answered a placed fault); 6 for play 1 alone: 900 s at 1/600; 7 for play 2
+    for t, uid, play in ((300, "5", 1), (600, "5", 2), (300, "6", 1), (300, "7", 2)):
+        log.de(t, "inspection", uid=uid, detail="inspected", phase="started", play=play, hub="hub-marina", inspect_s=900)
+    m = compute(log.write(tmp_path / "r", run={"end_s": 3600.0, "duration_s": 3600.0}), write=False)
+    sds = {s["play"]: s for s in m["shortfall"]["stand_downs"]["stand_downs"]}
+    assert sds["1"]["answered"]["hazard"] == "motor-loss" and sds["1"]["answered"]["compress"] == 600.0
+    assert sds["2"]["answered"]["compress"] == 1.0, "a placed fault stays whole"
+    ins = m["cost"]["other_losses"]["lines"]["inspection"]
+    assert (ins["count"], ins["records"]) == (3, 4)
+    per_s = 27.0 * 1.427 / 3600.0
+    assert ins["usd_as_drawn"] == pytest.approx(per_s * (1200 + 900 + 900), abs=0.02)
+    assert ins["usd"] == pytest.approx(per_s * (1200 + 900 / 600.0 + 900), abs=0.02)
 
 
 def test_a_van_for_an_outage_that_outlasts_the_run_is_charged_its_share_inside_the_run(tmp_path):
