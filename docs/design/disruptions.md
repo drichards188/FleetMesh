@@ -830,6 +830,14 @@ checks read), and where no sample is that near, the sample nearest them; its fac
 read with "(along the route)". The bridge's lift of a weather stop at a hub reads visibility near
 that hub the same way. Wind, gusts and rain are read as before.
 
+**An aircraft's own word on whether it is down** (`LANDED_STATE_SINCE`). `landed_away` took a
+copter under the 5 m airborne mark for one on the ground, and fired at 4 to 6 m with the drone
+still descending. The bridge now asks aircraft for EXTENDED_SYS_STATE (0.5 Hz on a full link);
+from rules 28, where an aircraft said its `landed_state` within 15 s, it is down for `landed_away`
+only when that says ON_GROUND, and never while it says IN_AIR, TAKEOFF or LANDING; with no fresh
+word the 5 m mark decides as before. One whose heartbeat says EMERGENCY is never landed away
+(`DOWN_EVIDENCE_SINCE`).
+
 **Our own drone in a link gap is not traffic** (`OWN_IN_GAPS_SINCE`; the audit's B1, the "ghost"
 non-cooperative tracks). The cause was the bridge's: the tracker drops sensors' detections of our
 own vehicles against where the bridge knows them, if that is under five seconds old, and in a

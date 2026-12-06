@@ -413,8 +413,10 @@ impl Decision {
         for cell in self.world.vehicles() {
             let uid = duid(cell.uid);
             let r28 = self.rules.down_evidence();
+            let own_state = self.rules.landed_state();
+            let wall = crate::clock::wall();
             let (pos, known, airborne, flying, landing, damaged) = cell.read(|v| {
-                (v.pos, v.alt_rel.is_some(), v.airborne(), v.kind.is_some_and(|k| k.flying()),
+                (v.pos, v.alt_rel.is_some(), up_for_landings(v, own_state, wall), v.kind.is_some_and(|k| k.flying()),
                  v.mode.as_deref().is_some_and(|m| m.eq_ignore_ascii_case("LAND")), v.damage.is_some_and(|d| d.mobility) || (r28 && v.emergency_since.is_some()))
             });
             let Some((lat, lon)) = pos else { continue };
@@ -1048,8 +1050,10 @@ impl Decision {
         }
         // on the ground: its height above home known and under the airborne mark (armed or not: a
         // failsafe landing may leave its motors armed a while)
+        let r28 = self.rules.landed_state();
+        let wall = crate::clock::wall();
         let (pos, known, airborne, flying, landing) = cell.read(|v| {
-            (v.pos, v.alt_rel.is_some(), v.airborne(), v.kind.is_some_and(|k| k.flying()), v.mode.as_deref().is_some_and(|m| m.eq_ignore_ascii_case("LAND")))
+            (v.pos, v.alt_rel.is_some(), up_for_landings(v, r28, wall), v.kind.is_some_and(|k| k.flying()), v.mode.as_deref().is_some_and(|m| m.eq_ignore_ascii_case("LAND")))
         });
         let Some((lat, lon)) = pos else { return false };
         // the person sent it on from there: it waits no more until it has flown again
@@ -1658,5 +1662,15 @@ impl Decision {
             }
             self.log_delivery("alert", None, None, &format!("alert {kind} cleared"), json!({ "phase": "cleared", "id": id, "kind": kind, "t_s": el }));
         }
+    }
+}
+
+/// Whether `v` is up, for landings away: under rules 28 ([`fleetmesh_decide::LANDED_STATE_SINCE`])
+/// its own land detector's word where it has a fresh one (up unless it says ON_GROUND), else its
+/// height over the airborne mark.
+pub(super) fn up_for_landings(v: &crate::vehicle::Vehicle, own_state: bool, wall: f64) -> bool {
+    match own_state.then(|| v.reports_on_ground(wall)).flatten() {
+        Some(on_ground) => !on_ground,
+        None => v.airborne(),
     }
 }

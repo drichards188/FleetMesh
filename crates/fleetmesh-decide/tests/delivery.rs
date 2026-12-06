@@ -2867,6 +2867,9 @@ mod plays {
         assert!(!RulesConfig { rules_version: fleetmesh_decide::DOWN_EVIDENCE_SINCE - 1, ..RulesConfig::default() }.down_evidence());
         // OWN_IN_GAPS_SINCE is the bridge's too (the traffic picture it builds is logged by value)
         assert!(RulesConfig::default().own_in_gaps());
+        // LANDED_STATE_SINCE is the bridge's: an aircraft's own land detector decides landed_away
+        assert!(RulesConfig::default().landed_state());
+        assert!(!RulesConfig { rules_version: fleetmesh_decide::LANDED_STATE_SINCE - 1, ..RulesConfig::default() }.landed_state());
         assert!(!RulesConfig { rules_version: fleetmesh_decide::OWN_IN_GAPS_SINCE - 1, ..RulesConfig::default() }.own_in_gaps());
     }
 

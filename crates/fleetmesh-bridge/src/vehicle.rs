@@ -330,6 +330,10 @@ pub struct Vehicle {
     /// Rules 28: since when (the bridge's clock, s) its heartbeat has said `MAV_STATE_EMERGENCY`
     /// (none: it does not now): the crashed state every heartbeat repeats.
     pub emergency_since: Option<f64>,
+    /// Rules 28 ([`fleetmesh_decide::LANDED_STATE_SINCE`]): its own land detector's state
+    /// (EXTENDED_SYS_STATE `landed_state`: 1 on the ground, 2 in the air, 3 taking off, 4 landing)
+    /// and when it was heard (wall s); none for UNDEFINED or never heard.
+    pub landed_state: Option<(u8, f64)>,
     /// Rules 28 ([`fleetmesh_decide::DOWN_EVIDENCE_SINCE`]): its coming down is read across link
     /// gaps and from its heartbeat's emergency (the world's flag when it connected).
     pub gap_aware: bool,
@@ -419,6 +423,10 @@ pub const DISARM_ALOFT_M: f64 = 5.0;
 /// aircraft is, s: three of a streaming link's report intervals (`link::STALE_INTERVALS`); older,
 /// it was read before a link gap.
 pub const DISARM_FRESH_S: f64 = 3.0;
+
+/// Rules 28: how long an aircraft's landed state counts after it was heard, s: its stream's
+/// slowest rate (0.2 Hz on a reduced link) three times over.
+pub const LANDED_STATE_FRESH_S: f64 = 15.0;
 
 /// How it came down, in the words the damage fact keeps: its motors stopped in the air.
 pub const DISARMED_ALOFT_HOW: &str = "its motors stopped in the air";
@@ -722,6 +730,10 @@ impl Vehicle {
             MavMessage::EKF_STATUS_REPORT(m) => {
                 self.ekf_flags = Some(m.flags);
                 self.seen.ekf = Some(clock::wall());
+            }
+            MavMessage::EXTENDED_SYS_STATE(m) => {
+                let s = m.landed_state as u8;
+                self.landed_state = (s != 0).then(|| (s, clock::wall()));
             }
             MavMessage::MISSION_CURRENT(m) => self.mission_seq = Some(m.seq),
             MavMessage::STATUSTEXT(m) => {
@@ -1089,6 +1101,14 @@ impl Vehicle {
             (Some(p), Some(m)) => Some(p.max(m)),
             (p, m) => p.or(m),
         }
+    }
+
+    /// Rules 28 ([`fleetmesh_decide::LANDED_STATE_SINCE`]): what its own land detector said within
+    /// [`LANDED_STATE_FRESH_S`] of `wall`: on the ground (true), or in the air, taking off or
+    /// landing (false); none when it has said nothing lately.
+    pub fn reports_on_ground(&self, wall: f64) -> Option<bool> {
+        let (s, at) = self.landed_state?;
+        (wall - at <= LANDED_STATE_FRESH_S).then_some(s == 1)
     }
 
     pub fn airborne(&self) -> bool {

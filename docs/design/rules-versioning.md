@@ -255,7 +255,9 @@ until quiet for `[alerts] repeat_quiet_s`; the bridge's. `OWN_IN_GAPS_SINCE`: an
 heard for 4 s to 2 min is given to the tracker where it was last heard and where its last velocity
 would have taken it, so its own detections are not non-cooperative traffic; the bridge's.
 `VIS_ALONG_ROUTE_SINCE`: the weather rule reads visibility within `VIS_ALONG_M` of the order's
-points (else the nearest sample), not the lowest anywhere; the engine's.
+points (else the nearest sample), not the lowest anywhere; the engine's. `LANDED_STATE_SINCE`:
+an aircraft's own fresh `landed_state` (EXTENDED_SYS_STATE) decides whether it is down for
+`landed_away`, before the 5 m airborne mark; the bridge's.
 Replay
 flags a log whose version is older than a
 marker it contains (an event that

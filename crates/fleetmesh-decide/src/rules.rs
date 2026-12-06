@@ -870,6 +870,14 @@ pub const OWN_IN_GAPS_SINCE: u32 = 28;
 /// rain are read as before.
 pub const VIS_ALONG_ROUTE_SINCE: u32 = 28;
 
+/// Rules 28: an aircraft's own land detector says whether it is down (the runner's finding:
+/// `landed_away` raised with the drone at 4 to 6 m, still descending, under the bridge's 5 m
+/// airborne mark). The bridge asks aircraft for EXTENDED_SYS_STATE; where it has a fresh
+/// `landed_state`, a vehicle is on the ground for `landed_away` only when that says ON_GROUND, and
+/// never while it says IN_AIR, TAKEOFF or LANDING; with none, the 5 m mark as before. The
+/// bridge's; the alert and its wait are logged.
+pub const LANDED_STATE_SINCE: u32 = 28;
+
 /// Rules 28: how far from the order's points a visibility sample still counts, m: the weather
 /// grid's spacing (sim/scenarios' `[terrain]`, about a kilometre), so the cell an order crosses is
 /// read and no other.
@@ -1180,6 +1188,11 @@ impl RulesConfig {
     /// Rules 28: whether visibility is read along the order's route ([`VIS_ALONG_ROUTE_SINCE`]).
     pub fn vis_along_route(&self) -> bool {
         self.at_least(VIS_ALONG_ROUTE_SINCE)
+    }
+
+    /// Rules 28: whether an aircraft's own landed state decides it is down ([`LANDED_STATE_SINCE`]).
+    pub fn landed_state(&self) -> bool {
+        self.at_least(LANDED_STATE_SINCE)
     }
 }
 

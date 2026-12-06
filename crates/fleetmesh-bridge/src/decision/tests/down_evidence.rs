@@ -51,3 +51,22 @@ async fn one_whose_heartbeat_says_it_crashed_is_never_landed_away() {
     cell.write(|v| v.emergency_since = None);
     assert!(r.d.landed_away_now(&fleetmesh_decide::Uid::new("8"), Some("p-1"), now), "on the ground away from a hub, a parcel aboard: landed away");
 }
+
+/// Rules 28 (`LANDED_STATE_SINCE`): a copter at 4 m whose own land detector says it is still
+/// landing is up, not landed away; once it says ON_GROUND it is down; with no fresh word, the 5 m
+/// mark decides as under rules 27.
+#[test]
+fn an_aircraft_still_landing_under_the_airborne_mark_is_not_down() {
+    let wall = crate::clock::wall();
+    let mut v = crate::vehicle::Vehicle::default();
+    v.kind = Some(crate::mav::Kind::Copter);
+    v.alt_rel = Some(4.0);
+    v.landed_state = Some((4, wall));
+    assert!(crate::decision::controls::up_for_landings(&v, true, wall), "landing: up");
+    assert!(!crate::decision::controls::up_for_landings(&v, false, wall), "rules 27: under the mark, down");
+    v.landed_state = Some((1, wall));
+    assert!(!crate::decision::controls::up_for_landings(&v, true, wall), "on the ground: down");
+    v.landed_state = Some((4, wall - crate::vehicle::LANDED_STATE_FRESH_S - 1.0));
+    assert!(!crate::decision::controls::up_for_landings(&v, true, wall), "stale: the mark decides");
+    assert!(fleetmesh_decide::RulesConfig::default().landed_state());
+}

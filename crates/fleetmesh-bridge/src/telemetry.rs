@@ -177,6 +177,7 @@ pub const STREAMS: &[u32] = &[
     apm::NAV_CONTROLLER_OUTPUT_DATA::ID,
     apm::HIGH_LATENCY2_DATA::ID,
     apm::SERVO_OUTPUT_RAW_DATA::ID,
+    apm::EXTENDED_SYS_STATE_DATA::ID,
 ];
 
 /// (message id, Hz) for a tier. Position fastest for aircraft; everything else slow.
@@ -207,6 +208,12 @@ pub fn messages(tier: Tier, kind: Option<Kind>, air: bool) -> Vec<(u32, f64)> {
     if matches!(kind, Some(Kind::Plane | Kind::Vtol)) {
         plan.push((apm::NAV_CONTROLLER_OUTPUT_DATA::ID, slow));
     }
+    // an aircraft's own land detector (rules 28, fleetmesh_decide::LANDED_STATE_SINCE): on the
+    // ground, in the air, taking off or landing, so a slow descent under the airborne mark is
+    // not taken for a landing
+    if kind.is_some_and(Kind::flying) {
+        plan.push((apm::EXTENDED_SYS_STATE_DATA::ID, slow));
+    }
     plan
 }
 
@@ -226,6 +233,7 @@ fn wire_bytes(id: u32) -> usize {
             NAV_CONTROLLER_OUTPUT_DATA::ID => NAV_CONTROLLER_OUTPUT_DATA::ENCODED_LEN,
             HIGH_LATENCY2_DATA::ID => HIGH_LATENCY2_DATA::ENCODED_LEN,
             SERVO_OUTPUT_RAW_DATA::ID => SERVO_OUTPUT_RAW_DATA::ENCODED_LEN,
+            EXTENDED_SYS_STATE_DATA::ID => EXTENDED_SYS_STATE_DATA::ENCODED_LEN,
             _ => 64,
         }
 }
@@ -394,15 +402,16 @@ mod tests {
     fn full_plan_matches_the_old_one() {
         let plan = messages(Tier::Full, Some(Kind::Copter), true);
         assert_eq!(plan[0], (33, 2.0));
-        // the old seven, and the payload gripper's servo at 0.5 Hz
-        assert_eq!(plan.len(), 8);
+        // the old seven, the payload gripper's servo at 0.5 Hz, and (rules 28) an aircraft's own
+        // landed state at 0.5 Hz
+        assert_eq!(plan.len(), 9);
         let (n, b) = load(&plan);
-        assert_eq!(n, 8.0);
-        assert!((250.0..330.0).contains(&b), "{b}");
+        assert_eq!(n, 8.5);
+        assert!((250.0..340.0).contains(&b), "{b}");
         // a fixed wing also streams its navigation target slowly (its loiter center)
         let plane = messages(Tier::Full, Some(Kind::Plane), true);
-        assert_eq!(plane.len(), 9);
-        assert_eq!(plane.last(), Some(&(62, 0.5)));
+        assert_eq!(plane.len(), 10);
+        assert!(plane.contains(&(62, 0.5)));
     }
 
     #[test]
@@ -563,7 +572,7 @@ mod tests {
         // unknown previous state (bridge restart): everything else is stopped
         let r = interval_requests(&full, None);
         assert_eq!(r.len(), STREAMS.len());
-        assert_eq!(r.iter().filter(|x| x.1 < 0.0).count(), 2); // NAV_CONTROLLER_OUTPUT, HL2
+        assert_eq!(r.iter().filter(|x| x.1 < 0.0).count(), 3); // NAV_CONTROLLER_OUTPUT, HL2, EXTENDED_SYS_STATE
         // same plan again: only the sets
         assert_eq!(interval_requests(&full, Some(&full)).len(), full.len());
     }
