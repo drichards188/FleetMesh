@@ -620,9 +620,11 @@ impl Vehicle {
     }
 
     /// Rules 29: the bridge's word that the pack is on a charger where it stands (MAV_CMD_USER_2,
-    /// `full_s` the seconds a flat pack takes); refused in the air or armed. Whether it took it.
+    /// `full_s` the seconds a flat pack takes); refused in the air. Taken on the ground while still
+    /// armed (the word comes as it lands, before it disarms): it charges once disarmed. Whether it
+    /// took it.
     pub fn charge_in_place(&mut self, full_s: f64) -> bool {
-        if self.st.armed || self.airborne() || full_s <= 0.0 {
+        if self.airborne() || full_s <= 0.0 {
             return false;
         }
         self.charging_s = Some(full_s);
@@ -1058,12 +1060,13 @@ impl Vehicle {
     }
 
     fn drain_battery(&mut self, dt: f64) {
-        // rules 29: on a charger where it stands it charges, full in `charging_s` from flat, until
-        // full or armed (the charger comes off)
+        // rules 29: on a charger where it stands it charges, full in `charging_s` from flat, while
+        // disarmed, until full or in the air (the charger comes off); armed on the ground it draws
+        // as usual meanwhile
         if let Some(full_s) = self.charging_s {
-            if self.st.armed || self.airborne() || full_s <= 0.0 {
+            if self.airborne() || full_s <= 0.0 {
                 self.charging_s = None;
-            } else {
+            } else if !self.st.armed {
                 let cap = self.capacity_mah();
                 self.battery.current_a = 0.0;
                 self.battery.consumed_mah = (self.battery.consumed_mah - cap / full_s * dt).max(0.0);

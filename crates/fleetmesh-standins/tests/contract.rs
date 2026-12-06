@@ -1323,4 +1323,13 @@ async fn a_pack_on_a_charger_where_it_stands_charges_until_full() {
     // and on to full, where the charger stops
     step_until(&mut v, 2400.0, |v| v.charging_s.is_none());
     assert!(v.charging_s.is_none() && battery_pct(&v) > 99.99, "{:.2} %", battery_pct(&v));
+    // the word as it lands, still armed: taken, and the charge starts once it disarms
+    v.battery.consumed_mah = v.capacity_mah() * 0.94;
+    v.st.armed = true;
+    v.handle(&word(2400.0));
+    assert!(v.charging_s.is_some(), "taken on the ground while armed");
+    let at = battery_pct(&v);
+    step_until(&mut v, 600.0, |_| false);
+    assert!(!v.st.armed, "disarmed on the ground meanwhile");
+    assert!(battery_pct(&v) - at > 20.0, "charged once disarmed: {at:.2} % to {:.2} %", battery_pct(&v));
 }

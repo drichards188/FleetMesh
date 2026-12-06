@@ -352,11 +352,7 @@ impl Decision {
         // rules 29: the vehicle is told its charger is on (MAV_CMD_USER_2, param1 the seconds a flat
         // pack takes), so its pack charges rather than drawing its idle load the while; under rules
         // 28 nothing reached it and a pack near flat could run out on the stand before it was done
-        let told = self.rules.charge_reaches_vehicle()
-            && bridge_uid(uid)
-                .and_then(|b| self.world.vehicles().into_iter().find(|c| c.uid == b))
-                .map(|cell| cell.send(&crate::mav::command_long(cell.sysid, crate::mav::apm::MavCmd::MAV_CMD_USER_2, 0, [flat_s as f32, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])))
-                .is_some();
+        let told = self.tell_charger(uid);
         let ready = now.0 + (charge_s * 1000.0) as i64;
         {
             let mut rt = self.rt();
@@ -375,9 +371,29 @@ impl Decision {
         );
     }
 
+    /// Rules 29: the word to `uid` that its pack is on a charger where it stands (MAV_CMD_USER_2,
+    /// param1 the seconds a flat pack takes); whether it was sent. The vehicle takes it only on the
+    /// ground, so it is said again each step while the pack charges: one home on its battery
+    /// failsafe is called home as it descends, before it is down.
+    fn tell_charger(&self, uid: &DUid) -> bool {
+        if !self.rules.charge_reaches_vehicle() {
+            return false;
+        }
+        let flat_s = f64::from(self.rules.delivery_rules().hub.charge_s);
+        bridge_uid(uid)
+            .and_then(|b| self.world.vehicles().into_iter().find(|c| c.uid == b))
+            .map(|cell| cell.send(&crate::mav::command_long(cell.sysid, crate::mav::apm::MavCmd::MAV_CMD_USER_2, 0, [flat_s as f32, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])))
+            .is_some()
+    }
+
     /// Rules 28: a pack charged in place that is ready: its vehicle is swapped onto it (a
-    /// `swap_battery`, decided as any order is), the hub's stock untouched.
+    /// `swap_battery`, decided as any order is), the hub's stock untouched. Rules 29: each one
+    /// still charging is told its charger is on again ([`Self::tell_charger`]).
     async fn charged_in_place(&self, now: Time) {
+        let charging: Vec<DUid> = self.rt().controls.charging_in_place.iter().filter(|(_, (t, _))| *t > now.0).map(|(u, _)| u.clone()).collect();
+        for uid in &charging {
+            self.tell_charger(uid);
+        }
         let ready: Vec<(DUid, String)> = self.rt().controls.charging_in_place.iter().filter(|(_, (t, _))| *t <= now.0).map(|(u, (_, h))| (u.clone(), h.clone())).collect();
         for (uid, hub) in ready {
             {
