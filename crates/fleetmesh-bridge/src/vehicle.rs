@@ -319,6 +319,10 @@ pub struct Vehicle {
     /// `DAMAGE mobility: ...`, `DAMAGE payload_loss: ...`, as a stand-in reports what the truth
     /// reported.
     pub damage: Option<DamageReport>,
+    /// Rules 25: when (the bridge's clock, s) its battery monitor's failsafe acted (AP_BattMonitor's
+    /// "Battery 1 is low" or "critical"): its own failsafe action runs, and the dispatcher gives it
+    /// nothing more until a fresh pack (a charge reported back over 90%) clears it.
+    pub battery_failsafe: Option<f64>,
     /// Rules 30: its own lost-link failsafe's parameters as it reported them, and the read's
     /// progress (`decision/lost_link_read.rs`).
     pub lost_link: LostLinkParams,
@@ -635,6 +639,10 @@ impl Vehicle {
             }
             MavMessage::SYS_STATUS(m) => {
                 self.battery_pct = (m.battery_remaining >= 0).then_some(m.battery_remaining);
+                // a fresh pack clears the battery failsafe's mark
+                if self.battery_pct.is_some_and(|p| p > 90) {
+                    self.battery_failsafe = None;
+                }
                 self.seen.battery = self.battery_pct.map(|_| clock::wall());
             }
             MavMessage::SERVO_OUTPUT_RAW(m) => self.payload_pwm = Some(m.servo9_raw),
@@ -693,7 +701,13 @@ impl Vehicle {
                     let what = d.describe();
                     self.push_event("damage", format!("[severity {}] {text}: reports {what}", m.severity as u8));
                 } else {
-                    let kind = if text.to_ascii_lowercase().contains("failsafe") {
+                    let lower = text.to_ascii_lowercase();
+                    // rules 25: the battery monitor's failsafe, in AP_BattMonitor's words
+                    let battery = lower.starts_with("battery") && (lower.contains(" is low") || lower.contains(" is critical"));
+                    if battery && self.battery_failsafe.is_none() {
+                        self.battery_failsafe = Some(clock::wall());
+                    }
+                    let kind = if lower.contains("failsafe") || battery {
                         "failsafe"
                     } else {
                         "statustext"

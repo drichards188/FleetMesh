@@ -2643,6 +2643,16 @@ impl Decision {
                         a["cause"] = json!(cause);
                     }
                 }
+                // a hub out of action: its packs now and how long its own estimate says it has to go
+                if a["kind"] == "hub_outage"
+                    && let Some(hub) = id.strip_prefix("hub:")
+                {
+                    let now_ms = self.clock.now().0;
+                    if let Some((since, Some(est))) = self.rt().controls.outage_est.get(hub).copied() {
+                        a["restore_in_s"] = json!((est - (now_ms - since) as f64 / 1000.0).max(0.0).round());
+                    }
+                    a["packs"] = json!(self.feed().hub_packs.get(hub).copied().unwrap_or_else(|| self.places.hubs.get(hub).map_or(0, |h| h.packs)));
+                }
                 // a vehicle on the ground away from a hub: its navigation now (fly it on once trusted)
                 if a["kind"] == "landed_away"
                     && let Some(u) = a["uid"].as_u64()

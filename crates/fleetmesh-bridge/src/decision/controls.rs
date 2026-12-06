@@ -43,7 +43,7 @@ pub const CLOSURE_OFFER_M: f64 = 300.0;
 /// A ground courier's speed through the city, m/s (a bike courier, about 16 km/h), and the time it
 /// takes to come to the hub and take a parcel, s: first-draft planning figures.
 pub const COURIER_MPS: f64 = 4.5;
-pub const COURIER_HANDOFF_S: f64 = 90.0;
+pub const COURIER_HANDOFF_S: f64 = 60.0;
 /// A van between two hubs: its speed, m/s, and the loading at both ends, s.
 pub const VAN_MPS: f64 = 6.0;
 pub const VAN_HANDLING_S: f64 = 180.0;
@@ -62,10 +62,14 @@ pub struct ControlsState {
     pub couriers: BTreeMap<String, i64>,
     /// Hubs whose power is out (open, on the packs they have).
     pub power_out: BTreeSet<String>,
+    /// A hub out of action: when it went out (ms) and its own estimate of when it is back, s.
+    pub outage_est: BTreeMap<String, (i64, Option<f64>)>,
     /// Hubs told of their weather past a hard limit.
     pub weather_raised: BTreeSet<String>,
     /// Vehicles on the ground away from a hub, waiting for the person.
     pub landed: BTreeSet<DUid>,
+    /// Vehicles the person sent on from where they landed: not waiting again until they next fly.
+    pub released: BTreeSet<DUid>,
     /// Alerts a person acknowledged: by whom, and when (ms).
     pub acked: BTreeMap<String, (String, i64)>,
     /// Land-now cards the navigation monitor withdrew, the vehicle landing on its own.
@@ -533,6 +537,16 @@ impl Decision {
 
     // ---- vehicles that wait for the person ----------------------------------------------
 
+    /// Rules 25: whether a vehicle's battery failsafe has acted (and no fresh pack has cleared it):
+    /// the dispatcher gives it no order, its own failsafe brings it down or home.
+    pub(super) fn battery_failsafe(&self, uid: &DUid) -> bool {
+        if !self.r25() {
+            return false;
+        }
+        let Some(b) = bridge_uid(uid) else { return false };
+        self.world.vehicles().into_iter().find(|c| c.uid == b).is_some_and(|c| c.read(|v| v.battery_failsafe.is_some()))
+    }
+
     /// Whether a vehicle is held short of an area published or closed ahead of it, now.
     pub(super) fn held_short(&self, uid: &DUid) -> bool {
         let rt = self.rt();
@@ -575,6 +589,13 @@ impl Decision {
             (v.pos, v.alt_rel.is_some(), v.airborne(), v.kind.is_some_and(|k| k.flying()), v.mode.as_deref().is_some_and(|m| m.eq_ignore_ascii_case("LAND")))
         });
         let Some((lat, lon)) = pos else { return false };
+        // the person sent it on from there: it waits no more until it has flown again
+        if airborne {
+            self.rt().controls.released.remove(uid);
+        }
+        if self.rt().controls.released.contains(uid) {
+            return false;
+        }
         // (a parcel still aboard, or its own landing mode: not one that set down at a drop zone to
         // release a parcel, which goes home as ever)
         if !flying || !known || airborne || (parcel.is_none() && !landing) {
@@ -679,7 +700,9 @@ impl Decision {
         match act {
             "deliver" => {
                 let mut rt = self.rt();
-                rt.controls.landed.remove(&u);
+                if rt.controls.landed.remove(&u) {
+                    rt.controls.released.insert(u.clone());
+                }
                 if let Some(j) = rt.jobs.get_mut(&u) {
                     j.waits_person = None;
                     j.not_before_ms = now.0;
@@ -695,7 +718,9 @@ impl Decision {
             _ => {
                 {
                     let mut rt = self.rt();
-                    rt.controls.landed.remove(&u);
+                    if rt.controls.landed.remove(&u) {
+                        rt.controls.released.insert(u.clone());
+                    }
                     rt.jobs.remove(&u);
                     if let Some(p) = &parcel {
                         // back at its base it is offered again at once: not a try

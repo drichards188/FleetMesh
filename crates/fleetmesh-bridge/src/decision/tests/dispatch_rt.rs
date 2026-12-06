@@ -198,6 +198,9 @@ async fn from_rules_18_one_a_ground_stop_holds_back_in_the_air_comes_home_once_i
             for_s: Some(600),
             lift: None,
             recall: false,
+            area: None,
+            scope: None,
+            to: None,
         };
         r.d.adopt_play(&op1(), stop).expect("adopted");
         r.d.test_propose_deliver("8", "p-2").await;

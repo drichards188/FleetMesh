@@ -2001,7 +2001,7 @@ impl Decision {
                 continue;
             }
             // rules 25: nor one a person's stand-down names, nor one waiting for the person
-            if self.rules.at_least(fleetmesh_decide::FAULT_DECISIONS_SINCE) && (stood.contains(uid) || self.rt().controls.landed.contains(uid)) {
+            if self.rules.at_least(fleetmesh_decide::FAULT_DECISIONS_SINCE) && (stood.contains(uid) || self.rt().controls.landed.contains(uid) || self.battery_failsafe(uid)) {
                 continue;
             }
             // an aircraft just down on its stand and still armed disarms in a moment: an order
@@ -3975,7 +3975,7 @@ impl Decision {
         if self.rules.at_least(fleetmesh_decide::FAULT_DECISIONS_SINCE) {
             let mut kept = Vec::new();
             for (u, p) in retry {
-                if !self.landed_away_now(&u, Some(&p), now) {
+                if !self.battery_failsafe(&u) && !self.landed_away_now(&u, Some(&p), now) {
                     kept.push((u, p));
                 }
             }
@@ -4011,7 +4011,7 @@ impl Decision {
         if self.rules.at_least(fleetmesh_decide::FAULT_DECISIONS_SINCE) {
             let mut kept = Vec::new();
             for (u, p) in homes {
-                if !self.landed_away_now(&u, p.as_deref(), now) {
+                if !self.battery_failsafe(&u) && !self.landed_away_now(&u, p.as_deref(), now) {
                     kept.push((u, p));
                 }
             }

@@ -394,7 +394,7 @@ CAREFUL_ACTIONS = ("approve", "reject", "leave")
 # kinds), `causes` (a vehicle down's `cause`), `nav` (a vehicle's navigation now: unless it is one
 # of these, look again after `relook_s`), `controls` (the alert's controls to take, by id, those it
 # offers, in order), `follow` (take the control the officer recommended for it), `ack`.
-ALERT_KEYS = {"name", "kinds", "causes", "nav", "relook_s", "controls", "follow", "ack", "reason"}
+ALERT_KEYS = {"name", "kinds", "causes", "nav", "relook_s", "controls", "follow", "ack", "reason", "longer_than_s"}
 
 
 class TableError(ValueError):
@@ -564,14 +564,19 @@ def alert_rule(alert: dict, table: dict) -> dict:
             continue
         if "causes" in r and alert.get("cause") not in r["causes"]:
             continue
+        # a hub out for longer than this by its own estimate (none given: longer)
+        if "longer_than_s" in r and isinstance(alert.get("restore_in_s"), (int, float)) \
+                and alert["restore_in_s"] <= float(r["longer_than_s"]):
+            continue
         return {"name": r["name"], **r}
     return {"name": "alert-default", **(table.get("alert_default") or {"ack": True, "reason": "read"})}
 
 
 def decision_alerts(inbox: dict) -> list[dict]:
-    """The alerts that ask the person for a decision now (decision rules 25: those offering
-    controls), not yet acknowledged, in the order the Inbox lists them."""
-    return [a for a in inbox.get("alerts") or [] if isinstance(a, dict) and a.get("controls") and not a.get("acked")]
+    """The alerts that ask the person for a decision now (decision rules 25: those the bridge lets a
+    person acknowledge), not yet acknowledged, in the order the Inbox lists them."""
+    return [a for a in inbox.get("alerts") or [] if isinstance(a, dict) and not a.get("acked")
+            and any(isinstance(c, dict) and c.get("id") == "ack" for c in a.get("controls") or [])]
 
 
 @dataclass

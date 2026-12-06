@@ -7,7 +7,7 @@ use crate::decision::plays::PlayAsk;
 use fleetmesh_decide::plays::{PlayKind, PlayLimits};
 
 fn ground_stop(hub: &str) -> PlayAsk {
-    PlayAsk { kind: PlayKind::GroundStop, hub: hub.into(), codes: vec![], limits: PlayLimits::default(), except_priority: Some(3), for_s: Some(600), lift: None, recall: false }
+    PlayAsk { kind: PlayKind::GroundStop, hub: hub.into(), codes: vec![], limits: PlayLimits::default(), except_priority: Some(3), for_s: Some(600), lift: None, recall: false, area: None, scope: None, to: None }
 }
 
 /// A held order of the dispatcher's for vehicle 7's delivery of `parcel` (a confirmation, which
@@ -211,3 +211,57 @@ async fn the_officer_recommends_a_play_for_an_incident_it_sees_and_no_one_else_d
     assert!(r.log.text().contains("play.recommended"), "logged as the officer's action");
     r.replays();
 }
+
+/// Rules 25 (incidents.md section 7): a person's closure is a no-go area while it stands, an order
+/// at a hub inside it is declined at intake, and lifting it takes it out again.
+#[tokio::test(start_paused = true)]
+async fn a_closure_is_in_the_area_set_while_it_stands_and_declines_orders_inside_it() {
+    let r = rig();
+    let hub = r.d.places().hubs.get("hub-presidio").cloned().expect("hub");
+    let ask = PlayAsk {
+        kind: PlayKind::Closure,
+        area: Some(fleetmesh_decide::plays::PlayArea { lat: hub.lat, lon: hub.lon, radius_m: 300.0, name: Some("round the hub".into()) }),
+        ..ground_stop("hub-presidio")
+    };
+    let play = r.d.adopt_play(&op1(), ask).expect("adopted");
+    let pid = play["id"].as_u64().expect("id");
+    let aid = format!("closure-{pid}");
+    assert!(r.d.areas().areas.iter().any(|a| a.id == aid), "in the area set");
+    let zone = r.d.places().drop_zones.keys().next().expect("a drop zone").clone();
+    let spec = crate::decision::delivery_rt::ParcelSpec {
+        id: "p-9".into(),
+        from: "hub-presidio".into(),
+        to: zone,
+        mass_kg: 1.0,
+        ready_s: 0.0,
+        due_s: 900.0,
+        priority: 1,
+        class: "standard".into(),
+        aboard: None,
+        service: None,
+        due_named: false,
+    };
+    assert_eq!(r.d.intake_refusal(&spec).map(|(why, _)| why), Some("closure"), "the hub is inside it");
+    // a closure takes an area and nothing else
+    assert!(r.d.adopt_play(&op1(), PlayAsk { kind: PlayKind::Closure, ..ground_stop("hub-presidio") }).is_err());
+    r.d.lift_play(&op1(), pid).expect("lifted");
+    r.d.controls_step(r.d.clock.now()).await;
+    assert!(!r.d.areas().areas.iter().any(|a| a.id == aid), "lifted: gone from the area set");
+    assert_eq!(r.d.intake_refusal(&spec).map(|(why, _)| why), None);
+}
+
+/// Rules 25: a stand-down names its vehicles and the dispatcher offers them nothing while it
+/// stands; a person's action on a vehicle that waits for nothing is refused.
+#[tokio::test(start_paused = true)]
+async fn a_stand_down_names_its_vehicles_and_a_vehicle_action_needs_a_vehicle_that_waits() {
+    let r = rig();
+    r.vehicle(7, Firmware::Copter, "delivery_drone", (LAT, LON));
+    sleep(Duration::from_millis(500)).await;
+    let scope = crate::decision::plays::StandDownScope { uids: vec!["7".into()], ..Default::default() };
+    let play = r.d.adopt_play(&op1(), PlayAsk { kind: PlayKind::StandDown, scope: Some(scope), recall: true, ..ground_stop("hub-presidio") }).expect("adopted");
+    assert_eq!(play["uids"], serde_json::json!(["7"]));
+    assert!(r.d.stood_down().contains(&fleetmesh_decide::Uid::new("7")));
+    let err = r.d.vehicle_action(&op1(), 7, "deliver", None).await.expect_err("nothing waits");
+    assert_eq!(err.status, 409);
+}
+

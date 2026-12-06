@@ -68,11 +68,18 @@ ack = true
 reason = "nothing may fly there: bring those out home, and send what waits by ground courier until it clears"
 
 [[alert]]
-name = "hub-out"
+name = "hub-out-long"
 kinds = ["hub_outage"]
+longer_than_s = 0.0
 controls = ["divert_hub"]
 ack = true
-reason = "its packs cannot be recharged: move its parcels and drones to the nearest hub before they run out"
+reason = "its packs cannot be recharged for a long while: move its parcels and drones to the nearest hub before they run out"
+
+[[alert]]
+name = "hub-out-short"
+kinds = ["hub_outage"]
+ack = true
+reason = "back soon by its own estimate: keep flying on the packs it has rather than move everything"
 
 [[alert]]
 name = "area-ahead"

@@ -391,7 +391,11 @@ impl super::Decision {
             rec["id"].as_str().unwrap_or("?"),
             rec["source"].as_str().unwrap_or("?"),
             rec["callsign"].as_str().unwrap_or("?"),
-            rec["hazard"]["compress"].as_f64().filter(|c| *c != 1.0).map_or(String::new(), |c| format!(", drawn at {c} times the real rate")),
+            rec["hazard"]["compress"].as_f64().filter(|c| *c != 1.0).map_or(String::new(), |c| {
+                // a rate the hazard table only assumes or judges is not a real one
+                let assumed = matches!(rec["hazard"]["basis"].as_str(), Some("assumed" | "judgement"));
+                format!(", drawn at {c} times {}", if assumed { "an assumed rate" } else { "the real rate" })
+            }),
         );
         self.log_delivery("disruption", uid.as_ref(), None, &detail, rec.clone());
     }
@@ -570,6 +574,7 @@ impl super::Decision {
                     if what == "power" {
                         self.rt().controls.power_out.insert(hub.clone());
                     }
+                    self.rt().controls.outage_est.insert(hub.clone(), (now.0, *restore_est_s));
                     detail.push_str(&format!(": {hub} reports its {what} out"));
                     if respond {
                         self.raise_hub_outage(&id, hub, what, *restore_est_s, now);
@@ -577,6 +582,7 @@ impl super::Decision {
                 } else {
                     self.rt().hubs_out.remove(hub);
                     self.rt().controls.power_out.remove(hub);
+                    self.rt().controls.outage_est.remove(hub);
                     self.rt().issues.remove(&id);
                     detail.push_str(&format!(": {hub} reports its {what} back"));
                 }
