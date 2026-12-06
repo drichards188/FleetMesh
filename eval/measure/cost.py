@@ -200,8 +200,10 @@ def other_losses(m: Model, tr: dict[str, Any] | None, costs: dict[str, Any] | No
     """measure-12: every other happening with a real cost, priced by sim/costs.toml (each figure's
     source or judgement there): parcels handed to ground couriers ([courier]), van trips between
     hubs ([van]), boats aground ([aground]), packs run flat on the ground ([pack]), the goods lost
-    with a vehicle ([goods]) and failed delivery attempts ([failed_attempt]). Each line: how many,
-    the price of one, the dollars; a line the cost list does not price is null with why."""
+    with a vehicle ([goods]) and failed delivery attempts ([failed_attempt]); from measure-13 the
+    inspections of stood-down vehicles ([inspection]) and parcels moved between a site's bases
+    ([transfer]). Each line: how many, the price of one, the dollars; a line the cost list does not
+    price is null with why."""
     c = costs or {}
     t = tr or {}
     avail = bool(t.get("available"))
@@ -215,13 +217,55 @@ def other_losses(m: Model, tr: dict[str, Any] | None, costs: dict[str, Any] | No
     # a parcel handed to a ground courier
     line("courier", "parcels handed to a ground courier", sum(1 for _, e in pev if e["state"] == "courier"),
          _num((c.get("courier") or {}).get("usd_per_delivery")), "[courier] usd_per_delivery a hand-off")
-    # van trips: the parcels one divert moved from one hub to another within a window ride together
+    # van trips: from rules 28 each `diverted` record names its trip (`trip` van-<n>, one per sweep
+    # that moves parcels: COURIER_TIMES_SINCE), so a trip is counted as the bridge ran it; a record
+    # without one (an older log) falls back to the parcels one divert moved from one hub to another
+    # within a window
     van = c.get("van") or {}
     win = _num(van.get("trip_window_s")) or 1800.0
-    trips = {(str((e["data"] or {}).get("play")), str((e["data"] or {}).get("from")), str((e["data"] or {}).get("to")),
-              int(e["t"] // win)) for _, e in pev if e["state"] == "diverted"}
-    line("van", "van trips moving parcels between hubs", len(trips), _num(van.get("usd_per_trip")),
-         f"[van] usd_per_trip, one trip per divert per {win:.0f} s window")
+    trips: dict[Any, dict[str, Any]] = {}
+    for _, e in pev:
+        d = e["data"] or {}
+        if e["state"] != "diverted":
+            continue
+        key = ("id", str(d["trip"])) if d.get("trip") else ("window", str(d.get("play")), str(d.get("from")),
+                                                             str(d.get("to")), int(e["t"] // win))
+        tr = trips.setdefault(key, {"t": e["t"], "from": d.get("from"), "parcels": 0})
+        tr["t"] = min(tr["t"], e["t"])
+        tr["parcels"] += 1
+    per_trip = _num(van.get("usd_per_trip"))
+    n_logged = sum(1 for k in trips if k[0] == "id")
+    line("van", "van trips moving parcels between hubs", len(trips), per_trip,
+         "[van] usd_per_trip, one trip per logged trip id (rules 28)" if n_logged == len(trips) else
+         f"[van] usd_per_trip, one trip per logged trip id, else per divert per {win:.0f} s window")
+    lines["van"]["trips_logged"] = n_logged
+    lines["van"]["trips_by_window"] = len(trips) - n_logged
+    # measure-13: a stood-down vehicle's inspection by its hub's crew (rules 28: `inspection` started,
+    # for the bridge's inspect_s), each charged the crew's time at the hub handler's loaded wage
+    hub_c = c.get("hub") or {}
+    h_wage = _num(hub_c.get("handler_wage_usd_per_h"))
+    h_loaded = _num((c.get("operator") or {}).get("loaded_factor"))
+    insp = c.get("inspection") or {}
+    crew = _num(insp.get("crew"))
+    started = [i for i in getattr(m, "inspections", []) if i.get("phase") == "started"]
+    secs = [float(i["inspect_s"]) for i in started if isinstance(i.get("inspect_s"), (int, float))]
+    each_insp = None if h_wage is None or h_loaded is None or crew is None else crew * h_wage * h_loaded / 3600.0
+    lines["inspection"] = {"label": "inspections of stood-down vehicles by a hub's crew", "count": len(started),
+                           "unit_usd": None if each_insp is None or not secs else round(each_insp * secs[0], 2),
+                           "usd": (None if each_insp is None or len(secs) < len(started)
+                                   else round(each_insp * sum(secs), 2)),
+                           "done": sum(1 for i in getattr(m, "inspections", []) if i.get("phase") == "done"),
+                           "crew_hours": round(sum(secs) * (crew or 0.0) / 3600.0, 3),
+                           "basis": ("[inspection] crew x the bridge's inspect_s at [hub] handler_wage_usd_per_h, "
+                                     "loaded; charged when it starts")}
+    # measure-13: a parcel moved between two bases of one site (rules 28 PARCEL_MOVES_SINCE: at most
+    # once, `transfer` records): one more handling at the hub handler's loaded wage
+    tr_c = c.get("transfer") or {}
+    tmin = _num(tr_c.get("handling_min"))
+    n_tr = sum(1 for p in m.parcels.values() for e in p.events if e["kind"] == "transfer")
+    line("transfer", "parcels moved between two bases of one site", n_tr,
+         None if tmin is None or h_wage is None or h_loaded is None else tmin / 60.0 * h_wage * h_loaded,
+         "[transfer] handling_min at [hub] handler_wage_usd_per_h, loaded")
     # boats aground, one episode each: a tow and a share of the boat's capital
     ag = c.get("aground") or {}
     plat = c.get("platform") or {}

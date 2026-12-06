@@ -51,6 +51,13 @@ the load.
   the same orders. An emergency medical order declined is service harm
   (`medical_emergency_declined`, in `medical_emergency_not_delivered`): until measure-13 the arm that
   declined the clinic's parcel counted no harm and the one that sent it late by courier counted one.
+- **Rules 28's remedies are counted as the bridge ran them** (sections 2.9 and 8.6): a stand-down's
+  length, its inspections and the vehicles they released (`shortfall.stand_downs`); each inspection
+  priced as its crew's time (`inspection`, sim/costs.toml [inspection]: on harbour-city-day seed 21
+  at one site the careful person's three batch stand-downs started 55 inspections, $530 of crew
+  time, which measure-12 did not see); a van trip by the trip id the bridge logs, no longer one per
+  half-hour window (fault-hub-outage seed 21: the bridge ran two trips, 26 s apart, the second for
+  one parcel, where the window counted one); a parcel moved between a site's bases (`transfer`).
 
 `measure-12` (2026-12-07) prices throughput with its risk, so a miss registers in money as well as
 in counts (the economic and officer-chain audits of 2026-12-06). Each change is a definition:
@@ -603,6 +610,14 @@ reported:
   else the run's end), minutes, `adopted_by` (the play's `by`), `recommended_by` (the latest
   `agent.action` `play.recommended` of a ground stop at that hub at or before the adoption; none: the
   person's own) and `charged_usd`.
+- `stand_downs` (measure-13, rules 28 `STAND_DOWN_SCOPE_SINCE`): `count`, `minutes` in force,
+  `charged_usd` (the value charged to `stand_down`), `recalled` (those that brought vehicles home),
+  `vehicles_released` (`play.released`: inspected and let go), `inspections_started`,
+  `recommended_by_officer`, and each stand-down: its play id, hub, scope, `recall`, `until_s` (its
+  time limit; a single fault down's lapses, a second's lasts until lifted), from and to (its
+  `play.ended`, else the run's end), why it ended (every vehicle inspected or down, lifted, its
+  time), `released`, `inspections_started`, `adopted_by`, `recommended_by` and `charged_usd`. The
+  crew's time is priced in section 8.6 (`inspection`).
 - `beyond_schedule`: `ordered_after_window`, `delivered_ahead` and `failed_before_due` (above).
 - `declined_at_intake` (measure-12): an order the bridge declined at intake (a `parcel` delivery
   event of state `declined`, with its `reason` and the job it `would_be`) is in the schedule when it
@@ -1683,7 +1698,9 @@ list's section; `total_usd` sums them.
 | line | what is counted |
 | --- | --- |
 | `courier` | parcels handed to a ground courier (a `parcel` event of state `courier`) |
-| `van` | van trips moving parcels between hubs (`diverted`), one trip per divert's play, from, to and 1,800 s window |
+| `van` | van trips moving parcels between hubs (`diverted`): from measure-13 one per trip id the bridge logs (`trip` van-<n>, rules 28: one each sweep that moves parcels; `trips_logged`), else, for an older log, one per divert's play, from, to and 1,800 s window (`trips_by_window`) |
+| `inspection` (measure-13) | inspections of stood-down vehicles by a hub's crew (rules 28's `inspection` records, phase `started`): `[inspection] crew` workers for the record's `inspect_s` at the hub handler's loaded wage, charged when it starts (`done` and `crew_hours` beside) |
+| `transfer` (measure-13) | parcels moved between two bases of one site (rules 28's `transfer` records): `[transfer] handling_min` of a hub worker at the handler's loaded wage |
 | `aground` | boats aground (the truth's episodes): a tow and a share of the boat's capital |
 | `pack_flat` | packs run flat on the ground, the same set as section 4's tier 3 count |
 | `goods` | the goods aboard each parcel lost with its vehicle (not a false down): the lesser of $42.96 a kg and $100, divided by the compression of the hazard that brought the vehicle down (`usd_as_drawn` beside) |

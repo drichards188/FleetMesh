@@ -231,6 +231,9 @@ class Model:
     # measure-12: each acknowledgement of an alert the bridge logged (`operator.action` of action
     # `alert.ack`, in every run, a live one too): t, alert key (`alert:<id>`), operator
     alert_acks: list[dict[str, Any]] = field(default_factory=list)
+    # measure-13 (rules 28 STAND_DOWN_SCOPE_SINCE): a stood-down vehicle's inspection by its hub's
+    # crew (`inspection` delivery events): t, uid, phase (started | done), play, hub, inspect_s
+    inspections: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def drained(self) -> bool:
@@ -303,6 +306,7 @@ def build(rd: RunDir) -> Model:
     alerts: list[dict[str, Any]] = []
     declined: list[dict[str, Any]] = []
     alert_acks: list[dict[str, Any]] = []
+    inspections: list[dict[str, Any]] = []
     watch: list[tuple[float, bool]] = []
     platform: dict[str, str] = {}
     aboard: dict[str, str] = {}      # uid -> parcel aboard now
@@ -389,6 +393,9 @@ def build(rd: RunDir) -> Model:
             elif kind == "disruption":
                 disruptions.append({"t": t, "uid": uid or (None if data.get("uid") is None else str(data.get("uid"))),
                                     "parcel": pid or data.get("parcel"), "data": data})
+            elif kind == "inspection":
+                inspections.append({"t": t, "uid": uid, "phase": data.get("phase"), "play": data.get("play"),
+                                    "hub": data.get("hub"), "inspect_s": data.get("inspect_s")})
             elif kind in ("wait", "look", "withdrawn", "recalled", "retry", "transfer") and pid:
                 p = parcel(pid)
                 p.events.append({"t": t, "seq": int(r.get("seq") or 0), "kind": kind, "state": None, "uid": uid,
@@ -479,7 +486,8 @@ def build(rd: RunDir) -> Model:
         elif typ == "vehicle.event":
             if r.get("kind") == "failsafe":
                 failsafes.append({"t": t, "uid": str(r.get("uid")), "text": str(r.get("text") or "")[:200]})
-        elif typ in ("play.adopted", "play.ended"):
+        elif typ in ("play.adopted", "play.ended", "play.released"):
+            # rules 28: `play.released`, a vehicle inspected and let go from a stand-down
             plays.append({"t": t, "type": typ, **{k: v for k, v in r.items() if k not in ("seq", "t", "type")}})
         elif typ == "agent.action" and r.get("action") == "play.recommended":
             try:
@@ -547,7 +555,7 @@ def build(rd: RunDir) -> Model:
                  triage_alerts=triage_alerts, watch=watch, views=views, holds=holds, releases=releases,
                  orders_until_s=num(rd.run.get("orders_until_s")), drain_s=num(rd.run.get("drain_s")),
                  downs=downs, disruptions=disruptions, play_recs=play_recs, alerts=alerts, declined=declined,
-                 fleet_meta=meta, alert_acks=alert_acks)
+                 fleet_meta=meta, alert_acks=alert_acks, inspections=inspections)
 
 
 def rostered_operators(run: dict[str, Any]) -> float:

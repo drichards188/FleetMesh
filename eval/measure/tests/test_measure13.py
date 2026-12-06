@@ -106,6 +106,37 @@ def test_an_order_declined_at_intake_is_offered_demand_in_the_value_section(tmp_
     assert s["medical_emergency_declined"]["count"] == 1 and s["medical_emergency_not_delivered"]["count"] == 1
 
 
+def test_stand_downs_inspections_van_trips_and_transfers_from_rules_28_records(tmp_path):
+    log = Log()
+    log.run_event()
+    log.add(100, "play.adopted", play={"id": 4, "kind": "stand_down", "hub": "hub-marina", "recall": False,
+                                       "scope": "delivery drone airframe batch A-1", "by": "op-1"}, session=1)
+    for t, uid in ((200, "2"), (260, "3")):
+        log.de(t, "inspection", uid=uid, detail="inspected", phase="started", play=4, hub="hub-marina", inspect_s=900)
+    log.de(1100, "inspection", uid="2", detail="done", phase="done", play=4, reboot=True)
+    log.add(1100, "play.released", play=4, uid="2", why="inspected by the hub's crew")
+    log.add(1160, "play.released", play=4, uid="3", why="inspected by the hub's crew")
+    log.add(1160, "play.ended", play=4, why="every vehicle of it inspected (or down)")
+    # two van trips by their ids (rules 28), the second within the old window, and a transfer
+    for t, pid, trip in ((300, "p-1", "van-1"), (300, "p-2", "van-1"), (330, "p-3", "van-2")):
+        log.job(10, pid, price=6.0)
+        log.de(t, "parcel", parcel=pid, detail="moved by van", state="diverted", play=5, **{"from": "hub-a"},
+               to="hub-b", by="van", trip=trip, trip_parcels=2)
+    log.job(10, "p-4", price=6.0)
+    log.de(400, "transfer", parcel="p-4", detail="moves", to="hub-b", mass_kg=1.0, **{"from": "hub-a"})
+    m = compute(log.write(tmp_path / "r", run={"end_s": 3600.0, "duration_s": 3600.0}), write=False)
+    sd = m["shortfall"]["stand_downs"]
+    assert sd["count"] == 1 and sd["vehicles_released"] == 2 and sd["inspections_started"] == 2
+    (s,) = sd["stand_downs"]
+    assert s["minutes"] == pytest.approx(17.7, abs=0.05) and s["recall"] is False
+    assert s["ended"] == "every vehicle of it inspected (or down)"
+    lines = m["cost"]["other_losses"]["lines"]
+    assert lines["inspection"]["count"] == 2 and lines["inspection"]["crew_hours"] == 0.5
+    assert lines["inspection"]["usd"] == pytest.approx(2 * 0.25 * 27.0 * 1.427, abs=0.02)
+    assert lines["van"]["count"] == 2 and lines["van"]["trips_logged"] == 2, "two trips by their ids, not one window"
+    assert lines["transfer"]["count"] == 1 and lines["transfer"]["usd"] == pytest.approx(27.0 * 1.427 / 60, abs=0.01)
+
+
 def test_rules_28_alert_ids_name_their_parcel():
     assert _issue_parcel({"id": "delivery:p-1"}) == "p-1"
     assert _issue_parcel({"id": "delivery_failed@delivery:p-2"}) == "p-2"

@@ -450,6 +450,42 @@ def ground_stops(m: Model) -> list[dict[str, Any]]:
     return list(out.values())
 
 
+def stand_downs(m: Model) -> list[dict[str, Any]]:
+    """measure-13 (rules 28 STAND_DOWN_SCOPE_SINCE): each stand-down the run had: its play id, hub,
+    scope, whether it recalled those out, its time limit (`for_s`, none: until lifted), from and to
+    (its `play.ended`, else the run's end), minutes, the vehicles its inspections released
+    (`play.released`) and the inspections started for it, who adopted it and who recommended it (the
+    latest officer's `play.recommended` of a stand-down at that hub at or before the adoption)."""
+    out: dict[str, dict[str, Any]] = {}
+    for e in sorted(m.plays, key=lambda e: e["t"]):
+        p = e.get("play")
+        if e.get("type") == "play.adopted" and isinstance(p, dict) and p.get("kind") == "stand_down":
+            rec = None
+            for r in m.play_recs:
+                if r.get("kind") == "stand_down" and r.get("hub") == p.get("hub") and r["t"] <= e["t"] + 1e-6:
+                    rec = r
+            until = p.get("until_t")
+            out[str(p.get("id"))] = {"play": str(p.get("id")), "hub": p.get("hub"), "scope": p.get("scope"),
+                                     "recall": bool(p.get("recall")), "for_s": p.get("for_s"),
+                                     "until_s": (None if not isinstance(until, (int, float)) or m.t0_ms is None
+                                                 else round((until - m.t0_ms) / 1000.0, 1)),
+                                     "from_s": e["t"], "to_s": m.end_s, "ended": None, "released": 0,
+                                     "inspections_started": 0, "adopted_by": p.get("by"),
+                                     "recommended_by": (rec or {}).get("by") or None}
+        elif e.get("type") == "play.ended" and str(p) in out:
+            out[str(p)]["to_s"] = min(out[str(p)]["to_s"], e["t"])
+            out[str(p)]["ended"] = e.get("why")
+        elif e.get("type") == "play.released" and str(p) in out:
+            out[str(p)]["released"] += 1
+    for i in getattr(m, "inspections", []) or []:
+        if i.get("phase") == "started" and str(i.get("play")) in out:
+            out[str(i.get("play"))]["inspections_started"] += 1
+    for s in out.values():
+        s["minutes"] = round((s["to_s"] - s["from_s"]) / 60.0, 1)
+        s["from_s"], s["to_s"] = round(s["from_s"], 1), round(s["to_s"], 1)
+    return list(out.values())
+
+
 def _part(t: Table, causes: list[str], usd: dict[str, float], sole_sets: list[tuple[set[str], float]],
           pen_by_cause: dict[str, float], value_due: float) -> dict[str, Any]:
     """A part of the shortfall made of several causes: what was charged to them, the least it could
@@ -522,6 +558,7 @@ def compute_shortfall(m: Model, outcomes: dict[str, dict[str, Any]], records: li
     contested = {"parcels": 0, "usd": 0.0, "over": defaultdict(lambda: {"parcels": 0, "usd": 0.0})}
     decided_by: dict[str, float] = defaultdict(float)
     stop_usd: dict[str, float] = defaultdict(float)
+    sd_usd: dict[str, float] = defaultdict(float)
     parcels: list[dict[str, Any]] = []
     offered = earned = 0.0
     # beyond the schedule: a drained run's orders placed after its window; a run from before the
@@ -618,6 +655,8 @@ def compute_shortfall(m: Model, outcomes: dict[str, dict[str, Any]], records: li
             decided_by[_decider(m, p)] += lost
         if cause == "stop":
             stop_usd[_play_of(m, p) or "?"] += lost
+        if cause == "stand_down":
+            sd_usd[_play_of(m, p) or "?"] += lost
         parcels.append({"parcel": job.parcel, "state": o["state"], "lost": round(lost, 2),
                         **({"penalty": round(pen, 2), "penalty_kind": pen_kind} if pen > 1e-9 else {}), "cause": cause,
                         "detail": detail, "present": {c: ds[:3] for c, ds in cs.items()},
@@ -705,6 +744,9 @@ def compute_shortfall(m: Model, outcomes: dict[str, dict[str, Any]], records: li
     stops = ground_stops(m)
     for s in stops:
         s["charged_usd"] = round(stop_usd.get(s["play"], 0.0), 2)
+    sds = stand_downs(m)
+    for s in sds:
+        s["charged_usd"] = round(sd_usd.get(s["play"], 0.0), 2)
     from .knobs import PENALTY_SCALES
     scored = ({"how": "order window and drain", "orders_until_s": window, "drain_s": m.drain_s, "end_s": m.end_s,
                "note": ("every order placed in the order window is in the schedule; the drain after it took no new "
@@ -779,6 +821,14 @@ def compute_shortfall(m: Model, outcomes: dict[str, dict[str, Any]], records: li
                          "charged_usd": round(usd.get("stop", 0.0), 2),
                          "recommended_by_officer": sum(1 for s in stops if s["recommended_by"]),
                          "stops": stops},
+        # measure-13 (rules 28): each stand-down, how long it stood and what its inspections released
+        "stand_downs": {"count": len(sds), "minutes": round(sum(s["minutes"] for s in sds), 1),
+                        "charged_usd": round(usd.get("stand_down", 0.0), 2),
+                        "recalled": sum(1 for s in sds if s["recall"]),
+                        "vehicles_released": sum(s["released"] for s in sds),
+                        "inspections_started": sum(s["inspections_started"] for s in sds),
+                        "recommended_by_officer": sum(1 for s in sds if s["recommended_by"]),
+                        "stand_downs": sds},
         "check": {"causes_sum_usd": round(attributed, 2), "shortfall_usd": round(total, 2),
                   "difference_usd": round(attributed - total, 4)},
         "contested": {"parcels": contested["parcels"], "usd": round(contested["usd"], 2),

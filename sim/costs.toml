@@ -24,6 +24,10 @@
 # an active restriction ([regulatory]). The measures price risk by exposure as well as by what struck
 # (eval/measure/risk.py, METRICS.md section 8.6); harm is no longer only counted.
 #
+# Version 2026-12-08 (measure-13) prices what decision rules 28 adds: a stood-down vehicle's
+# inspection by its hub's crew ([inspection]) and a parcel moved between a site's bases
+# ([transfer]).
+#
 # Sources: P primary, S secondary, with a confidence; "judgement" marks a figure no source
 # gives. Most vehicle figures are judgements: no maker publishes a delivery aircraft's price or
 # maintenance cost. A result is a comparison between configurations, never a forecast of a real
@@ -34,7 +38,7 @@
 # delivery at 1:1 and about $1.10 of everything else; at the loaded wage below that is about four
 # deliveries an hour per pilot at 1:1.
 
-version = "2026-12-07"
+version = "2026-12-08"
 
 [operator]
 # A remote pilot or flight coordinator on duty, paid for every hour on duty (evaluation.md 3.3), in
@@ -163,6 +167,21 @@ usd = 5.0
 # reading and inspected before it flies again: a judgement, 0.5 h of a hub worker at the handler's
 # loaded wage (range 0.25 to 2 h). Its hours out stay in the knock-on, as any vehicle's.
 inspection_h = 0.5
+
+[inspection]
+# A stood-down vehicle inspected at its hub before it flies again (decision rules 28's scoped
+# stand-down: the bridge's `inspection` records, each for its [plays.stand_down] inspect_s, 900 s
+# in sim/policy.toml): `crew` hub workers for that time at [hub] handler_wage_usd_per_h, loaded.
+# One worker is a judgement (range 1 to 2: a second for a powered check), so about $9.63 for 15
+# minutes. Charged when it starts; the vehicle's hours out are in the shortfall (`stand_down`).
+crew = 1.0
+
+[transfer]
+# A parcel moved between two bases of one site (rules 28 PARCEL_MOVES_SINCE: at most once, to a
+# base whose vehicle reaches its drop): one more handling of a hub worker, a judgement, 1 minute
+# (as [hub] handling_min_per_load; range 1 to 5, a walk across the site), at the handler's loaded
+# wage: about $0.64.
+handling_min = 1.0
 
 [insurance]
 # A per-claim deductible is not charged: an airframe lost is charged its whole replacement ([loss])
