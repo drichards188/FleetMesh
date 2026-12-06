@@ -2010,6 +2010,8 @@ fn assign_input(t: Time, based: bool) -> fleetmesh_decide::dispatch::AssignInput
             class: "normal".into(),
             priority: 1,
             due: t.plus_ms(1_800_000),
+            cutoff: None,
+            stake_usd: None,
         }],
         vehicles: vec![cand("drone-1", "hub-pier"), cand("drone-2", "hub-presidio")],
     }
@@ -2068,6 +2070,39 @@ fn a_rules_4_dispatch_plan_given_a_rules_3_header_is_found() {
     assert!(rep.mismatches.iter().any(|m| m.what.contains("rules markers") && m.logged.contains("vehicles.home")), "{:?}", rep.mismatches);
     // rules 3 costs the way back to the nearest hub: the visitor wins, not the plan logged
     assert!(rep.mismatches.iter().any(|m| m.what.contains("dispatch plan differs")), "{:?}", rep.mismatches);
+}
+
+// ---- rules 22: the assigner knows each parcel's commitment ------------------------------------
+
+#[test]
+fn a_rules_22_dispatch_plan_with_commitments_replays_and_given_a_rules_19_header_is_found() {
+    use fleetmesh_decide::COMMITMENTS_SINCE;
+    let mut r = Rig::new();
+    let mut input = assign_input(r.world.t, true);
+    // a second parcel for the same zone, a connection whose cut-off is five minutes away: rules 22
+    // places it first, so the drone based at the hub takes it
+    let mut conn = input.parcels[0].clone();
+    conn.id = "p-99".into();
+    conn.cutoff = Some(r.world.t.plus_ms(300_000));
+    conn.stake_usd = Some(21.5);
+    input.parcels.push(conn);
+    let plan = fleetmesh_decide::dispatch::assign(&input);
+    assert_eq!(plan.assignments[0].parcel, "p-99", "the connection first (by id it would be second): {plan:?}");
+    r.engine.record_dispatch_plan(1, input, plan).expect("logged");
+    let text = r.log.text();
+    assert!(text.contains("\"cutoff\":") && text.contains("\"stake_usd\":21.5"), "the commitment is logged with the plan");
+    let report = replay_any(&text);
+    assert!(report.ok(), "{:?}", report.mismatches);
+    assert!(report.rules_version >= COMMITMENTS_SINCE, "{}", report.rules_version);
+    // the same log under a rules 19 header: the fields are newer than it
+    let mut events = fleetmesh_decide::audit::parse_log(&text).expect("parses");
+    let Some(EventBody::RunStarted { rules_version, .. }) = events.first_mut().map(|e| &mut e.body) else {
+        panic!("a log starts with run.started");
+    };
+    *rules_version = Some(fleetmesh_decide::VESSEL_WATCH_SINCE);
+    let opts = fleetmesh_decide::replay::ReplayOptions { rules: fleetmesh_decide::replay::RulesAccepted::AtLeast(1), ..Default::default() };
+    let rep = fleetmesh_decide::replay::replay_with(&events, &opts);
+    assert!(rep.mismatches.iter().any(|m| m.what.contains("rules markers") && m.logged.contains("parcels.cutoff")), "{:?}", rep.mismatches);
 }
 
 // ---- rules 5: hubs sequence their own traffic; the fleet is predicted as it will move ----------

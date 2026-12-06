@@ -159,6 +159,26 @@ struct DemandToml {
     /// each from its priority ([`service_class`]).
     #[serde(default)]
     service: Option<String>,
+    /// Commitment classes (`sim/prices.toml`'s classes with a cut-off), by name: the share of the
+    /// parcels below priority 3 drawn as each, and its due time from the order. Drawn from a stream
+    /// of the seed of their own, so the parcels themselves (time, hub, zone, mass, priority) are
+    /// the same draws as without them.
+    #[serde(default)]
+    commitments: BTreeMap<String, CommitmentDraw>,
+}
+
+/// One commitment class of a scenario's demand (`[demand.commitments]`).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CommitmentDraw {
+    /// The share of the parcels below priority 3 drawn as this class, 0 to 1.
+    share: f64,
+    /// From the order to its due time (its cut-off), s.
+    due_s: f64,
+    /// Only the parcels of these hubs are drawn as it (none: every hub's): a boat dock's parcels,
+    /// an hour across the Bay, are no connection for a cut-off half an hour away.
+    #[serde(default)]
+    hubs: Vec<String>,
 }
 
 fn default_mass() -> [f64; 2] {
@@ -474,7 +494,13 @@ impl Scenario {
             })
             .collect();
         if let Some(g) = &d.demand {
+            let shares: f64 = g.commitments.values().map(|c| c.share).sum();
+            if g.commitments.values().any(|c| !(0.0..=1.0).contains(&c.share) || c.due_s.is_nan() || c.due_s <= 0.0) || shares > 1.0 + 1e-9 {
+                return Err(format!("{dname}: [demand.commitments]: each share is 0 to 1, together at most 1, and each due_s more than 0"));
+            }
             let mut rng = Rng(hash_str(sc.seed, "demand"));
+            // the commitment classes' own stream: one draw a parcel, whatever it gets
+            let mut crng = Rng(hash_str(sc.seed, "commitments"));
             let rate = (g.rate_per_min * scale / 60.0).max(1e-9);
             let until = g.until_s.unwrap_or(duration_s);
             let mut t = g.from_s;
@@ -503,6 +529,17 @@ impl Scenario {
                     }
                     priority = i as u8;
                 }
+                // a commitment class for a parcel below priority 3 (a medical one keeps its own)
+                let cu = crng.unit();
+                let mut acc = 0.0;
+                let commitment = g.commitments.iter().find(|(_, c)| {
+                    acc += c.share;
+                    cu < acc
+                });
+                let (service, due, due_named) = match commitment {
+                    Some((name, c)) if priority < 3 && (c.hubs.is_empty() || c.hubs.contains(&hub)) => (Some(name.clone()), c.due_s, true),
+                    _ => (g.service.clone(), due, named_due.is_some()),
+                };
                 parcels.push(ParcelSpec {
                     id: format!("p-{n:04}"),
                     from: hub,
@@ -513,8 +550,8 @@ impl Scenario {
                     priority,
                     class: "normal".into(),
                     aboard: None,
-                    service: g.service.clone(),
-                    due_named: named_due.is_some(),
+                    service,
+                    due_named,
                 });
             }
         }
@@ -614,6 +651,34 @@ pub struct PriceClass {
     /// A late delivery of this class is also a harm (evaluation.md section 5).
     #[serde(default)]
     pub late_is_harm: bool,
+    /// The commitment the class carries (docs/design/delivery-orders.md section 13): its name
+    /// (`same_hour`, `connection`, `booked_window`, `time_critical`), none for a class with none.
+    #[serde(default)]
+    pub commitment: Option<String>,
+    /// Its due time is a cut-off: past it the commitment is lost (rules 22: the dispatcher places
+    /// it before the rest as the cut-off nears).
+    #[serde(default)]
+    pub cut_off: bool,
+    /// Charged for each minute delivered after the due time, $, up to `late_cap_usd` (a lateness
+    /// credit paid to the customer, beside the decay of the price).
+    #[serde(default)]
+    pub late_usd_per_min: f64,
+    #[serde(default)]
+    pub late_cap_usd: f64,
+    /// Charged when the commitment is missed, $ (a rebooking, a penalty, a goodwill credit): the
+    /// parcel not delivered (failed, or open past due at the end), or delivered `miss_after_s` or
+    /// more late when that is given. The refund of the price is the price not earned.
+    #[serde(default)]
+    pub miss_usd: f64,
+    #[serde(default)]
+    pub miss_after_s: Option<f64>,
+}
+
+impl PriceClass {
+    /// Whether the class carries a commitment the value measure charges (any of its figures).
+    pub fn committed(&self) -> bool {
+        self.commitment.is_some() || self.cut_off || self.late_usd_per_min > 0.0 || self.miss_usd > 0.0 || self.miss_after_s.is_some()
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -685,6 +750,13 @@ impl Prices {
             if figures.iter().any(|v| !v.is_finite() || *v < 0.0) {
                 return Err(format!("{}: last_mile.{name}: base_usd, per_km_usd, per_kg_usd and due_s are 0 or more", path.display()));
             }
+            let money = [c.late_usd_per_min, c.late_cap_usd, c.miss_usd];
+            if money.iter().any(|v| !v.is_finite() || *v < 0.0) || c.miss_after_s.is_some_and(|v| !v.is_finite() || v < 0.0) {
+                return Err(format!("{}: last_mile.{name}: late_usd_per_min, late_cap_usd, miss_usd and miss_after_s are 0 or more", path.display()));
+            }
+            if c.late_usd_per_min > 0.0 && c.late_cap_usd <= 0.0 {
+                return Err(format!("{}: last_mile.{name}: a lateness charge needs its cap (late_cap_usd)", path.display()));
+            }
             let ordered = c.decay.windows(2).all(|w| w[0][0] < w[1][0]);
             let fractions = c.decay.iter().all(|[s, f]| s.is_finite() && *s >= 0.0 && (0.0..=1.0).contains(f));
             if c.decay.is_empty() || c.decay[0][0] != 0.0 || !ordered || !fractions {
@@ -734,6 +806,17 @@ impl Prices {
             "decay": c.decay,
             "late_is_harm": c.late_is_harm,
         });
+        // the commitment by value (a class with none logs none: a job event as before)
+        if c.committed() {
+            data["commitment"] = json!({
+                "name": c.commitment,
+                "cut_off": c.cut_off,
+                "late_usd_per_min": c.late_usd_per_min,
+                "late_cap_usd": c.late_cap_usd,
+                "miss_usd": c.miss_usd,
+                "miss_after_s": c.miss_after_s,
+            });
+        }
         if km.is_none() {
             data["note"] = json!(format!("{} or {} is not a known place: priced without its distance", p.from, p.to));
         }
@@ -789,6 +872,85 @@ pub struct ParcelRec {
     pub pack_returns: u32,
     /// Times a person rejected one of its held orders (each a try: counted in `returns`).
     pub person_rejections: u32,
+    /// Its job's price and commitment as its `job` event logged them (none without a price list):
+    /// what a held order's card and `get_parcels` show of what waiting costs, and from rules 22
+    /// ([`fleetmesh_decide::COMMITMENTS_SINCE`]) the cut-off and stake the assigner reads.
+    pub job: Option<JobTerms>,
+}
+
+/// A job's terms, from its `job` event's data (the price list's class, by value).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct JobTerms {
+    pub class: String,
+    pub price_usd: f64,
+    /// Its due time, s into the run.
+    pub due_s: f64,
+    pub late_is_harm: bool,
+    pub commitment: Option<String>,
+    pub cut_off: bool,
+    pub late_usd_per_min: f64,
+    pub late_cap_usd: f64,
+    pub miss_usd: f64,
+    pub miss_after_s: Option<f64>,
+}
+
+impl JobTerms {
+    /// From a `job` event's data ([`Prices::job`]).
+    pub fn from_job(data: &Value) -> JobTerms {
+        let c = &data["commitment"];
+        JobTerms {
+            class: data["class"].as_str().unwrap_or_default().to_string(),
+            price_usd: data["price_usd"].as_f64().unwrap_or(0.0),
+            due_s: data["due_s"].as_f64().unwrap_or(0.0),
+            late_is_harm: data["late_is_harm"].as_bool().unwrap_or(false),
+            commitment: c["name"].as_str().map(str::to_string),
+            cut_off: c["cut_off"].as_bool().unwrap_or(false),
+            late_usd_per_min: c["late_usd_per_min"].as_f64().unwrap_or(0.0),
+            late_cap_usd: c["late_cap_usd"].as_f64().unwrap_or(0.0),
+            miss_usd: c["miss_usd"].as_f64().unwrap_or(0.0),
+            miss_after_s: c["miss_after_s"].as_f64(),
+        }
+    }
+
+    /// Rules 22: what missing the cut-off costs, $: the price (not earned) and the charge for a miss.
+    pub fn stake_usd(&self) -> f64 {
+        round_to(self.price_usd + self.miss_usd, 2)
+    }
+
+    /// What waiting costs, `elapsed_s` into the run, for a card and `get_parcels`
+    /// (docs/design/delivery-orders.md section 13): the class and its commitment, the due time and
+    /// the minutes left to it (negative: late), what lateness costs a minute and up to what, and
+    /// what a miss costs beside the price.
+    pub fn stake_json(&self, parcel: &str, elapsed_s: f64) -> Value {
+        let left_min = round_to((self.due_s - elapsed_s) / 60.0, 1);
+        let late_now = if left_min < 0.0 { (self.late_usd_per_min * -left_min).min(self.late_cap_usd) } else { 0.0 };
+        let what = self.commitment.as_deref().unwrap_or(self.class.as_str()).replace('_', " ");
+        let missed = if self.miss_usd > 0.0 { format!(", ${:.2} more if it is missed", self.miss_usd) } else { String::new() };
+        let late = if self.late_usd_per_min > 0.0 {
+            format!("; ${:.2} a minute late, up to ${:.2}", self.late_usd_per_min, self.late_cap_usd)
+        } else {
+            String::new()
+        };
+        let when = if left_min >= 0.0 { format!("{left_min:.0} min to its {}", if self.cut_off { "cut-off" } else { "due time" }) } else { format!("{:.0} min late", -left_min) };
+        let harm = if self.late_is_harm { "; late is a harm" } else { "" };
+        json!({
+            "parcel": parcel,
+            "class": self.class,
+            "commitment": self.commitment,
+            "cut_off": self.cut_off,
+            "price_usd": self.price_usd,
+            "due_s": self.due_s,
+            "minutes_left": left_min,
+            "late_usd_per_min": self.late_usd_per_min,
+            "late_cap_usd": self.late_cap_usd,
+            "late_charge_now_usd": round_to(late_now, 2),
+            "miss_usd": self.miss_usd,
+            "miss_after_s": self.miss_after_s,
+            "stake_usd": self.stake_usd(),
+            "late_is_harm": self.late_is_harm,
+            "line": format!("{what}: {when}; ${:.2} at stake{missed}{late}{harm}", self.price_usd),
+        })
+    }
 }
 
 impl ParcelRec {
@@ -807,6 +969,7 @@ impl ParcelRec {
             failure: None,
             pack_returns: 0,
             person_rejections: 0,
+            job: None,
         }
     }
 
@@ -1305,6 +1468,9 @@ impl Decision {
                 let (from, to) = (r.spec.from.clone(), r.spec.to.clone());
                 // created at the start, aboard: its job is priced now
                 let job = rt.scenario.as_ref().and_then(|s| s.prices.as_ref()).and_then(|p| self.job_event(p, &r.spec));
+                if let (Some((_, data)), Some(r)) = (&job, rt.parcels.get_mut(&id)) {
+                    r.job = Some(JobTerms::from_job(data));
+                }
                 rt.jobs.insert(uid.clone(), Job::new(Some(id.clone()), Stage::Deliver, None, now.0));
                 loaded.push((uid, id, callsign, from, to, job));
             }
@@ -1366,6 +1532,7 @@ impl Decision {
                     p.state = PState::Ready;
                     // created now: its job is priced as it becomes ready
                     let job = prices.and_then(|pr| self.job_event(pr, &p.spec));
+                    p.job = job.as_ref().map(|(_, data)| JobTerms::from_job(data));
                     events.push((p.spec.id.clone(), format!("parcel {} ready at {}: to {} ({} kg, priority {})", p.spec.id, p.spec.from, p.spec.to, p.spec.mass_kg, p.spec.priority), job));
                 }
             }
@@ -2136,9 +2303,9 @@ impl Decision {
     pub(super) fn test_one_per_zone(&self, parcels: &[(&str, &str, u8)]) -> Vec<String> {
         let ps: Vec<OpenParcel> = parcels
             .iter()
-            .map(|(id, zone, priority)| OpenParcel { id: (*id).into(), hub: "hub-presidio".into(), zone: (*zone).into(), mass_kg: 1.0, class: "normal".into(), priority: *priority, due: Time(0) })
+            .map(|(id, zone, priority)| OpenParcel { id: (*id).into(), hub: "hub-presidio".into(), zone: (*zone).into(), mass_kg: 1.0, class: "normal".into(), priority: *priority, due: Time(0), cutoff: None, stake_usd: None })
             .collect();
-        let mut out: Vec<String> = self.one_per_zone(vec![(Vec::new(), ps)]).into_iter().flat_map(|(_, ps)| ps.into_iter().map(|p| p.id)).collect();
+        let mut out: Vec<String> = self.one_per_zone(vec![(Vec::new(), ps)], self.clock.now(), &DispatchParams::default()).into_iter().flat_map(|(_, ps)| ps.into_iter().map(|p| p.id)).collect();
         out.sort();
         out
     }
@@ -3041,7 +3208,7 @@ impl Decision {
     /// or another of the fleet's vehicles' (`SEQUENCE_CODES`, other traffic, a refusal only for
     /// another vehicle's route), or, for a return, anything automation waits out: the codes and
     /// what the stopping checks said. `None`: send it as it is (or wait as before rules 5).
-    async fn sequenced_why(&self, req: &IntentRequest, stage: Stage) -> Option<(Vec<String>, String)> {
+    async fn sequenced_why(&self, req: &IntentRequest, stage: Stage, departure: bool) -> Option<(Vec<String>, String)> {
         if !self.rules.at_least(fleetmesh_decide::HUB_SEQUENCING_SINCE) {
             return None;
         }
@@ -3063,7 +3230,15 @@ impl Decision {
             // (a person's hold of another check, such as the gust at the zone, is asked once the
             // way is clear)
             State::Rejected => refused.iter().any(|c| c == ROUTE_CONFLICT) && sequencing_refusal(&refused),
-            State::PendingApproval => !held.is_empty() && held.iter().all(wait_out) && (stage == Stage::Return || held.iter().any(|c| SEQUENCE_CODES.contains(&c.as_str())) && held.iter().all(fleet)),
+            State::PendingApproval => {
+                (!held.is_empty() && held.iter().all(wait_out) && (stage == Stage::Return || held.iter().any(|c| SEQUENCE_CODES.contains(&c.as_str())) && held.iter().all(fleet)))
+                    // rules 22 (bd fleetmesh-zn2): a departure from its hub's stands held for the
+                    // hub's sequencing and for a person waits its turn first; the person is asked
+                    // once the hub lets it go, so the approval clock does not run while it waits
+                    || (departure
+                        && self.rules.at_least(fleetmesh_decide::COMMITMENTS_SINCE)
+                        && held.iter().any(|c| SEQUENCE_CODES.contains(&c.as_str())))
+            }
             _ => false,
         };
         if !ok {
@@ -3643,7 +3818,22 @@ impl Decision {
             .collect();
         // one not heard is left to its own failsafe until it is heard again, and one that has not
         // reported yet (a drone in the air at the start) waits until it has
-        let retry: Vec<(DUid, String)> = retry.into_iter().filter(|(u, _)| self.heard(u) && self.reported(u)).collect();
+        let mut retry: Vec<(DUid, String)> = retry.into_iter().filter(|(u, _)| self.heard(u) && self.reported(u)).collect();
+        // rules 22: the hub's next departure goes to the parcel nearest its cut-off (then a medical
+        // one, then by vehicle as before)
+        if self.rules.at_least(fleetmesh_decide::COMMITMENTS_SINCE) {
+            let rt = self.rt();
+            let key = |p: &str| -> (u8, f64) {
+                let r = rt.parcels.get(p);
+                let cut = r.and_then(|r| r.job.as_ref()).filter(|j| j.cut_off).map(|j| j.due_s);
+                let medical = r.is_some_and(|r| r.spec.priority >= 3);
+                (if medical { 0 } else if cut.is_some() { 1 } else { 2 }, cut.unwrap_or(f64::INFINITY))
+            };
+            retry.sort_by(|a, b| {
+                let (ka, kb) = (key(&a.1), key(&b.1));
+                ka.0.cmp(&kb.0).then(ka.1.total_cmp(&kb.1)).then_with(|| a.0.cmp(&b.0))
+            });
+        }
         for (u, p) in retry {
             self.propose_deliver(&u, &p, now).await;
         }
@@ -3672,20 +3862,27 @@ impl Decision {
             return;
         }
         let world = self.snapshot();
+        let r22 = self.rules.at_least(fleetmesh_decide::COMMITMENTS_SINCE);
         let (open, busy): (Vec<OpenParcel>, BTreeSet<DUid>) = {
             let rt = self.rt();
             let open = rt
                 .parcels
                 .values()
                 .filter(|p| p.state == PState::Ready && p.vehicle.is_none() && now.0 >= p.not_before_ms)
-                .map(|p| OpenParcel {
-                    id: p.spec.id.clone(),
-                    hub: p.spec.from.clone(),
-                    zone: p.spec.to.clone(),
-                    mass_kg: p.spec.mass_kg,
-                    class: p.spec.class.clone(),
-                    priority: p.spec.priority,
-                    due: Time(self.t0_ms(&rt) + (p.spec.due_s * 1000.0) as i64),
+                .map(|p| {
+                    // rules 22: a class with a cut-off gives the assigner its cut-off and stake
+                    let commit = p.job.as_ref().filter(|j| r22 && j.cut_off);
+                    OpenParcel {
+                        id: p.spec.id.clone(),
+                        hub: p.spec.from.clone(),
+                        zone: p.spec.to.clone(),
+                        mass_kg: p.spec.mass_kg,
+                        class: p.spec.class.clone(),
+                        priority: p.spec.priority,
+                        due: Time(self.t0_ms(&rt) + (p.spec.due_s * 1000.0) as i64),
+                        cutoff: commit.map(|j| Time(self.t0_ms(&rt) + (j.due_s * 1000.0) as i64)),
+                        stake_usd: commit.map(JobTerms::stake_usd),
+                    }
                 })
                 .collect();
             (open, rt.jobs.keys().cloned().collect())
@@ -3726,7 +3923,7 @@ impl Decision {
         // approve. The heaviest go first, to the few that can take them; each group is its own plan
         let groups = self.payload_groups(open, &vehicles, &world, &places, now);
         // one arrival at a drop zone at a time: one parcel per zone in a plan
-        let mut groups = self.one_per_zone(groups);
+        let mut groups = self.one_per_zone(groups, now, &params);
         groups.sort_by(|a, b| a.0.len().cmp(&b.0.len()).then_with(|| a.0.cmp(&b.0)));
         let mut taken: BTreeSet<DUid> = BTreeSet::new();
         let mut plans: Vec<(AssignInput, fleetmesh_decide::dispatch::Plan)> = Vec::new();
@@ -3980,9 +4177,10 @@ impl Decision {
     /// free (the separation rule from rules 15, [`fleetmesh_decide::DROP_ZONE_TURNS_SINCE`]: a
     /// refusal the dispatcher waits out, not a try), as an arrival waits its turn at a hub. What
     /// the plan is given is logged with it, so replay re-runs the assigner on the same parcels.
-    fn one_per_zone(&self, groups: Vec<(Vec<DUid>, Vec<OpenParcel>)>) -> Vec<(Vec<DUid>, Vec<OpenParcel>)> {
+    fn one_per_zone(&self, groups: Vec<(Vec<DUid>, Vec<OpenParcel>)>, now: Time, params: &DispatchParams) -> Vec<(Vec<DUid>, Vec<OpenParcel>)> {
         let mut all: Vec<&OpenParcel> = groups.iter().flat_map(|(_, ps)| ps.iter()).collect();
-        all.sort_by(|a, b| b.priority.cmp(&a.priority).then(a.due.cmp(&b.due)).then_with(|| a.id.cmp(&b.id)));
+        // the assigner's own order (rules 22: a commitment near its cut-off first)
+        all.sort_by(|a, b| fleetmesh_decide::dispatch::parcel_order(a, b, now, params, &self.rules));
         let mut first: BTreeMap<String, String> = BTreeMap::new();
         let mut offered: BTreeSet<String> = BTreeSet::new();
         let mut waits: Vec<(String, String, String)> = Vec::new();
@@ -4337,7 +4535,7 @@ impl Decision {
         }
         // rules 5: the hub, or another of the fleet's vehicles, is in the way: sequenced, never a
         // person's
-        if let Some((codes, why)) = self.sequenced_why(&req, Stage::Deliver).await {
+        if let Some((codes, why)) = self.sequenced_why(&req, Stage::Deliver, at_hub).await {
             let since = since.unwrap_or(now.0);
             self.wait_for_fleet(uid, Some(parcel), Stage::Deliver, &codes, &why, since, now);
             // rules 17: one in the air for its hub's own pad holds for its turn as a return does
@@ -4722,7 +4920,7 @@ impl Decision {
         }
         // rules 5: a routine return never waits for a person: what automation waits out (the hub's
         // sequencing above all) is waited out for as long as it lasts, and a long wait is an issue
-        if let Some((codes, why)) = self.sequenced_why(&req, Stage::Return).await {
+        if let Some((codes, why)) = self.sequenced_why(&req, Stage::Return, false).await {
             let since = since.unwrap_or(now.0);
             self.wait_for_fleet(uid, parcel, Stage::Return, &codes, &why, since, now);
             // rules 14: its place in the hub's queue: the stand it waits to fly to
@@ -4809,7 +5007,7 @@ impl Decision {
         self.publish_parcels();
         // rules 5: a way home that the hub or another of ours only delays is still the way home (it
         // waits, and goes): not a reason to send it to another base
-        if self.sequenced_why(&req, Stage::Return).await.is_some() {
+        if self.sequenced_why(&req, Stage::Return, false).await.is_some() {
             return Some((home, true));
         }
         let goes = match self.agent_dry_run(&AgentId::new(DISPATCHER), &req).await {
@@ -5974,6 +6172,21 @@ impl Decision {
     }
 
     /// `GET /api/parcels` and MCP `get_parcels`.
+    /// What waiting costs for a held order (docs/design/delivery-orders.md section 13): the job of
+    /// the parcel it concerns (its `parcel` parameter, else the parcel of the dispatcher's job the
+    /// order belongs to), with its commitment, the minutes left and what lateness and a miss cost.
+    /// None for an order about no priced parcel. A view: nothing decides by it.
+    pub fn stake_for(&self, id: IntentId, parcel: Option<&str>) -> Option<Value> {
+        let rt = self.rt();
+        let pid = match parcel {
+            Some(p) => p.to_string(),
+            None => rt.jobs.values().find(|j| j.intent == Some(id)).and_then(|j| j.parcel.clone())?,
+        };
+        let r = rt.parcels.get(&pid)?;
+        let el = self.elapsed(&rt, self.clock.now());
+        r.job.as_ref().map(|j| j.stake_json(&pid, el))
+    }
+
     pub fn parcels_json(&self) -> Value {
         let rt = self.rt();
         let now = self.clock.now();
@@ -5998,6 +6211,9 @@ impl Decision {
                     // why it failed, and how its earlier tries ended (display only)
                     "failure": p.failure,
                     "ends": p.ends,
+                    // its job: price, class and commitment, the minutes left and what lateness
+                    // and a miss cost (docs/design/delivery-orders.md section 13; display only)
+                    "job": p.job.as_ref().map(|j| j.stake_json(&p.spec.id, el)),
                 })
             })
             .collect();
@@ -6549,6 +6765,56 @@ mod prices_tests {
         let again = Scenario::load(&dir, &root, 0.25, Some(7)).expect("again");
         assert_eq!(draw(&other), draw(&again), "the same seed draws the same demand");
         assert!(own.parcels.iter().all(|p| p.due_named), "every harbour-city parcel has its due time");
+    }
+
+    #[test]
+    fn a_commitment_is_logged_with_its_job_and_drawn_from_its_own_stream() {
+        let prices = Prices::read(&repo().join("sim/prices.toml")).expect("parses").expect("sim/prices.toml");
+        // a connection: void one second late, a rebooking when missed, its cut-off for rules 22
+        let (_, c) = prices.job(&parcel(1, 1.0, Some("connection"), true), Some(2.0)).expect("connection");
+        assert_eq!(c["commitment"]["name"], json!("connection"));
+        assert_eq!(c["commitment"]["cut_off"], json!(true));
+        assert_eq!(c["commitment"]["miss_after_s"].as_f64(), Some(0.0));
+        assert!(c["commitment"]["miss_usd"].as_f64().is_some_and(|v| v > 0.0), "{c}");
+        let terms = JobTerms::from_job(&c);
+        assert!(terms.cut_off && (terms.stake_usd() - (terms.price_usd + terms.miss_usd)).abs() < 1e-9);
+        let card = terms.stake_json("p-0042", 412.0 + 600.0);
+        assert_eq!(card["minutes_left"].as_f64(), Some(20.0));
+        assert!(card["line"].as_str().is_some_and(|l| l.contains("cut-off")), "{card}");
+        // a class with no commitment logs none: its job event is as before
+        let (_, r) = prices.job(&parcel(0, 2.0, Some("medical_resupply"), true), Some(1.0)).expect("resupply");
+        assert!(r.get("commitment").is_none(), "{r}");
+        // a lateness charge needs its cap
+        let dir = std::env::temp_dir().join(format!("fleetmesh-commit-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let bad = dir.join("bad.toml");
+        std::fs::write(&bad, "version = \"x\"\n[last_mile.standard]\nbase_usd = 5\nper_km_usd = 0.3\nper_kg_usd = 0.5\ndue_s = 3600\ndecay = [[0, 1.0]]\nlate_usd_per_min = 1.0\n").expect("write");
+        assert!(Prices::read(&bad).is_err(), "a lateness charge with no cap");
+        let _ = std::fs::remove_dir_all(&dir);
+        // harbour-city draws its commitments from a stream of their own: the parcels are the
+        // same draws with them as without (times, hubs, zones, masses, priorities)
+        let root = repo();
+        let src = root.join("sim/scenarios/harbour-city");
+        let sc = Scenario::load(&src, &root, 1.0, Some(12)).expect("harbour-city");
+        let drawn: Vec<&ParcelSpec> = sc.parcels.iter().filter(|p| matches!(p.service.as_deref(), Some("connection" | "booked_window"))).collect();
+        assert!(!drawn.is_empty(), "some parcels are drawn as commitments");
+        assert!(drawn.iter().all(|p| p.priority < 3 && p.from != "hub-pier-dock"), "never a medical parcel nor a boat's");
+        assert!(prices.covers(&sc.parcels).is_ok());
+        let plain = dir.join("plain");
+        std::fs::create_dir_all(&plain).expect("dir");
+        for f in ["scenario.toml", "events.toml"] {
+            std::fs::copy(src.join(f), plain.join(f)).expect("copy");
+        }
+        let text = std::fs::read_to_string(src.join("dispatch.toml")).expect("dispatch");
+        let cut = text.find("[demand.commitments]").expect("commitments");
+        let rest = &text[cut..];
+        let end = rest.find("\n\n").unwrap_or(rest.len());
+        std::fs::write(plain.join("dispatch.toml"), format!("{}{}", &text[..cut], &rest[end..])).expect("write");
+        let without = Scenario::load(&plain, &root, 1.0, Some(12)).expect("without commitments");
+        let key = |s: &Scenario| s.parcels.iter().map(|p| (p.id.clone(), p.from.clone(), p.to.clone(), p.ready_s, p.mass_kg, p.priority)).collect::<Vec<_>>();
+        assert_eq!(key(&sc), key(&without));
+        assert!(without.parcels.iter().all(|p| p.service.is_none()));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

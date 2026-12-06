@@ -20,6 +20,7 @@
 .dc-zero.risk { color: var(--warn); }
 
 .dc-ask { margin: 0; font-size: 17px; line-height: 1.25; font-weight: 600; color: #eef2f6; }
+.dc-stake { margin: 4px 0 0; font-size: 13px; line-height: 1.3; color: #f0c674; }
 
 .dc-ai { padding: 7px 9px; border-radius: 4px; display: flex; flex-direction: column; gap: 2px; background: rgba(196, 155, 255, 0.1); }
 .dc-ai-k { font-size: 11.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--violet); }

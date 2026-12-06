@@ -10,7 +10,8 @@ max_proposals_per_min = 30
 doorstep = 0.2
 kerb = 0.1
 
-# the supply run to a vessel offshore, and a small parcel to a mooring
+# the supply run to a vessel offshore, and a small parcel to a mooring. The supply run is a
+# connection (sim/prices.toml): the vessel sails at its due time with the stores or without them.
 [[parcel]]
 id = "p-supply"
 from = "hub-pier-dock"
@@ -19,6 +20,7 @@ mass_kg = 40.0
 ready_s = 60
 due_s = 14000
 priority = 2
+service = "connection"
 
 [[parcel]]
 id = "p-mooring"
@@ -39,6 +41,12 @@ zones = ["dz-harbour-01", "dz-harbour-02", "dz-harbour-03", "dz-harbour-04", "dz
 mass_kg = [0.2, 2.0]
 priority_mix = [0.1, 0.6, 0.25, 0.05]
 due_s = 1800
+
+# Commitments (sim/prices.toml's classes), drawn from a stream of the seed of their own: a share of
+# the drone pads' parcels booked for a window ending 45 minutes after the parcel is ready (a
+# judgement). The boats' runs are long; their parcels stay ordinary.
+[demand.commitments]
+booked_window = { share = 0.15, due_s = 2700, hubs = ["hub-pier"] }
 
 [[hub]]
 id = "hub-pier"

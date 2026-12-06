@@ -2497,6 +2497,17 @@ impl Decision {
                 })
                 .collect()
         };
+        // what waiting costs for each held order's parcel (its commitment, minutes left, penalty;
+        // docs/design/delivery-orders.md section 13), read with the engine's lock released
+        let held: Vec<(IntentId, Value)> = held
+            .into_iter()
+            .map(|(id, mut v)| {
+                if let Some(s) = self.stake_for(id, v["params"]["parcel"].as_str()) {
+                    v["stake"] = s;
+                }
+                (id, v)
+            })
+            .collect();
         let mut alerts = self.current_alerts();
         // incidents read every item, the officer's too (docs/design/incidents.md)
         let all_held: Vec<Value> = held.iter().map(|(_, v)| v.clone()).collect();

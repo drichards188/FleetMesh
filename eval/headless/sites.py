@@ -863,6 +863,10 @@ def derive(src: Source, placed: list[Placed], terrain: Terrain, spec: dict[str, 
             for key in ("mass_by_hub", "due_by_hub"):
                 if pl.copy_of in (dm.get(key) or {}):
                     dm[key][pl.id] = dm[key][pl.copy_of]
+            # a commitment class limited to some hubs (sim/prices.toml) is drawn at their copies too
+            for c in (dm.get("commitments") or {}).values():
+                if isinstance(c, dict) and pl.copy_of in (c.get("hubs") or []):
+                    c["hubs"] = list(c["hubs"]) + [pl.id]
         dm["hubs"] = listed
         dm["rate_per_min"] = round(base_rate * len(listed) / n0, 6) if n0 else base_rate
     # the sites the console groups bases under

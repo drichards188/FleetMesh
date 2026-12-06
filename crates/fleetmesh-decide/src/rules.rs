@@ -289,7 +289,7 @@ pub enum UnknownEndurance {
 /// with the rules it was produced under. `run.started` records it. FleetMesh starts at 1;
 /// new behaviour is gated on a named `*_SINCE` constant set to the version that adds it
 /// (never a literal), and replay is taught the same gate in the same change.
-pub const RULES_VERSION: u32 = VESSEL_WATCH_SINCE;
+pub const RULES_VERSION: u32 = COMMITMENTS_SINCE;
 
 /// Rules 2: delivery points are approved ahead of time and a person is asked only about an
 /// exception (docs/DECISIONS.md, 2026-11-25, "Routine deliveries need no person"). A drop zone
@@ -610,6 +610,32 @@ pub const ENERGY_PRIORITY_SINCE: u32 = 18;
 /// The policy grows `[rules.delivery.nav.cross_check]` and the two traffic keys (schema 9).
 pub const VESSEL_WATCH_SINCE: u32 = 19;
 
+/// Rules 22: the dispatcher knows each parcel's commitment (docs/design/decision-stakes.md steps 3
+/// and 5, docs/DECISIONS.md 2026-12-05, "Commitments with penalties"). Rules 20 and 21 are other
+/// changes built beside this one; this build has none of their behaviour.
+///
+/// - **The order parcels are placed in.** A parcel's job carries a commitment from the price list
+///   (`sim/prices.toml`, measurement only until now): its cut-off (when the commitment is lost) and
+///   its stake (its price and what missing the cut-off costs). The bridge puts them in the
+///   assigner's input for each open parcel whose class has a cut-off
+///   ([`crate::dispatch::OpenParcel::cutoff`], `stake_usd`, logged with the plan), and the assigner
+///   places, after the priority 3 parcels (unchanged, first), the parcels within
+///   [`crate::dispatch::COMMIT_HORIZON_S`] (or `[dispatch] commit_horizon_s`) of a cut-off not yet
+///   passed, nearest the cut-off first and the larger stake on a tie, then the rest as before
+///   (priority, due time, id). Only the order changes: every check, margin and fit applies as
+///   before, so a parcel is never sent where it would not have been. Under rules 19 the order was
+///   priority, due time and id.
+/// - **Departures that wait their hub's turn** (bridge, bd fleetmesh-zn2): a loaded vehicle on the
+///   ground at its hub whose delivery is held both for the hub's sequencing (`SEP_HUB_ZONE`,
+///   `SEP_MARGINAL`) and for a person waits its turn first, and the person is asked once the hub
+///   lets it go, so the approval clock runs only while the person is the one it waits on. Under
+///   rules 19 it was sent to the Inbox at once and often expired while it waited its turn. And the
+///   deliveries retried in one step are tried nearest cut-off first, so the hub's next departure
+///   slot goes to the parcel with the most at stake.
+///
+/// No check, threshold, outcome or policy key changed; the policy schema stays 9.
+pub const COMMITMENTS_SINCE: u32 = 22;
+
 /// The fields each rules version added to what a log carries: (the version that added it, where
 /// it is). Replay flags a log whose `run.started` claims an older version but that carries one of
 /// them (an event that could not have existed then: a newer log given an older header).
@@ -646,6 +672,8 @@ pub const RULES_MARKERS: &[(u32, &str)] = &[
     (VESSEL_WATCH_SINCE, "policy.rules.delivery.nav.cross_check"),
     (VESSEL_WATCH_SINCE, "policy.rules.delivery.separation.traffic.surface_sigma_mps"),
     (VESSEL_WATCH_SINCE, "check.result.inputs.delivery.nav.dr_offset_m"),
+    (COMMITMENTS_SINCE, "dispatch.plan.input.parcels.cutoff"),
+    (COMMITMENTS_SINCE, "dispatch.plan.input.parcels.stake_usd"),
 ];
 
 /// The newest decision rules this build can decide under and replay: [`RULES_VERSION`] itself,

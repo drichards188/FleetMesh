@@ -20,6 +20,13 @@ mass_kg = [0.2, 2.4]
 priority_mix = [0.05, 0.60, 0.28, 0.07]
 due_s = 1500
 
+# Commitments (sim/prices.toml's classes; docs/design/delivery-orders.md section 13), drawn from a
+# stream of the seed of their own: shares and cut-offs are judgements. Connections to the line-haul
+# 20 minutes after the parcel is ready meet the gusts; booked windows end 40 minutes after.
+[demand.commitments]
+connection = { share = 0.10, due_s = 1200 }
+booked_window = { share = 0.15, due_s = 2400 }
+
 # In the air when the run starts (docs/design/scenarios.md section 4): the previous watch's
 # deliveries, sixteen drones on their way from the hub with a parcel each, `progress` of the way
 # to their zones (sim/swarm.py starts them there, at least 200 m apart and 250 m from the hub).

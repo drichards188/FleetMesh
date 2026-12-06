@@ -33,6 +33,11 @@
 //! a delivery, `battery - energy x (1 + wind_margin) >= reserve + hold_band_pct`, so a vehicle is
 //! never given a parcel the energy check would refuse or hold thin as soon as it is loaded. Under
 //! rules 14 the fit was `battery - energy >= reserve`.
+//!
+//! Rules 22 ([`crate::rules::COMMITMENTS_SINCE`]): the order parcels are placed in knows their
+//! commitments ([`parcel_order`]). After the priority 3 parcels, a parcel within the commitment
+//! horizon of its cut-off ([`OpenParcel::cutoff`]) comes before the rest, nearest its cut-off
+//! first and the larger stake on a tie. Only the order changes: every fit and cost is as before.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -42,7 +47,7 @@ use crate::catalog::{AutopilotKind, Domain, PlatformFacts};
 use crate::delivery::{DropZone, EnergyKnobs, Places, Surface2, WxFact};
 use crate::geo::LonLat;
 use crate::ids::Uid;
-use crate::rules::{HOME_BASE_SINCE, RulesConfig};
+use crate::rules::{COMMITMENTS_SINCE, HOME_BASE_SINCE, RulesConfig};
 use crate::time::Time;
 
 /// The assigner's knobs (`[dispatch]` of a scenario's dispatch file), logged with every plan.
@@ -61,7 +66,15 @@ pub struct DispatchParams {
     pub w_time: f64,
     pub w_late: f64,
     pub w_idle: f64,
+    /// Rules 22: how near its cut-off a parcel's commitment must be for the assigner to place it
+    /// before the rest, s (none: [`COMMIT_HORIZON_S`]). Absent from older plans.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub commit_horizon_s: Option<f64>,
 }
+
+/// Rules 22: the commitment horizon when the dispatch file names none, s: a quarter of an hour,
+/// about two drone trips of the scenarios' few kilometres. A first-draft planning figure.
+pub const COMMIT_HORIZON_S: f64 = 900.0;
 
 impl Default for DispatchParams {
     fn default() -> Self {
@@ -74,6 +87,7 @@ impl Default for DispatchParams {
             w_time: 0.5,
             w_late: 8.0,
             w_idle: 0.2,
+            commit_horizon_s: None,
         }
     }
 }
@@ -91,6 +105,45 @@ pub struct OpenParcel {
     pub priority: u8,
     /// The delivery deadline.
     pub due: Time,
+    /// Rules 22: when its commitment is lost (a connection's cut-off, a booked window's end, a
+    /// medical parcel's deadline), from its class in the price list; none for a class without a
+    /// cut-off, and in plans before rules 22.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cutoff: Option<Time>,
+    /// Rules 22: what missing the cut-off costs, $: its price and the class's charge for a miss.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stake_usd: Option<f64>,
+}
+
+/// The order the assigner places parcels in (and the bridge gives a drop zone's one turn in a
+/// plan): priority, then due time, then id; from rules 22, after the priority 3 parcels, those
+/// within the commitment horizon of a cut-off not yet passed, nearest it first and the larger
+/// stake on a tie, then the rest as before. Pure and total.
+pub fn parcel_order(a: &OpenParcel, b: &OpenParcel, t: Time, params: &DispatchParams, rules: &RulesConfig) -> std::cmp::Ordering {
+    let plain = |a: &OpenParcel, b: &OpenParcel| b.priority.cmp(&a.priority).then(a.due.cmp(&b.due)).then_with(|| a.id.cmp(&b.id));
+    if !rules.at_least(COMMITMENTS_SINCE) {
+        return plain(a, b);
+    }
+    let horizon_ms = (params.commit_horizon_s.unwrap_or(COMMIT_HORIZON_S) * 1000.0) as i64;
+    // 0: priority 3; 1: a commitment within the horizon of its cut-off; 2: the rest
+    let tier = |p: &OpenParcel| -> u8 {
+        if p.priority >= 3 {
+            0
+        } else if p.cutoff.is_some_and(|c| c.0 > t.0 && c.0 - t.0 <= horizon_ms) {
+            1
+        } else {
+            2
+        }
+    };
+    let (ta, tb) = (tier(a), tier(b));
+    ta.cmp(&tb).then_with(|| match ta {
+        1 => a
+            .cutoff
+            .cmp(&b.cutoff)
+            .then_with(|| b.stake_usd.unwrap_or(0.0).total_cmp(&a.stake_usd.unwrap_or(0.0)))
+            .then_with(|| a.id.cmp(&b.id)),
+        _ => plain(a, b),
+    })
 }
 
 /// A vehicle the assigner may use: idle at a hub with its battery known and its navigation
@@ -212,12 +265,8 @@ pub fn assign_under(inp: &AssignInput, rules: &RulesConfig) -> Plan {
     let home_base = rules.at_least(HOME_BASE_SINCE);
     let mut plan = Plan::default();
     let mut order: Vec<&OpenParcel> = inp.parcels.iter().collect();
-    order.sort_by(|a, b| {
-        b.priority
-            .cmp(&a.priority)
-            .then(a.due.cmp(&b.due))
-            .then_with(|| a.id.cmp(&b.id))
-    });
+    // rules 22: a commitment near its cut-off is placed before the rest ([`parcel_order`])
+    order.sort_by(|a, b| parcel_order(a, b, inp.t, &inp.params, rules));
     let mut vehicles: Vec<&Candidate> = inp.vehicles.iter().collect();
     vehicles.sort_by(|a, b| a.uid.cmp(&b.uid));
     let mut used: BTreeSet<&Uid> = BTreeSet::new();
@@ -410,7 +459,7 @@ mod tests {
     }
 
     fn parcel(id: &str, zone: &str, mass: f64, priority: u8, due_s: i64) -> OpenParcel {
-        OpenParcel { id: id.into(), hub: "h".into(), zone: zone.into(), mass_kg: mass, class: "normal".into(), priority, due: Time(due_s * 1000) }
+        OpenParcel { id: id.into(), hub: "h".into(), zone: zone.into(), mass_kg: mass, class: "normal".into(), priority, due: Time(due_s * 1000), cutoff: None, stake_usd: None }
     }
 
     #[test]
@@ -566,5 +615,36 @@ mod tests {
         assert_eq!(v["home"], "h");
         let back: Candidate = serde_json::from_value(v).expect("round trip");
         assert_eq!(back.home.as_deref(), Some("h"));
+    }
+
+    #[test]
+    fn rules_22_places_a_commitment_near_its_cut_off_first_and_changes_nothing_else() {
+        let d = platform("drone", Domain::Air, 12.0, 2.5);
+        // one drone for two parcels: an urgent one (priority 2) and a connection (priority 1)
+        // whose cut-off is ten minutes away
+        let mut conn = parcel("p-conn", "near", 1.0, 1, 1800);
+        conn.cutoff = Some(Time(600_000));
+        conn.stake_usd = Some(24.0);
+        let urgent = parcel("p-urgent", "near", 1.0, 2, 1800);
+        let inp = input(vec![urgent.clone(), conn.clone()], vec![cand("1", d.clone(), 95.0)]);
+        let old = assign_under(&inp, &rules(crate::rules::VESSEL_WATCH_SINCE));
+        assert_eq!(old.assignments[0].parcel, "p-urgent", "rules 19: priority first: {old:?}");
+        let new = assign_under(&inp, &rules(COMMITMENTS_SINCE));
+        assert_eq!(new.assignments[0].parcel, "p-conn", "rules 22: the cut-off first: {new:?}");
+        assert_eq!(new.assignments[0].cost, old.assignments[0].cost, "the same trip, costed the same");
+        // a cut-off beyond the horizon, or already passed, gives no precedence
+        let mut later = conn.clone();
+        later.cutoff = Some(Time(((COMMIT_HORIZON_S + 60.0) * 1000.0) as i64));
+        let inp2 = input(vec![urgent.clone(), later], vec![cand("1", d.clone(), 95.0)]);
+        assert_eq!(assign_under(&inp2, &rules(COMMITMENTS_SINCE)).assignments[0].parcel, "p-urgent");
+        // a medical parcel (priority 3) still goes first
+        let medical = parcel("p-med", "near", 1.0, 3, 1800);
+        let inp3 = input(vec![conn.clone(), medical], vec![cand("1", d, 95.0)]);
+        assert_eq!(assign_under(&inp3, &rules(COMMITMENTS_SINCE)).assignments[0].parcel, "p-med");
+        // a parcel with no commitment serializes as before rules 22
+        let v = serde_json::to_value(&urgent).expect("json");
+        assert!(v.get("cutoff").is_none() && v.get("stake_usd").is_none(), "{v}");
+        let v = serde_json::to_value(DispatchParams::default()).expect("json");
+        assert!(v.get("commit_horizon_s").is_none(), "{v}");
     }
 }

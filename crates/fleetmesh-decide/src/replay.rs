@@ -3531,6 +3531,19 @@ fn replay_inner<S: AsRef<str>>(
                         format!("absent before rules {}", crate::rules::HOME_BASE_SINCE),
                     );
                 }
+                // rules 22: a parcel's commitment (its cut-off and stake), fields rules 19 did not log
+                if !rules.at_least(crate::rules::COMMITMENTS_SINCE)
+                    && input.parcels.iter().any(|p| p.cutoff.is_some() || p.stake_usd.is_some())
+                {
+                    bad(
+                        &mut r,
+                        e,
+                        None,
+                        "a field newer than the log's rules version (rules markers)",
+                        "dispatch.plan.input.parcels.cutoff".into(),
+                        format!("absent before rules {}", crate::rules::COMMITMENTS_SINCE),
+                    );
+                }
                 let again = crate::dispatch::assign_under(input, &rules);
                 if &again != plan {
                     bad(

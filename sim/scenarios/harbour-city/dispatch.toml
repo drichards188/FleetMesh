@@ -70,6 +70,16 @@ due_s = 1800
 # a boat's parcel is due in an hour and a half (its run across the Bay)
 due_by_hub = { "hub-pier-dock" = 5400 }
 
+# Commitments (sim/prices.toml's classes; docs/design/delivery-orders.md section 13): of the parcels
+# below priority 3 from the drone pads and the car kerb, a share is drawn as each class, from a
+# stream of the seed of its own (the parcels' times, hubs, zones and masses are as without them).
+# The rest are ordinary same-hour deliveries (standard, urgent); priority 3 stays medical. The
+# shares and cut-offs are judgements: a connection to the ferries and the line-haul at the
+# terminals 25 minutes after the parcel is ready, and a booked window that ends 45 minutes after.
+[demand.commitments]
+connection = { share = 0.10, due_s = 1500, hubs = ["hub-marina", "hub-pier", "hub-marina-kerb"] }
+booked_window = { share = 0.15, due_s = 2700, hubs = ["hub-marina", "hub-pier", "hub-marina-kerb"] }
+
 # Marina Green's pads reach 120 m from its point: its 24 drones stand in a row 5 m apart east of it,
 # and its planes beside them (each vehicle's stand is where it was launched, and it lands there again)
 [[hub]]

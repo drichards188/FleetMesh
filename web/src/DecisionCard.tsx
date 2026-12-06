@@ -128,6 +128,7 @@ export function DecisionCard({ intent: i, vehicles, now, selected, onFocus, onDo
       <h3 className="dc-ask">{m.ask}</h3>
 
       <AiLine ai={m.ai} />
+      {m.stake && <p className="dc-stake">Waiting costs: {m.stake}</p>}
       <Rows rows={m.rows} />
 
       {(m.more || m.details.length > 0) && (

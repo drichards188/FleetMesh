@@ -52,6 +52,8 @@ export interface CardModel {
   clockRisk: boolean
   /** the AI watch officer's line; null when no officer saw this run's Inbox */
   ai: CardAi | null
+  /** what waiting costs: the parcel's commitment, minutes left and penalty (null: no priced parcel) */
+  stake: string | null
   rows: CardRow[]
   /** a line under the rows: what passed, and what more there is */
   more: string
@@ -491,6 +493,7 @@ export function cardModel(i: Intent, world: CardWorld): CardModel {
     clockSub: safety ? `then: ${reject.label}` : null,
     clockRisk: safety,
     ai: aiLine(i.triage, world.officer === true),
+    stake: i.stake?.line ?? null,
     rows,
     more,
     details,

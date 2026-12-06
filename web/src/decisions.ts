@@ -159,9 +159,30 @@ export interface Risk {
   unplaced?: string[]
 }
 
+/** What waiting costs for a held order's parcel (the bridge's `stake`, docs/design/delivery-orders.md
+ *  section 13): its job's class and commitment, the minutes left to its due time or cut-off, and what
+ *  lateness and a miss cost. Display only. */
+export interface Stake {
+  parcel: string
+  class: string
+  commitment: string | null
+  cut_off: boolean
+  price_usd: number
+  minutes_left: number
+  late_usd_per_min: number
+  late_cap_usd: number
+  miss_usd: number
+  stake_usd: number
+  late_is_harm: boolean
+  /** the whole of it in a line */
+  line: string
+}
+
 export interface Intent {
   id: number
   created_t: number
+  /** what waiting costs, when the order concerns a priced parcel (the Inbox only) */
+  stake?: Stake
   /** rules 7: the AI watch officer's triage of it, when it waits in the Inbox */
   triage?: TriageNote
   /** rules 29: `handover`, the previous watch's order the fleet file handed over at the start (id: that file) */
