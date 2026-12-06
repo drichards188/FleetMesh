@@ -40,7 +40,7 @@ def runs(tmp_path_factory) -> dict[str, tuple[Path, dict]]:
         # tidewater/data/cache holds them or not; seed 13 at full scale holds its first order for a
         # person 291 s in under rules 16 (seed 11, used before, holds its first at 845 s; half scale
         # or the scenario's own seed holds none in time)
-        cfg = RunConfig(scenario="harbour-city", arm=arm, out=out, scale=1.0, seed=13, end_s=900.0, port_slot=i,
+        cfg = RunConfig(scenario="harbour-city", arm=arm, out=out, scale=1.0, seed=13, end_s=900.0, drain_s=0.0, port_slot=i,
                         measure=False, backend="fake", quiet=True, water="off", env=NO_ARCHIVE)
         return arm, (out, run_episode(cfg))
 
