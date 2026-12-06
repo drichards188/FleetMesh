@@ -9,7 +9,7 @@
 # change to the code. Changing this file changes the measures: its sha256 is in every run's
 # measures cache key and header.
 
-version = 6
+version = 7
 
 # The causes, in precedence order: when a parcel's history shows several, the first listed here
 # is charged (a failed parcel is first charged to what failed it: [[failure]] and [[ending]]
@@ -122,7 +122,7 @@ fog = "injected fog over a circle: every parcel that waited or failed while it l
 link_cut = "a scenario's link cut that names a cause (an area power cut): every parcel that waited or failed while it lasted and two minutes after"
 in_flight = "a try that failed after dispatch (the vehicle left its task, an abort, a command unanswered), or its vehicle lost"
 decision = "an order rejected by the person or turned down by the watch officer; from version 6 also a closure the person took (an order held short of it, or declined at intake because its hub or drop point lay inside it)"
-stand_down = "a stand-down the person took (a release, a batch, a pack batch or a vehicle stood down until inspected): the parcels its recall brought home and the orders it withdrew, and the time they then waited for another vehicle"
+stand_down = "a stand-down the person took (a release, a batch, a pack batch or a vehicle stood down until inspected): the parcels its recall brought home and the orders it withdrew, and the time they then waited for another vehicle; from version 7 also a parcel of a hub whose vehicles it held that waited for a vehicle meanwhile ([remedy])"
 stop ="an order withdrawn or recalled by a ground stop the person adopted for a weather pattern, or (version 6) declined at intake at the stopped hub: a decision taken for the conditions, of which only the time it stayed after they eased is the person's; that part is not split here"
 person = "a hold that expired unanswered or was withdrawn unanswered, or a held order answered after a material wait"
 conditions = "refused or held by a rule nobody could approve away: wind, visibility, water, airspace, other traffic, link, navigation, a drop zone not clear"
@@ -139,6 +139,20 @@ declined = "an order the bridge declined as it arrived (its hub under a ground s
 [materiality]
 min_wait_s = 60.0
 min_share = 0.2
+
+# The capacity a remedy took (version 7, measure-15). A stand-down holds its vehicles out of service
+# from its adoption until each is released by its inspection (`play.released`), else until the play
+# ends: a parcel of a hub whose vehicles were held that waited for a vehicle meanwhile (a material
+# share of its wait, as [materiality] says, overlapping the time one of that hub's vehicles was held)
+# waited for the remedy, not for our limits. Its loss is charged to the remedy's cause, by play, and
+# so (eval/measure/risk.py `compression_adjustment`) at the real rate of the strike the stand-down
+# answered, as its inspections are. Version 6 charged it to `capacity`, so on harbour-city-day seed
+# 21 the careful person's four stand-downs, 86.8 minutes and 66 inspections, showed $0 charged.
+[remedy]
+kinds = ["stand_down"]
+cause = "stand_down"
+# the waits of a parcel's history that a vehicle held out of service lengthens
+details = ["waiting for a free vehicle", "energy (no charged pack or vehicle)"]
 
 # Before any vehicle took it, a parcel waits for one.
 [start]

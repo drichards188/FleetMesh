@@ -38,6 +38,11 @@ definition:
   the harm's common carrier (a batch, a pack lot, a release or a hub the fault names, or the
   weather at one hub). On that seed the careful person's harm calls go from 2 (one missed) to 0:
   nothing about either motor loss's cause came before it.
+- **The capacity a stand-down held is the stand-down's** (sections 2.9 and 8.6, causes.toml
+  version 7 `[remedy]`): a job of a hub whose vehicles a stand-down held, that waited for a vehicle
+  meanwhile for a material share of its wait, is charged to `stand_down` by play, so the
+  compression adjustment brings it to the real rate of the strike the stand-down answered, as its
+  inspections are. measure-13 left it on `capacity`, at the compressed rate.
 - **One list of decision alerts** (section 3.9): the person's cards in Needs you read the decision
   alerts from important.toml, as the calls do; flood.py's own list lacked `parcel_at_risk` (high)
   and `play_expired` (medium), so where commitments went wrong the cards were undercounted.
@@ -605,12 +610,29 @@ The causes, in **precedence order** (the table's `order`):
 | `in_flight`: harm or failure in flight | a try that failed after dispatch (the vehicle left its task, a command unanswered), an abort, its vehicle lost while it was aboard (`node.lost`) |
 | `decision`: a decision not to send | an order rejected by the person (`approval.rejected`) or turned down by the watch officer; from measure-12 also an order held by the keep-out of a closure the person took (play area `closure-*`) and one declined at intake for it |
 | `stop`: a ground stop | an order withdrawn by a play the person adopted (a ground stop for a weather pattern), recalled by a ground stop, or (measure-12) declined at intake at a stopped hub: a decision taken for the conditions, kept apart from `decision` because only the time it stayed after they eased is the person's, which this does not split; it is not in `decision_attributable` (in wind-event at one site it is about a quarter of the schedule in every arm, the person alone included, since the bridge recommends the play) |
-| `stand_down`: a stand-down (measure-12) | an order withdrawn because a stand-down the person adopted grounded its vehicle until inspected, or recalled by it: the person's decision about the fleet's airworthiness, never waiting or unexplained; in `decision_attributable` and `oversight_part` |
+| `stand_down`: a stand-down (measure-12) | an order withdrawn because a stand-down the person adopted grounded its vehicle until inspected, or recalled by it: the person's decision about the fleet's airworthiness, never waiting or unexplained; from measure-15 (causes.toml version 7, `[remedy]`) also a job of a hub whose vehicles a stand-down held that waited for a vehicle meanwhile (below); in `decision_attributable` and `oversight_part` |
 | `person`: waiting for a person | a hold that expired unanswered or was withdrawn unanswered (`held in the inbox too long`), a vehicle sent home for a fresh pack while its delivery was held, a drop zone waiting for approval, and the time a held order waited for its answer (with the officer, then the person) when material |
 | `conditions` | refused or held by a rule nobody could approve away: wind, visibility and rain, water (current, tide, depth), airspace, other traffic, link coverage, navigation, a drop zone not clear or not fit |
 | `capacity` | our own limits: waiting for a free vehicle, the hub's sequencing and our own spacing (`SEP_HUB_ZONE`, `SEP_MARGINAL`, `SEP_ROUTE_CONFLICT`, an order replaced by an arrival hold), energy (no charged pack), payload, a drop zone in use by our own, a vehicle not set up for the order (`LINK_FAILSAFE_*`) |
 | `in_progress` (the fallback): late in service, or still on its way at the end | a late or unfinished job whose history shows none of the above: travel alone outlasted its due time, or it was on its way when the run ended (with a drain, only a job not yet due at the end, `scored.not_due_by_end`) |
 | `unexplained` (the remainder) | a code, an order's end or a failure the table does not name, or a job with no history in the log |
+
+**The capacity a remedy held (measure-15, causes.toml `[remedy]`).** A stand-down holds the vehicles
+its play names out of service from its adoption until each is released by its inspection
+(`play.released` for that vehicle), else until the play ends (`play.ended`), else the run's end;
+each vehicle's hub is its inspection's (`inspection` `hub`), else its home hub in the bridge's fleet
+file, else the play's. A job of that hub (its `from`) whose waits for a vehicle (`waiting for a
+free vehicle`, `energy (no charged pack or vehicle)`) overlapped such a time by a material amount
+(`[materiality]`: at least `min_wait_s` and `min_share` of its time not in service) waited for the
+remedy: a moment of `stand_down` is added to its history, naming the play that held the hub's
+vehicles longest over its wait ("waiting for a vehicle while play N held its hub's vehicles for
+inspection"), and the precedence charges it there, by play (`stand_downs[].charged_usd`,
+`penalties_usd`). So the compression adjustment (section 8.6) reaches it, as it reaches the
+inspections. measure-13 charged it to `capacity`, at the compressed rate. A wait for the hub's
+sequencing is not a wait for a vehicle (the job had one) and stays `capacity`: on harbour-city-day
+seed 21 the careful arm's capacity charge was sequencing, and the one job that waited for a vehicle
+during a pack-batch pull (372 s of its 4,871 s not in service) was below the share, so there the
+remedy is still charged nothing.
 
 The penalties are read by the table's [[penalty]] rule with `source = "outcome"` (each job's own
 `penalty` from section 2.7; a rule with a `type` reads logged records instead) and reported on their
@@ -1966,7 +1988,8 @@ the latest strike on the vehicle at or before the alert was raised whose effect 
 with no hazard, or a play made other than from a card stays whole. Its inspections are charged
 divided by that compression (`inspection.usd`, `usd_as_drawn` beside, `by_play`), and
 (1 - 1 / compress) of the value and penalties the shortfall charged to `stand_down` for that play
-is added back in `compression_adjustment` (a row with `cause` `stand_down` and its `play`). One
+(from measure-15 the capacity it held too: section 2.9's `[remedy]`) is added back in
+`compression_adjustment` (a row with `cause` `stand_down` and its `play`). One
 vehicle inspected for two plays at overlapping times is one inspection: its crew time is the union
 of the two, divided by the sum of the plays' 1 / compress (at most 1). On harbour-city-day seed 21
 at one site the careful person's three stand-downs answered two motor losses drawn at 600 times

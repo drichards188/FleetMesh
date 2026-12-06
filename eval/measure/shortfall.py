@@ -58,6 +58,9 @@ class Table:
     oversight_part: list[str] = field(default_factory=list)
     # how a declined order is read and charged (version 6, measure-12): `causes` and `details` by reason
     declined: dict[str, Any] = field(default_factory=dict)
+    # the capacity a remedy took (version 7, measure-15): `kinds` of play, the `cause` charged, the
+    # wait `details` it lengthens
+    remedy: dict[str, Any] = field(default_factory=dict)
 
     def penalty_causes(self) -> set[str]:
         """The names the [[penalty]] rules charge: never a cause of the value not captured (a
@@ -97,10 +100,11 @@ def load_table(path: Path | str | None = None) -> Table:
               events=list(raw.get("event") or []), penalties=list(raw.get("penalty") or []),
               version=raw.get("version"), sha256=hashlib.sha256(raw_bytes).hexdigest(), path=str(p),
               oversight_part=list(raw.get("oversight_part") or raw.get("decision_attributable") or []),
-              declined=dict(raw.get("declined") or {}))
+              declined=dict(raw.get("declined") or {}), remedy=dict(raw.get("remedy") or {}))
     charged = ({t.fallback, t.remainder, t.start[0], *t.order} | {c for _, c, _ in t.codes}
                | {str(e["cause"]) for e in t.endings + t.failures + t.events + t.penalties}
-               | {str(c) for c in (t.declined.get("causes") or {}).values()})
+               | {str(c) for c in (t.declined.get("causes") or {}).values()}
+               | ({str(t.remedy["cause"])} if t.remedy.get("cause") else set()))
     missing = sorted(c for c in charged - {"codes"} if c not in labels)
     if missing:
         raise ValueError(f"{p}: no label for cause(s) {missing}")
@@ -431,6 +435,12 @@ def _play_of(m: Model, p: ParcelRec | None) -> str | None:
     return got
 
 
+def _play_named(detail: str | None) -> str | None:
+    """The play a charge's detail names (`... play 7 ...`: a remedy's held vehicles, measure-15)."""
+    g = PLAY_ID.search(detail or "")
+    return g.group(1) if g else None
+
+
 def ground_stops(m: Model) -> list[dict[str, Any]]:
     """Each ground stop the run had: its play id, hub, from and to (its `play.ended`, else the run's
     end), minutes, who adopted it (the play's `by`) and who recommended it (the latest officer's
@@ -493,6 +503,76 @@ def stand_downs(m: Model) -> list[dict[str, Any]]:
     return list(out.values())
 
 
+def remedy_windows(t: Table, m: Model) -> dict[str, list[tuple[float, float, str]]]:
+    """measure-15 (causes.toml [remedy]): when each hub's vehicles were held out of service by a
+    remedy the person took (a stand-down): by hub, (from, to, play) for each vehicle the play names,
+    from its adoption to that vehicle's release (`play.released`), else the play's end, else the
+    run's end. A vehicle's hub is its inspection's, else its home hub (the bridge's fleet file), else
+    the play's."""
+    kinds = set(t.remedy.get("kinds") or [])
+    if not kinds:
+        return {}
+    adopted: dict[str, dict[str, Any]] = {}
+    released: dict[tuple[str, str], float] = {}
+    for e in sorted(m.plays, key=lambda e: e["t"]):
+        p = e.get("play")
+        if e.get("type") == "play.adopted" and isinstance(p, dict) and p.get("kind") in kinds:
+            adopted[str(p.get("id"))] = {"t": e["t"], "uids": [str(u) for u in p.get("uids") or []], "hub": p.get("hub"),
+                                         "end": m.end_s}
+        elif e.get("type") == "play.ended" and str(p) in adopted:
+            adopted[str(p)]["end"] = min(adopted[str(p)]["end"], e["t"])
+        elif e.get("type") == "play.released" and e.get("uid") is not None:
+            released.setdefault((str(p), str(e.get("uid"))), e["t"])
+    hub_of: dict[tuple[str, str], str] = {}
+    for i in getattr(m, "inspections", []) or []:
+        if i.get("hub"):
+            hub_of.setdefault((str(i.get("play")), str(i.get("uid"))), str(i["hub"]))
+    out: dict[str, list[tuple[float, float, str]]] = defaultdict(list)
+    for pid, a in adopted.items():
+        for u in a["uids"]:
+            hub = hub_of.get((pid, u)) or (m.fleet_meta.get(u) or {}).get("home_hub") or a["hub"]
+            to = min(released.get((pid, u), a["end"]), a["end"])
+            if hub and to > a["t"]:
+                out[str(hub)].append((a["t"], to, pid))
+    return dict(out)
+
+
+def remedy_moments(t: Table, h: History, job: Job, windows: dict[str, list[tuple[float, float, str]]]) -> list[tuple[float, str, str]]:
+    """measure-15: the remedy a parcel waited for (causes.toml [remedy]): when its own waits for a
+    vehicle (`details`) overlapped a time its hub's vehicles were held, for a material share of its
+    wait, a moment of the remedy's cause naming the play that held them most of that time."""
+    ws = windows.get(str(job.frm or "")) or []
+    details = set(t.remedy.get("details") or [])
+    if not ws or not details:
+        return []
+    by_play: dict[str, float] = defaultdict(float)
+    first: dict[str, float] = {}
+    for a, b, _c, d in h.spans:
+        if d not in details:
+            continue
+        # each play's held time over this span (a play's vehicles merged: a moment's overlap once)
+        for pid in {w[2] for w in ws}:
+            iv = sorted((max(a, x), min(b, y)) for x, y, p in ws if p == pid and min(b, y) > max(a, x))
+            got, end = 0.0, None
+            for x, y in iv:
+                if end is None or x > end:
+                    got += y - x
+                    end = y
+                elif y > end:
+                    got += y - end
+                    end = y
+            if got > 0:
+                by_play[pid] += got
+                first[pid] = min(first.get(pid, a), iv[0][0])
+    if not by_play:
+        return []
+    pid = max(by_play, key=lambda k: (by_play[k], k))
+    if by_play[pid] < t.min_wait_s or by_play[pid] < t.min_share * h.waiting_s:
+        return []
+    return [(first[pid], str(t.remedy.get("cause") or "stand_down"),
+             f"waiting for a vehicle while play {pid} held its hub's vehicles for inspection")]
+
+
 def _part(t: Table, causes: list[str], usd: dict[str, float], sole_sets: list[tuple[set[str], float]],
           pen_by_cause: dict[str, float], value_due: float) -> dict[str, Any]:
     """A part of the shortfall made of several causes: what was charged to them, the least it could
@@ -553,6 +633,8 @@ def compute_shortfall(m: Model, outcomes: dict[str, dict[str, Any]], records: li
     drained = m.drained
     window = m.orders_until_s
     evs = log_events(t, records or [], m.t0_ms or 0)
+    # measure-15: when each hub's vehicles were held by a remedy (causes.toml [remedy])
+    held_by = remedy_windows(t, m)
     causes = t.causes()
     usd: dict[str, float] = defaultdict(float)
     n: dict[str, int] = defaultdict(int)
@@ -613,7 +695,7 @@ def compute_shortfall(m: Model, outcomes: dict[str, dict[str, Any]], records: li
             continue
         p = m.parcels.get(job.parcel)
         h = history(t, m, job, p, m.end_s)
-        extra = touched_by(t, evs, job, p, h)
+        extra = touched_by(t, evs, job, p, h) + remedy_moments(t, h, job, held_by)
         cs = present(t, h, extra)
         failed_by = failure_cause(t, m, p) if (o["state"] == "failed" and p is not None) else None
         if failed_by is not None:
@@ -640,7 +722,7 @@ def compute_shortfall(m: Model, outcomes: dict[str, dict[str, Any]], records: li
             pen_by_detail[cause][detail] += pen
             by_mode[o["mode"]]["penalties"] += pen
             if cause == "stand_down":
-                sd_pen[_play_of(m, p) or "?"] += pen
+                sd_pen[_play_named(detail) or _play_of(m, p) or "?"] += pen
         if lost <= 1e-9:
             continue
         usd[cause] += lost
@@ -666,7 +748,7 @@ def compute_shortfall(m: Model, outcomes: dict[str, dict[str, Any]], records: li
         if cause == "stop":
             stop_usd[_play_of(m, p) or "?"] += lost
         if cause == "stand_down":
-            sd_usd[_play_of(m, p) or "?"] += lost
+            sd_usd[_play_named(detail) or _play_of(m, p) or "?"] += lost
         parcels.append({"parcel": job.parcel, "state": o["state"], "lost": round(lost, 2),
                         **({"penalty": round(pen, 2), "penalty_kind": pen_kind} if pen > 1e-9 else {}), "cause": cause,
                         "detail": detail, "present": {c: ds[:3] for c, ds in cs.items()},
