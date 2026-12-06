@@ -63,7 +63,9 @@ orders stop, the same in every arm on a seed), at most the longest time from an 
 time that the scenario's demand and the price list give (`default_drain_s`). run.json says
 `orders_until_s`, `drain_s` (as run, where it came from, and `drain_window_s`, the most it could
 be) and `end_s` (the two together). `--drain-s 0` runs as before the drain;
-the measures then score the run to its end only and say so.
+the measures then score the run to its end only and say so. `ended_s` (2026-12-06) is where the
+episode actually ended: `end_s` for a whole run; for one stopped early (a signal, a failure) the
+last instant it reached, `ok` false and `stopped_early` naming both.
 
 Seeds: `--seed N` goes to `FLEETMESH_SCENARIO_SEED` (the bridge: demand, observations) and to
 `scripts/scenario_spec.py --seed` (the stand-ins and the link emulator); without it, the
@@ -77,7 +79,9 @@ scenario's drone hubs N times, each copy with the scale-1 fleet, stands, pads, p
 the hub it copies at its own place in the area (eval/headless/sites.py says where and how). With
 N above 1 the scenario the run reads is written into the run directory's `scenario/` (its
 `sites.json` says what was placed), the bridge and the stand-ins read it there, and run.json says
-`sites`, `scenario_dir` and the hubs placed; `sites` is 1 otherwise.
+`sites`, `scenario_dir` and the hubs placed; `sites` is 1 otherwise. The scenario's set pieces
+(its events) and other traffic are not copied: they happen at the first site only, and run.json's
+`sites_not_copied` says so, so a copy's quiet is not read as the place's.
 """
 
 from __future__ import annotations
@@ -909,7 +913,7 @@ def decision_record(a: Action, t: float, status: int | None, answer: Any, operat
 def inbox_snapshot(inbox: dict, with_officer: list[str] | None) -> dict:
     """What the person's Inbox shows at a stop, as `inbox.jsonl` keeps it (eval/measure/flood.py):
     each held order (`[id, triage stage]`), each alert (`[id, kind, severity, folded_into, triage
-    stage]`), each incident (`[id, family, hub, the person's items, held, alerts, with the officer,
+    stage, acked]`; `acked` from 2026-12-06), each incident (`[id, family, hub, the person's items, held, alerts, with the officer,
     settled]`), the incidents the officer recommends a play for, the plays in force, the review's
     count, and the keys the officer holds now (null with no officer on the run)."""
     def stage(x: dict) -> str | None:
@@ -917,7 +921,7 @@ def inbox_snapshot(inbox: dict, with_officer: list[str] | None) -> dict:
         return t.get("stage") if isinstance(t, dict) else None
     return {
         "pending": [[c.get("id"), stage(c)] for c in inbox.get("pending") or [] if isinstance(c, dict)],
-        "alerts": [[a.get("id"), a.get("kind"), a.get("severity"), a.get("folded_into"), stage(a)]
+        "alerts": [[a.get("id"), a.get("kind"), a.get("severity"), a.get("folded_into"), stage(a), bool(a.get("acked"))]
                    for a in inbox.get("alerts") or [] if isinstance(a, dict)],
         "incidents": [[i.get("id"), i.get("family"), i.get("hub"), list(i.get("items") or []), int(i.get("held") or 0),
                        int(i.get("alerts") or 0), int(i.get("with_officer") or 0), int(i.get("settled") or 0)]
@@ -1067,6 +1071,8 @@ def run_episode(cfg: RunConfig) -> dict:
     files: list[Any] = []
     work = run_dir / "work"
     audit_src: Path | None = None
+    # the last simulated instant the episode reached (an episode stopped early says where)
+    reached: dict[str, float | None] = {"t": None}
     try:
         if cfg.arm not in ARMS:
             raise ValueError(f"unknown arm {cfg.arm!r} (one of {', '.join(ARMS)})")
@@ -1101,6 +1107,9 @@ def run_episode(cfg: RunConfig) -> dict:
             info["sites_fit"] = about["fit"]
             info["sites_placed"] = [{k: h[k] for k in ("id", "copy_of", "lat", "lon")} for h in about["hubs"]]
             info["sites_demand"] = about["demand"]
+            # 2026-12-06: said in the run, not only in the copy's sites.json: the set pieces and
+            # other traffic happen at the first site only, so the copies see none of them
+            info["sites_not_copied"] = about.get("not_copied")
             land_water = Path(about["grids"]["land_water"])
             # the copy holds its areas under their own name (sites.py write)
             areas_dir = scenario_dir / Path(sc["areas"]).name
@@ -1237,6 +1246,9 @@ def run_episode(cfg: RunConfig) -> dict:
         scenario_ctx = {k: sc[k] for k in ("name", "title", "brief", "duration_s")}
         arm.begin({"epoch": epoch, "scenario": scenario_ctx, "run_dir": run_dir, "step_s": cfg.step_s, "end_s": end_s,
                    "get": get})
+        # what the arm read from the policy at its start (each kind's handling time): described
+        # again (2026-12-06; until then run.json kept the defaults it had before it read them)
+        info["operator"] = arm.describe()
         if officer is not None:
             log(cfg, f"the officer ({cfg.officer}) comes on watch")
             officer.begin({"sim": sim, "epoch": epoch, "scenario": scenario_ctx, "run_dir": run_dir, "end_s": end_s,
@@ -1309,6 +1321,7 @@ def run_episode(cfg: RunConfig) -> dict:
             c[outcome] = c.get(outcome, 0) + 1
 
         def operator_stop(t: float) -> None:
+            reached["t"] = t
             if state.get("drain_open") and t + 1e-9 >= orders_until:
                 # orders have stopped: the default drain ends at the last miss time of an order
                 # placed in the window (the same in every arm), not always the longest due window
@@ -1414,6 +1427,11 @@ def run_episode(cfg: RunConfig) -> dict:
             if not info["ok"]:
                 info["audit_partial"] = True
         info["wall_s"] = round(time.monotonic() - t_wall, 2)
+        # 2026-12-06: where the episode actually ended. One stopped early (a signal, a failure) is
+        # `ok: false` and its `ended_s` short of `end_s`, so nothing reads it as a whole run
+        info["ended_s"] = info.get("end_s") if info["ok"] else (None if reached["t"] is None else round(reached["t"], 3))
+        if not info["ok"] and isinstance(info.get("end_s"), (int, float)):
+            info["stopped_early"] = {"ended_s": info["ended_s"], "end_s": info["end_s"], "why": info.get("error")}
         _write_json(run_dir / "run.json", info)
     if info["ok"] and cfg.measure:
         info["measures"] = measure(run_dir)

@@ -119,3 +119,13 @@ def test_a_failed_run_still_writes_run_json(tmp_path):
     on_disk = json.loads((tmp_path / "bad" / "run.json").read_text())
     assert on_disk["ok"] is False and "risk.nonesuch" in on_disk["error"]
     assert (tmp_path / "bad" / "error.txt").exists()
+    # it never started: no end reached, said so (2026-12-06: `ended_s`, `stopped_early`)
+    assert on_disk["ended_s"] is None
+
+
+def test_a_whole_run_says_where_it_ended_and_its_inbox_keeps_acks(runs):
+    out, info = runs["silent"]
+    on_disk = json.loads((out / "run.json").read_text())
+    assert on_disk["ended_s"] == on_disk["end_s"] == 900.0 and "stopped_early" not in on_disk
+    snaps = lines(out / "inbox.jsonl")
+    assert all(len(a) == 6 and isinstance(a[5], bool) for s in snaps for a in s["alerts"])
