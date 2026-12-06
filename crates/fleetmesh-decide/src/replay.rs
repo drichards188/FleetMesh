@@ -1360,6 +1360,17 @@ fn replay_inner<S: AsRef<str>>(
                 if !p.rules.at_least(crate::rules::COURIER_TIMES_SINCE) && p.couriers.is_some() {
                     bad(&mut r, e, None, "a field newer than the log's rules version (rules markers)", "policy.couriers".into(), format!("absent before rules {}", crate::rules::COURIER_TIMES_SINCE));
                 }
+                // rules 30: the vans' gathering, a key rules 29 did not have
+                if !p.rules.at_least(crate::rules::VAN_GATHER_SINCE) && p.couriers.as_ref().is_some_and(|c| c.van_gather_s.is_some()) {
+                    bad(
+                        &mut r,
+                        e,
+                        None,
+                        "a field newer than the log's rules version (rules markers)",
+                        "policy.couriers.van_gather_s".into(),
+                        format!("absent before rules {}", crate::rules::VAN_GATHER_SINCE),
+                    );
+                }
                 // rules 28: the bridge's alert figures, a section rules 27 did not have
                 if !p.rules.at_least(crate::rules::SILENT_SIGNALS_SINCE) && p.alerts.is_some() {
                     bad(

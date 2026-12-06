@@ -1156,3 +1156,13 @@ harbour-city-marine-layer seed 22, careful and silent alike, DRONE 25's return f
 expired at 991 s; it hovered there until its battery failsafe at 1,495 s and came down 1 km short
 of its hub. Now such a return is proposed again after `hold_retry_s`, not a try, its job kept, so
 the vehicle stays watched (the air-wait energy watch included); a person's rejection still ends it.
+
+**One van shuttles between two hubs** (`VAN_GATHER_SINCE`, `[couriers] van_gather_s`). A divert
+sent a van each sweep that found parcels to move: on fault-hub-outage seed 21 the careful person's
+divert of Crissy Field sent one van at 200 s with five parcels and another at 226 s with the one
+that came ready meanwhile, each a trip's cost. A dispatcher holds a van at the dock while it loads
+and runs the next when it is back. Now a trip opens with its first parcel and loads for half the
+van's handling (the other half is at the far end); a parcel put on it while it loads rides it,
+ready with its first; one after waits for the next trip, which opens no sooner than `van_gather_s`
+(900 s, a judgement: a shuttle between depots runs every 15 to 30 minutes, and this van's round
+trip is about 25) after the last. On that seed the second parcel rides the first van: one trip.

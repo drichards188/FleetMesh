@@ -2881,6 +2881,24 @@ mod plays {
         assert!(RulesConfig::default().courier_times());
     }
 
+    /// Rules 30 (VAN_GATHER_SINCE): the vans' gathering is logged with the policy (policy schema
+    /// 13) from rules 30 only, and found by its marker under a rules 29 header.
+    #[test]
+    fn rules_30_logs_the_vans_gathering_and_its_marker_finds_an_older_header() {
+        let r = Rig::new();
+        r.replays();
+        assert!(r.log.text().contains("\"van_gather_s\":900.0"), "the standing 15 minutes");
+        assert_eq!(RulesConfig::default().policy_schema(), fleetmesh_decide::POLICY_SCHEMA);
+        assert_eq!(fleetmesh_decide::POLICY_SCHEMA, 13);
+        let text = r.log.text().replacen(
+            &format!("\"rules_version\":{}", fleetmesh_decide::RULES_VERSION),
+            &format!("\"rules_version\":{}", fleetmesh_decide::VAN_GATHER_SINCE - 1),
+            1,
+        );
+        let rep = super::replay_any(&text);
+        assert!(rep.mismatches.iter().any(|m| m.logged == "policy.couriers.van_gather_s"), "{:?}", rep.mismatches);
+    }
+
     /// Rules 29 (AGROUND_TOW_SINCE) is the bridge's: a tow called from a card is a person's
     /// `operator.action` `alert.tow`, which a log under rules 29 replays clean and a rules 28 header
     /// is found out by.
@@ -2901,7 +2919,8 @@ mod plays {
         );
         let rep = super::replay_any(&text);
         assert!(rep.mismatches.iter().any(|m| m.logged == "operator.action.action alert.tow"), "{:?}", rep.mismatches);
-        let markers: Vec<_> = rep.mismatches.iter().filter(|m| m.what.contains("rules markers")).collect();
+        // beside rules 30's van gathering, a key newer still
+        let markers: Vec<_> = rep.mismatches.iter().filter(|m| m.what.contains("rules markers") && m.logged != "policy.couriers.van_gather_s").collect();
         assert_eq!(markers.len(), 1, "only the tow's marker: {markers:?}");
     }
 

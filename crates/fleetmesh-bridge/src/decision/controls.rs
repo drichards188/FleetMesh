@@ -102,6 +102,9 @@ pub struct ControlsState {
     pub alert_kinds: BTreeMap<String, (&'static str, Severity)>,
     /// Rules 28: the van trips diverts have made (each sweep that moves parcels is one).
     pub van_trips: u64,
+    /// Rules 30 ([`fleetmesh_decide::VAN_GATHER_SINCE`]): the latest van from one hub to another
+    /// (from, to): its trip and when it leaves (engine ms).
+    pub vans: BTreeMap<(String, String), (String, i64)>,
     /// Rules 28: why an alert was withdrawn, by its subject, when what withdrew it said so (a
     /// control the person took, automation's own clearing); and the alerts raised as issues.
     pub clear_why: BTreeMap<String, String>,
@@ -644,11 +647,37 @@ impl Decision {
                 .collect()
         };
         let from_at = self.places.hubs.get(hub).map(|h| h.at());
-        // rules 28: the parcels one sweep moves by van ride one trip, named and counted
+        // rules 28: the parcels one sweep moves by van ride one trip, named and counted. From rules
+        // 30 one van shuttles between two hubs: a trip opens with its first parcel and loads for
+        // half the van's handling (the other half is at the far end); a parcel put on it while it
+        // loads rides it, ready with its first; one after waits for the next, which opens no sooner
+        // than van_gather_s after the last opened
+        let (gather_s, load_s) = {
+            let c = self.lock().engine.policy().couriers.clone().unwrap_or_default();
+            (c.van_gather_s.unwrap_or(fleetmesh_decide::policy::VAN_GATHER_DEFAULT_S), c.van_handling_s / 2.0)
+        };
         let van_trip = (self.rules.courier_times() && to != "courier" && !moving.is_empty()).then(|| {
             let mut rt = self.rt();
-            rt.controls.van_trips += 1;
-            (format!("van-{}", rt.controls.van_trips), moving.len())
+            let key = (hub.to_string(), to.to_string());
+            if self.rules.at_least(fleetmesh_decide::VAN_GATHER_SINCE) {
+                let (gather_ms, load_ms) = ((gather_s * 1000.0) as i64, (load_s * 1000.0) as i64);
+                let (trip, opens) = match rt.controls.vans.get(&key).cloned() {
+                    Some((trip, opens)) if now.0 < opens + load_ms => (trip, opens),
+                    Some((_, opens)) => {
+                        rt.controls.van_trips += 1;
+                        (format!("van-{}", rt.controls.van_trips), now.0.max(opens + gather_ms))
+                    }
+                    None => {
+                        rt.controls.van_trips += 1;
+                        (format!("van-{}", rt.controls.van_trips), now.0)
+                    }
+                };
+                rt.controls.vans.insert(key, (trip.clone(), opens));
+                (trip, moving.len(), opens)
+            } else {
+                rt.controls.van_trips += 1;
+                (format!("van-{}", rt.controls.van_trips), moving.len(), now.0)
+            }
         });
         for spec in moving {
             if to == "courier" {
@@ -658,7 +687,9 @@ impl Decision {
                     (Some(a), Some(b)) => haversine_m(a, b),
                     _ => 2_000.0,
                 };
-                let drive_s = self.van_s(d);
+                // rules 30: ready with its trip (one loading already, or one that opens later)
+                let wait_s = van_trip.as_ref().map_or(0.0, |(_, _, opens)| (opens - now.0) as f64 / 1000.0);
+                let drive_s = (wait_s + self.van_s(d)).max(0.0);
                 {
                     let mut rt = self.rt();
                     if let Some(r) = rt.parcels.get_mut(&spec.id) {
@@ -672,7 +703,10 @@ impl Decision {
                     Some(&spec.id),
                     &format!("parcel {} moved by van from {} to {} by play {}: ready there in about {:.0} min", spec.id, self.hub_name(hub), self.hub_name(to), play.id, drive_s / 60.0),
                     match &van_trip {
-                        Some((trip, n)) => json!({ "state": "diverted", "play": play.id, "from": hub, "to": to, "ready_in_s": drive_s.round(), "by": "van", "trip": trip, "trip_parcels": n, "distance_m": d.round() }),
+                        Some((trip, n, _)) if self.rules.at_least(fleetmesh_decide::VAN_GATHER_SINCE) => {
+                            json!({ "state": "diverted", "play": play.id, "from": hub, "to": to, "ready_in_s": drive_s.round(), "by": "van", "trip": trip, "trip_parcels": n, "distance_m": d.round(), "van_wait_s": wait_s.max(0.0).round() })
+                        }
+                        Some((trip, n, _)) => json!({ "state": "diverted", "play": play.id, "from": hub, "to": to, "ready_in_s": drive_s.round(), "by": "van", "trip": trip, "trip_parcels": n, "distance_m": d.round() }),
                         None => json!({ "state": "diverted", "play": play.id, "from": hub, "to": to, "ready_in_s": drive_s.round() }),
                     },
                 );

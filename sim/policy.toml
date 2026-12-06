@@ -137,6 +137,10 @@ speed_mps = 4.2
 detour = 1.3
 van_speed_mps = 6.0
 van_handling_s = 600.0
+# rules 30: the shortest time between two vans' departures from one hub to another, s: a van leaves
+# with every parcel waiting then, one that comes ready after it rides the next (a judgement: a
+# shuttle between depots runs every 15 to 30 minutes; a van's round trip here is about 25 minutes)
+van_gather_s = 900.0
 
 # Rules 12 (docs/design/risk-matrix.md section 4): who is at risk sets how an order near its
 # vehicle's limit waits. Each order has a class (rules 11): cargo_only, people_near (crew aboard, a

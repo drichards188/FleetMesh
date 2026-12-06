@@ -378,11 +378,21 @@ pub struct CouriersPolicy {
     /// A van between two hubs: its speed along the roads, m/s, and its loading at both ends, s.
     pub van_speed_mps: f64,
     pub van_handling_s: f64,
+    /// Rules 30 ([`crate::rules::VAN_GATHER_SINCE`]): the shortest time between two vans' departures
+    /// from one hub to another, s: a van leaves with every parcel waiting then, and one that comes
+    /// ready after it rides the next, which leaves this long after it. Logged from rules 30 only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub van_gather_s: Option<f64>,
 }
+
+/// Rules 30: [`CouriersPolicy::van_gather_s`] where the file sets none, s (a judgement: a shuttle
+/// between two depots of one operator runs every 15 to 30 minutes; a van's round trip here is
+/// about 25 minutes).
+pub const VAN_GATHER_DEFAULT_S: f64 = 900.0;
 
 impl Default for CouriersPolicy {
     fn default() -> Self {
-        CouriersPolicy { pickup_s: 1200.0, speed_mps: 4.2, detour: 1.3, van_speed_mps: 6.0, van_handling_s: 600.0 }
+        CouriersPolicy { pickup_s: 1200.0, speed_mps: 4.2, detour: 1.3, van_speed_mps: 6.0, van_handling_s: 600.0, van_gather_s: None }
     }
 }
 
@@ -405,6 +415,9 @@ impl CouriersPolicy {
         }
         if !(ok(self.speed_mps, 0.5, 30.0) && ok(self.van_speed_mps, 0.5, 40.0) && ok(self.detour, 1.0, 3.0)) {
             return Err("couriers: speeds 0.5 to 30 (a van's to 40) m/s, detour 1 to 3".into());
+        }
+        if self.van_gather_s.is_some_and(|g| !ok(g, 0.0, 7200.0)) {
+            return Err("couriers.van_gather_s must be 0 to 7200".into());
         }
         Ok(())
     }
@@ -578,7 +591,13 @@ impl Policy {
         // rules 28: the couriers' and vans' times, which older rules never had (logged with the
         // standing values where the file sets none)
         if self.rules.at_least(crate::rules::COURIER_TIMES_SINCE) {
-            self.couriers.get_or_insert_with(CouriersPolicy::default);
+            let c = self.couriers.get_or_insert_with(CouriersPolicy::default);
+            // rules 30: the vans' gathering, a key older rules never had
+            if self.rules.at_least(crate::rules::VAN_GATHER_SINCE) {
+                c.van_gather_s.get_or_insert(VAN_GATHER_DEFAULT_S);
+            } else {
+                c.van_gather_s = None;
+            }
         } else {
             self.couriers = None;
         }

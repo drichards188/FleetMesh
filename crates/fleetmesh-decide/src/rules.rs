@@ -1139,6 +1139,17 @@ pub const LANDED_AWAY_ANY_SINCE: u32 = 30;
 /// person's rejection still ends it. The bridge's.
 pub const RETURN_EXPIRED_AGAIN_SINCE: u32 = 30;
 
+/// Rules 30: one van shuttles between two hubs. A divert sent a van each sweep that found parcels
+/// to move, so two vans left one hub for the other 26 s apart, the second with one parcel
+/// (fault-hub-outage seed 21, careful), each a trip's cost. From rules 30 a trip opens with its
+/// first parcel and loads for half the van's handling (`[couriers] van_handling_s`; the other half
+/// is at the far end): a parcel put on it while it loads rides it, ready with its first; one after
+/// waits for the next trip, which opens no sooner than `[couriers] van_gather_s` after the last
+/// opened (900 s where the policy sets none, a judgement: a shuttle between depots runs every 15
+/// to 30 minutes; a van's round trip here is about 25). The bridge's; the policy key is logged
+/// from rules 30 (policy schema 13).
+pub const VAN_GATHER_SINCE: u32 = 30;
+
 /// Rules 28: how far from the order's points a visibility sample still counts, m: the weather
 /// grid's spacing (sim/scenarios' `[terrain]`, about a kilometre), so the cell an order crosses is
 /// read and no other.
@@ -1196,6 +1207,7 @@ pub const RULES_MARKERS: &[(u32, &str)] = &[
     (OFFICER_ADVISES_SINCE, "triage.routed.route.advise"),
     (COURIER_TIMES_SINCE, "policy.couriers"),
     (AGROUND_TOW_SINCE, "operator.action.action alert.tow"),
+    (VAN_GATHER_SINCE, "policy.couriers.van_gather_s"),
 ];
 
 /// The newest decision rules this build can decide under and replay: [`RULES_VERSION`] itself,
@@ -1218,7 +1230,10 @@ pub const PREPARED_SPACE_MAX_AGE_MS: i64 = 5_000;
 /// keys it does not log). Schema 2 (rules 2, [`STANDING_APPROVALS_SINCE`]) adds
 /// `[rules.delivery.dropzone] standing_approvals`; schema 3 (rules 3,
 /// [`TRAFFIC_SEPARATION_SINCE`]) adds `[rules.delivery.separation.traffic]`.
-pub const POLICY_SCHEMA: u32 = SILENT_SIGNALS_SCHEMA;
+pub const POLICY_SCHEMA: u32 = VAN_GATHER_SCHEMA;
+
+/// The policy schema rules 30 logs: `[couriers] van_gather_s` ([`VAN_GATHER_SINCE`]).
+pub const VAN_GATHER_SCHEMA: u32 = 13;
 
 /// The policy schema rules 28 logs: `[alerts]` ([`SILENT_SIGNALS_SINCE`]).
 pub const SILENT_SIGNALS_SCHEMA: u32 = 12;
@@ -1347,7 +1362,9 @@ impl RulesConfig {
     /// (`[risk]`), 5 from rules 8 (`[plays]`), 4 from rules 7 (`[officer]`), 3 from rules 3 (the
     /// traffic figures), 2 from rules 2 (`standing_approvals`), 1 before.
     pub fn policy_schema(&self) -> u32 {
-        if self.at_least(SILENT_SIGNALS_SINCE) {
+        if self.at_least(VAN_GATHER_SINCE) {
+            VAN_GATHER_SCHEMA
+        } else if self.at_least(SILENT_SIGNALS_SINCE) {
             SILENT_SIGNALS_SCHEMA
         } else if self.at_least(PATTERN_LIMITS_SINCE) {
             PATTERN_LIMITS_SCHEMA

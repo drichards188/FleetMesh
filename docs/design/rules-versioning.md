@@ -316,7 +316,10 @@ logged traffic facts). `HOLD_ENERGY_EARLY_SINCE`: a holder short of energy is to
 energy first; the bridge's. `LANDED_AWAY_ANY_SINCE`: any flying vehicle disarmed off every hub's
 landing zone (its radius and 30 m, the measures' bound) is landed away; the bridge's.
 `RETURN_EXPIRED_AGAIN_SINCE`: a dispatcher's return that expired unanswered is proposed again after
-`hold_retry_s`, not a try, its job kept; the bridge's.
+`hold_retry_s`, not a try, its job kept; the bridge's. `VAN_GATHER_SINCE`: one van shuttles
+between two hubs: a parcel put on a trip while it loads (half `[couriers] van_handling_s`) rides it,
+and the next trip opens no sooner than `[couriers] van_gather_s` (900 s) after the last; the
+bridge's, its key logged from rules 30 (`policy.couriers.van_gather_s`, policy schema 13).
 
 Replay
 flags a log whose version is older than a
