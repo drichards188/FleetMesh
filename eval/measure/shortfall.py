@@ -319,6 +319,9 @@ def log_events(t: Table, records: list[dict[str, Any]], t0: int) -> list[dict[st
                 continue
             if not _wanted(r, spec.get("where") or {}):
                 continue
+            # `unless`: a record with any of these values is not the event (a fault's miss)
+            if any(_wanted(r, {k: v}) for k, v in (spec.get("unless") or {}).items()):
+                continue
             ts = _ms(r, "t", t0)
             if ts is None:
                 continue

@@ -470,12 +470,36 @@ def scenario_info(name: str) -> dict:
             "epoch": at.timestamp(), "at": sc["at"]}
 
 
-def disruption_regime(scenario_dir: Path) -> dict:
-    """What a scenario's events file puts on the world (docs/design/disruptions.md section 3), for
-    run.json: each background hazard with its rate, what it is per, its source and confidence, and
-    its compression (`compress`: drawn at that many times the real rate, said in every report);
-    the placed faults, the obstacles and the scripted set pieces. The draws themselves are in the
-    audit log (`delivery.event` kind `disruption`), never here."""
+WORLD_HAZARDS = REPO / "sim" / "world-hazards.toml"
+# a hazard's `basis` whose rate is no published count: every report says "an assumed rate"
+ASSUMED_BASIS = ("assumed", "judgement")
+
+
+def world_hazards(name: str | None = None) -> tuple[list[dict], str]:
+    """The world's own hazards every scenario runs under (sim/world-hazards.toml, read by the
+    stand-ins; `FLEETMESH_WORLD_HAZARDS` names another file, or `off`), and where they came from."""
+    if name is not None and str(name).strip().lower() == "off":
+        return [], "off (FLEETMESH_WORLD_HAZARDS=off)"
+    path = Path(name) if name else WORLD_HAZARDS
+    if not path.is_absolute():
+        path = REPO / path
+    try:
+        return list(tomllib.loads(path.read_text()).get("hazard") or []), str(path.relative_to(REPO) if path.is_relative_to(REPO) else path)
+    except FileNotFoundError:
+        return [], f"{path.name}: none"
+    except (OSError, tomllib.TOMLDecodeError) as e:
+        return [], f"{path.name}: {type(e).__name__}: {e}"
+
+
+def disruption_regime(scenario_dir: Path, world: str | None = None) -> dict:
+    """What a scenario's events file and the world's hazards (sim/world-hazards.toml, a scenario's
+    [[hazard]] of the same id replacing one of them, `rate = 0` turning it off) put on the world
+    (docs/design/disruptions.md section 3), for run.json: each background hazard with its rate,
+    what it is per, its basis (measured, derived, assumed, judgement), the range a sweep can run
+    (`rate_low`, `rate_high`), the conditions it bites in (`when`), its source and confidence, and
+    its compression (`compress`: drawn at that many times the real rate, or an assumed one, said in
+    every report); the placed faults, the obstacles and the scripted set pieces. The draws
+    themselves are in the audit log (`delivery.event` kind `disruption`), never here."""
     try:
         sc = tomllib.loads((scenario_dir / "scenario.toml").read_text())
         ev = tomllib.loads((scenario_dir / sc.get("events", "events.toml")).read_text())
@@ -486,10 +510,20 @@ def disruption_regime(scenario_dir: Path) -> dict:
     def effect(t: dict) -> str | None:
         return next((f"{k} = {v}" for k, v in (t.get("effect") or {}).items() if k in keys), None)
 
-    hazards = [{"id": h.get("id"), "type": h.get("type"), "per": h.get("per"), "rate": h.get("rate"),
+    def hazard(h: dict, where: str) -> dict:
+        basis = h.get("basis")
+        return {"id": h.get("id"), "type": h.get("type"), "from": where, "per": h.get("per"), "rate": h.get("rate"),
+                "rate_low": h.get("rate_low"), "rate_high": h.get("rate_high"), "flight_s": h.get("flight_s"),
+                "when": h.get("when"), "basis": basis,
+                "rate_is": "an assumed rate" if basis in ASSUMED_BASIS else None,
                 "compress": float(h.get("compress", 1)), "platforms": h.get("platforms"), "effect": effect(h),
                 "source": h.get("source"), "confidence": h.get("confidence")}
-               for h in ev.get("hazard") or []]
+
+    world, world_from = world_hazards(world)
+    own = {h.get("id") for h in ev.get("hazard") or []}
+    hazards = [hazard(h, "scenario") for h in ev.get("hazard") or []]
+    hazards += [hazard(h, "world") for h in world if h.get("id") not in own]
+    hazards = [h for h in hazards if not (isinstance(h["rate"], (int, float)) and h["rate"] == 0)]
     faults = [{"id": f.get("id"), "type": f.get("type"), "at_s": f.get("at_s"), "cause": f.get("cause"),
                "uids": f.get("uids"), "hub": f.get("hub"), "parcel": f.get("parcel"), "effect": effect(f)}
               for f in ev.get("fault") or []]
@@ -503,17 +537,22 @@ def disruption_regime(scenario_dir: Path) -> dict:
     placed = sorted({str(f.get("type") or (f.get("effect") or "unknown")) for f in faults}
                     | ({"obstacle_strike"} if ev.get("obstacle") else set())
                     | {set_piece(e) for e in ev.get("event") or [] if e.get("cause")})
+    drawn = [h for h in hazards if h["from"] == "scenario"]
     kind = ("+".join(placed) if placed else
             "drawn: " + ", ".join(f"{h['type'] or h['id']}" + (f" x{h['compress']:g}" if h["compress"] != 1.0 else "")
-                                  for h in hazards) if hazards else None)
+                                  for h in drawn) if drawn else None)
     return {
         "type": kind,
         "hazards": hazards,
+        "world_hazards": world_from,
+        # said in every report: a hazard whose rate no published count gives
+        "assumed_rates": [f"{h['id']} ({h['basis']})" for h in hazards if h["rate_is"]],
         "faults": faults,
         "obstacles": [{"id": o.get("id"), "top_m": o.get("top_m"), "from_s": o.get("from_s")} for o in ev.get("obstacle") or []],
         "set_pieces": len(ev.get("event") or []) + len(ev.get("dropzone_event") or []),
         # said in every report: a compressed hazard raises the prevalence of trouble
-        "compression": [f"{h['id']} drawn at {h['compress']:g} times the real rate" for h in compressed],
+        "compression": [f"{h['id']} drawn at {h['compress']:g} times "
+                        f"{'an assumed' if h['rate_is'] else 'the real'} rate" for h in compressed],
         "regime": ("background hazards at real rates" if hazards and not compressed else
                    "background hazards, some compressed" if compressed else
                    "placed faults only" if faults or ev.get("obstacle") else "set pieces only"),
@@ -1042,7 +1081,7 @@ def run_episode(cfg: RunConfig) -> dict:
         seed = sc["seed"] if cfg.seed is None else int(cfg.seed)
         info["seed"] = seed
         # what the scenario puts on the world, and at what compression (stated in every report)
-        info["disruptions"] = disruption_regime(Path(scenario_dir))
+        info["disruptions"] = disruption_regime(Path(scenario_dir), cfg.env.get("FLEETMESH_WORLD_HAZARDS"))
         # its type, where the run has one (eval/measure/expert.py groups the runs by it)
         if info["disruptions"].get("type"):
             info["disruption"] = {"type": info["disruptions"]["type"], "seed": seed}

@@ -53,8 +53,18 @@ def disruptions_of(rd: RunDir) -> dict[str, Any] | None:
     for d in struck:
         by_type[str(d.get("type"))] = by_type.get(str(d.get("type")), 0) + 1
         by_source[str(d.get("source"))] = by_source.get(str(d.get("source")), 0) + 1
+    # a miss (the strike found its vehicle on the ground) is logged so arms can be compared, never
+    # charged; a `down` is a vehicle on the ground not by its plan, by what brought it down
+    missed: dict[str, int] = {}
+    down: dict[str, int] = {}
+    for d in recs:
+        if d.get("phase") == "miss":
+            missed[str(d.get("type"))] = missed.get(str(d.get("type")), 0) + 1
+        elif d.get("phase") == "down":
+            down[str(d.get("type"))] = down.get(str(d.get("type")), 0) + 1
     return {**(regime or {}), "struck": len(struck), "struck_by_type": dict(sorted(by_type.items())),
-            "struck_by_source": dict(sorted(by_source.items()))}
+            "struck_by_source": dict(sorted(by_source.items())),
+            "missed_by_type": dict(sorted(missed.items())), "came_down_by_type": dict(sorted(down.items()))}
 
 
 def officer_off_watch(rd: RunDir, m) -> dict[str, Any] | None:

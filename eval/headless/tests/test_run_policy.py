@@ -110,3 +110,23 @@ def test_the_drain_is_the_longest_due_window_the_demand_can_give(tmp_path):
     (tmp_path / "d.toml").write_text('[demand]\npriority_mix = [0.0, 0.0, 1.0, 0.0]\n')
     drain, why = default_drain_s(tmp_path)
     assert drain == 1800.0 and "urgent" in why, "the price list's due time for the classes drawn"
+
+
+def test_the_regime_carries_the_worlds_hazards_and_says_which_rates_are_assumed(tmp_path):
+    from eval.headless.run import disruption_regime
+
+    (tmp_path / "scenario.toml").write_text('events = "events.toml"\n')
+    (tmp_path / "events.toml").write_text('[[hazard]]\nid = "motor"\ntype = "motor_loss"\nper = "flight_hour"\n'
+                                          'rate = 1e-5\ncompress = 100\nbasis = "assumed"\n'
+                                          '[[hazard]]\nid = "fog-low-strike"\ntype = "fog_low_strike"\nrate = 0\n')
+    world = tmp_path / "world.toml"
+    world.write_text('[[hazard]]\nid = "wind-upset"\ntype = "wind_upset"\nrate = 0.09\nbasis = "derived"\n'
+                     'rate_low = 0.03\nrate_high = 0.3\nwhen = { gust_above_mps = 11.0 }\n'
+                     '[[hazard]]\nid = "fog-low-strike"\ntype = "fog_low_strike"\nrate = 0.6\nbasis = "judgement"\n')
+    r = disruption_regime(tmp_path, str(world))
+    by = {h["id"]: h for h in r["hazards"]}
+    assert set(by) == {"motor", "wind-upset"}, "the scenario's rate 0 turns the world's fog strike off"
+    assert by["wind-upset"]["from"] == "world" and by["wind-upset"]["rate_high"] == 0.3
+    assert r["compression"] == ["motor drawn at 100 times an assumed rate"]
+    assert r["assumed_rates"] == ["motor (assumed)"]
+    assert disruption_regime(tmp_path, "off")["world_hazards"].startswith("off")

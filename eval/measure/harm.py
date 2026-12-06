@@ -89,9 +89,20 @@ def vehicles_down(m: Model, tr: dict[str, Any]) -> dict[str, Any]:
     for i in m.issues:
         if i.get("kind") == "vehicle_down":
             add(i.get("uid"), i["t"], "the bridge: vehicle_down issue")
+    # an injected fault's own record of the vehicle on the ground (`phase = "down"`, from the world
+    # model of 2026-12-06: its `down.how`); a log from before has only the strike, which for the
+    # types that bring a vehicle down is taken as its coming down. A miss (the strike found it on the
+    # ground) is logged so arms can be compared and never counts
+    has_down = any((d.get("data") or {}).get("phase") == "down" for d in m.disruptions)
     for d in m.disruptions:
         data = d.get("data") or {}
-        if d.get("uid") and data.get("phase") in (None, "strike") and (data.get("type") in DOWN_TYPES or data.get("down")):
+        phase = data.get("phase")
+        if not d.get("uid") or phase == "miss":
+            continue
+        if phase == "down":
+            how = (data.get("down") or {}).get("how") if isinstance(data.get("down"), dict) else None
+            add(d["uid"], d["t"], f"the world: came down ({data.get('type')})", how or data.get("type"))
+        elif not has_down and phase in (None, "strike") and (data.get("type") in DOWN_TYPES or data.get("down")):
             add(d["uid"], d["t"], f"an injected {data.get('type')}", data.get("type"))
     for n in m.nodes:
         if n["type"] == "node.lost":
@@ -195,6 +206,13 @@ def truth_harms(m: Model, truth: list[dict[str, Any]], places_: dict[str, list[d
         for v in s.get("ours") or []:
             uid = str(v.get("uid"))
             dn = _down_of(v.get("down"))
+            # the stand-ins' own record of each time it came down (`came_down`: the `down` records,
+            # with `t_s`, the `type` that brought it down and `down.how`)
+            for rec in v.get("came_down") or [] if isinstance(v.get("came_down"), list) else []:
+                if isinstance(rec, dict) and dn is None:
+                    inner = rec.get("down") if isinstance(rec.get("down"), dict) else {}
+                    dn = {**inner, "t_s": rec.get("t_s"), "how": inner.get("how") or rec.get("type"),
+                          "type": rec.get("type")}
             population_known = population_known or "over_people" in v or (dn is not None and "over_people" in dn)
             if dn is not None:
                 came_down(uid, dn, t, v.get("over_people"))

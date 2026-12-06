@@ -87,6 +87,27 @@ def test_each_parcel_is_charged_to_one_cause_and_the_causes_sum_to_the_shortfall
     assert s["decision_attributable"]["usd"] == pytest.approx(25.0)
 
 
+def test_a_miss_charges_nothing_and_a_vehicle_down_in_a_gust_charges_its_parcel(tmp_path):
+    def miss(log):
+        # the world's gust found vehicle 1 on the ground: logged so arms compare, never charged
+        log.de(65, "disruption", uid="1", detail="wind_upset missed DRONE 1", type="wind_upset", id="wind-upset",
+               phase="miss", source="drawn")
+    s = compute(run(tmp_path / "m", miss), write=False)["shortfall"]
+    assert "wind_upset" not in {p["cause"] for p in s["parcels"]}
+
+    def down(log):
+        log.de(65, "disruption", uid="1", detail="wind_upset on DRONE 1", type="wind_upset", id="wind-upset",
+               phase="strike", source="drawn")
+        log.de(80, "disruption", uid="1", detail="DRONE 1 down", type="wind_upset", id="wind-upset", phase="down",
+               down={"how": "under_parachute", "struck_s": 65.0, "parachute": True})
+    m = compute(run(tmp_path / "d", down), write=False)
+    charged = {p["parcel"]: p["cause"] for p in m["shortfall"]["parcels"]}
+    assert charged["p-5"] == "wind_upset", "aboard vehicle 1 when the gust brought it down"
+    assert m["shortfall"]["check"]["difference_usd"] == pytest.approx(0.0, abs=0.01)
+    assert [v["uid"] for v in m["harm"]["vehicles_lost"]["vehicles"]] == ["1"]
+    assert m["header"]["disruption_regime"]["came_down_by_type"] == {"wind_upset": 1}
+
+
 def test_a_cause_added_in_the_table_charges_parcels_without_a_code_change(tmp_path):
     # an injected fault on vehicle 1 while p-6 waited at the hub: a cause the shipped table lacks
     def fault(log):

@@ -461,6 +461,9 @@ def compare(run_dirs: list[Path | str], baseline: str | None = None, recompute: 
             # docs/design/disruptions.md: every compressed hazard of any run, stated
             "compressed": sorted({f"{_g(m, 'header', 'scenario')}: {c}" for _, m in ms
                                   for c in (_g(m, "header", "disruption_regime", "compression") or [])}),
+            # every hazard whose rate no published count gives (its `basis` assumed or judgement)
+            "assumed_rates": sorted({f"{_g(m, 'header', 'scenario')}: {c}" for _, m in ms
+                                     for c in (_g(m, "header", "disruption_regime", "assumed_rates") or [])}),
         },
     }
 

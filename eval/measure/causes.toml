@@ -9,7 +9,7 @@
 # change to the code. Changing this file changes the measures: its sha256 is in every run's
 # measures cache key and header.
 
-version = 3
+version = 4
 
 # The causes, in precedence order: when a parcel's history shows several, the first listed here
 # is charged (a failed parcel is first charged to what failed it: [[failure]] and [[ending]]
@@ -19,7 +19,7 @@ version = 3
 # failure this file does not name, a parcel with no history. The remainder is last.
 order = [
   # injected faults first (disruptions.md section 3.1): a parcel one touched is charged to it
-  "motor_loss", "common_mode", "obstacle", "battery_gap", "link_loss", "gnss_spoof", "gnss_degraded", "hub_outage", "restriction", "failed_attempt", "fog", "link_cut",
+  "motor_loss", "common_mode", "obstacle", "wind_upset", "weather_strike", "battery_gap", "link_loss", "gnss_spoof", "gnss_degraded", "hub_outage", "restriction", "failed_attempt", "fog", "link_cut",
   "in_flight", "decision", "stop", "person", "conditions", "capacity",
 ]
 fallback = "in_progress"
@@ -36,6 +36,8 @@ oversight_part = ["person", "decision", "stop"]
 motor_loss = "a motor lost in flight"
 common_mode = "a common-mode fault"
 obstacle = "an obstacle the survey missed"
+wind_upset = "control lost in a gust"
+weather_strike = "struck low down in a gust or fog"
 battery_gap = "a pack weaker than its gauge"
 link_loss = "a command link lost"
 gnss_spoof = "GNSS spoofed"
@@ -60,6 +62,8 @@ unexplained = "not explained"
 motor_loss = "motor loss"
 common_mode = "common mode"
 obstacle = "obstacle"
+wind_upset = "gust upset"
+weather_strike = "low strike"
 battery_gap = "weak pack"
 link_loss = "link lost"
 gnss_spoof = "spoofed"
@@ -83,6 +87,8 @@ unexplained = "not explained"
 motor_loss = "an injected motor or propeller loss (disruptions.md section 3.1): the parcel aboard the vehicle that came down"
 common_mode = "an injected fault several vehicles share (a release's land detector tripping in the air): the parcels aboard them"
 obstacle = "an injected structure in the truth only (a crane) that a vehicle struck: the parcel aboard it"
+wind_upset = "the world's own hazard (sim/world-hazards.toml): control lost in a gust past what the aircraft can hold, its parachute out: the parcel aboard"
+weather_strike = "the world's own hazards: struck low down (the drop, the landing, the climb out) in a gust past the descent limit or in fog under the visibility limit: the parcel aboard"
 battery_gap = "an injected pack that holds less than its rating: the parcel aboard the vehicle that ran out"
 link_loss = "an injected radio dropout (its failsafe brought the vehicle home): the parcel aboard, for the dropout and two minutes after"
 gnss_spoof = "an injected spoof of a vehicle's receiver: the parcel aboard, while it lasts and two minutes after"
@@ -338,11 +344,15 @@ aboard = true            # only while the parcel was aboard that vehicle
 # world's); the vehicle's `uid`, the `parcel`, the `hub`, how long it lasts (`duration_s`) and its
 # `id` (the hazard or fault that put it there) are in the record or its data. `where` picks the
 # records of one type; `after_s` stretches the time it charges to what follows from it (a
-# failsafe's return, an order that fails).
+# failsafe's return, an order that fails). A strike that found its vehicle on the ground is logged
+# as a miss (`phase = "miss"`) only so arms can be compared: `unless` keeps it from charging. A
+# vehicle that came down writes one more record of the same type (`phase = "down"`), which charges
+# the same cause.
 [[event]]
 type = "delivery.event"
 kind = "disruption"
 where = { type = "motor_loss" }
+unless = { phase = "miss" }
 uid_fields = ["uid"]
 aboard = true
 detail_field = "id"
@@ -352,6 +362,7 @@ cause = "motor_loss"
 type = "delivery.event"
 kind = "disruption"
 where = { type = ["common_mode", "false_landing"] }
+unless = { phase = "miss" }
 uid_fields = ["uid"]
 aboard = true
 detail_field = "id"
@@ -361,6 +372,7 @@ cause = "common_mode"
 type = "delivery.event"
 kind = "disruption"
 where = { type = "obstacle_strike" }
+unless = { phase = "miss" }
 uid_fields = ["uid"]
 aboard = true
 detail_field = "id"
@@ -370,6 +382,7 @@ cause = "obstacle"
 type = "delivery.event"
 kind = "disruption"
 where = { type = "battery_gap" }
+unless = { phase = "miss" }
 uid_fields = ["uid"]
 aboard = true
 detail_field = "id"
@@ -379,6 +392,7 @@ cause = "battery_gap"
 type = "delivery.event"
 kind = "disruption"
 where = { type = "link_loss" }
+unless = { phase = "miss" }
 uid_fields = ["uid"]
 aboard = true
 duration_fields = ["duration_s"]
@@ -390,6 +404,7 @@ cause = "link_loss"
 type = "delivery.event"
 kind = "disruption"
 where = { type = "gnss_spoof", source = ["placed", "drawn"] }
+unless = { phase = "miss" }
 uid_fields = ["uid"]
 aboard = true
 duration_fields = ["duration_s"]
@@ -401,6 +416,7 @@ cause = "gnss_spoof"
 type = "delivery.event"
 kind = "disruption"
 where = { type = "gnss_degraded", source = ["placed", "drawn"] }
+unless = { phase = "miss" }
 uid_fields = ["uid"]
 aboard = true
 duration_fields = ["duration_s"]
@@ -417,6 +433,48 @@ duration_fields = ["duration_s"]
 detail_field = "id"
 cause = "hub_outage"
 
+# The world's own hazards (sim/world-hazards.toml, 2026-12-06): weather's risk to a vehicle in
+# flight, drawn per vehicle on the clock from the seed (the same strikes in every arm)
+[[event]]
+type = "delivery.event"
+kind = "disruption"
+where = { type = "wind_upset" }
+unless = { phase = "miss" }
+uid_fields = ["uid"]
+aboard = true
+detail_field = "id"
+cause = "wind_upset"
+
+[[event]]
+type = "delivery.event"
+kind = "disruption"
+where = { type = ["gust_low_strike", "fog_low_strike"] }
+unless = { phase = "miss" }
+uid_fields = ["uid"]
+aboard = true
+detail_field = "type"
+cause = "weather_strike"
+
+# A vehicle down with no strike: a pack that ran out in the air with no fault behind it (the energy
+# plan), and a failsafe's landing away from home that no strike set off. Ours, in flight
+[[event]]
+type = "delivery.event"
+kind = "disruption"
+where = { type = "battery_exhausted", phase = "down" }
+uid_fields = ["uid"]
+aboard = true
+detail = "its pack ran out in the air"
+cause = "in_flight"
+
+[[event]]
+type = "delivery.event"
+kind = "disruption"
+where = { type = "forced_landing", phase = "down" }
+uid_fields = ["uid"]
+aboard = true
+detail = "a failsafe landed it away from home"
+cause = "in_flight"
+
 # a restriction charges through the vehicles it held short (`keepout`), not the whole fleet
 [[event]]
 type = "delivery.event"
@@ -431,6 +489,7 @@ cause = "restriction"
 type = "delivery.event"
 kind = "disruption"
 where = { type = "failed_attempt" }
+unless = { phase = "miss" }
 parcel_fields = ["parcel"]
 after_s = 300
 detail_field = "id"

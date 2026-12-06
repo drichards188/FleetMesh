@@ -139,6 +139,26 @@ def test_every_vehicle_that_came_down_is_lost_once_from_whichever_record_has_it(
     assert lost["population_known"] is False and h["harms"]["tier_1"]["vehicle_down_over_people"]["count"] is None
 
 
+def test_a_miss_is_no_loss_and_the_world_models_down_records_are(tmp_path):
+    lat, lon = FAR
+    log = Log()
+    # the world model (2026-12-06): a strike that found its vehicle on the ground is a miss; one that
+    # brought a vehicle down writes a `down` record; the truth lists each time a vehicle came down
+    log.de(100, "disruption", uid="5", type="wind_upset", id="wind-upset", phase="strike")
+    log.de(130, "disruption", uid="5", type="wind_upset", id="wind-upset", phase="down",
+           down={"how": "under_parachute", "struck_s": 100.0})
+    log.de(200, "disruption", uid="6", type="motor_loss", id="motor", phase="miss", why="on the ground")
+    s = [sample(0, [vehicle(5, lat, lon, alt=60, armed=True), vehicle(6, *MARINA), vehicle(7, lat, lon, alt=60, armed=True)]),
+         sample(300, [vehicle(5, lat, lon), vehicle(6, *MARINA),
+                      {**vehicle(7, lat, lon), "came_down": [{"type": "battery_exhausted", "t_s": 290.0, "phase": "down",
+                                                              "down": {"how": "power_loss"}}],
+                       "battery_true_pct": 0.0, "battery_health": 1.0, "emergency": True}])]
+    h = _run(tmp_path, s, log=log)
+    lost = {v["uid"]: v for v in h["vehicles_lost"]["vehicles"]}
+    assert set(lost) == {"5", "7"}, "the miss on 6 is no loss"
+    assert lost["5"]["how"] == "under_parachute" and lost["7"]["how"] == "power_loss" and lost["7"]["t"] == 290.0
+
+
 def test_no_truth_is_reported_not_guessed(tmp_path):
     h = _run(tmp_path, [])
     assert h["truth"]["available"] is False

@@ -310,6 +310,7 @@ def collect(paths: list[Path | str], recompute: bool = False, measures_dir: Path
             "short_run": _short(m), "scored_to_end_only": bool(h.get("scored_to_end_only")),
             "orders_until_s": h.get("orders_until_s"), "drain_s": h.get("drain_s"),
             "compression": _g(h, "disruption_regime", "compression") or [],
+            "assumed_rates": _g(h, "disruption_regime", "assumed_rates") or [],
             "stops": _g(m, "shortfall", "ground_stops", "stops") or [],
             "misses": _g(m, "important", "misses") or [],
             "meta": {"rules_version": h.get("rules_version"), "measure": h.get("version"),
@@ -1072,6 +1073,7 @@ def _limits(runs: list[dict[str, Any]], ops: list[str], groups: list[dict[str, A
     handling = sorted({r["meta"]["handling_s"] for r in runs if isinstance(r["meta"]["handling_s"], (int, float))})
     models = sorted({str(r["meta"]["officer_model"]) for r in runs if r["officer"] in ("ai", "ai-items")})
     comp = sorted({c for r in runs for c in r.get("compression") or []})
+    assumed = sorted({c for r in runs for c in r.get("assumed_rates") or []})
     ratios = sorted({_num(g["vehicles_per_operator"]["mean"]) for g in groups
                      if _num(g["vehicles_per_operator"]["mean"]) is not None})
     past = [x for x in ratios if x > 43]
@@ -1113,6 +1115,11 @@ def _limits(runs: list[dict[str, Any]], ops: list[str], groups: list[dict[str, A
         + (": " + "; ".join(_e(c) for c in comp) + "." if comp else
            " (no run here names a compression factor; see each scenario's disruption regime).")
         + " A rate of trouble here is not a rate in service.",
+        "<b>Weather's risk to the vehicles is an assumption.</b> The world's own hazards (sim/world-hazards.toml: "
+        "control lost in a gust, a strike low down in a gust or fog) and some faults run at rates no published count "
+        "gives for these aircraft"
+        + (": " + "; ".join(_e(c) for c in assumed) + " are assumed or judged" if assumed else "")
+        + ". Each hazard's basis, source and the range a sweep can run are in each run's disruption regime.",
         "<b>The officer prompt was tuned on seeds 11 to 13.</b> An evaluation of the AI officer runs on held-out seeds "
         "(21 to 30 in batches/officer-measure-ai.toml); a run on a tuning seed is flagged at the top of the page.",
         "<b>Decision losses leak.</b> The precedence charges each parcel to one cause, so some of what waiting for a "

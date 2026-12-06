@@ -211,12 +211,14 @@ def slim_model_call(rec: dict[str, Any]) -> dict[str, Any]:
 
 
 def slim_truth(sample: dict[str, Any]) -> dict[str, Any]:
-    # `battery_true_pct` (the pack's true charge, beside the gauge's `battery_pct`), `down` (the
+    # `battery_true_pct` (the pack's true charge of its rating, beside the gauge's `battery_pct`),
+    # `battery_health`, `emergency`, `came_down` (each time it came down: the `down` records), `down` (the
     # vehicle came down: how, when) and `over_people` are the truth the stand-ins add (2026-12-06);
     # a run from before has none of them
     keep = ("uid", "callsign", "lat", "lon", "alt_m", "mode", "armed", "speed_mps", "battery_consumed_mah",
             "battery_capacity_mah", "battery_pct", "battery_true_pct", "in_air", "failsafe", "agl_m", "platform",
-            "link_blocked", "aground", "spoofed", "nav_err_m", "traffic_nearest", "down", "over_people")
+            "link_blocked", "aground", "spoofed", "nav_err_m", "traffic_nearest", "down", "came_down", "over_people",
+            "battery_health", "emergency", "crashed")
     return {
         "t": sample.get("t"),
         "wall": sample.get("wall"),

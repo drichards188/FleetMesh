@@ -427,8 +427,14 @@ to `capacity`. Its **causes** are then:
   on a vehicle, hub or parcel the event names (all of them when it names none), at a material span
   or one of its own moments inside the event's time (its `duration_s`, and `after_s` more for what
   follows from it). An event's `where` picks records by their fields (read from the record's
-  `data` first), and its fields may be in the record or its `data`. The injected faults come first
-  in the precedence.
+  `data` first), `unless` drops records with any of the values it names (a fault's miss, which
+  never charges), and its fields may be in the record or its `data`. The injected faults come
+  first in the precedence. From causes.toml version 4 (2026-12-06) the world's own hazards
+  (sim/world-hazards.toml) charge too: `wind_upset` (control lost in a gust) and `weather_strike`
+  (`gust_low_strike`, `fog_low_strike`: struck low down in a gust or fog); a vehicle down with no
+  strike (`battery_exhausted`, a pack run out in the air; `forced_landing`, a failsafe's landing
+  away from home no strike set off) is `in_flight`. A vehicle's `down` record charges the cause of
+  its type, as its strike does.
 
 It is **charged** to, in this order: what **failed** it (the end of the order its failure record
 names, else how it ended: [[failure]]), unless a log event ranked above that touched it; else the
@@ -840,11 +846,14 @@ weaker than its gauge runs out while the gauge still shows charge), else `batter
 several samples counts once.
 
 **Every vehicle that came down is a vehicle lost (measure-10).** `vehicles_lost` lists each vehicle
-once, with when it was first known, how and from which records: the truth's own (a vehicle's `down`
-record; its battery empty while airborne), the bridge's (rules 21's `delivery.event` of kind `down`;
-a `vehicle_down` issue; `node.lost`), and an injected fault that brings one down (a `disruption`
-event of a type in `DOWN_TYPES`: motor loss, obstacle strike, common mode, false landing, flight
-termination, parachute, at its strike). measure-9 counted only a battery run empty and a
+once, with when it was first known, how and from which records: the truth's own (a vehicle's
+`came_down` list, the world model's `down` records with their `t_s`, `type` and `down.how`, or a
+`down` field; its battery empty while airborne), the bridge's (rules 21's `delivery.event` of kind
+`down`; a `vehicle_down` issue; `node.lost`), and the injected fault's own record of it (a
+`disruption` event with `phase = "down"`; in a log from before those, the strike of a type in
+`DOWN_TYPES`: motor loss, obstacle strike, common mode, false landing, flight termination,
+parachute). A **miss** (`phase = "miss"`: the strike found its vehicle on the ground) is logged only
+so arms can be compared and is never a loss, a cause or a strike. measure-9 counted only a battery run empty and a
 `node.lost`, so a drone brought down by a fault and recovered by parachute was no harm at all.
 Each is tier 2 and is also priced at replacement and retrieval (section 8.5): the same event in two
 places, which every page says. It is tier 1 when it came down over people; the run knows that only
@@ -1216,7 +1225,13 @@ placed faults' types, or what it draws) with what the log says struck, by type a
 run.json's `disruption_regime` (or `disruption`) where a run says what was injected (measure-9),
 else null. Planted prevalence is null: not logged yet. From measure-10: `orders_until_s`, `drain_s`,
 `rate_s`, `scored_to_end_only`, `short_run` (section 1) and `officer_off_watch_before_end` (section
-3.7).
+3.7). The regime (from the runner of 2026-12-06) includes the world's own hazards
+(sim/world-hazards.toml, or `FLEETMESH_WORLD_HAZARDS`; a scenario's hazard of the same id replaces
+one, a rate of 0 turns it off), each with its `basis` (measured, derived, assumed, judgement),
+`rate_low`, `rate_high`, `when` and `flight_s`; `assumed_rates` lists those whose basis is assumed
+or judgement, and every report prints them ("an assumed rate"), as it prints each compressed
+hazard ("drawn at N times the real rate", or "an assumed rate"). The log's counts add
+`missed_by_type` (strikes that found their vehicle on the ground) and `came_down_by_type`.
 
 ## 8. Operating cost and margin (`cost`; evaluation.md section 1)
 
