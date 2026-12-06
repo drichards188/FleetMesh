@@ -260,9 +260,29 @@ def present(t: Table, h: History, extra: list[tuple[float, str, str]] = ()) -> d
 
 # ---- moments from the rest of the log (a lost vehicle, an injected fault) ----------------------------
 
-def _ms(rec: dict[str, Any], key: str, t0: int) -> float | None:
+def _field(rec: dict[str, Any], key: str) -> Any:
+    """A record's field, or its `data`'s (a `delivery.event` keeps what it says there)."""
     v = rec.get(key)
+    if v is None and isinstance(rec.get("data"), dict):
+        v = rec["data"].get(key)
+    return v
+
+
+def _ms(rec: dict[str, Any], key: str, t0: int) -> float | None:
+    v = _field(rec, key) if key != "t" else rec.get(key)
     return (float(v) - t0) / 1000.0 if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+def _wanted(rec: dict[str, Any], where: dict[str, Any]) -> bool:
+    """Whether a record has every field `where` asks for (a value or a list of values; "*": any),
+    read from its `data` first (a `delivery.event`'s own `type` is its record type's)."""
+    data = rec.get("data") if isinstance(rec.get("data"), dict) else {}
+    for k, want in (where or {}).items():
+        v = data[k] if k in data else rec.get(k)
+        wants = want if isinstance(want, list) else [want]
+        if v is None or ("*" not in wants and str(v) not in {str(w) for w in wants}):
+            return False
+    return True
 
 
 def _names(rec: dict[str, Any], fields: list[str]) -> set[str]:
@@ -287,15 +307,19 @@ def log_events(t: Table, records: list[dict[str, Any]], t0: int) -> list[dict[st
         for r in records:
             if r.get("type") != spec["type"] or ("kind" in spec and r.get("kind") != spec["kind"]):
                 continue
+            if not _wanted(r, spec.get("where") or {}):
+                continue
             ts = _ms(r, "t", t0)
             if ts is None:
                 continue
             end = next((x for x in (_ms(r, f, t0) for f in spec.get("end_fields") or []) if x is not None), None)
             if end is None:
-                dur = next((float(r.get(f)) for f in spec.get("duration_fields") or []
-                            if isinstance(r.get(f), (int, float))), None)
+                dur = next((float(_field(r, f)) for f in spec.get("duration_fields") or []
+                            if isinstance(_field(r, f), (int, float))), None)
                 end = ts + dur if dur is not None else ts
-            detail = str(r.get(spec["detail_field"]) or spec.get("detail") or spec["cause"]) if spec.get("detail_field") \
+            # what follows from it a while after it ends (a failsafe's return, an order that fails)
+            end += float(spec.get("after_s") or 0.0)
+            detail = str(_field(r, spec["detail_field"]) or spec.get("detail") or spec["cause"]) if spec.get("detail_field") \
                 else str(spec.get("detail") or spec["cause"])
             out.append({"t": ts, "end": end, "cause": str(spec["cause"]), "detail": detail,
                         "uids": _names(r, spec.get("uid_fields") or []),
@@ -305,12 +329,13 @@ def log_events(t: Table, records: list[dict[str, Any]], t0: int) -> list[dict[st
 
 
 def _aboard(p: ParcelRec, uid: str, ts: float) -> bool:
-    """Whether the parcel was aboard vehicle `uid` at `ts`."""
+    """Whether the parcel was aboard vehicle `uid` at `ts`. A failure leaves it where it was: a
+    parcel failed with its vehicle (lost aboard one that came down) is still aboard it."""
     on = False
     for e in p.events:
         if e["t"] > ts:
             break
-        if e["kind"] == "parcel" and e.get("uid") == uid:
+        if e["kind"] == "parcel" and e.get("uid") == uid and e["state"] != "failed":
             on = e["state"] == "loaded"
     return on
 

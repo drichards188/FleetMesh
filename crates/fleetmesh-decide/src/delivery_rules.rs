@@ -392,6 +392,21 @@ pub fn order(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -> Vec
             };
         };
         let pos = v.position.as_ref().map(|p| p.value);
+        // rules 21: a vehicle that reported its propulsion lost (it came down: a motor lost, its
+        // parachute out, its crash check, its motors stopped in the air) is not moved by an order
+        // until it is recovered; a hold, a landing or an abort are its own
+        if cfg.at_least(crate::rules::FAULT_RESPONSE_SINCE)
+            && let Some(d) = v.damage.as_ref().filter(|d| d.value.mobility)
+            && matches!(
+                kind,
+                TaskKind::Pickup | TaskKind::Deliver | TaskKind::Reroute | TaskKind::ReturnToHub | TaskKind::Rtl | TaskKind::SwapBattery
+            )
+        {
+            x.refuse(
+                "ORDER_VEHICLE_DOWN",
+                format!("{uid} reported {} (it came down): no order moves it until it is recovered", d.value.describe()),
+            );
+        }
         // rules 5: a pickup or a return may name a point within the hub (a vehicle's stand, or the
         // pad automation gave it); before, the hub's own point
         let stands = cfg.at_least(crate::rules::HUB_SEQUENCING_SINCE);

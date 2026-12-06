@@ -24,6 +24,8 @@ pub struct Link {
     buf: Vec<u8>,
     /// Every frame handed to the socket since [`Link::capture`], for a test to read.
     captured: Option<Vec<Vec<u8>>>,
+    /// The radio is out (a `link_dropout`, hazard.rs): nothing goes out, the sequence runs on.
+    pub muted: bool,
 }
 
 impl Link {
@@ -34,6 +36,7 @@ impl Link {
             seq: 0,
             buf: Vec::with_capacity(280),
             captured: None,
+            muted: false,
         }
     }
 
@@ -58,6 +61,10 @@ impl Link {
 
     /// Fire and forget, like a radio: a bridge that isn't up yet just misses it.
     pub fn send(&mut self, msg: &MavMessage) {
+        if self.muted {
+            self.seq = self.seq.wrapping_add(1);
+            return;
+        }
         let header = MavHeader {
             system_id: self.sysid,
             component_id: AUTOPILOT_COMPID,
@@ -77,6 +84,10 @@ impl Link {
     /// COMMAND_ACK for a command id the dialect has no name for: rust-mavlink can't encode
     /// such a MavCmd, so the frame is assembled here (same layout and CRC as write_v2_msg).
     pub fn send_ack_for_id(&mut self, command: u16, result: MavResult, to: (u8, u8)) {
+        if self.muted {
+            self.seq = self.seq.wrapping_add(1);
+            return;
+        }
         let mut payload = [0u8; 10];
         payload[..2].copy_from_slice(&command.to_le_bytes());
         payload[2] = result as u8;

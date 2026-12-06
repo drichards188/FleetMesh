@@ -60,6 +60,14 @@ pub struct VehicleConfig {
     /// autopilot would send it. None: it reports no count, as before.
     #[serde(default)]
     pub passengers: Option<u32>,
+    /// Its platform's catalog key (sim/platforms.toml, `delivery_drone`), as sim/swarm.py writes
+    /// it: which of the scenario's hazards can strike it (hazard.rs).
+    #[serde(default)]
+    pub platform: Option<String>,
+    /// The charge its pack starts with, % (a fleet unit's `battery_pct`, sim/swarm.py: a vehicle
+    /// part way through its shift); None: full.
+    #[serde(default)]
+    pub battery_pct: Option<f64>,
 }
 
 /// What a stand-in simulates for a platform with no `endurance_h` in `sim/platforms.toml`. The

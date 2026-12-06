@@ -461,6 +461,56 @@ def scenario_info(name: str) -> dict:
             "epoch": at.timestamp(), "at": sc["at"]}
 
 
+def disruption_regime(scenario_dir: Path) -> dict:
+    """What a scenario's events file puts on the world (docs/design/disruptions.md section 3), for
+    run.json: each background hazard with its rate, what it is per, its source and confidence, and
+    its compression (`compress`: drawn at that many times the real rate, said in every report);
+    the placed faults, the obstacles and the scripted set pieces. The draws themselves are in the
+    audit log (`delivery.event` kind `disruption`), never here."""
+    try:
+        sc = tomllib.loads((scenario_dir / "scenario.toml").read_text())
+        ev = tomllib.loads((scenario_dir / sc.get("events", "events.toml")).read_text())
+    except (OSError, tomllib.TOMLDecodeError) as e:
+        return {"error": f"{type(e).__name__}: {e}"}
+    keys = ("vehicle", "link", "gnss", "delivery", "hub", "restriction", "weather")
+
+    def effect(t: dict) -> str | None:
+        return next((f"{k} = {v}" for k, v in (t.get("effect") or {}).items() if k in keys), None)
+
+    hazards = [{"id": h.get("id"), "type": h.get("type"), "per": h.get("per"), "rate": h.get("rate"),
+                "compress": float(h.get("compress", 1)), "platforms": h.get("platforms"), "effect": effect(h),
+                "source": h.get("source"), "confidence": h.get("confidence")}
+               for h in ev.get("hazard") or []]
+    faults = [{"id": f.get("id"), "type": f.get("type"), "at_s": f.get("at_s"), "cause": f.get("cause"),
+               "uids": f.get("uids"), "hub": f.get("hub"), "parcel": f.get("parcel"), "effect": effect(f)}
+              for f in ev.get("fault") or []]
+    compressed = [h for h in hazards if h["compress"] != 1.0]
+    # the run's disruption by type, for the page for experts' sections (eval/measure/expert.py):
+    # its placed faults, an obstacle, a set piece that names its cause; else what it draws
+    def set_piece(e: dict) -> str:
+        g = (e.get("gnss") or {}).get("effect")
+        return {"jam": "gnss_jam", "spoof": "gnss_spoof", "degrade": "gnss_degraded"}.get(g) or (
+            "link_cut" if e.get("cut") else "link_degraded")
+    placed = sorted({str(f.get("type") or (f.get("effect") or "unknown")) for f in faults}
+                    | ({"obstacle_strike"} if ev.get("obstacle") else set())
+                    | {set_piece(e) for e in ev.get("event") or [] if e.get("cause")})
+    kind = ("+".join(placed) if placed else
+            "drawn: " + ", ".join(f"{h['type'] or h['id']}" + (f" x{h['compress']:g}" if h["compress"] != 1.0 else "")
+                                  for h in hazards) if hazards else None)
+    return {
+        "type": kind,
+        "hazards": hazards,
+        "faults": faults,
+        "obstacles": [{"id": o.get("id"), "top_m": o.get("top_m"), "from_s": o.get("from_s")} for o in ev.get("obstacle") or []],
+        "set_pieces": len(ev.get("event") or []) + len(ev.get("dropzone_event") or []),
+        # said in every report: a compressed hazard raises the prevalence of trouble
+        "compression": [f"{h['id']} drawn at {h['compress']:g} times the real rate" for h in compressed],
+        "regime": ("background hazards at real rates" if hazards and not compressed else
+                   "background hazards, some compressed" if compressed else
+                   "placed faults only" if faults or ev.get("obstacle") else "set pieces only"),
+    }
+
+
 def port_block(slot: int) -> dict:
     slot = int(slot) % PORT_SLOTS
     vehicle = 20000 + 2000 * slot
@@ -855,6 +905,11 @@ def run_episode(cfg: RunConfig) -> dict:
             scenario_dir = sc["dir"]
         seed = sc["seed"] if cfg.seed is None else int(cfg.seed)
         info["seed"] = seed
+        # what the scenario puts on the world, and at what compression (stated in every report)
+        info["disruptions"] = disruption_regime(Path(scenario_dir))
+        # its type, where the run has one (eval/measure/expert.py groups the runs by it)
+        if info["disruptions"].get("type"):
+            info["disruption"] = {"type": info["disruptions"]["type"], "seed": seed}
         info["scenario_seed"] = sc["seed"]
         info["duration_s"] = sc["duration_s"]
         end_s = sc["duration_s"] if cfg.end_s is None else float(cfg.end_s)

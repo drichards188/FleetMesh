@@ -394,6 +394,10 @@ pub struct VehicleEvent {
     pub text: String,
 }
 
+/// Rules 21: an aircraft that disarms at least this high above its home came down: no landing
+/// disarms it there, m.
+pub const DISARM_ALOFT_M: f64 = 5.0;
+
 /// Rules 25: what a vehicle reported damaged in itself, and when (the bridge's clock, s): first
 /// and latest (a damaged vehicle repeats its report every 30 s).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
@@ -402,18 +406,42 @@ pub struct DamageReport {
     pub payload_loss: bool,
     pub since: f64,
     pub last: f64,
+    /// Rules 21: how it said it came down, in the autopilot's own words (a thrust loss, its
+    /// parachute out, its crash check, its motors stopped in the air), and where it was then.
+    pub how: Option<&'static str>,
+    pub at: Option<(f64, f64)>,
 }
 
 impl DamageReport {
     /// The damage a STATUSTEXT reports, if it is a damage report (`DAMAGE mobility: ...`,
     /// `DAMAGE payload_loss: ...`): (mobility, payload_loss).
     pub fn parse(text: &str) -> Option<(bool, bool)> {
+        if Self::came_down(text).is_some() {
+            return Some((true, false));
+        }
         let rest = text.strip_prefix("DAMAGE ")?;
         let word = rest.split(|c: char| c == ':' || c.is_whitespace()).next()?;
         match word {
             "mobility" => Some((true, false)),
             "payload_loss" => Some((false, true)),
             _ => None,
+        }
+    }
+
+    /// Rules 21: whether a STATUSTEXT is ArduPilot's own word that the vehicle lost its
+    /// propulsion and is coming down, and which: Copter's thrust loss check ("Potential Thrust
+    /// Loss (n)"), AP_Parachute's release ("Parachute: Released"), a crash check that disarmed
+    /// ("Crash: Disarming", ArduPlane's "Crash detected").
+    pub fn came_down(text: &str) -> Option<&'static str> {
+        let t = text.to_ascii_lowercase();
+        if t.contains("thrust loss") {
+            Some("a thrust loss (Potential Thrust Loss)")
+        } else if t.starts_with("parachute") && t.contains("release") {
+            Some("its parachute released")
+        } else if t.starts_with("crash") {
+            Some("its crash check (Crash: Disarming)")
+        } else {
+            None
         }
     }
 
@@ -468,9 +496,26 @@ impl Vehicle {
                 }
                 self.system_status = Some(m.system_status);
                 self.seen.heartbeat = Some(clock::wall());
-                self.armed = m
-                    .base_mode
-                    .contains(apm::MavModeFlag::MAV_MODE_FLAG_SAFETY_ARMED);
+                let armed = m.base_mode.contains(apm::MavModeFlag::MAV_MODE_FLAG_SAFETY_ARMED);
+                // rules 21: an aircraft whose motors stop while it is well up in the air came down
+                // (a land detector that tripped in the air, a parachute's release): its damage fact
+                if self.armed && !armed && self.airborne() && self.alt_rel.is_some_and(|a| a >= DISARM_ALOFT_M) {
+                    let now = clock::wall();
+                    let at = self.pos;
+                    let d = self.damage.get_or_insert(DamageReport { since: now, ..DamageReport::default() });
+                    let new = !d.mobility;
+                    d.mobility = true;
+                    d.last = now;
+                    if d.how.is_none() {
+                        (d.how, d.at) = (Some("its motors stopped in the air"), at);
+                    }
+                    let what = d.describe();
+                    if new {
+                        let text = format!("disarmed {:.0} m up: reports {what}", self.alt_rel.unwrap_or(0.0));
+                        self.push_event("damage", text);
+                    }
+                }
+                self.armed = armed;
             }
             MavMessage::GLOBAL_POSITION_INT(m) => {
                 if m.lat == 0 && m.lon == 0 {
@@ -633,7 +678,11 @@ impl Vehicle {
                 // only refreshes it
                 if let Some((mobility, payload_loss)) = DamageReport::parse(&text) {
                     let now = clock::wall();
-                    let d = self.damage.get_or_insert(DamageReport { since: now, ..DamageReport::default() });
+                    let (how, at) = (DamageReport::came_down(&text), self.pos);
+                    let d = self.damage.get_or_insert(DamageReport { since: now, how, at, ..DamageReport::default() });
+                    if d.how.is_none() {
+                        (d.how, d.at) = (how, at);
+                    }
                     let new = (mobility && !d.mobility) || (payload_loss && !d.payload_loss);
                     d.mobility |= mobility;
                     d.payload_loss |= payload_loss;
@@ -1228,6 +1277,24 @@ mod tests {
         assert_eq!(kinds, vec![("damage", true), ("damage", true), ("statustext", false)]);
         assert!(v.events[1].text.ends_with("reports propulsion lost and payload out of action"), "{}", v.events[1].text);
         assert_eq!(DamageReport::parse("DAMAGE destroyed"), None);
+    }
+
+    /// Rules 21: ArduPilot's own words that a vehicle came down are its damage fact, and so is an
+    /// aircraft whose motors stop well up in the air; a landing's disarm on the ground is not.
+    #[test]
+    fn coming_down_in_the_autopilots_own_words_is_a_damage_fact() {
+        let text = |s: &str| {
+            MavMessage::STATUSTEXT(apm::STATUSTEXT_DATA { severity: apm::MavSeverity::MAV_SEVERITY_EMERGENCY, text: mav::char_array(s), ..Default::default() })
+        };
+        for (t, how) in [("Potential Thrust Loss (1)", "thrust"), ("Parachute: Released", "parachute"), ("Crash: Disarming", "crash")] {
+            let mut v = Vehicle::default();
+            v.apply(&text(t), &[], 0.0);
+            let d = v.damage.expect(t);
+            assert!(d.mobility && d.how.is_some_and(|h| h.contains(how)), "{t}: {d:?}");
+        }
+        let mut v = Vehicle::default();
+        v.apply(&text("Disarming motors"), &[], 0.0);
+        assert!(v.damage.is_none(), "a landing's words are not");
     }
 
     #[test]

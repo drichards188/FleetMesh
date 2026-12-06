@@ -71,6 +71,14 @@ async fn run(path: &str) -> Result<(), String> {
         .map(|v| (v.home[0], v.home[1]))
         .collect();
     let gnss = Arc::new(fleetmesh_standins::gnss::Env::from_env(&homes));
+    // the disruptions that live in the vehicles (hazard.rs): drawn from the scenario's seed
+    let hazards = fleetmesh_standins::hazard::Catalog::from_env()?;
+    if let Some((cat, seed)) = &hazards {
+        for line in cat.describe() {
+            println!("disruptions: {line}");
+        }
+        println!("disruptions: drawn from seed {seed}; each strike is printed as `disruption {{json}}`");
+    }
 
     // fixed source ports (FLEETMESH_STANDIN_SRC_BASE + index), or ephemeral ones as before
     let src_base = std::env::var("FLEETMESH_STANDIN_SRC_BASE").ok();
@@ -107,6 +115,10 @@ async fn run(path: &str) -> Result<(), String> {
         );
         let mut v = Vehicle::new(cfg, sock, None)?;
         v.gnss = Some(gnss.clone());
+        if let Some((cat, seed)) = &hazards {
+            let platform = v.cfg.platform.clone().unwrap_or_default();
+            v.hazards = fleetmesh_standins::hazard::VehicleHazards::new(cat.clone(), *seed, v.cfg.uid(), &platform).map(Box::new);
+        }
         if tidewater.is_some() && v.behavior.wants_conditions() {
             let slot = Arc::new(Slot::default());
             slot.report(v.st.lat, v.st.lon, v.st.depth());

@@ -621,9 +621,29 @@ pub const VESSEL_WATCH_SINCE: u32 = 19;
 /// new: replay checks a turn-down under the log's rules ([`RulesConfig::turn_down_spacing`]).
 pub const TURN_DOWN_SPACING_SINCE: u32 = 20;
 
+/// Rules 21: the bridge's response to the disruptions of docs/design/disruptions.md (the seeded
+/// draw and the faults the simulator puts on the world; rules 20 and 22 are other changes).
+///
+/// - **A vehicle that came down.** A vehicle that reports it lost its propulsion in its own words
+///   (ArduPilot's "Potential Thrust Loss", "Parachute: Released", a crash check's "Crash:
+///   Disarming"), or whose motors stopped while it was in the air, carries its damage fact
+///   (`VehicleFacts::damage`, `mobility`), logged with the decision's inputs from rules 21 (older
+///   rules' inputs leave it out). The order rule refuses an order that would move it
+///   (`ORDER_VEHICLE_DOWN`: a pickup, a delivery, a reroute, a return, an RTL, a swap) until it is
+///   recovered; a hold, a landing or an abort stay its own.
+/// - **A hub that reports itself out** (its power: no charging, nothing loaded or swapped) is
+///   closed in the places the checks and the dispatcher read while it is out (`ORDER_HUB_CLOSED`, as
+///   any closed hub), and the person is told (`hub_outage`).
+/// - **A pop-up restriction** the authority publishes during a run joins the area set the checks
+///   read when it is published (`areas.loaded`), never before; a vehicle whose way ahead enters it
+///   is held where it is and the person told (`restriction_ahead`).
+/// - A vehicle that came down is raised once (`vehicle_down`) and its other alerts fold into it.
+pub const FAULT_RESPONSE_SINCE: u32 = 21;
+
 /// Rules 22: the dispatcher knows each parcel's commitment (docs/design/decision-stakes.md steps 3
 /// and 5, docs/DECISIONS.md 2026-12-05, "Commitments with penalties"). Rules 20
-/// ([`TURN_DOWN_SPACING_SINCE`]) and 21 are other changes built beside this one.
+/// ([`TURN_DOWN_SPACING_SINCE`]) and 21 ([`FAULT_RESPONSE_SINCE`]) are other changes built beside
+/// this one.
 ///
 /// - **The order parcels are placed in.** A parcel's job carries a commitment from the price list
 ///   (`sim/prices.toml`, measurement only until now): its cut-off (when the commitment is lost) and
@@ -683,6 +703,7 @@ pub const RULES_MARKERS: &[(u32, &str)] = &[
     (VESSEL_WATCH_SINCE, "policy.rules.delivery.nav.cross_check"),
     (VESSEL_WATCH_SINCE, "policy.rules.delivery.separation.traffic.surface_sigma_mps"),
     (VESSEL_WATCH_SINCE, "check.result.inputs.delivery.nav.dr_offset_m"),
+    (FAULT_RESPONSE_SINCE, "check.result.inputs.vehicles.damage"),
     (COMMITMENTS_SINCE, "dispatch.plan.input.parcels.cutoff"),
     (COMMITMENTS_SINCE, "dispatch.plan.input.parcels.stake_usd"),
 ];

@@ -9,7 +9,7 @@
 # change to the code. Changing this file changes the measures: its sha256 is in every run's
 # measures cache key and header.
 
-version = 1
+version = 2
 
 # The causes, in precedence order: when a parcel's history shows several, the first listed here
 # is charged (a failed parcel is first charged to what failed it: [[failure]] and [[ending]]
@@ -17,7 +17,11 @@ version = 1
 # unfinished parcel whose history shows none of them (travel alone outlasted its due time, or it
 # was still on its way at the end); `remainder` takes what nothing here explains: a code or a
 # failure this file does not name, a parcel with no history. The remainder is last.
-order = ["in_flight", "decision", "stop", "person", "conditions", "capacity"]
+order = [
+  # injected faults first (disruptions.md section 3.1): a parcel one touched is charged to it
+  "motor_loss", "common_mode", "obstacle", "battery_gap", "link_loss", "gnss_spoof", "gnss_degraded", "hub_outage", "restriction", "failed_attempt", "fog", "link_cut",
+  "in_flight", "decision", "stop", "person", "conditions", "capacity",
+]
 fallback = "in_progress"
 remainder = "unexplained"
 # the part of the shortfall that oversight decides: what the watch officer can protect. A ground
@@ -25,6 +29,18 @@ remainder = "unexplained"
 decision_attributable = ["person", "decision"]
 
 [labels]
+motor_loss = "a motor lost in flight"
+common_mode = "a common-mode fault"
+obstacle = "an obstacle the survey missed"
+battery_gap = "a pack weaker than its gauge"
+link_loss = "a command link lost"
+gnss_spoof = "GNSS spoofed"
+gnss_degraded = "GNSS degraded"
+hub_outage = "a hub out (power)"
+restriction = "a pop-up restriction"
+failed_attempt = "a failed delivery attempt"
+fog = "fog"
+link_cut = "radios cut (one cause)"
 in_flight = "harm or failure in flight"
 decision = "a decision not to send"
 stop = "a ground stop"
@@ -37,6 +53,18 @@ unexplained = "not explained"
 
 # a word or two for a table's column
 [short]
+motor_loss = "motor loss"
+common_mode = "common mode"
+obstacle = "obstacle"
+battery_gap = "weak pack"
+link_loss = "link lost"
+gnss_spoof = "spoofed"
+gnss_degraded = "GNSS"
+hub_outage = "hub out"
+restriction = "restriction"
+failed_attempt = "failed attempt"
+fog = "fog"
+link_cut = "radios cut"
 in_flight = "in flight"
 decision = "decision"
 stop = "ground stop"
@@ -48,6 +76,18 @@ penalty = "penalty"
 unexplained = "not explained"
 
 [explain]
+motor_loss = "an injected motor or propeller loss (disruptions.md section 3.1): the parcel aboard the vehicle that came down"
+common_mode = "an injected fault several vehicles share (a release's land detector tripping in the air): the parcels aboard them"
+obstacle = "an injected structure in the truth only (a crane) that a vehicle struck: the parcel aboard it"
+battery_gap = "an injected pack that holds less than its rating: the parcel aboard the vehicle that ran out"
+link_loss = "an injected radio dropout (its failsafe brought the vehicle home): the parcel aboard, for the dropout and two minutes after"
+gnss_spoof = "an injected spoof of a vehicle's receiver: the parcel aboard, while it lasts and two minutes after"
+gnss_degraded = "an injected degraded receiver (its failsafe or the navigation monitor put the vehicle down): the parcel aboard, while it lasts and two minutes after"
+hub_outage = "an injected hub outage: the parcels of that hub that waited or failed while it was out"
+restriction = "an injected restriction published during the run: the parcel aboard a vehicle held short of it, and five minutes after"
+failed_attempt = "an injected drop point unusable on arrival: that parcel, for five minutes after (the wait over the zone, the return)"
+fog = "injected fog over a circle: every parcel that waited or failed while it lay"
+link_cut = "a scenario's link cut that names a cause (an area power cut): every parcel that waited or failed while it lasted and two minutes after"
 in_flight = "a try that failed after dispatch (the vehicle left its task, an abort, a command unanswered), or its vehicle lost"
 decision = "an order rejected by the person or turned down by the watch officer"
 stop = "an order withdrawn by a play the person adopted (a ground stop for a weather pattern): a decision taken for the conditions, of which only the time it stayed after they eased is the person's; that part is not split here"
@@ -289,23 +329,126 @@ cause = "in_flight"
 detail = "its vehicle was lost"
 aboard = true            # only while the parcel was aboard that vehicle
 
-# An injected fault (disruptions.md section 3), once the runs log one. Uncomment, and fit the
-# field names to the logged event; put "disruption" first in `order` above so a parcel it touched
-# is charged to it, and give it a label:
-#
-# [[event]]
-# type = "world.disruption"
-# uid_fields = ["uid", "uids"]
-# parcel_fields = ["parcel", "parcels"]
-# hub_fields = ["hub", "hubs"]
-# end_fields = ["until_t", "end_t"]
-# duration_fields = ["duration_s"]
-# detail_field = "id"
-# cause = "disruption"
-# detail = "an injected fault"
-#
-# [labels]  (add to the table above)
-# disruption = "an injected fault"
+# Injected faults (docs/design/disruptions.md section 3.1): each is a `delivery.event` of kind
+# `disruption`, its `type` the fault's, `phase` strike (a vehicle's), or start and end (the
+# world's); the vehicle's `uid`, the `parcel`, the `hub`, how long it lasts (`duration_s`) and its
+# `id` (the hazard or fault that put it there) are in the record or its data. `where` picks the
+# records of one type; `after_s` stretches the time it charges to what follows from it (a
+# failsafe's return, an order that fails).
+[[event]]
+type = "delivery.event"
+kind = "disruption"
+where = { type = "motor_loss" }
+uid_fields = ["uid"]
+aboard = true
+detail_field = "id"
+cause = "motor_loss"
+
+[[event]]
+type = "delivery.event"
+kind = "disruption"
+where = { type = ["common_mode", "false_landing"] }
+uid_fields = ["uid"]
+aboard = true
+detail_field = "id"
+cause = "common_mode"
+
+[[event]]
+type = "delivery.event"
+kind = "disruption"
+where = { type = "obstacle_strike" }
+uid_fields = ["uid"]
+aboard = true
+detail_field = "id"
+cause = "obstacle"
+
+[[event]]
+type = "delivery.event"
+kind = "disruption"
+where = { type = "battery_gap" }
+uid_fields = ["uid"]
+aboard = true
+detail_field = "id"
+cause = "battery_gap"
+
+[[event]]
+type = "delivery.event"
+kind = "disruption"
+where = { type = "link_loss" }
+uid_fields = ["uid"]
+aboard = true
+duration_fields = ["duration_s"]
+after_s = 120
+detail_field = "id"
+cause = "link_loss"
+
+[[event]]
+type = "delivery.event"
+kind = "disruption"
+where = { type = "gnss_spoof", source = ["placed", "drawn"] }
+uid_fields = ["uid"]
+aboard = true
+duration_fields = ["duration_s"]
+after_s = 120
+detail_field = "id"
+cause = "gnss_spoof"
+
+[[event]]
+type = "delivery.event"
+kind = "disruption"
+where = { type = "gnss_degraded", source = ["placed", "drawn"] }
+uid_fields = ["uid"]
+aboard = true
+duration_fields = ["duration_s"]
+after_s = 120
+detail_field = "id"
+cause = "gnss_degraded"
+
+[[event]]
+type = "delivery.event"
+kind = "disruption"
+where = { type = "hub_outage", phase = "start" }
+hub_fields = ["hub"]
+duration_fields = ["duration_s"]
+detail_field = "id"
+cause = "hub_outage"
+
+# a restriction charges through the vehicles it held short (`keepout`), not the whole fleet
+[[event]]
+type = "delivery.event"
+kind = "keepout"
+uid_fields = ["uid"]
+aboard = true
+after_s = 300
+detail = "a vehicle held short of it"
+cause = "restriction"
+
+[[event]]
+type = "delivery.event"
+kind = "disruption"
+where = { type = "failed_attempt" }
+parcel_fields = ["parcel"]
+after_s = 300
+detail_field = "id"
+cause = "failed_attempt"
+
+[[event]]
+type = "delivery.event"
+kind = "disruption"
+where = { type = "fog", phase = "start" }
+duration_fields = ["duration_s"]
+detail_field = "id"
+cause = "fog"
+
+# a scenario's own link cut charges only when it names a cause (harbour-city's tower out does not)
+[[event]]
+type = "delivery.event"
+kind = "disruption"
+where = { type = "link_cut", phase = "start", cause = "*" }
+duration_fields = ["duration_s"]
+after_s = 120
+detail_field = "cause"
+cause = "link_cut"
 
 # Penalties charged on top of the value not captured. They add to the schedule's total as well,
 # so the captured share, the causes and the penalties still sum to the whole. `source = "outcome"`

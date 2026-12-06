@@ -15,6 +15,7 @@ use crate::conditions::{Sample, Slot};
 use crate::config::VehicleConfig;
 use crate::failsafe::Failsafes;
 use crate::geo::{Gauss, M_PER_DEG, wrap180};
+use serde_json::json;
 use crate::gnss::{self, Reception};
 use crate::kinematics::{Out, State};
 use crate::link::{self, Inbound, Link};
@@ -62,6 +63,9 @@ pub struct Vehicle {
     pub yaw_rate: f64,
     /// came down without power
     pub crashed: bool,
+    /// The disruptions that live in it (hazard.rs): its draws from the scenario's seed, the faults
+    /// placed on it, the obstacles it can strike; None: nothing can.
+    pub hazards: Option<Box<crate::hazard::VehicleHazards>>,
     /// the payload gripper: None neutral (nothing grabbed yet), Some(true) grabbed (a parcel
     /// aboard), Some(false) released. Reported as the gripper servo's PWM (SERVO_OUTPUT_RAW).
     pub gripper: Option<bool>,
@@ -165,6 +169,11 @@ impl Vehicle {
             Reception::none()
         };
         let link = Link::new(sock, cfg.sysid());
+        // a pack part used at the start (the unit's `battery_pct`)
+        let mut battery = Battery::default();
+        if let Some(pct) = cfg.battery_pct {
+            battery.consumed_mah = params.f("BATT_CAPACITY", 0.0) * (1.0 - pct.clamp(0.0, 100.0) / 100.0);
+        }
         let mut mission = Mission::default();
         mission.cfg.firmware = firmware;
         // a starting task casts it off: it holds its station armed
@@ -178,7 +187,7 @@ impl Vehicle {
             params,
             streams: Streams::default(),
             nav,
-            battery: Battery::default(),
+            battery,
             fs: Failsafes::default(),
             link,
             started: Instant::now(),
@@ -189,6 +198,7 @@ impl Vehicle {
             rx,
             yaw_rate: 0.0,
             crashed: false,
+            hazards: None,
             gripper: None,
             moored,
             acoustic_next: 0.0,
@@ -343,13 +353,24 @@ impl Vehicle {
             s.current_north = Some(0.0);
         }
         self.check_failsafes(now);
+        // the disruptions due this step (hazard.rs)
+        self.hazard_step(now, dt);
 
-        // a flat battery drives nothing: the behavior sees an unpowered vehicle
+        // a flat battery drives nothing: the behavior sees an unpowered vehicle; nor does one
+        // whose propulsion is gone (a motor loss, a false landing, an obstacle struck)
         let flat = self.flat();
+        let down = self.hazards.as_ref().is_some_and(|h| h.down);
+        let unpowered = flat || down;
         let armed = self.st.armed;
         let was_airborne = self.airborne();
-        if flat {
+        if unpowered {
             self.st.armed = false;
+        }
+        // under its parachute the canopy holds the fall at CHUTE_MPS (the unpowered fall adds
+        // gravity's step to what it is given)
+        let chute = crate::hazard::CHUTE_MPS;
+        if down && was_airborne && self.hazards.as_ref().is_some_and(|h| h.parachute) && self.st.vz < -chute + 9.8 * dt {
+            self.st.vz = -chute + 9.8 * dt;
         }
         let heading = self.st.heading;
         let before = (self.st.lat, self.st.lon);
@@ -364,11 +385,17 @@ impl Vehicle {
             out: &mut out,
             dt,
         });
-        if flat {
+        if unpowered {
             self.st.armed = armed;
             if was_airborne && !self.airborne() && !self.crashed {
                 self.crashed = true;
                 self.st.speed = 0.0;
+                // still armed as it hits: its crash check disarms it (a copter's crash_check.cpp,
+                // ArduPlane's crash detection)
+                if self.st.armed {
+                    let text = crash_text(self.firmware);
+                    self.text(MavSeverity::MAV_SEVERITY_EMERGENCY, text);
+                }
                 self.st.armed = false;
             }
         }
@@ -395,6 +422,9 @@ impl Vehicle {
             w.report(lat, lon, self.st.depth());
         }
         self.drain_battery(dt);
+        if let Some(h) = &self.hazards {
+            self.link.muted = h.muted(now);
+        }
         crate::commands::upload_tick(self, now);
         crate::commands::param_stream_tick(self);
         telemetry::send(self);
@@ -452,7 +482,7 @@ impl Vehicle {
         let open_sky = self.behavior.gps(&self.st).0 as u8
             >= mavlink::dialects::ardupilotmega::GpsFixType::GPS_FIX_TYPE_3D_FIX as u8;
         let truth = self.truth();
-        let (sky, hit) = match &self.gnss {
+        let (sky, mut hit) = match &self.gnss {
             Some(env) => (
                 env.sky_at(truth.0, truth.1, now)
                     .unwrap_or(gnss::Sky::LEGACY),
@@ -460,6 +490,14 @@ impl Vehicle {
             ),
             None => (gnss::Sky::LEGACY, gnss::Interference::default()),
         };
+        // its own receiver's trouble (hazard.rs), on top of the area's
+        if let Some(h) = self.hazards.as_mut() {
+            let (js, spoof) = h.gnss(now);
+            hit.js += js;
+            if hit.spoof.is_none() {
+                hit.spoof = spoof;
+            }
+        }
         self.rx = gnss::receive(sky, open_sky, hit.js, self.nav.fix);
         let input = crate::nav::Input {
             dt,
@@ -504,6 +542,130 @@ impl Vehicle {
         self.battery = Battery::default();
     }
 
+    /// Whether it flies (a copter, a plane, an airship): its disruptions act in the air.
+    pub fn aircraft(&self) -> bool {
+        matches!(self.firmware, Firmware::Copter | Firmware::Plane | Firmware::Blimp)
+    }
+
+    /// The disruptions due at vehicle second `now` (hazard.rs), each acted on and recorded.
+    fn hazard_step(&mut self, now: f64, dt: f64) {
+        let airborne = self.airborne();
+        let in_flight = if self.aircraft() { airborne } else { self.st.armed && !self.moored };
+        let (lat, lon, alt) = self.truth();
+        let at = crate::hazard::Status {
+            in_flight,
+            airborne,
+            lat,
+            lon,
+            agl_m: alt - self.st.home.2,
+            moved_m: self.st.speed.abs() * dt,
+            dt,
+        };
+        let Some(h) = self.hazards.as_mut() else { return };
+        for s in h.tick(now, &at) {
+            self.strike(s, now, &at);
+        }
+    }
+
+    /// Act on one strike as the autopilot would, say what it would say, and record it.
+    fn strike(&mut self, s: crate::hazard::Strike, now: f64, at: &crate::hazard::Status) {
+        use crate::hazard::{Effect, Strike};
+        use MavSeverity::{MAV_SEVERITY_EMERGENCY as EMERGENCY, MAV_SEVERITY_INFO as INFO};
+        let aircraft = self.aircraft();
+        let (origin, detail) = match s {
+            Strike::Obstacle(o) => {
+                // struck: its crash check disarms it, and it falls
+                if self.st.armed {
+                    let text = crash_text(self.firmware);
+                    self.text(EMERGENCY, text);
+                }
+                self.st.armed = false;
+                if let Some(h) = self.hazards.as_mut() {
+                    h.down = true;
+                    h.parachute = false;
+                }
+                (o, json!({ "struck": true }))
+            }
+            Strike::Effect(e, o) => {
+                let detail = match e {
+                    Effect::MotorLoss { parachute } => {
+                        let chute = parachute && aircraft;
+                        if aircraft {
+                            self.text(EMERGENCY, "Potential Thrust Loss (1)");
+                            if chute {
+                                // AP_Parachute's release: the canopy out, the motors disarmed
+                                self.text(INFO, "Parachute: Released");
+                                if self.st.armed {
+                                    let t = self.arm_text(false);
+                                    self.text(INFO, t);
+                                }
+                                self.st.armed = false;
+                            }
+                        }
+                        if let Some(h) = self.hazards.as_mut() {
+                            h.down = true;
+                            h.parachute = chute;
+                        }
+                        json!({ "parachute": chute })
+                    }
+                    Effect::FalseLanding => {
+                        // the land detector trips in the air: it disarms as on landing
+                        if aircraft && self.st.armed {
+                            let t = self.arm_text(false);
+                            self.text(INFO, t);
+                            self.st.armed = false;
+                        }
+                        if let Some(h) = self.hazards.as_mut() {
+                            h.down = true;
+                            h.parachute = false;
+                        }
+                        json!({})
+                    }
+                    Effect::BatteryGap { health } => {
+                        let hv = self.hazards.as_mut().map_or(health[0], |h| h.draw(health));
+                        self.battery.health = hv;
+                        json!({ "health": (hv * 1000.0).round() / 1000.0 })
+                    }
+                    Effect::LinkDropout { duration_s } => {
+                        let d = self.hazards.as_mut().map_or(duration_s[0], |h| h.draw(duration_s));
+                        if let Some(h) = self.hazards.as_mut() {
+                            h.dropout_until = h.dropout_until.max(now + d);
+                        }
+                        json!({ "duration_s": (d * 10.0).round() / 10.0 })
+                    }
+                    Effect::GnssDegrade { severity, duration_s } => {
+                        let d = self.hazards.as_mut().map_or(duration_s[0], |h| h.draw(duration_s));
+                        if let Some(h) = self.hazards.as_mut() {
+                            h.degrade = Some((now + d, severity));
+                        }
+                        json!({ "severity": severity, "duration_s": (d * 10.0).round() / 10.0 })
+                    }
+                    Effect::GnssSpoof { walk_mps, bearing_deg, max_offset_m, duration_s } => {
+                        let (d, b) = match self.hazards.as_mut() {
+                            Some(h) => (h.draw(duration_s), bearing_deg.unwrap_or_else(|| h.draw([0.0, 360.0]))),
+                            None => (duration_s[0], bearing_deg.unwrap_or(0.0)),
+                        };
+                        if let Some(h) = self.hazards.as_mut() {
+                            h.spoof = Some((now, now + d, gnss::Spoof { walk_mps, bearing_deg: b, max_offset_m }));
+                        }
+                        json!({ "walk_mps": walk_mps, "bearing_deg": (b * 10.0).round() / 10.0, "max_offset_m": max_offset_m,
+                                "duration_s": (d * 10.0).round() / 10.0 })
+                    }
+                };
+                (o, detail)
+            }
+        };
+        let callsign = self.cfg.callsign.clone();
+        if let Some(h) = self.hazards.as_mut() {
+            h.record(&origin, now, &callsign, at, detail);
+        }
+    }
+
+    /// The disruption records not yet taken (hazard.rs): the simulator logs them.
+    pub fn take_hazard_records(&mut self) -> Vec<serde_json::Value> {
+        self.hazards.as_mut().map(|h| h.take_records()).unwrap_or_default()
+    }
+
     fn drain_battery(&mut self, dt: f64) {
         let load = battery::load(self.firmware, &self.cfg.spec, &self.st, self.airborne());
         let load = if self.flat() { 0.0 } else { load };
@@ -513,6 +675,10 @@ impl Vehicle {
     }
 
     pub fn on_datagram(&mut self, data: &[u8]) {
+        // its radio out (a link dropout): nothing it is sent is heard
+        if self.hazards.as_ref().is_some_and(|h| h.muted(self.now())) {
+            return;
+        }
         for m in link::parse_all(data) {
             match m {
                 Inbound::Msg(h, msg) => self.handle_from(&h, &msg),
@@ -533,6 +699,15 @@ impl Vehicle {
 
     pub fn handle_from(&mut self, header: &mavlink::MavHeader, msg: &MavMessage) {
         crate::commands::handle(self, header, msg);
+    }
+}
+
+/// What a firmware's crash detection says as it disarms (ArduCopter crash_check.cpp; ArduPlane's
+/// crash detection).
+fn crash_text(fw: Firmware) -> &'static str {
+    match fw {
+        Firmware::Plane => "Crash detected - disarming",
+        _ => "Crash: Disarming",
     }
 }
 
@@ -594,7 +769,10 @@ pub async fn run(mut v: Vehicle, phase: Duration) {
                     STALL_SKIPS.fetch_add(1, Ordering::Relaxed);
                     STALL_MAX_MS.fetch_max(late.as_millis() as u64, Ordering::Relaxed);
                 }
-                v.step()
+                v.step();
+                for r in v.take_hazard_records() {
+                    println!("disruption {r}");
+                }
             }
             r = v.link.sock.recv(&mut buf) => {
                 // errors (e.g. ICMP port unreachable while the bridge is down) are not fatal

@@ -2948,9 +2948,10 @@ impl Engine {
         // rules 30: a loss whose vehicle these facts show heard again is revoked before the
         // decision that reads the report is logged
         self.revoke_heard(&inputs.vehicles, inputs.t, None)?;
-        // rules 25: no build of older rules logged a vehicle's damage report (and none of their
-        // decisions reads it); rules 30: nor its lost-link failsafe, nor our vehicles confirmed lost
-        let drop_damage = false && inputs.vehicles.values().any(|v| v.damage.is_some());
+        // rules 21 ([`rules::FAULT_RESPONSE_SINCE`]): no build of older rules logged a vehicle's
+        // damage report (and none of their decisions reads it); rules 30: nor its lost-link
+        // failsafe, nor our vehicles confirmed lost
+        let drop_damage = !self.policy.rules.at_least(rules::FAULT_RESPONSE_SINCE) && inputs.vehicles.values().any(|v| v.damage.is_some());
         let drop_loss = false
             && (!inputs.nodes_lost.is_empty() || inputs.vehicles.values().any(|v| v.lost_link.is_some()));
         // rules 31: nor a camera's reaches by size class

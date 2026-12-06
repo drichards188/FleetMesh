@@ -37,6 +37,8 @@ fn config(spec: Spec, km: f64, alt: f64) -> VehicleConfig {
         moored: false,
         start_at: Some([station.0, station.1, alt, heading]),
         passengers: None,
+        platform: None,
+        battery_pct: None,
     }
 }
 

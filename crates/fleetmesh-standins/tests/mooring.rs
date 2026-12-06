@@ -38,6 +38,8 @@ fn boat(moored: bool, port: u16) -> VehicleConfig {
         moored,
         start_at: None,
         passengers: None,
+        platform: None,
+        battery_pct: None,
     }
 }
 

@@ -32,6 +32,10 @@ pub struct Battery {
     pub current_a: f64,
     /// the highest failsafe level reached (AP_BattMonitor never steps back down)
     pub level: Level,
+    /// The share of its rated capacity the pack truly holds (1: as rated). A weaker pack (a
+    /// `battery_gap`, hazard.rs) runs out first while the monitor, counting the current it
+    /// measures against the rated capacity, still reports charge; its voltage follows the truth.
+    pub health: f64,
 }
 
 impl Default for Battery {
@@ -40,6 +44,7 @@ impl Default for Battery {
             consumed_mah: 0.0,
             current_a: 0.0,
             level: Level::Ok,
+            health: 1.0,
         }
     }
 }
@@ -77,8 +82,15 @@ impl Battery {
         self.consumed_mah = (self.consumed_mah + ma * dt / 3600.0).min(capacity_mah.max(0.0));
     }
 
+    /// What the monitor reports left: the rated capacity less what it counted (the picture).
     pub fn remaining_mah(&self, capacity_mah: f64) -> f64 {
         (capacity_mah - self.consumed_mah).max(0.0)
+    }
+
+    /// What the pack truly holds still (the truth): its health's share of the rated capacity
+    /// less what was drawn.
+    pub fn true_remaining_mah(&self, capacity_mah: f64) -> f64 {
+        (capacity_mah * self.health.clamp(0.0, 1.0) - self.consumed_mah).max(0.0)
     }
 
     /// SYS_STATUS battery_remaining, %.
@@ -89,13 +101,17 @@ impl Battery {
         (100.0 * self.remaining_mah(capacity_mah) / capacity_mah).clamp(0.0, 100.0) as i8
     }
 
+    /// Out of charge in truth: nothing drives the vehicle.
     pub fn flat(&self, capacity_mah: f64) -> bool {
-        capacity_mah > 0.0 && self.remaining_mah(capacity_mah) <= 0.0
+        capacity_mah > 0.0 && self.true_remaining_mah(capacity_mah) <= 0.0
     }
 
+    /// The pack's voltage, from its true state of charge (a weak pack's voltage falls with what
+    /// it truly holds, whatever the monitor's count says).
     pub fn voltage(&self, capacity_mah: f64) -> f64 {
-        let soc = if capacity_mah > 0.0 {
-            self.remaining_mah(capacity_mah) / capacity_mah
+        let held = capacity_mah * self.health.clamp(0.0, 1.0);
+        let soc = if held > 0.0 {
+            self.true_remaining_mah(capacity_mah) / held
         } else {
             1.0
         };
@@ -138,5 +154,23 @@ mod tests {
         assert!(b.flat(cap));
         assert_eq!(b.remaining_pct(cap), 0);
         assert!(b.voltage(cap) < 40.0);
+    }
+
+    /// A pack weaker than its rating: the count it reports is the rated pack's, the truth runs
+    /// out first, and only its voltage tells.
+    #[test]
+    fn a_weak_pack_runs_flat_while_it_still_reports_charge() {
+        let cap = 10_000.0;
+        let (mut weak, mut good) = (Battery { health: 0.6, ..Battery::default() }, Battery::default());
+        for _ in 0..(11 * 3600) {
+            weak.step(0.1, 1.0, cap, 2.0);
+            good.step(0.1, 1.0, cap, 2.0);
+        }
+        assert_eq!(weak.remaining_pct(cap), good.remaining_pct(cap), "the same count");
+        assert!(weak.voltage(cap) < good.voltage(cap) - 1.0, "{} against {}", weak.voltage(cap), good.voltage(cap));
+        for _ in 0..(2 * 3600) {
+            weak.step(0.1, 1.0, cap, 2.0);
+        }
+        assert!(weak.flat(cap) && weak.remaining_pct(cap) >= 35, "flat at {}% reported", weak.remaining_pct(cap));
     }
 }

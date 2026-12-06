@@ -214,6 +214,8 @@ pub(super) async fn wire(rig: &Rig, uid: Uid, platform: &str, links: &str, at: [
         moored: false,
         start_at: Some(at),
         passengers: None,
+        platform: None,
+        battery_pct: None,
     };
     let sock = tokio::net::UdpSocket::bind("127.0.0.1:0").await.expect("bind");
     let mut s = Standin::seeded(cfg, sock, None, 1).expect("stand-in");

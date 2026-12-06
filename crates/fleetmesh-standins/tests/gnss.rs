@@ -48,6 +48,8 @@ fn config(spec: Spec, port: u16, alt: f64) -> VehicleConfig {
         moored: false,
         start_at: None,
         passengers: None,
+        platform: None,
+        battery_pct: None,
     }
 }
 

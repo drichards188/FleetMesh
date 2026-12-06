@@ -20,6 +20,9 @@ use serde::Serialize;
 
 /// This many items of one cause at one hub make an incident.
 pub const MIN_ITEMS: usize = 3;
+/// Rules 21: this many vehicles of one hub that came down make an incident: a second is already
+/// the pattern of a common cause (the Pendleton case: two aircraft of one release, minutes apart).
+pub const MIN_DOWN: usize = 2;
 /// How far back an incident counts its items, ms.
 pub const WINDOW_MS: i64 = 600_000;
 /// An incident is open while one of its items was seen this recently, ms.
@@ -106,9 +109,20 @@ fn kind_family(kind: &str) -> Option<&'static str> {
         Some("link")
     } else if kind == "drop_not_clear" {
         Some("drop zone")
+    } else if kind == "vehicle_down" {
+        // rules 21: vehicles that came down (raised only from rules 21)
+        Some("vehicle down")
+    } else if kind == "restriction_ahead" {
+        Some("airspace")
     } else {
         None
     }
+}
+
+/// How many items of a cause make an incident: [`MIN_DOWN`] vehicles down from rules 21
+/// ([`fleetmesh_decide::FAULT_RESPONSE_SINCE`]), else [`MIN_ITEMS`].
+fn min_items(family: &str, r21: bool) -> usize {
+    if r21 && family == "vehicle down" { MIN_DOWN } else { MIN_ITEMS }
 }
 
 /// An item's cause: the family all its codes share (its kind's when it has none); when they span
@@ -134,8 +148,14 @@ pub fn cause(item: &Item) -> Option<String> {
     }
 }
 
-/// The incidents among `items` at `now_ms`, the largest first (then by id).
+/// The incidents among `items` at `now_ms`, the largest first (then by id), under the newest rules.
+#[cfg(test)]
 pub fn group(items: &[Item], now_ms: i64) -> Vec<Incident> {
+    group_under(items, now_ms, true)
+}
+
+/// [`group`], under rules 21 or older (`r21`: two vehicles down are a pattern).
+pub fn group_under(items: &[Item], now_ms: i64, r21: bool) -> Vec<Incident> {
     let mut by: BTreeMap<(String, String), Vec<&Item>> = BTreeMap::new();
     for i in items.iter().filter(|i| now_ms - i.last_ms <= WINDOW_MS) {
         if let (Some(f), Some(h)) = (cause(i), i.hub.as_ref()) {
@@ -144,7 +164,7 @@ pub fn group(items: &[Item], now_ms: i64) -> Vec<Incident> {
     }
     let mut out: Vec<Incident> = by
         .into_iter()
-        .filter(|(_, v)| v.len() >= MIN_ITEMS && v.iter().any(|i| now_ms - i.last_ms <= ACTIVE_MS))
+        .filter(|((family, _), v)| v.len() >= min_items(family, r21) && v.iter().any(|i| now_ms - i.last_ms <= ACTIVE_MS))
         .map(|((family, hub), mut v)| {
             v.sort_by_key(|i| (i.class != "held", i.key.clone()));
             let keys: BTreeSet<&str> = v.iter().map(|i| i.key.as_str()).collect();
@@ -214,7 +234,7 @@ impl super::Decision {
             seen.retain(|_, i| now - i.last_ms <= WINDOW_MS);
             seen.values().cloned().collect()
         };
-        group(&items, now)
+        group_under(&items, now, self.rules.at_least(fleetmesh_decide::FAULT_RESPONSE_SINCE))
     }
 
     /// The hub a vehicle is at (within a hub's catchment), else its base.
@@ -250,6 +270,18 @@ mod tests {
 
     fn alert(id: &str, kind: &str, hub: &str, codes: &[&str]) -> Item {
         Item { key: format!("alert:{id}"), class: "alert", kind: kind.into(), hub: Some(hub.into()), codes: codes.iter().map(|c| c.to_string()).collect(), open: true, mine: true, last_ms: NOW }
+    }
+
+    /// Rules 21: two vehicles of one hub that came down are one pattern; under older rules two
+    /// items were never one.
+    #[test]
+    fn two_vehicles_down_at_one_hub_are_a_pattern_from_rules_21() {
+        let items = vec![alert("down:1", "vehicle_down", "hub-crissy", &[]), alert("down:3", "vehicle_down", "hub-crissy", &[])];
+        let got = group_under(&items, NOW, true);
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert_eq!((got[0].id.as_str(), got[0].alerts), ("vehicle down@hub-crissy", 2));
+        assert!(group_under(&items, NOW, false).is_empty());
+        assert!(group_under(&items[..1], NOW, true).is_empty(), "one is one vehicle's");
     }
 
     #[test]

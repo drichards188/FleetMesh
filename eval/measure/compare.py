@@ -346,6 +346,9 @@ def compare(run_dirs: list[Path | str], baseline: str | None = None, recompute: 
             "dev_runs": sum(1 for r in rows if r["dev_run"]),
             "synthetic_jobs": sum(1 for r in rows if r["synthetic_jobs"]),
             "decided_by_script_or_model": sum(1 for r in rows if r["operator_kind"] in ("script", "model")),
+            # docs/design/disruptions.md: every compressed hazard of any run, stated
+            "compressed": sorted({f"{_g(m, 'header', 'scenario')}: {c}" for _, m in ms
+                                  for c in (_g(m, "header", "disruption_regime", "compression") or [])}),
         },
     }
 

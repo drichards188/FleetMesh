@@ -40,6 +40,7 @@ A config file (TOML); every key is optional and the command line overrides it:
     out = "logs/headless/batches/m85"
     scenarios = ["harbour-city"]
     seeds = "11-13"              # or [11, 12, 13]; default: each scenario's own seed
+    scenario_seeds = { "harbour-city-day" = [11, 12, 13] }   # a scenario's own, over `seeds`
     scales = [0.5]
     sites = [1, 2, 4]            # the drone hubs copied (default [1]); crossed with scales
     arms = ["silent", "approve-all", "reject-all", "careful", "ai"]
@@ -212,7 +213,9 @@ def plan(cfg: dict) -> list[Job]:
     for variant in cfg["variants"]:
         for scenario in cfg["scenarios"]:
             sc = scenario_info(scenario)
-            seeds = cfg["seeds"] or [sc["seed"]]
+            # a scenario's own seeds in the batch (`scenario_seeds`: one with draws on several
+            # days), else the batch's, else the scenario's own
+            seeds = (cfg.get("scenario_seeds") or {}).get(scenario) or cfg["seeds"] or [sc["seed"]]
             for seed in seeds:
                 for scale in cfg["scales"]:
                     for sites in cfg.get("sites") or [1]:
@@ -334,8 +337,8 @@ def load_config(args: argparse.Namespace) -> dict:
     raw: dict[str, Any] = {}
     if args.config:
         raw = tomllib.loads(Path(args.config).read_text())
-    unknown = set(raw) - {"out", "scenarios", "seeds", "scales", "sites", "arms", "officers", "parallel", "parallel_ai",
-                          "parallel_sites", "baseline", "variant", "ai", "officer", *RUN_KEYS}
+    unknown = set(raw) - {"out", "scenarios", "seeds", "scenario_seeds", "scales", "sites", "arms", "officers", "parallel",
+                          "parallel_ai", "parallel_sites", "baseline", "variant", "ai", "officer", *RUN_KEYS}
     if unknown:
         raise ValueError(f"{args.config}: unknown key(s) {sorted(unknown)}")
     ai = dict(raw.get("ai") or {})
@@ -392,6 +395,9 @@ def load_config(args: argparse.Namespace) -> dict:
     if any(n < 1 for n in sites):
         raise ValueError(f"sites are whole numbers, 1 or more: {sites}")
     seeds = parse_seeds(args.seeds) if args.seeds else parse_seeds(raw.get("seeds"))
+    # seeds by scenario (`scenario_seeds = { "harbour-city-day" = [11, 12, 13] }`); --seeds sets
+    # every scenario's
+    scenario_seeds = {} if args.seeds else {str(k): parse_seeds(v) for k, v in (raw.get("scenario_seeds") or {}).items()}
     out = args.out or raw.get("out") or str(
         REPO / "logs" / "headless" / "batches" / dt.datetime.now().strftime("%Y%m%d-%H%M%S"))
     parallel = args.parallel or raw.get("parallel") or 2
@@ -401,7 +407,8 @@ def load_config(args: argparse.Namespace) -> dict:
     parallel_sites = getattr(args, "parallel_sites", None) or raw.get("parallel_sites")
     if parallel_sites is not None and (not isinstance(parallel_sites, int) or parallel_sites < 1):
         raise ValueError(f"parallel_sites is a whole number, 1 or more, not {parallel_sites!r}")
-    return {"out": str(Path(out).resolve()), "scenarios": scenarios, "seeds": seeds, "scales": scales, "sites": sites,
+    return {"out": str(Path(out).resolve()), "scenarios": scenarios, "seeds": seeds, "scenario_seeds": scenario_seeds,
+            "scales": scales, "sites": sites,
             "arms": arms,
             "officers": officers, "variants": variants, "run": run, "ai": ai, "officer": officer,
             "parallel": int(parallel), "parallel_ai": max(0, min(int(parallel_ai), int(parallel))),

@@ -282,9 +282,10 @@ impl Decision {
         })
     }
 
-    /// The areas the rules and policy read (approved, no-go), with their polygons.
-    pub fn areas(&self) -> &AreaSet {
-        &self.areas
+    /// The areas the rules and policy read (approved, no-go), with their polygons, as they are
+    /// now (a pop-up restriction joins them when it is published, rules 21).
+    pub fn areas(&self) -> AreaSet {
+        self.areas.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     pub fn rules(&self) -> &fleetmesh_decide::RulesConfig {

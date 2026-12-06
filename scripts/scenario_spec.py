@@ -11,6 +11,9 @@ crates/fleetmesh-headless/tests/delivery_e2e.rs).
 scenario's `seed`. The bridge's seed (demand, observations) is `FLEETMESH_SCENARIO_SEED`, set by
 whoever starts the episode (eval/headless/run.py sets both to the same value).
 
+The spec names the scenario's events file (`events_file`): the episode reads the disruptions that
+live in the vehicles from it (`[[hazard]]`, `[[fault]]`, `[[obstacle]]`, docs/design/disruptions.md).
+
 `--scenario-dir DIR` reads the scenario's files from DIR in place of sim/scenarios/<name>/: a
 scenario with more sites, as eval/headless/sites.py writes one (the bridge reads the same
 directory, `FLEETMESH_SCENARIO_DIR`).
@@ -283,7 +286,8 @@ def main():
         {**v, "spec": platforms[v["platform"]], "params": swarm.standin_params(v["platform"], platforms[v["platform"]])}
         for v in vehicles
     ]
-    events = tomllib.loads((d / sc.get("events", "events.toml")).read_text()).get("event", [])
+    events_path = d / sc.get("events", "events.toml")
+    events = tomllib.loads(events_path.read_text()).get("event", [])
     epoch = datetime.fromisoformat(sc["at"].replace("Z", "+00:00")).timestamp()
     water, water_about = water_spec(sc, epoch, float(sc.get("duration_s", 3600)), args.water)
     spec = {
@@ -302,6 +306,9 @@ def main():
         "swarms": swarm.fleet_swarms(fleet),
         "water": water,
         "water_about": water_about,
+        # the disruptions that live in the vehicles ([[hazard]], [[fault]], [[obstacle]]; the
+        # stand-ins' hazard.rs), drawn from the episode's seed
+        "events_file": str(events_path.resolve()),
     }
     print(json.dumps(spec))
 

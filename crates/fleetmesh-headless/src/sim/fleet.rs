@@ -16,6 +16,7 @@ use std::time::Duration;
 use fleetmesh_standins::conditions::Slot;
 use fleetmesh_standins::config::VehicleConfig;
 use fleetmesh_standins::gnss;
+use fleetmesh_standins::hazard::{Catalog, VehicleHazards};
 use fleetmesh_standins::vehicle::{TICK, Vehicle};
 use tokio::net::UdpSocket;
 use tokio::time::{Instant, MissedTickBehavior};
@@ -84,12 +85,18 @@ impl Fleet {
         seed: u64,
         battery_pct: &std::collections::BTreeMap<u32, f64>,
         water: Option<(&Water, f64)>,
+        hazards: Option<&Arc<Catalog>>,
     ) -> Result<Fleet, String> {
         let mut vehicles = Vec::with_capacity(cfgs.len());
         for cfg in cfgs {
             let uid = cfg.uid();
+            let platform = cfg.platform.clone().unwrap_or_default();
             let mut v = Vehicle::seeded(cfg, idle_socket()?, None, seed)?;
             v.link.capture();
+            // the disruptions that live in it, drawn from the episode's seed (hazard.rs)
+            if let Some(cat) = hazards {
+                v.hazards = VehicleHazards::new(cat.clone(), seed, uid, &platform).map(Box::new);
+            }
             if let Some(pct) = battery_pct.get(&uid) {
                 let cap = v.capacity_mah();
                 v.battery.consumed_mah = cap * (1.0 - pct.clamp(0.0, 100.0) / 100.0);
@@ -153,6 +160,17 @@ impl Fleet {
         s.v.link.take_captured()
     }
 
+    /// Every vehicle's disruption records not yet taken (hazard.rs), by vehicle index.
+    pub fn take_disruptions(&self) -> Vec<(usize, serde_json::Value)> {
+        let mut out = Vec::new();
+        for (i, m) in self.vehicles.iter().enumerate() {
+            for r in lock(m).v.take_hazard_records() {
+                out.push((i, r));
+            }
+        }
+        out
+    }
+
     /// Read vehicle `i`.
     pub fn read<R>(&self, i: usize, f: impl FnOnce(&Vehicle) -> R) -> R {
         f(&lock(&self.vehicles[i]).v)
@@ -209,6 +227,8 @@ impl Fleet {
         v.battery.level = fleetmesh_standins::battery::Level::Ok;
         v.gnss = old.gnss.clone();
         v.crashed = old.crashed;
+        // its disruptions are the world's, not the autopilot's: a reboot keeps them
+        v.hazards = old.hazards.take();
         let mut st = old.st.clone();
         // the restarted filter starts at the fix, where the vehicle is
         st.lat = lat;

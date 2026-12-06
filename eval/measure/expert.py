@@ -374,7 +374,8 @@ def finding(label: str, kind: str, d: int, lines: dict[str, list[tuple[float, fl
     for name, veh, a, w, seeds in against:
         if a is None or w is None or veh is None:
             continue
-        if kind != "share" and (kind == "usd" or abs(a) >= 10):
+        # (a figure of nothing alone has no percentage: the difference, as for small figures)
+        if kind != "share" and a != 0 and (kind == "usd" or abs(a) >= 10):
             ch = f"{100.0 * (w - a) / abs(a):+.0f}%"
         else:
             ch = f"{w - a:+.{max(d, 2) if kind == 'share' else d}f}"

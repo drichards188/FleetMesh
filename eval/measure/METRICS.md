@@ -349,9 +349,13 @@ to `capacity`. Its **causes** are then:
   (`by_time`: `conditions` and `capacity`, so a refusal for the wind or a hold for the hub's
   sequencing counts by the time it cost); an expiry, a rejection, a turn-down or a failure in flight
   always counts;
-- each log event of the table ([[event]]: `node.lost` now, an injected fault once logged) that
-  touched it: on a vehicle, hub or parcel the event names (all of them when it names none), at a
-  material span or one of its own moments inside the event's time.
+- each log event of the table ([[event]]: `node.lost`, and each injected fault by its type, a
+  `delivery.event` of kind `disruption`, docs/design/disruptions.md section 3.1) that touched it:
+  on a vehicle, hub or parcel the event names (all of them when it names none), at a material span
+  or one of its own moments inside the event's time (its `duration_s`, and `after_s` more for what
+  follows from it). An event's `where` picks records by their fields (read from the record's
+  `data` first), and its fields may be in the record or its `data`. The injected faults come first
+  in the precedence.
 
 It is **charged** to, in this order: what **failed** it (the end of the order its failure record
 names, else how it ended: [[failure]]), unless a log event ranked above that touched it; else the
@@ -1006,8 +1010,11 @@ version and sha256 (`cost_list`, or why not in `cost_list_note`); the pass marks
 vehicles, vehicles per operator and the ratio label (`anchored` at 43 or fewer per operator, the
 highest real ratio evaluation.md section 2 cites, else `exploratory`; surface craft are anchored
 only to 1:3, not yet applied); the knobs (attention-cost.md section 8); the files missing; the
-not-evidence sentence. The disruption regime is run.json's `disruption_regime` (or `disruption`) where a run
-says what was injected (measure-9), else null; planted prevalence is null: not logged yet.
+not-evidence sentence. The disruption regime is what run.json's `disruptions` says the scenario
+put on the world (its hazards with their rates and compression, its placed faults, and `type`: the
+placed faults' types, or what it draws) with what the log says struck, by type and source; else
+run.json's `disruption_regime` (or `disruption`) where a run says what was injected (measure-9),
+else null. Planted prevalence is null: not logged yet.
 
 ## 8. Operating cost and margin (`cost`; evaluation.md section 1)
 

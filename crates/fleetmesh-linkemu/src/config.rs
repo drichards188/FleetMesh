@@ -325,6 +325,10 @@ pub struct EventCfg {
     /// and a circle no longer defaults to loss 1: a GNSS jammer leaves the datalink alone
     /// unless `loss` or `cut` says otherwise.
     pub gnss: Option<toml::Value>,
+    /// The cause it is a symptom of, when one cause has several (an area power cut: a tower and
+    /// a hub's mast). Not used here: the bridge records it with the event
+    /// (docs/design/disruptions.md).
+    pub cause: Option<String>,
 }
 
 fn default_dir() -> DirSel {

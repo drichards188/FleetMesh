@@ -310,7 +310,7 @@ impl Episode {
                     let (lat, lon, alt) = v.truth();
                     let cap = v.capacity_mah();
                     let in_air = v.airborne();
-                    json!({
+                    let mut o = json!({
                         "uid": v.cfg.uid(),
                         "callsign": v.cfg.callsign,
                         "platform": platform,
@@ -331,7 +331,18 @@ impl Episode {
                         "spoofed": v.nav.spoofed,
                         "nav_err_m": v.nav.err_n.hypot(v.nav.err_e),
                         "link_blocked": blocked,
-                    })
+                    });
+                    // the disruptions acting on it now, and every one that struck it (hazard.rs),
+                    // and a weak pack's true charge beside the one it reports
+                    if let Some(h) = &v.hazards {
+                        o["disruptions"] = json!(h.active(v.now()));
+                        o["struck"] = json!(h.struck);
+                    }
+                    if v.battery.health < 1.0 && cap > 0.0 {
+                        o["battery_true_pct"] = json!((100.0 * v.battery.true_remaining_mah(cap) / cap).clamp(0.0, 100.0));
+                        o["battery_health"] = json!(v.battery.health);
+                    }
+                    o
                 });
                 // the radio carrying its link (a vehicle with a backup one): `main` or `backup`,
                 // and how many times it has failed over or back
@@ -691,7 +702,20 @@ async fn assemble(spec: &Spec) -> Result<Parts, String> {
         (None, None) => eprintln!("water: none (still water, no tide, current or depth facts): the spec gives no water"),
     }
     let conditions = spec.water.as_ref().map(|_| (&*water, spec.epoch + spec.standins_start_s.max(0.0)));
-    let fleet = Arc::new(Fleet::new(cfgs, spec.seed, &spec.battery_pct, conditions)?);
+    // the disruptions that live in the vehicles (the stand-ins' hazard.rs), from the scenario's
+    // events file, drawn from the episode's seed
+    let hazards = match &spec.events_file {
+        Some(p) => {
+            let text = std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?;
+            let cat = fleetmesh_standins::hazard::Catalog::parse(&text).map_err(|e| format!("{}: {e}", p.display()))?;
+            for line in cat.describe() {
+                eprintln!("disruptions: {line}");
+            }
+            (!cat.is_empty()).then(|| Arc::new(cat))
+        }
+        None => None,
+    };
+    let fleet = Arc::new(Fleet::new(cfgs, spec.seed, &spec.battery_pct, conditions, hazards.as_ref())?);
     if let Some(env) = faults::from_events(spec)? {
         fleet.set_gnss(&env);
     }
@@ -699,6 +723,25 @@ async fn assemble(spec: &Spec) -> Result<Parts, String> {
     // the emulator or a contacts message reaches no one
     let bridge_up = zero + Duration::from_secs_f64(spec.bridge_start_s.max(0.0));
     emu.connect(bridge_links, world.clone(), fleet.clone(), bridge_up);
+
+    // each disruption that struck a vehicle, logged by value as a world event in the audit log
+    // once a second (the bridge's own world events it logs itself): so replay and the measures
+    // never need the generator
+    if hazards.is_some() {
+        let (decision, fleet) = (decision.clone(), fleet.clone());
+        tokio::spawn(async move {
+            tokio::time::sleep_until(bridge_up).await;
+            let mut every = tokio::time::interval(Duration::from_secs(1));
+            loop {
+                every.tick().await;
+                let t = Instant::now().saturating_duration_since(zero).as_secs_f64();
+                for (_, mut r) in fleet.take_disruptions() {
+                    r["logged_s"] = json!((t * 10.0).round() / 10.0);
+                    decision.record_disruption(&r);
+                }
+            }
+        });
+    }
 
     // the loops, in main.rs's order, from the bridge's start
     let emu_view = crate::emu::Emu::from_env();

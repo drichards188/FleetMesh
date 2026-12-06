@@ -124,6 +124,13 @@ pub fn alerts(
         // rules 25: a vehicle that reported damage of its own, while the run lasts
         if let Some(d) = cell.read(|v| v.damage) {
             let mut detail = format!("reports {} since t={:.1}", d.describe(), d.since);
+            // rules 21: how it came down, and where
+            if let Some(how) = d.how {
+                detail.push_str(&format!(", by {how}"));
+                if let Some((lat, lon)) = d.at {
+                    detail.push_str(&format!(" at {lat:.5},{lon:.5}"));
+                }
+            }
             if d.mobility {
                 detail.push_str(": it cannot move, so an order will not move it");
             }

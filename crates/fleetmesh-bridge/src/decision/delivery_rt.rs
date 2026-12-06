@@ -427,6 +427,9 @@ pub struct Scenario {
     wx: WeatherToml,
     store: fleetmesh_weather::Store,
     pub automation: Automation,
+    /// What goes wrong in the world the bridge models for itself, placed or drawn from the seed,
+    /// and the scenario's set pieces, recorded as they happen ([`super::disruptions`]).
+    pub disruptions: super::disruptions::World,
     /// The sites its bases are grouped under (display only).
     pub sites: Vec<Site>,
 }
@@ -471,9 +474,14 @@ impl Scenario {
         let dname = if sc.dispatch.is_empty() { "dispatch.toml".to_string() } else { sc.dispatch.clone() };
         let d: DispatchToml = toml::from_str(&read(&dname)?).map_err(|e| format!("{dname}: {e}"))?;
         let ename = if sc.events.is_empty() { "events.toml".to_string() } else { sc.events.clone() };
-        let ev: EventsToml = match read(&ename) {
-            Ok(t) => toml::from_str(&t).map_err(|e| format!("{ename}: {e}"))?,
-            Err(_) => EventsToml::default(),
+        let etext = read(&ename).ok();
+        let ev: EventsToml = match &etext {
+            Some(t) => toml::from_str(t).map_err(|e| format!("{ename}: {e}"))?,
+            None => EventsToml::default(),
+        };
+        let disruptions = match &etext {
+            Some(t) => super::disruptions::World::parse(t, sc.seed).map_err(|e| format!("{ename}: {e}"))?,
+            None => super::disruptions::World::default(),
         };
         let duration_s = if sc.duration_s > 0.0 { sc.duration_s } else { 3600.0 };
         let mut parcels: Vec<ParcelSpec> = d
@@ -576,6 +584,7 @@ impl Scenario {
             store,
             automation: d.automation,
             sites: d.site,
+            disruptions,
         })
     }
 
@@ -584,6 +593,10 @@ impl Scenario {
     pub fn observe(&self, zone: &str, kind: &str, elapsed_s: f64) -> (ObservedState, u32) {
         if let Some(e) = self.zone_events.iter().find(|e| e.zone == zone && elapsed_s >= e.at_s && elapsed_s < e.at_s + e.duration_s) {
             return (ObservedState::Occupied, e.count);
+        }
+        // a failed attempt's drop point, unusable while the vehicle is over it ([`super::disruptions`])
+        if self.disruptions.blocked(zone, elapsed_s) {
+            return (ObservedState::Occupied, 1);
         }
         let p = self.busy.get(kind).copied().unwrap_or(0.0);
         let h = hash_str(self.seed, zone);
@@ -608,13 +621,19 @@ impl Scenario {
             (_, _, Some(e), Some(n)) => (e, n),
             _ => return None,
         };
-        let source = if s.synthetic {
+        let mut source = if s.synthetic {
             "scripted scenario weather".to_string()
         } else if v.wind_east_mps.is_some() {
             s.source.clone()
         } else {
             "scenario baseline".to_string()
         };
+        // fog over the point (a placed disruption): the visibility it leaves, if less
+        let mut visibility_m = v.visibility_m.or(self.wx.visibility_m);
+        if let Some(fog) = self.disruptions.visibility_at(at.lat, at.lon, elapsed_s) {
+            visibility_m = Some(visibility_m.map_or(fog, |b| b.min(fog)));
+            source.push_str("; scenario fog");
+        }
         let mean = e.hypot(n);
         Some(WxFact {
             at,
@@ -622,7 +641,7 @@ impl Scenario {
             wind_e_mps: e,
             wind_n_mps: n,
             gust_mps: v.gust_mps.unwrap_or(mean).max(mean),
-            visibility_m: v.visibility_m.or(self.wx.visibility_m),
+            visibility_m,
             precip_mmh: v.precipitation_mm,
             current_e_mps: None,
             current_n_mps: None,
@@ -982,7 +1001,7 @@ impl ParcelRec {
     }
 
     /// Failed, for `end` (also kept as the last attempt's end).
-    fn fail(&mut self, end: TryEnd) {
+    pub(super) fn fail(&mut self, end: TryEnd) {
         self.state = PState::Failed;
         self.failure = Some(end.clone());
         if self.ends.last() != Some(&end) {
@@ -1225,6 +1244,15 @@ pub struct Runtime {
     /// sensors contradict (the order, ms), while it lasts.
     suspect_stops: BTreeMap<DUid, (Option<IntentId>, i64)>,
     pub delivered: u32,
+    /// The hubs that report themselves out (a hub outage, [`super::disruptions`]): hub to the
+    /// fault that put it out, while it is.
+    pub hubs_out: BTreeMap<String, String>,
+    /// Rules 21: the vehicles whose coming down was raised as an issue (once each).
+    pub down_raised: BTreeSet<DUid>,
+    /// Rules 21: the restrictions published during the run, while they are (id, name, area), and
+    /// the vehicles held for each (once each).
+    pub restrictions: Vec<(String, String, fleetmesh_decide::areas::Area)>,
+    pub keepout_held: BTreeSet<(String, DUid)>,
     /// A vehicle whose pickup was refused or failed waits before it is offered another parcel.
     cooldown: BTreeMap<DUid, i64>,
     /// Rules 2: the zones a person was asked to approve as delivery points, once each.
@@ -1386,7 +1414,13 @@ impl Decision {
         rt.t0.map_or(0.0, |t0| now.ms_since(t0) as f64 / 1000.0)
     }
 
-    fn log_delivery(&self, kind: &str, uid: Option<&DUid>, parcel: Option<&str>, detail: &str, data: Value) {
+    /// Seconds into the run now (0 before it begins).
+    pub(super) fn scenario_s(&self, now: Time) -> f64 {
+        let rt = self.rt();
+        self.elapsed(&rt, now)
+    }
+
+    pub(super) fn log_delivery(&self, kind: &str, uid: Option<&DUid>, parcel: Option<&str>, detail: &str, data: Value) {
         let mut core = self.lock();
         if let Err(e) = core.engine.record_delivery_event(kind, uid, parcel, detail, data) {
             eprintln!("delivery: log {kind}: {e}");
@@ -1418,6 +1452,8 @@ impl Decision {
             self.aboard_at_start(now);
         }
         self.release_parcels(now);
+        // the disruptions of the world the bridge models, as they start and end
+        self.disruption_step(now);
         // rules 18: a hub whose ground stop ended brings its returns in first
         self.watch_releases(now);
         self.refresh_routes();
@@ -1426,6 +1462,8 @@ impl Decision {
         // rules 9: a recalling ground stop brings the hub's deliveries in the air home
         self.recall_for_plays(now).await;
         self.watch_navigation(now).await;
+        // rules 21: a restriction published ahead of the fleet's routes
+        self.watch_restrictions(now).await;
         // rules 3: other traffic (the monitor under way, and the picture's own issues)
         self.watch_traffic(now).await;
         // one of ours stopped on another's way ahead
@@ -1581,7 +1619,7 @@ impl Decision {
             return;
         }
         let routes = dispatched_routes(&self.lock());
-        self.feed().routes = routes;
+        self.feed().routes = self.flying(routes);
         self.refresh_queue();
     }
 
@@ -1618,8 +1656,24 @@ impl Decision {
     pub(super) fn route_dispatched(&self, core: &super::Core) {
         if self.rules.at_least(fleetmesh_decide::HUB_SEQUENCING_SINCE) {
             let routes = dispatched_routes(core);
-            self.feed().routes = routes;
+            self.feed().routes = self.flying(routes);
         }
+    }
+
+    /// Rules 21: the routes of the vehicles that still fly them: one that came down flies none,
+    /// whatever its order still says (its way ahead held the corridor it fell in against the next).
+    fn flying(&self, mut routes: BTreeMap<DUid, Vec<LonLat>>) -> BTreeMap<DUid, Vec<LonLat>> {
+        if self.rules.at_least(fleetmesh_decide::FAULT_RESPONSE_SINCE) {
+            let down: BTreeSet<DUid> = self
+                .world
+                .vehicles()
+                .iter()
+                .filter(|c| c.read(|v| v.damage.is_some_and(|d| d.mobility && d.how.is_some())))
+                .map(|c| super::snapshot::duid(c.uid))
+                .collect();
+            routes.retain(|u, _| !down.contains(u));
+        }
+        routes
     }
 
     /// Rules 5: where at `hub` vehicle `uid` parks. At its home base, its own stand (where it was
@@ -1907,6 +1961,10 @@ impl Decision {
                 continue;
             }
             if self.rt().cooldown.get(uid).is_some_and(|until| world.t.0 < *until) {
+                continue;
+            }
+            // rules 21: one that came down (it reported its propulsion lost) is offered nothing
+            if self.rules.at_least(fleetmesh_decide::FAULT_RESPONSE_SINCE) && v.damage.as_ref().is_some_and(|d| d.value.mobility) {
                 continue;
             }
             // an aircraft just down on its stand and still armed disarms in a moment: an order
@@ -2932,7 +2990,7 @@ impl Decision {
 
     // ---- automation: what it waits out, what it asks, what it tells -------------------------
 
-    fn auto(&self) -> Automation {
+    pub(super) fn auto(&self) -> Automation {
         self.rt().scenario.as_ref().map(|s| s.automation.clone()).unwrap_or_default()
     }
 
@@ -2958,13 +3016,26 @@ impl Decision {
     /// The drop-time look of a delivery the task layer flies ([`crate::tasks::DropLook`]): the
     /// zone's observation feed, read while the vehicle is over it, for `hover_wait_s` at most.
     pub(super) fn drop_look_hook(&self, task: &fleetmesh_decide::Task) -> Option<crate::tasks::DropLook> {
-        let fleetmesh_decide::Task::Deliver { drop_zone, .. } = task else { return None };
+        let fleetmesh_decide::Task::Deliver { drop_zone, parcel, .. } = task else { return None };
         let zone = drop_zone.clone();
+        let parcel = parcel.clone();
         let me = self.me.clone();
         let wait = std::time::Duration::from_secs_f64(self.auto().hover_wait_s.max(0.0));
+        // whether this attempt finds the drop point unusable (a failed attempt, drawn or placed:
+        // [`super::disruptions`]), decided at its first look and held for the attempt
+        let fate: std::sync::Arc<std::sync::Mutex<Option<Option<String>>>> = std::sync::Arc::new(std::sync::Mutex::new(None));
         Some(crate::tasks::DropLook {
             look: std::sync::Arc::new(move || match me.upgrade() {
-                Some(d) => d.zone_look(&zone, d.clock.now(), true),
+                Some(d) => {
+                    let blocked = {
+                        let mut f = fate.lock().unwrap_or_else(|e| e.into_inner());
+                        f.get_or_insert_with(|| d.attempt_fate(&parcel, &zone)).clone()
+                    };
+                    match blocked {
+                        Some(why) => Err(why),
+                        None => d.zone_look(&zone, d.clock.now(), true),
+                    }
+                }
                 None => Err("the decision layer is gone".into()),
             }),
             wait,
@@ -3863,12 +3934,14 @@ impl Decision {
         }
         let world = self.snapshot();
         let r22 = self.rules.at_least(fleetmesh_decide::COMMITMENTS_SINCE);
+        let closed = self.hubs_closed();
         let (open, busy): (Vec<OpenParcel>, BTreeSet<DUid>) = {
             let rt = self.rt();
             let open = rt
                 .parcels
                 .values()
-                .filter(|p| p.state == PState::Ready && p.vehicle.is_none() && now.0 >= p.not_before_ms)
+                // rules 21: a parcel at a hub that is out waits there: nothing can be loaded
+                .filter(|p| p.state == PState::Ready && p.vehicle.is_none() && now.0 >= p.not_before_ms && !closed.contains(&p.spec.from))
                 .map(|p| {
                     // rules 22: a class with a cut-off gives the assigner its cut-off and stake
                     let commit = p.job.as_ref().filter(|j| r22 && j.cut_off);
@@ -3906,7 +3979,7 @@ impl Decision {
         let vehicles = self.free_vehicles(&world, &busy, swap_below);
         let weather = self.feed().weather.clone();
         let places = {
-            let mut p = self.places.clone();
+            let mut p = self.places_now();
             for (id, n) in &self.feed().hub_packs {
                 if let Some(h) = p.hubs.get_mut(id) {
                     h.packs = *n;
@@ -4237,7 +4310,7 @@ impl Decision {
         busy
     }
 
-    async fn propose(&self, agent: &str, req: IntentRequest, what: &str) -> Option<IntentId> {
+    pub(super) async fn propose(&self, agent: &str, req: IntentRequest, what: &str) -> Option<IntentId> {
         // the rules read the parcels as they are now
         self.publish_parcels();
         match self.agent_propose(&AgentId::new(agent), req).await {
@@ -4851,6 +4924,16 @@ impl Decision {
     /// after hold_retry_max_s it goes as it is).
     async fn propose_return(&self, uid: &DUid, now: Time, parcel: Option<&str>) -> Option<String> {
         let b = bridge_uid(uid)?;
+        // rules 21: one that came down goes nowhere by an order (`ORDER_VEHICLE_DOWN`): its
+        // recovery is the person's, and the dispatcher lets its job go
+        if self.rules.at_least(fleetmesh_decide::FAULT_RESPONSE_SINCE)
+            && self.world.vehicles().into_iter().find(|c| c.uid == b).is_some_and(|c| c.read(|v| v.damage.is_some_and(|d| d.mobility)))
+        {
+            if self.rt().jobs.remove(uid).is_some() {
+                self.log_delivery("down", Some(uid), parcel, &format!("{uid} came down: no return is proposed; its recovery is the person's"), json!({ "parcel": parcel }));
+            }
+            return None;
+        }
         // not heard: its own lost-link failsafe has it; the return is proposed once it is heard
         if !self.heard(uid) {
             let mut rt = self.rt();
@@ -4985,11 +5068,13 @@ impl Decision {
     /// once (its dry run is refused, or held for a limit a person judges: the battery, the
     /// weather): then the hub nearest it, as before rules 4.
     async fn return_target(&self, uid: &DUid, pos: LonLat, ap_home: Option<LonLat>) -> Option<(String, bool)> {
-        let nearest = self.places.nearest_hub(pos).map(|(h, _)| h.id.clone());
+        // rules 21: a hub out is closed: the way back is to an open one
+        let places = self.places_now();
+        let nearest = places.nearest_hub(pos).map(|(h, _)| h.id.clone());
         if !self.rules.at_least(fleetmesh_decide::HOME_BASE_SINCE) {
             return nearest.map(|h| (h, false));
         }
-        let Some(home) = self.home_hub(uid, ap_home).filter(|h| self.places.hubs.get(h).is_some_and(|x| x.open)) else {
+        let Some(home) = self.home_hub(uid, ap_home).filter(|h| places.hubs.get(h).is_some_and(|x| x.open)) else {
             return nearest.map(|h| (h, false));
         };
         if nearest.as_deref() == Some(home.as_str()) {
@@ -5049,11 +5134,12 @@ impl Decision {
             return busy;
         }
         let waiting: BTreeSet<&str> = open.iter().map(|p| p.hub.as_str()).collect();
+        let places = self.places_now();
         let visiting: BTreeSet<DUid> = self
             .free_vehicles(world, &busy, below)
             .into_iter()
             .filter(|v| {
-                v.home.as_ref().is_some_and(|h| *h != v.hub && self.places.hubs.get(h).is_some_and(|x| x.open)) && !waiting.contains(v.hub.as_str())
+                v.home.as_ref().is_some_and(|h| *h != v.hub && places.hubs.get(h).is_some_and(|x| x.open)) && !waiting.contains(v.hub.as_str())
             })
             .map(|v| v.uid)
             .collect();
@@ -5161,13 +5247,15 @@ impl Decision {
     async fn propose_swaps(&self, world: &fleetmesh_decide::WorldSnapshot, busy: &BTreeSet<DUid>, below: f64, now: Time) {
         // bd fleetmesh-7ad: and one that wants a fresh pack for a delivery, whatever its battery
         let want = self.rt().want_pack.clone();
+        // rules 21: no swap at a hub that is out (its packs cannot be handed over in the dark)
+        let places = self.places_now();
         let low: Vec<(DUid, String)> = world
             .vehicles
             .iter()
             .filter(|(u, _)| !busy.contains(*u))
             .filter_map(|(u, v)| {
                 let (pos, batt) = (v.position.as_ref()?.value, v.battery_pct.as_ref()?);
-                let (hub, d) = self.places.nearest_hub(pos)?;
+                let (hub, d) = places.nearest_hub(pos)?;
                 ((batt.value < below || want.contains(u)) && d <= hub.radius_m * 1.5 + 30.0).then(|| (u.clone(), hub.id.clone()))
             })
             .collect();
@@ -5227,7 +5315,9 @@ impl Decision {
                     rt.charging.push((now.0 + i64::from(charge_s) * 1000, hub));
                 }
             }
-            let (ready, wait): (Vec<_>, Vec<_>) = rt.charging.drain(..).partition(|(t, _)| *t <= now.0);
+            // a hub without power charges nothing: its packs come back when the power does
+            let out: BTreeSet<String> = rt.hubs_out.keys().cloned().collect();
+            let (ready, wait): (Vec<_>, Vec<_>) = rt.charging.drain(..).partition(|(t, h)| *t <= now.0 && !out.contains(h));
             rt.charging = wait;
             for (_, hub) in ready {
                 let mut feed = self.feed();
@@ -6391,12 +6481,13 @@ impl Decision {
                     // an issue about a place, or another aircraft: it names the card
                     None => id
                         .strip_prefix("zone:")
+                        .or_else(|| id.strip_prefix("hub:"))
                         .or_else(|| id.strip_prefix("traffic_disagree:"))
                         .map(str::to_string)
                         .or_else(|| (id == "traffic_picture").then(|| "traffic picture".to_string())),
                 };
                 let severity = match i.kind {
-                    "traffic_conflict" | "traffic_noncooperative_near" | "traffic_broadcast_disagrees" | "spoof_suspected" => super::alerts::Severity::High,
+                    "traffic_conflict" | "traffic_noncooperative_near" | "traffic_broadcast_disagrees" | "spoof_suspected" | "hub_outage" | "vehicle_down" | "restriction_ahead" => super::alerts::Severity::High,
                     _ => super::alerts::Severity::Medium,
                 };
                 super::alerts::Alert {

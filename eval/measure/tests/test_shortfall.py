@@ -93,7 +93,7 @@ def test_a_cause_added_in_the_table_charges_parcels_without_a_code_change(tmp_pa
         log.add(500, "world.disruption", id="hub-outage", uid="1", duration_s=600)
     d = run(tmp_path, fault)
     toml = tmp_path / "causes.toml"
-    text = CAUSES_PATH.read_text().replace('order = ["in_flight",', 'order = ["disruption", "in_flight",', 1)
+    text = CAUSES_PATH.read_text().replace('order = [\n', 'order = [\n  "disruption",\n', 1)
     text = text.replace("[labels]\n", '[labels]\ndisruption = "an injected fault"\n', 1)
     text += ('\n[[event]]\ntype = "world.disruption"\nuid_fields = ["uid"]\nduration_fields = ["duration_s"]\n'
              'detail_field = "id"\ncause = "disruption"\n')
@@ -107,6 +107,30 @@ def test_a_cause_added_in_the_table_charges_parcels_without_a_code_change(tmp_pa
     assert s["check"]["difference_usd"] == pytest.approx(0.0, abs=0.01)
     assert s["by_cause"]["disruption"]["label"] == "an injected fault" and s["causes_in_order"][0] == "disruption"
     assert charged["p-4"][0] == "conditions", "refused before the fault began: as before"
+
+
+def test_the_shipped_table_charges_the_injected_faults_from_their_own_records(tmp_path):
+    # disruptions.md section 3.1: a hub outage at p-6's hub while it waited there, and a scenario's
+    # link cut that names no cause, which charges nothing
+    def outage(log):
+        log.de(500, "disruption", detail="hub_outage (power, placed) starts", type="hub_outage", id="power",
+               source="placed", phase="start", hub="hub-marina", duration_s=600)
+        log.de(200, "disruption", detail="link_cut (tower, scenario) starts", type="link_cut", id="tower",
+               source="scenario", phase="start", duration_s=3000)
+    s = compute(run(tmp_path / "a", outage), write=False)["shortfall"]
+    charged = {p["parcel"]: (p["cause"], p["detail"]) for p in s["parcels"]}
+    assert charged["p-6"] == ("hub_outage", "power")
+    assert charged["p-4"][0] == "conditions", "refused before the outage began: as before"
+    assert all(c != "link_cut" for c, _ in charged.values()), "a cut with no cause charges nothing"
+    assert s["check"]["difference_usd"] == pytest.approx(0.0, abs=0.01)
+
+    # a link loss on the vehicle p-8 was aboard: its order failed within two minutes of its end
+    def dropout(log):
+        log.de(370, "disruption", uid="1", detail="link_loss (radio, placed) on DRONE 1", type="link_loss",
+               id="radio", source="placed", phase="strike", duration_s=25.0)
+    s = compute(run(tmp_path / "b", dropout), write=False)["shortfall"]
+    charged = {p["parcel"]: (p["cause"], p["detail"]) for p in s["parcels"]}
+    assert charged["p-8"] == ("link_loss", "radio")
 
 
 def test_a_commitment_penalty_is_a_cause_of_its_own_and_the_whole_still_adds_up(tmp_path):

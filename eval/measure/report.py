@@ -52,8 +52,14 @@ def text_run(m: dict[str, Any]) -> str:
         flags.append("JOBS SYNTHESISED by the dev tool, not logged by the run")
     if h.get("log_chain_ok") is False:
         flags.append(f"log hash chain does not verify (from seq {h.get('log_chain_break_seq')})")
+    dr = h.get("disruption_regime") or {}
+    for c in dr.get("compression") or []:
+        flags.append(f"COMPRESSED: {c} (a compressed hazard raises the prevalence of trouble)")
     for f in flags:
         L.append("!! " + f)
+    if dr:
+        L.append(f"disruptions: {dr.get('regime', '-')}; struck {dr.get('struck', 0)}: "
+                 + (", ".join(f"{k} {v}" for k, v in (dr.get("struck_by_type") or {}).items()) or "none"))
     op = h.get("operator") or {}
     L.append(f"scenario {h.get('scenario')}  seed {_f(h.get('seed'))}  scale {_f(h.get('scale'))}  "
              f"sites {_f(h.get('sites') or 1)}  variant {h.get('variant')}  "
@@ -475,6 +481,8 @@ def text_compare(c: dict[str, Any]) -> str:
     fl = c["flags"]
     if fl["dev_runs"]:
         L.append(f"!! {fl['dev_runs']} dev run(s): never evidence")
+    for c in fl.get("compressed") or []:
+        L.append(f"!! COMPRESSED: {c} (a compressed hazard raises the prevalence of trouble)")
     if fl["synthetic_jobs"]:
         L.append(f"!! {fl['synthetic_jobs']} run(s) with job events synthesised by the dev tool")
     L.append(f"groups: " + ", ".join(f"{g} ({n})" for g, n in c["groups"].items()))
@@ -733,6 +741,8 @@ def html_compare(c: dict[str, Any]) -> str:
     fl = c["flags"]
     if fl["dev_runs"]:
         P.append(f"<div class='warn'>{fl['dev_runs']} dev run(s): a dev run is never evidence.</div>")
+    for c in fl.get("compressed") or []:
+        P.append(f"<div class='warn'>Compressed: {_e(c)} (a compressed hazard raises the prevalence of trouble).</div>")
     if fl["synthetic_jobs"]:
         P.append(f"<div class='warn'>{fl['synthetic_jobs']} run(s) carry job events synthesised by the dev tool, not logged by the run.</div>")
     if fl["decided_by_script_or_model"]:
@@ -861,6 +871,8 @@ def html_run(m: dict[str, Any]) -> str:
                     f"<div class='banner'>{_e(h['not_evidence'])}</div>"]
     if h.get("dev_run"):
         P.append("<div class='warn'>A dev run: never evidence.</div>")
+    for c in (h.get("disruption_regime") or {}).get("compression") or []:
+        P.append(f"<div class='warn'>Compressed: {_e(c)} (a compressed hazard raises the prevalence of trouble).</div>")
     if (m.get("value") or {}).get("synthetic_jobs"):
         P.append("<div class='warn'>Its job events were synthesised by the dev tool, not logged by the run.</div>")
     if h.get("log_chain_ok") is False:

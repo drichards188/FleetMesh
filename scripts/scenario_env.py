@@ -37,6 +37,8 @@ def env_for(name):
         "FLEETMESH_FLEET": str(rel / sc.get("fleet", "fleet.toml")),
         "FLEETMESH_AREAS": str(rel / sc.get("areas", "areas")),
         "FLEETMESH_POLICY": os.environ.get("POLICY") or sc.get("policy", "sim/policy.toml"),
+        # the seed the bridge's and the stand-ins' disruption draws come from (the scenario's own)
+        "FLEETMESH_SCENARIO_SEED": str(sc.get("seed", 1)),
     }
     events = d / sc.get("events", "events.toml")
     if events.exists():

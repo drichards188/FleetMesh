@@ -67,6 +67,7 @@ mod lost_link_read;
 pub mod queue;
 pub mod snapshot;
 pub mod delivery_rt;
+pub mod disruptions;
 pub mod fleet;
 pub mod incidents;
 pub mod plays;
@@ -448,7 +449,9 @@ pub struct Decision {
     world: Arc<World>,
     clock: SharedClock,
     catalog: Catalog,
-    areas: AreaSet,
+    /// The areas in force: the scenario's, and (rules 21) a pop-up restriction the authority
+    /// publishes during the run, from when it is published ([`disruptions`]).
+    areas: std::sync::RwLock<AreaSet>,
     operators: Vec<OperatorId>,
     consequential_operators: Vec<OperatorId>,
     /// How operators are authenticated (logged in `run.started`).
@@ -836,7 +839,7 @@ impl Decision {
             // rules 34: each platform's group-order figures on its facts (a decision's fact from
             // rules 34 only; older runs' facts as before)
             catalog: { p.catalog.formed() },
-            areas: p.areas,
+            areas: std::sync::RwLock::new(p.areas),
             operators: p.operators,
             consequential_operators: p.consequential_operators,
             auth: p.auth,
@@ -1651,10 +1654,11 @@ impl Decision {
     }
 
     fn snapshot(&self) -> fleetmesh_decide::WorldSnapshot {
+        let areas = self.areas();
         let mut w = snapshot::build(
             &self.world,
             self.facts_catalog(),
-            &self.areas,
+            &areas,
             self.clock.now(),
             // rules 30: each vehicle's own lost-link failsafe
             true,
@@ -1669,7 +1673,7 @@ impl Decision {
     fn delivery_inputs(&self) -> fleetmesh_decide::delivery::DeliveryInputs {
         let feed = self.feed.lock().unwrap_or_else(|e| e.into_inner());
         let mut di = fleetmesh_decide::delivery::DeliveryInputs {
-            places: self.places.clone(),
+            places: self.places_now(),
             parcels: feed.parcels.clone(),
             weather: feed.weather.clone(),
             observations: feed.observations.clone(),
@@ -2343,6 +2347,14 @@ impl Decision {
         // command with no answer): automation handles it, and tells the person if it cannot
         alerts.retain(|a| !(matches!(a.kind, "task_failed" | "ack_timeout") && self.dispatcher_retrying(a.uid, a.intent_id)));
         alerts.extend(self.issue_alerts());
+        // rules 21: a vehicle that came down is said by its `vehicle_down` issue: its damage, and
+        // the task it failed or left as it fell, are not said again; nor its damage in the moment
+        // before the issue is raised (the dispatcher's next step)
+        if self.rules.at_least(fleetmesh_decide::FAULT_RESPONSE_SINCE) {
+            let mut down: BTreeSet<Uid> = alerts.iter().filter(|a| a.kind == "vehicle_down").map(|a| a.uid).collect();
+            down.extend(fleet.iter().filter(|(_, c)| c.read(|v| v.damage.is_some_and(|d| d.mobility && d.how.is_some()))).map(|(u, _)| *u));
+            alerts.retain(|a| !(down.contains(&a.uid) && matches!(a.kind, "damaged" | "left_task" | "task_failed" | "not_moving" | "ack_timeout")));
+        }
         alerts.sort_by(|a, b| a.severity.cmp(&b.severity).then(a.since_t.total_cmp(&b.since_t)));
         alerts
     }
@@ -2891,7 +2903,14 @@ fn load_places(world: &World) -> Result<fleetmesh_decide::delivery::Places, Stri
     if let Ok(dir) = std::env::var("FLEETMESH_SCENARIO_DIR") {
         let dir = PathBuf::from(dir);
         let dir = if dir.is_absolute() { dir } else { world.cfg.root.join(dir) };
-        let path = dir.join("dispatch.toml");
+        // the dispatch file scenario.toml names (another scenario's, for a variant), as the
+        // delivery runtime reads it
+        let dname = std::fs::read_to_string(dir.join("scenario.toml"))
+            .ok()
+            .and_then(|t| toml::from_str::<toml::Table>(&t).ok())
+            .and_then(|t| t.get("dispatch").and_then(toml::Value::as_str).map(str::to_string))
+            .unwrap_or_else(|| "dispatch.toml".into());
+        let path = dir.join(dname);
         let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let mut all: toml::Table = toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
         let mut only = toml::Table::new();

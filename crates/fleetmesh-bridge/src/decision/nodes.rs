@@ -134,7 +134,7 @@ impl Decision {
     /// flags of vehicles heard again or confirmed lost dropped.
     pub(super) fn step_nodes(&self, core: &mut Core) {
         // our vehicles alone (the engine's step reads nothing else), each with its own failsafe
-        let world = super::snapshot::build(&self.world, self.facts_catalog(), &self.areas, self.clock.now(), true);
+        let world = super::snapshot::build(&self.world, self.facts_catalog(), &self.areas(), self.clock.now(), true);
         let step = core.engine.step_nodes(&world);
         // where each silent vehicle can be now (a confirmed loss is out of every keep-out: shown
         // LOST, with no region)

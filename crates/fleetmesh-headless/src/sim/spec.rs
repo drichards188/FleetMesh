@@ -92,6 +92,11 @@ pub struct Spec {
     /// read otherwise.
     #[serde(default)]
     pub water_about: Option<Value>,
+    /// The scenario's events file (scripts/scenario_spec.py `events_file`): the disruptions that
+    /// live in the vehicles (`[[hazard]]`, `[[fault]]`, `[[obstacle]]`; the stand-ins' hazard.rs),
+    /// drawn from `seed`. None: none, as before.
+    #[serde(default)]
+    pub events_file: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

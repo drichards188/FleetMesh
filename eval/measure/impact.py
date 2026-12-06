@@ -120,9 +120,11 @@ def score_reference(m: Model, reference: list[dict[str, Any]], names: dict[str, 
     (and, when the item names them, `only`: the reason is its only code; `without`: none of these
     codes; `priority`, `mass_kg`, `distance_km` = [lo, hi]: its job's);
     the decision scored against `reference`. An item with `alert` instead of `kind` matches an
-    issue alert of that kind (and uid), and `reference = "person"` scores whether it reached the
-    person: agree when it did, disagree when the officer settled it without them. An item the log
-    never produced is a missed scenario step, not an error (scenarios.md section 6)."""
+    issue alert of that kind (and uid), or an alert the log knows only from its routing (a lost
+    link, a left task: with an officer on watch), and `reference = "person"` scores whether it
+    reached the person: agree when it did, disagree when the officer settled it without them;
+    `reference = "officer"`, the other way round. An item the log never produced is a missed
+    scenario step, not an error (scenarios.md section 6)."""
     if not reference:
         return {"items": [], "note": "the scenario has no reference.toml items"}
     held = [i for i in m.items if i.cls == "held"]
@@ -137,7 +139,7 @@ def score_reference(m: Model, reference: list[dict[str, Any]], names: dict[str, 
             want_uid = names.get(_callsign_key(match["uid"]), str(match["uid"]))
         hits = []
         if match.get("alert"):
-            for i in m.items:
+            for i in m.items + m.triage_alerts:
                 if i.cls == "alert" and i.kind == match["alert"] and at <= i.t_s <= at + win \
                         and (want_uid is None or want_uid in i.uids):
                     hits.append(i)
@@ -168,8 +170,10 @@ def score_reference(m: Model, reference: list[dict[str, Any]], names: dict[str, 
                 # an alert asks no answer: what is scored is whether it reached the person
                 reached = i.reached_s is not None
                 a = "reached" if reached else (i.officer or "open")
-                s = ("agree" if reached else "disagree" if i.officer in ("handled", "turned_down") else "open") \
-                    if ref.get("reference") == "person" else "open"
+                settled = i.officer in ("handled", "turned_down")
+                s = ("agree" if reached else "disagree" if settled else "open") if ref.get("reference") == "person" \
+                    else ("agree" if settled else "disagree" if reached else "open") if ref.get("reference") == "officer" \
+                    else "open"
                 scored.append({"item": i.key, "t_s": i.t_s, "action": a, "score": s, "reached_person": reached})
                 continue
             if a in ("approve", "reject"):

@@ -110,7 +110,7 @@ before_expiry_s = 15   # an order reaches the person at least this long before i
 # straight to the person, never held for the officer
 [officer.bypass]
 kinds = ["land_now", "abort"]                              # their approval expires in 30 s
-alerts = ["damaged", "node_reported_again", "silent_long"]
+alerts = ["damaged", "node_reported_again", "silent_long", "vehicle_down", "hub_outage", "restriction_ahead"]
 severity = []
 
 # what the officer may settle without the person; anything else it may only pass on. The notices

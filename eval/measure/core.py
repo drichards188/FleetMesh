@@ -37,8 +37,29 @@ def sites_of(run: dict[str, Any]) -> int:
     return int(s) if isinstance(s, (int, float)) and not isinstance(s, bool) and s >= 1 else 1
 
 
+def disruptions_of(rd: RunDir) -> dict[str, Any] | None:
+    """The run's disruption regime (run.json `disruptions`, eval/headless/run.py: its hazards with
+    their rates and compression, its placed faults) and what the log says struck: the
+    `delivery.event`s of kind `disruption` (docs/design/disruptions.md), counted by type and by
+    source (drawn, placed, scenario), each strike or start once. None for a run from before."""
+    regime = rd.run.get("disruptions") if isinstance(rd.run.get("disruptions"), dict) else None
+    recs = [r.get("data") for r in rd.audit.records
+            if r.get("type") == "delivery.event" and r.get("kind") == "disruption" and isinstance(r.get("data"), dict)]
+    if regime is None and not recs:
+        return None
+    struck = [d for d in recs if d.get("phase") in (None, "strike", "start")]
+    by_type: dict[str, int] = {}
+    by_source: dict[str, int] = {}
+    for d in struck:
+        by_type[str(d.get("type"))] = by_type.get(str(d.get("type")), 0) + 1
+        by_source[str(d.get("source"))] = by_source.get(str(d.get("source")), 0) + 1
+    return {**(regime or {}), "struck": len(struck), "struck_by_type": dict(sorted(by_type.items())),
+            "struck_by_source": dict(sorted(by_source.items()))}
+
+
 def header(rd: RunDir, m, n_vehicles: int | None, cost: dict[str, Any] | None = None) -> dict[str, Any]:
     run = rd.run
+    regime = disruptions_of(rd)
     rs = m.run_started or {}
     roster = rs.get("roster") or {}
     auth = roster.get("auth") if isinstance(roster, dict) else None
@@ -88,9 +109,10 @@ def header(rd: RunDir, m, n_vehicles: int | None, cost: dict[str, Any] | None = 
         "cost_list": (cost or {}).get("cost_list"),
         "cost_list_note": None if (cost or {}).get("available") else (cost or {}).get("reason", "no cost computed"),
         "pass_marks_version": PASS_MARKS_VERSION,
-        # what a run.json says was injected (`disruption_regime`, or `disruption`), once runs say so:
-        # the page for experts groups by it (section 6.1)
-        "disruption_regime": run.get("disruption_regime") or run.get("disruption"),
+        # docs/design/disruptions.md: what the scenario put on the world, at what compression (stated
+        # in every report), and what struck; else what a run.json says was injected
+        # (`disruption_regime`, or `disruption`). The page for experts groups by its type (section 6.1)
+        "disruption_regime": regime or run.get("disruption_regime") or run.get("disruption"),
         "planted_prevalence": None,
         "vehicles": n_vehicles,
         "vehicles_per_operator": None if ratio is None else round(ratio, 2),
@@ -101,8 +123,8 @@ def header(rd: RunDir, m, n_vehicles: int | None, cost: dict[str, Any] | None = 
         "missing": rd.missing,
         "not_evidence": NOT_EVIDENCE,
         "null_reasons": {
-            **({} if run.get("disruption_regime") or run.get("disruption") else
-               {"disruption_regime": "not logged yet (disruptions.md section 3)"}),
+            **({} if regime or run.get("disruption_regime") or run.get("disruption") else
+               {"disruption_regime": "a run from before the disruptions were logged (disruptions.md section 3)"}),
             "planted_prevalence": "no planted items exist yet (evaluation.md section 6)",
         },
     }

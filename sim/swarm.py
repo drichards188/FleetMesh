@@ -654,6 +654,15 @@ def plan(fleet, platforms):
                 # config.rs `passengers`): only when the unit says so, so every other entry is as
                 # before
                 vehicles[-1]["passengers"] = unit["passengers"]
+            if "battery_pct" in unit:
+                # the charge its pack starts with, % (a vehicle part way through its shift: the
+                # stand-ins' config.rs `battery_pct`): only when the unit says so
+                pct = unit["battery_pct"]
+                if not (isinstance(pct, (int, float)) and not isinstance(pct, bool) and 0 < pct <= 100):
+                    sys.exit(f"{where}: battery_pct is the charge it starts with, above 0 and at most 100")
+                if sim != "standin":
+                    sys.exit(f'{where}: a starting charge is a stand-in\'s (SITL starts full): set sim = "standin"')
+                vehicles[-1]["battery_pct"] = float(pct)
             if unit.get("swarm"):
                 # the swarm it belongs to (fleet_swarms): only when it has one, so a fleet without
                 # swarms writes the manifest it always did
