@@ -861,6 +861,18 @@ impl Vehicle {
         if let Some(c) = &d.cause {
             rec["cause"] = json!(c);
         }
+        // the truth the measures read beside it (2026-12-06): the weather where and when it was
+        // struck (the visibility a fog strike's exposure reads, the gust), and each hazard's strikes
+        // expected at its real rate on this vehicle until then
+        if let Some(h) = &self.hazards {
+            if let Some(w) = h.weather(d.struck_at.0, d.struck_at.1, d.struck_s) {
+                rec["down"]["met"] = json!({
+                    "visibility_m": w.visibility_m.map(f64::round),
+                    "gust_mps": w.gust_mps.map(|g| (g * 10.0).round() / 10.0),
+                });
+            }
+            rec["hazard_exposure"] = crate::hazard::exposure_json(h);
+        }
         self.came_down.push(rec.clone());
         if d.how == "forced_landing" {
             // intact where it landed, waiting for the person or a crew

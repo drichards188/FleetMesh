@@ -1625,10 +1625,17 @@ hazard's `when` (sim/world-hazards.toml): 1 with no condition; for a gust, 0 at 
 where the vehicle is (`gust_mps`); only below `below_agl_m` (the truth's `above_home_m` stands for
 it); for visibility the same from `visibility_below_m` to `at_m`. Only the samples of a platform the
 hazard applies to count. A hazard whose condition needs a field the truth does not carry for any
-vehicle (fog needs `visibility_m`, which the truth does not give) is **not computable**, says so,
-and its realised strikes are charged instead (below). The expected strikes are split by the place
-each sample was (**water** by the scenario's land/water grid, **near** within `near_place_m` of a
-hub or a drop point, else **city**) and priced:
+vehicle is **not computable**, says so, and its realised strikes are charged instead (below). From
+2026-12-06 the stand-ins log, for each vehicle at each sample, `hazard_exposure` (each hazard's
+strikes expected at its real rate so far, integrated as they fly with the conditions and the height
+their draws read: hazard.rs), `visibility_m` (the truth's visibility where the vehicle is, its fog
+banks included: fog is computable), `agl_m` (its height above the ground or the water under it)
+and `people_class` (`water` or `land` under it, from the tide over the ground at the hour). Where
+the truth carries `hazard_exposure` for a hazard, its increases are the expected strikes
+(`expected_from` says which way each hazard's were found), each charged to the place under the
+vehicle at that sample. The expected strikes are split by the place each sample was (**water** by
+the truth's `people_class`, else the scenario's land/water grid; **near** within `near_place_m` of
+a hub or a drop point; else **city**) and priced:
 
 - the airframe: a fall written off (capital and retrieval), a descent under the parachute repaired
   (`[parachute] repair_share` of capital and retrieval);
@@ -1697,10 +1704,9 @@ regulatory) halved (`low`) and doubled (`high`). It is a contribution, not an op
 crews, insurance, leases). **No arm is ranked on it alone**: compare and the page give it with that
 range and the interval over seeds, and the counts of harm beside it.
 
-**What the world does not log yet, so is not priced:** a fog strike's exposure (visibility at each
-vehicle), each vehicle's integrated hazard per hazard id (so the exposure need not be rebuilt from
-10 s samples), a population layer (people below each vehicle), a collision (the contact proxy is
-counted, never priced), and a restriction drawn as a polygon.
+**What the world does not log yet, so is not priced:** a population layer (how many people are
+below each vehicle on land: `people_class` says only water or land), a collision (the contact proxy
+is counted, never priced), and a restriction drawn as a polygon.
 
 ## 9. The queueing baseline (`queue`; evaluation.md section 3.2)
 

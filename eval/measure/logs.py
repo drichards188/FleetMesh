@@ -217,11 +217,13 @@ def slim_truth(sample: dict[str, Any]) -> dict[str, Any]:
     # `battery_true_pct` (the pack's true charge of its rating, beside the gauge's `battery_pct`),
     # `battery_health`, `emergency`, `came_down` (each time it came down: the `down` records), `down` (the
     # vehicle came down: how, when) and `over_people` are the truth the stand-ins add (2026-12-06);
-    # a run from before has none of them
+    # a run from before has none of them. Later on 2026-12-06: `hazard_exposure` (each hazard's
+    # strikes expected at its real rate so far, risk.py) and `people_class` (water or land under it)
     keep = ("uid", "callsign", "lat", "lon", "alt_m", "mode", "armed", "speed_mps", "battery_consumed_mah",
             "battery_capacity_mah", "battery_pct", "battery_true_pct", "in_air", "failsafe", "agl_m", "platform",
             "link_blocked", "aground", "spoofed", "nav_err_m", "traffic_nearest", "down", "came_down", "over_people",
-            "battery_health", "emergency", "crashed", "gust_mps", "above_home_m", "visibility_m")
+            "battery_health", "emergency", "crashed", "gust_mps", "above_home_m", "visibility_m", "hazard_exposure",
+            "people_class")
     return {
         "t": sample.get("t"),
         "wall": sample.get("wall"),

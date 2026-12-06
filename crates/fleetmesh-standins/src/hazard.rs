@@ -364,6 +364,18 @@ impl Hazard {
         }
     }
 
+    /// The strikes expected at the **real** rate (`rate`, never `rate x compress`) over one step of
+    /// `dt` s that moved the vehicle `moved_m`, in conditions that bite with `factor` (1 at the
+    /// hazard's reference conditions, [`When::factor`]): what [`VehicleHazards::exposure`] adds up.
+    fn expected(&self, dt: f64, moved_m: f64, factor: f64) -> f64 {
+        let r = self.rate.max(0.0) * factor.max(0.0);
+        match self.per {
+            Per::FlightHour | Per::VehicleHour => r * dt / 3600.0,
+            Per::Flight => r * dt / self.flight_s.max(1.0),
+            Per::Km => r * moved_m.max(0.0) / 1000.0,
+        }
+    }
+
     fn json(&self) -> Value {
         let mut h = json!({
             "per": self.per.name(), "rate": self.rate, "compress": self.compress,
@@ -848,6 +860,17 @@ impl Catalog {
     }
 }
 
+/// A vehicle's `hazard_exposure` as the truth carries it: each hazard id's strikes expected at its
+/// real rate so far, to six significant figures (rates of 1e-4 a flight-hour give values of 1e-5).
+pub fn exposure_json(h: &VehicleHazards) -> Value {
+    let mut m = serde_json::Map::new();
+    for (id, x) in h.exposure() {
+        let v = if x > 0.0 { format!("{x:.6e}").parse::<f64>().unwrap_or(x) } else { 0.0 };
+        m.insert(id.to_string(), json!(v));
+    }
+    Value::Object(m)
+}
+
 /// SplitMix64, the bridge's generator: the same stream on every host.
 #[derive(Debug, Clone)]
 pub struct Rng(u64);
@@ -1033,6 +1056,10 @@ pub struct VehicleHazards {
     pub struck: Vec<String>,
     /// Every strike that bit, oldest first: what a coming down it led to is charged to.
     pub struck_by: Vec<Struck>,
+    /// Each stream's strikes expected at its hazard's real rate so far (2026-12-06, the measures'
+    /// risk by exposure): the same thinning as the draws (in the state the hazard needs, in the
+    /// conditions it names), never compressed, whether or not a strike landed.
+    exposure: Vec<f64>,
 }
 
 impl VehicleHazards {
@@ -1058,7 +1085,9 @@ impl VehicleHazards {
         if streams.is_empty() && placed.is_empty() && cat.obstacles.is_empty() {
             return None;
         }
+        let exposure = vec![0.0; streams.len()];
         Some(VehicleHazards {
+            exposure,
             cat,
             uid,
             seed,
@@ -1105,8 +1134,39 @@ impl VehicleHazards {
         }
     }
 
+    /// Each hazard's strikes expected at its real rate on this vehicle so far, by hazard id (the
+    /// truth's `hazard_exposure`): the risk taken, which a strike landing or not does not change.
+    pub fn exposure(&self) -> Vec<(&str, f64)> {
+        self.streams.iter().zip(&self.exposure).map(|(st, x)| (self.cat.hazards[st.hazard].id.as_str(), *x)).collect()
+    }
+
+    /// Add this step's expected strikes at the real rate to each stream's exposure: in the state its
+    /// hazard needs, times how hard its conditions bite where the vehicle truly is.
+    fn accrue(&mut self, now: f64, s: &Status) {
+        if s.dt <= 0.0 {
+            return;
+        }
+        let mut wx: Option<Wx> = None;
+        for k in 0..self.streams.len() {
+            let h = &self.cat.hazards[self.streams[k].hazard];
+            let in_state = s.in_flight || (h.per == Per::VehicleHour && !h.effect.needs_flight());
+            if !in_state {
+                continue;
+            }
+            let factor = if h.when == When::Always {
+                1.0
+            } else {
+                let w = *wx.get_or_insert_with(|| self.cat.weather.as_ref().map(|w| w.at(s.lat, s.lon, now)).unwrap_or_default());
+                h.when.factor(&w, s.agl_m)
+            };
+            let x = h.expected(s.dt, s.moved_m, factor);
+            self.exposure[k] += x;
+        }
+    }
+
     /// One step at vehicle second `now`: the strikes due, the misses, the ends.
     pub fn tick(&mut self, now: f64, s: &Status) -> Vec<Event> {
+        self.accrue(now, s);
         let mut out = Vec::new();
         // the drawn strikes due, each judged against the vehicle's state now
         for k in 0..self.streams.len() {
@@ -1432,6 +1492,28 @@ from_s = 0
         let motors = a.iter().filter(|s| s.2 == "motor_loss" && s.3 == "strike").count();
         assert!((60..150).contains(&motors), "{motors} motor losses in 33 flight hours at 3 per hour");
         assert!(a.iter().any(|s| s.2 == "common_mode" && s.0 == 5), "the placed fault on vehicle 5");
+    }
+
+    /// The truth's `hazard_exposure`: each hazard's strikes expected at its real rate, never the
+    /// compressed one, in flight only, whatever was drawn.
+    #[test]
+    fn exposure_is_the_real_rate_over_the_flying_whatever_the_compression() {
+        let cat = Arc::new(Catalog::parse(&events()).expect("parses"));
+        let mut h = VehicleHazards::new(cat, 11, 7, "delivery_drone", 15.0).expect("selected");
+        // an hour in the air at 10 Hz, then an hour on the ground
+        let mut now = 0.0;
+        while now < 7200.0 {
+            now += 0.1;
+            let s = if now <= 3600.0 { flying(0.1) } else { Status { dt: 0.1, ..Status::default() } };
+            h.tick(now, &s);
+        }
+        let x: std::collections::BTreeMap<&str, f64> = h.exposure().into_iter().collect();
+        // 3e-4 a flight hour, drawn at 10,000 times: the exposure is the real 3e-4
+        assert!((x["motor"] - 3.0e-4).abs() < 1e-6, "{}", x["motor"]);
+        // 0.5 per 300 s flight: 6 flights' worth in the hour
+        assert!((x["link-loss"] - 6.0).abs() < 1e-3, "{}", x["link-loss"]);
+        let j = exposure_json(&h);
+        assert!(j["motor"].as_f64().is_some_and(|v| (v - 3.0e-4).abs() < 1e-9));
     }
 
     /// Common random numbers: two arms that keep different vehicles on the ground meet the same

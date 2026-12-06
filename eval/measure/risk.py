@@ -106,6 +106,16 @@ class Places:
         self.water = water
         self.memo: dict[tuple[int, int], str] = {}
 
+    def of_sample(self, v: dict[str, Any], lat: float, lon: float) -> str:
+        """A truth sample's class: the world's own word on what is under the vehicle where it
+        carries one (`people_class`, from 2026-12-06: `water` from the tide over the ground at the
+        hour, else `land`), the nearness to a hub or drop point as `of` says."""
+        pc = v.get("people_class")
+        if pc == "water":
+            return "water"
+        c = self.of(lat, lon)
+        return "city" if pc == "land" and c == "water" else c
+
     def of(self, lat: float, lon: float) -> str:
         k = (int(lat / CELL_DEG), int(lon / CELL_DEG))
         c = self.memo.get(k)
@@ -237,13 +247,36 @@ def exposure(m: Model, truth: list[dict[str, Any]], regime: dict[str, Any] | Non
         for v in s.get("ours") or []:
             have |= {k for k, x in v.items() if x is not None}
     lacks = {h["id"]: [f for f in _needs(h.get("when") or {}) if not (set(f.split("|")) & have)] for h in hazards}
-    acc = {h["id"]: {"exposed_h": 0.0, "weighted_h": {"near": 0.0, "city": 0.0, "water": 0.0}, "missing": 0, "n": 0}
+    acc = {h["id"]: {"exposed_h": 0.0, "weighted_h": {"near": 0.0, "city": 0.0, "water": 0.0}, "missing": 0, "n": 0,
+                     "integral": {"near": 0.0, "city": 0.0, "water": 0.0}}
            for h in hazards}
+    # 2026-12-06: the stand-ins integrate each hazard's expected strikes at its real rate on each
+    # vehicle as they fly (truth `hazard_exposure`, hazard.rs), with the conditions and the height
+    # their draws read. Where the truth carries it, it is the expected strikes, each sample's increase
+    # charged to the place under the vehicle then; the hours in the conditions below are shown beside
+    ids = {h["id"] for h in hazards}
+    integrated: set[str] = set()
+    last: dict[tuple[str, str], float] = {}
     prev = None
     for s in truth:
         t = sample_t(s, t0s)
         dt = 0.0 if prev is None else max(0.0, t - prev)
         prev = t
+        for v in s.get("ours") or []:
+            he = v.get("hazard_exposure")
+            lat, lon = v.get("lat"), v.get("lon")
+            if not isinstance(he, dict) or not isinstance(lat, (int, float)) or not isinstance(lon, (int, float)):
+                continue
+            uid = str(v.get("uid"))
+            for hid, x in he.items():
+                if hid not in ids or not isinstance(x, (int, float)):
+                    continue
+                integrated.add(hid)
+                before = last.get((uid, hid), 0.0)
+                last[(uid, hid)] = float(x)
+                inc = float(x) - before if float(x) >= before else float(x)
+                if inc > 0:
+                    acc[hid]["integral"][where.of_sample(v, float(lat), float(lon))] += inc
         if dt <= 0:
             continue
         for v in s.get("ours") or []:
@@ -267,7 +300,7 @@ def exposure(m: Model, truth: list[dict[str, Any]], regime: dict[str, Any] | Non
                     continue
                 if f <= 0:
                     continue
-                cls = cls or where.of(float(lat), float(lon))
+                cls = cls or where.of_sample(v, float(lat), float(lon))
                 a["weighted_h"][cls] += f * dt / 3600.0
     out = []
     struck = _struck(m)
@@ -291,7 +324,13 @@ def exposure(m: Model, truth: list[dict[str, Any]], regime: dict[str, Any] | Non
                                "exposed_airborne_h": round(a["exposed_h"], 3),
                                "weighted_h_by_place": {k: round(x, 4) for k, x in a["weighted_h"].items()},
                                "realised_strikes": struck.get(h["id"], 0)}
-        if lacks[h["id"]] or (a["n"] and a["missing"] >= 0.5 * a["n"]):
+        from_truth = h["id"] in integrated
+        if from_truth:
+            row["expected_from"] = ("the stand-ins' own integral at the real rate (truth `hazard_exposure`), "
+                                    "each sample's increase charged to the place under the vehicle")
+        else:
+            row["expected_from"] = "the rate over the truth's airborne hours in the conditions"
+        if not from_truth and (lacks[h["id"]] or (a["n"] and a["missing"] >= 0.5 * a["n"])):
             row["computable"] = False
             row["reason"] = ("the truth does not carry what its condition needs (" +
                              ", ".join(f.replace("|", " or ") for f in (lacks[h["id"]] or _needs(h.get("when") or {})))
@@ -301,12 +340,12 @@ def exposure(m: Model, truth: list[dict[str, Any]], regime: dict[str, Any] | Non
             continue
         if a["missing"]:
             row["samples_lacking_a_field"] = a["missing"]
-        if rate_h is None:
+        if rate_h is None and not from_truth:
             row["computable"] = False
             row["reason"] = f"a rate per {per} has no exposure in the truth"
             out.append(row)
             continue
-        exp = {k: rate_h * x for k, x in a["weighted_h"].items()}
+        exp = (dict(a["integral"]) if from_truth else {k: rate_h * x for k, x in a["weighted_h"].items()})
         n = sum(exp.values())
         air = airframe_per_strike(costs, plat, kind)
         harm = sum(exp[k] * (harm_per_strike(costs, kind, k) or 0.0) for k in exp)

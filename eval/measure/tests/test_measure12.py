@@ -90,6 +90,54 @@ def test_risk_by_exposure_is_the_real_rate_over_the_hours_in_the_conditions(tmp_
     assert b["sensitivity"]["low"]["usd"] > b["usd"] > b["sensitivity"]["high"]["usd"]
 
 
+FOG = {"id": "fog-low-strike", "type": "fog_low_strike", "per": "flight_hour", "rate": 0.6, "compress": 1.0,
+       "when": {"visibility_below_m": 1500.0, "at_m": 800.0, "floor_m": 0.0, "below_agl_m": 30.0},
+       "platforms": ["delivery_drone"]}
+
+
+def test_the_truths_own_exposure_integral_prices_fog_and_its_people_class_the_place(tmp_path):
+    """2026-12-06: the stand-ins carry each hazard's expected strikes at the real rate
+    (`hazard_exposure`), the visibility where the vehicle is and what is under it (`people_class`);
+    the measure takes the integral as the expected strikes, charges each sample's increase to the
+    place then, and computes fog exposure from the visibility where the integral is absent."""
+    lat, lon = CITY
+
+    def run(d, ours_at):
+        s = [sample(t, [ours_at(t)]) for t in range(0, 3610, 10)]
+        log = Log()
+        log.run_event()
+        log.job(10, "p-1", price=10.0)
+        log.intent(11, 1, "deliver", parcel="p-1", uids=["2"])
+        log.done(300, 1)
+        log.delivered(300, "p-1", uid="2")
+        return compute(log.write(d, run={"end_s": 3600.0, "disruptions": {"hazards": [FOG]}}, truth=s),
+                       write=False)["risk"]["exposure"]["hazards"][0]
+
+    # the integral: 0.3 expected strikes over the hour, the first half over land, the second over
+    # water (the truth's class, whatever the grid says under CITY)
+    def integral(t):
+        return vehicle(2, lat, lon, alt=20, armed=True, in_air=True, above_home_m=20.0, platform="delivery_drone",
+                       hazard_exposure={"fog-low-strike": 0.3 * t / 3600.0},
+                       people_class="land" if t <= 1800 else "water")
+    h = run(tmp_path / "a", integral)
+    assert h["computable"], h
+    assert h["expected_from"].startswith("the stand-ins' own integral")
+    assert h["expected_strikes"] == pytest.approx(0.3, rel=0.01)
+    assert h["expected_strikes_by_place"]["water"] == pytest.approx(0.15, rel=0.05)
+    assert h["expected_third_party_usd"] > 0
+    # no integral: the visibility in the truth makes fog computable (before 2026-12-06 it was not),
+    # at its reference visibility the hazard's full rate for the hour, low down
+    def visible(t):
+        return vehicle(2, lat, lon, alt=20, armed=True, in_air=True, above_home_m=20.0, platform="delivery_drone",
+                       visibility_m=800.0, people_class="land")
+    v = run(tmp_path / "b", visible)
+    assert v["computable"] and v["expected_strikes"] == pytest.approx(0.6, rel=0.01)
+    # high up, fog strikes nothing (`below_agl_m`)
+    high = run(tmp_path / "c", lambda t: vehicle(2, lat, lon, alt=80, armed=True, in_air=True, above_home_m=80.0,
+                                                 platform="delivery_drone", visibility_m=800.0))
+    assert high["expected_strikes"] == 0.0
+
+
 def test_a_compressed_loss_is_charged_at_the_real_rate_and_an_exposure_priced_one_only_checked():
     costs = {"third_party": {"vsl_usd": 1e7, "people_per_m2": 0.01, "exposed_share": 0.5, "crash_area_m2": 2.0,
                              "mais_fraction": {"fatal": 1.0}, "struck_fall": {"fatal": 0.5}},

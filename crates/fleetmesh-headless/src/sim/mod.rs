@@ -301,6 +301,7 @@ impl Episode {
                 ))
             })
             .collect();
+        let t_now = self.now_s();
         let ours: Vec<Value> = (0..self.fleet.len())
             .map(|i| {
                 let blocked = self.emu.blocked(i);
@@ -337,10 +338,17 @@ impl Episode {
                     if let Some(h) = &v.hazards {
                         o["disruptions"] = json!(h.active(v.now()));
                         o["struck"] = json!(h.struck);
+                        // each hazard's strikes expected at its real rate on it so far (hazard.rs),
+                        // and the visibility where it truly is (the truth's weather, its fog banks
+                        // included): the measures' risk by exposure (2026-12-06)
+                        o["hazard_exposure"] = fleetmesh_standins::hazard::exposure_json(h);
+                        if let Some(w) = h.weather(lat, lon, v.now()) {
+                            o["visibility_m"] = json!(w.visibility_m.map(f64::round));
+                        }
                     }
-                    if !v.came_down.is_empty() {
-                        o["came_down"] = json!(v.came_down);
-                    }
+                    // every time it came down not by its plan, on every vehicle (empty: never), so a
+                    // bridge's "down" can be checked against the truth for any vehicle
+                    o["came_down"] = json!(v.came_down);
                     // the pack's true charge (of its rating) beside the one it reports, its health,
                     // and its voltage (what the true charge shows to anyone reading it)
                     if cap > 0.0 {
@@ -360,11 +368,39 @@ impl Episode {
                     out["link_switches"] = json!(switches);
                 }
                 let (lat, lon, alt) = (out["lat"].as_f64().unwrap_or(f64::NAN), out["lon"].as_f64().unwrap_or(f64::NAN), out["alt_m"].as_f64().unwrap_or(f64::NAN));
-                if let Some(surface) = self.grid.as_ref().and_then(|g| g.height(lat, lon)) {
-                    out["agl_m"] = json!(alt - surface);
+                // its true height above what is under it, and what is under it: the ground's or the
+                // water's surface at the hour (the world's water: the elevation grid and the tide),
+                // else the episode's surface grid; `people_class` "water" over water (no one to
+                // strike), else "land" (2026-12-06: the measures price harm to people by it)
+                let under = self.water.sample(lat, lon, self.spec.epoch + t_now);
+                let surface = match (under.elevation_m, under.water_level_m) {
+                    (Some(e), Some(l)) => Some(e.max(l)),
+                    (e, l) => e.or(l),
+                }
+                .or_else(|| self.grid.as_ref().and_then(|g| g.height(lat, lon)));
+                if let Some(surface) = surface {
+                    out["agl_m"] = json!(((alt - surface) * 10.0).round() / 10.0);
+                }
+                if let Some(d) = under.water_depth_m {
+                    out["people_class"] = json!(if d > 0.0 { "water" } else { "land" });
+                }
+                // and where each time it came down not by its plan was
+                if let Some(downs) = out.get_mut("came_down").and_then(Value::as_array_mut) {
+                    for r in downs.iter_mut() {
+                        if let (Some(la), Some(lo)) = (r["lat"].as_f64(), r["lon"].as_f64()) {
+                            let at = self.water.sample(la, lo, self.spec.epoch + r["t_s"].as_f64().unwrap_or(t_now));
+                            if let Some(d) = at.water_depth_m {
+                                r["people_class"] = json!(if d > 0.0 { "water" } else { "land" });
+                            }
+                        }
+                    }
                 }
                 if let Some(w) = self.decision.weather_point_json(lat, lon) {
                     out["gust_mps"] = w["gust_mps"].clone();
+                    // the weather the rules read there, where the vehicle's own has none
+                    if out.get("visibility_m").is_none_or(Value::is_null) && !w["visibility_m"].is_null() {
+                        out["visibility_m"] = w["visibility_m"].clone();
+                    }
                 }
                 // the nearest of the other traffic, horizontally, in each domain (a boat's
                 // separation is read against vessels, an aircraft's against aircraft)
