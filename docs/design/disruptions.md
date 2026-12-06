@@ -1070,7 +1070,10 @@ its RTL broken off for the bridge's mission. Now a vehicle whose battery failsaf
 that flies it to a home within a hub's catchment (RTL and its kin), or lands where it is (LAND and
 its kin), is not ordered anywhere by that watch; its return job ends once it is on the ground at a
 hub, as rules 28 says. One whose mission the bridge runs, or whose home is at no hub, is watched as
-before.
+before. And a hold whose mode the battery failsafe overrides ends (failed) rather than waiting for
+ever: on harbour-city-marine-layer seed 21 (silent) DRONE 21's hold for other traffic stayed
+dispatched under its failsafe RTL, kept it busy once it had landed at Marina Green, and its pack ran
+flat on the pad with no swap.
 
 **An energy divert goes only where the battery reaches** (`DIVERT_REACH_SINCE`). Rules 18 diverted
 a holder that would not last its turn at its own hub to the nearest other hub whose return would go

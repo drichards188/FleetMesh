@@ -1058,7 +1058,10 @@ pub const HOME_AT_HUB_SINCE: u32 = 30;
 /// mission, and came down short at 4,121 s. From rules 30 a vehicle whose battery failsafe has
 /// acted and that flies it (RTL, SMART_RTL, QRTL or AUTO_RTL to a home within a hub's catchment,
 /// or LAND, QLAND or AUTOLAND) is not ordered anywhere by that watch; its return job ends as
-/// rules 28 says once it is on the ground at a hub. The bridge's.
+/// rules 28 says once it is on the ground at a hub. And a hold whose mode its battery failsafe
+/// overrides ends (failed) rather than waiting for ever: on harbour-city-marine-layer seed 21
+/// (silent) DRONE 21's hold for other traffic stayed dispatched under its failsafe RTL, kept it
+/// busy after it landed at Marina Green, and its pack ran flat on the pad with no swap. The bridge's.
 pub const OWN_FAILSAFE_LEFT_SINCE: u32 = 30;
 
 /// Rules 30: an energy divert goes only to a hub the vehicle's battery reaches above its reserve.

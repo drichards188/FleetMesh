@@ -142,6 +142,9 @@ pub struct OpCtx {
     /// decision rules 30 (`fleetmesh_decide::HOME_AT_HUB_SINCE`): a return to a hub moves the
     /// vehicle's home there as it starts (`home_at`)
     pub home_at_hub: bool,
+    /// decision rules 30 (`fleetmesh_decide::OWN_FAILSAFE_LEFT_SINCE`): a hold whose mode the
+    /// vehicle's own battery failsafe overrides ends (failed), not waited on for ever
+    pub own_failsafe_left: bool,
 }
 
 /// Decision rules 30: a home already this near where a return lands the vehicle is left as it is,
@@ -1866,7 +1869,17 @@ impl Task<'_> {
         }
         let mode = self.set_mode(hold_mode).await?;
         self.op().set(OpState::Acked, "accepted");
-        self.wait_mode(mode).await?;
+        if self.ctx.own_failsafe_left {
+            // rules 30: the vehicle's battery failsafe flying it (RTL, LAND) outranks the hold:
+            // the hold ends, so the vehicle is not left busy with it (it was, and never got a pack)
+            let own = |v: &Vehicle| v.battery_failsafe.is_some() && v.custom_mode != Some(mode);
+            self.wait_until(move |v| v.custom_mode == Some(mode) || own(v), mode_detail, None).await?;
+            if self.v().read(own) {
+                return Err(Stop::Failed("its own battery failsafe has it: not holding".into()));
+            }
+        } else {
+            self.wait_mode(mode).await?;
+        }
         self.op().set(OpState::Done, "holding");
         Ok(())
     }

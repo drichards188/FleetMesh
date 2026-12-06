@@ -271,6 +271,9 @@ pub struct TaskOrder {
     /// decision rules 30 (`fleetmesh_decide::HOME_AT_HUB_SINCE`): a return to a hub moves the
     /// vehicle's home there as it starts, so its own failsafe return goes where it was sent
     pub home_at_hub: bool,
+    /// decision rules 30 (`fleetmesh_decide::OWN_FAILSAFE_LEFT_SINCE`): a hold its own battery
+    /// failsafe overrides ends, so the vehicle is not left busy with it
+    pub own_failsafe_left: bool,
 }
 
 impl TaskOrder {
@@ -321,6 +324,7 @@ impl TaskOrder {
             stack: true,
             touchdown: false,
             home_at_hub: false,
+            own_failsafe_left: false,
         })
     }
 }
@@ -445,6 +449,7 @@ impl TaskManager {
                 look: order.look.clone(),
                 touchdown: order.touchdown,
                 home_at_hub: order.home_at_hub,
+                own_failsafe_left: order.own_failsafe_left,
             };
             exec::spawn(ctx);
         }
