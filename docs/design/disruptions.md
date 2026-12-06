@@ -1113,3 +1113,20 @@ the other way considered, would have kept the item on the officer's queue for no
 change. The vehicle's own unknown facts (`ENERGY_BATTERY_UNKNOWN`, `NAV_TRUST_UNKNOWN` and the
 like) still reach the person after the wait: a vehicle that cannot report its battery or its
 navigation for minutes may be broken, and what to do with it is a person's call.
+
+**Two of ours holding beside each other let each other go** (`CLIMB_LEAVES_SINCE`,
+`ENERGY_OVER_MARGINAL_SINCE`). An independent audit of main found that of 37 battery-failsafe
+landings in 51 ordinary-hour runs only 16 followed a divert; the other 21 came from two of our own
+drones holding for each other in the air. On harbour-city-day seed 22, in every arm, DRONE 26 (for
+Pier 39) and DRONE 21 (for Marina Green) hovered at 10 m after their drops, 60 m apart, each "0
+ahead" in its hub's queue and each held `SEP_MARGINAL` by the other ("closest approach 1.19 of the
+50 m minimum at +0 s") for 841 and 690 s, until DRONE 26's battery failsafe broke the hold and it
+came down short of Pier 39. Rules 13 and 14 already let an aircraft fly away from one of ours
+holding still within the minimum or its marginal band; that rule asked whether the two were within
+the vertical minimum at this one's cruise height (70 m over the other: "clear by height", so the
+rule did not apply), while the steps that judge the meeting took it from its climb-out's start
+(rules 16), 10 m, where the two were level. Now the leaving rule reads the height the steps do, and
+each flies away from the other. And an aircraft energy first is no longer held by the marginal band
+(past the minimum) of one of ours holding still, which may itself be held by it: its check says it
+passes it; the minimum itself still holds or refuses as before. Both are the engine's, replayed
+from the logged traffic facts.

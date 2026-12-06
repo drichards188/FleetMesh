@@ -1086,6 +1086,28 @@ pub const DIVERT_REACH_SINCE: u32 = 30;
 /// `parcel_at_risk`. The bridge's.
 pub const STALE_PICTURE_WAITS_SINCE: u32 = 30;
 
+/// Rules 30: one of ours holding still beside this order's aircraft is judged at the height this
+/// one sets off from. Rules 13 and 14 let an aircraft fly away from one of ours holding still
+/// within the minimum or its marginal band (a route that leaves it, judged from when it is clear),
+/// but asked whether the two were within the vertical minimum at this one's cruise height, while
+/// the steps that judge the meeting take it from its climb-out's start (rules 16). Two drones
+/// hovering low after their drops, 60 m apart, were each "clear by height" for the leaving rule and
+/// within the marginal band at +0 s for the steps, so each held the other: on harbour-city-day seed
+/// 22 DRONE 26 (for Pier 39) and DRONE 21 (for Marina Green), both at 10 m, held 841 s and 690 s,
+/// "0 ahead" in their queues, until DRONE 26's battery failsafe broke the hold and it came down
+/// 125 m short of Pier 39, in every arm. From rules 30 the leaving rule reads the height the
+/// steps do. The engine's (replayed from the logged traffic facts).
+pub const CLIMB_LEAVES_SINCE: u32 = 30;
+
+/// Rules 30: an aircraft energy first is not held by the marginal band of one of ours holding still.
+/// Rules 18 put a holder short of energy first in its hub's queue, but the separation rule still
+/// held it for a marginal approach (past the minimum, inside its band) to one of ours hovering with
+/// no route, which may itself be held by it: the hold could last until its battery failsafe acted.
+/// From rules 30 an order whose aircraft is energy first passes such a meeting (the minimum itself
+/// still holds or refuses it), and its check says so. The engine's (replayed from the logged
+/// traffic facts, whose `energy_short_at` says energy first).
+pub const ENERGY_OVER_MARGINAL_SINCE: u32 = 30;
+
 /// Rules 28: how far from the order's points a visibility sample still counts, m: the weather
 /// grid's spacing (sim/scenarios' `[terrain]`, about a kilometre), so the cell an order crosses is
 /// read and no other.

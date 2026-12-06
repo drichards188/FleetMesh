@@ -3743,6 +3743,43 @@ fn from_rules_14_a_drone_within_the_marginal_band_of_one_of_ours_may_fly_away_fr
     assert!(detail.contains("sky-2 is within the marginal band of the 50 m minimum of it now and this route leaves it"), "{detail}");
 }
 
+/// Rules 30 (CLIMB_LEAVES_SINCE): two of ours hovering low after their drops, 60 m apart, each
+/// sent home away from the other. Under rules 29 the leaving rule read sky-1 at its cruise (70 m
+/// over sky-2, "clear by height") while the steps read it where it hovers: held SEP_MARGINAL at
+/// +0 s, and sky-2 by it in turn, for good. From rules 30 both read where it sets off: it leaves.
+#[test]
+fn rules_30_two_hovering_low_side_by_side_may_each_fly_away_from_the_other() {
+    let mut w = world();
+    let here = east_north(600.0, 0.0);
+    w.vehicles.get_mut(&sky()).expect("sky-1").position = Some(Fact::new(here, t0()));
+    let low = |at: LonLat| TrafficFact { climb_mps: Some(2.5), takeoff_m: Some(30.0), cruise_alt_m: Some(80.0), cruise_mps: Some(12.0), ..other(at, t0(), Some(10.0), Domain::Air) };
+    di(&mut w).traffic.insert(sky(), low(here));
+    di(&mut w).traffic.insert(Uid::new("sky-2"), low(east_north(660.0, 0.0)));
+    let home = Task::ReturnToHub { hub: Some(presidio_at(hub())) };
+    expect(&run_with(home.clone(), &w, &under(fleetmesh_decide::CLIMB_LEAVES_SINCE - 1)), RuleId::Separation, Outcome::Hold, Some("SEP_MARGINAL"));
+    let rs = run_with(home, &w, &cfg());
+    expect_pass(&rs, RuleId::Separation);
+    assert!(result(&rs, RuleId::Separation).detail.contains("this route leaves it"), "{}", result(&rs, RuleId::Separation).detail);
+}
+
+/// Rules 30 (ENERGY_OVER_MARGINAL_SINCE): sky-1 sent home past sky-2 hovering 65 m off its way (past
+/// the 50 m minimum, inside its band). Held SEP_MARGINAL as ever; energy first, it passes it.
+#[test]
+fn rules_30_an_aircraft_energy_first_passes_the_marginal_band_of_one_holding_still() {
+    let mut w = world();
+    let here = east_north(600.0, 0.0);
+    w.vehicles.get_mut(&sky()).expect("sky-1").position = Some(Fact::new(here, t0()));
+    di(&mut w).traffic.insert(Uid::new("sky-2"), other(east_north(300.0, 65.0), t0(), Some(80.0), Domain::Air));
+    let home = Task::ReturnToHub { hub: Some(presidio_at(hub())) };
+    expect(&run_with(home.clone(), &w, &cfg()), RuleId::Separation, Outcome::Hold, Some("SEP_MARGINAL"));
+    let first = TrafficFact { energy_short_at: Some(Time(t0().0 + 90_000)), queued_since: Some(t0()), queued_to: vec![hub()], ..other(here, t0(), Some(80.0), Domain::Air) };
+    di(&mut w).traffic.insert(sky(), first);
+    expect(&run_with(home.clone(), &w, &under(fleetmesh_decide::ENERGY_OVER_MARGINAL_SINCE - 1)), RuleId::Separation, Outcome::Hold, Some("SEP_MARGINAL"));
+    let rs = run_with(home, &w, &cfg());
+    expect_pass(&rs, RuleId::Separation);
+    assert!(result(&rs, RuleId::Separation).detail.contains("is energy first and passes it"), "{}", result(&rs, RuleId::Separation).detail);
+}
+
 #[test]
 fn under_rules_14_a_queue_place_is_not_kept_against_one_already_in_its_way() {
     // sky-2 queued first, 420 m east of the hub; sky-1 hovering 20 m ahead of it on its way home

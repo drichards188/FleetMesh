@@ -1244,6 +1244,9 @@ pub fn separation(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -
             }
         };
         let mine = di.traffic.get(uid).and_then(place);
+        // rules 30: this order's vehicle energy first (its place is by when it runs short)
+        let energy_over = cfg.at_least(crate::rules::ENERGY_OVER_MARGINAL_SINCE) && platform.domain == Domain::Air;
+        let my_first = mine.is_some_and(|(by_queue, _)| !by_queue);
         let on_ground = di.traffic.get(uid).is_some_and(|me| me.alt_m.is_none_or(|a| a <= LANDED_M));
         let queued: Vec<(Uid, crate::delivery::TrafficFact)> = if queue && platform.domain == Domain::Air {
             di.traffic
@@ -1509,7 +1512,11 @@ pub fn separation(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -
             let from_t = if seq && still && cfg.at_least(crate::rules::FLEET_DETOUR_SINCE) {
                 // rules 14: also from within the marginal band of it
                 let band = if queue { k.marginal_factor } else { 1.0 };
-                leaves(&pts, speed, tf.position.value, min_h * band, min_h, k, (min_v, other_alt, my_alt))
+                // rules 30: at the height it sets off from (its climb-out's start), the height the
+                // steps below judge it at; under rules 29 at its cruise, so two hovering low beside
+                // each other were each "clear by height" here and held by the other below
+                let start_alt = if cfg.at_least(crate::rules::CLIMB_LEAVES_SINCE) { my_climb.map_or(my_alt, |c| c.alt(0.0)) } else { my_alt };
+                leaves(&pts, speed, tf.position.value, min_h * band, min_h, k, (min_v, other_alt, start_alt))
             } else {
                 None
             };
@@ -1650,7 +1657,14 @@ pub fn separation(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -
                         );
                     }
                 } else if ratio < k.marginal_factor {
-                    x.hold_with("SEP_MARGINAL", text, approach("SEP_MARGINAL"));
+                    // rules 30: an aircraft energy first is not held by the marginal band (past the
+                    // minimum) of one of ours holding still: holding, its spare runs out, and the
+                    // other is held by it in turn
+                    if energy_over && my_first && still && tf.domain == Domain::Air {
+                        left.push(format!("; {other} holds still within the marginal band ({ratio:.2} of the {minimum:.0} m minimum at +{t:.0} s): {uid} is energy first and passes it"));
+                    } else {
+                        x.hold_with("SEP_MARGINAL", text, approach("SEP_MARGINAL"));
+                    }
                 }
             }
         }

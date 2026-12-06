@@ -308,7 +308,11 @@ energy divert goes only to a hub whose way in leaves the vehicle above its reser
 queue's energy model; the bridge's (what each hub tried got is logged with the hold).
 `STALE_PICTURE_WAITS_SINCE`: a delivery held for a stale picture (`SEP_TRAFFIC_UNKNOWN`), with
 nothing beside it but our own spacing or other traffic, waits for a fresh one and is never sent to
-a person; the bridge's.
+a person; the bridge's. `CLIMB_LEAVES_SINCE`: the leaving rule of rules 13 and 14 judges one of
+ours holding still at the height this aircraft sets off from (its climb-out's start), the height
+the steps judge it at; the engine's. `ENERGY_OVER_MARGINAL_SINCE`: an aircraft energy first is not
+held by the marginal band of one of ours holding still; the engine's (both replayed from the
+logged traffic facts).
 
 Replay
 flags a log whose version is older than a
