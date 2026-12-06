@@ -995,6 +995,17 @@ pub const CLOSURE_HOLDS_DROPS_SINCE: u32 = 29;
 /// parcel is offered again after `retry_after_s`, a try. The bridge's.
 pub const TURN_DOWN_AS_REJECTION_SINCE: u32 = 29;
 
+/// Rules 29: a vehicle a person's stand-down names leaves the parcel it carries at its hub and is
+/// proposed no delivery. Under rules 28 the stand-down withdrew the dispatcher's held orders for
+/// it, and the dispatcher proposed the delivery again every 30 s with the parcel still aboard, each
+/// held for a person by the policy's stand-down rule: on harbour-city-day seed 21 at four sites
+/// (careful) 145 of the 186 held orders that reached the person were such deliveries ("p-0106 is
+/// aboard 171: take it to dz-city-04-pier-4"), left to expire while the parcels waited. From rules 29
+/// a stood-down vehicle on the ground at a hub leaves its parcel there, offered to another vehicle at
+/// once (not a try); one in the air whose delivery is not under way comes home with it, as a recall
+/// (not a try); one whose delivery is under way finishes it unless the play recalls. The bridge's.
+pub const STAND_DOWN_UNLOADS_SINCE: u32 = 29;
+
 /// Rules 28: how far from the order's points a visibility sample still counts, m: the weather
 /// grid's spacing (sim/scenarios' `[terrain]`, about a kilometre), so the cell an order crosses is
 /// read and no other.
@@ -1373,6 +1384,12 @@ impl RulesConfig {
     /// ([`TURN_DOWN_AS_REJECTION_SINCE`]).
     pub fn turn_down_as_rejection(&self) -> bool {
         self.at_least(TURN_DOWN_AS_REJECTION_SINCE)
+    }
+
+    /// Rules 29: whether a stood-down vehicle leaves its parcel and is proposed no delivery
+    /// ([`STAND_DOWN_UNLOADS_SINCE`]).
+    pub fn stand_down_unloads(&self) -> bool {
+        self.at_least(STAND_DOWN_UNLOADS_SINCE)
     }
 }
 

@@ -998,3 +998,15 @@ freed the plane and p-0037 was delivered at 1,361 s. Now the parcel stays at its
 the ground there leaves it) or its vehicle in the air brings it back, the vehicle is free at once,
 and the parcel is offered again after `retry_after_s`, a try; it is not counted as a person's
 rejection, and its record says the officer turned it down.
+
+**A stood-down vehicle leaves its parcel at its hub** (`STAND_DOWN_UNLOADS_SINCE`). A stand-down
+withdrew the dispatcher's held orders for its vehicles, and the dispatcher proposed each delivery
+again every 30 s with the parcel still aboard, each held for the person by the policy's stand-down
+rule ("no agent's pickup or delivery for it without a person"): on harbour-city-day seed 21 at four
+sites (careful) 145 of the 186 held orders that reached the person all hour were such deliveries
+("p-0106 is aboard 171: take it to dz-city-04-pier-4"), which the careful person left to expire
+while the parcels waited. Now a vehicle a stand-down names is proposed no delivery: on the ground
+at a hub its parcel comes off there and is offered to another vehicle at once; in the air with its
+delivery not under way it comes home with it, as a recall; neither is a try. One whose delivery is
+under way finishes it unless the play recalls, as the bounded stand-down says ("those out finish
+their trip"); the plan already offered a stood-down vehicle no pickup.

@@ -2952,6 +2952,9 @@ mod plays {
         // TURN_DOWN_AS_REJECTION_SINCE is the bridge's: the officer's turn-down ends as a rejection
         assert!(RulesConfig::default().turn_down_as_rejection());
         assert!(!RulesConfig { rules_version: fleetmesh_decide::TURN_DOWN_AS_REJECTION_SINCE - 1, ..RulesConfig::default() }.turn_down_as_rejection());
+        // STAND_DOWN_UNLOADS_SINCE is the bridge's: a stood-down vehicle leaves its parcel at its hub
+        assert!(RulesConfig::default().stand_down_unloads());
+        assert!(!RulesConfig { rules_version: fleetmesh_decide::STAND_DOWN_UNLOADS_SINCE - 1, ..RulesConfig::default() }.stand_down_unloads());
     }
 
     /// Rules 28 (SILENT_SIGNALS_SINCE): the bridge's signals for what went silent; the policy logs

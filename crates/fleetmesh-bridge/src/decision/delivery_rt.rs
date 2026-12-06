@@ -4813,6 +4813,13 @@ impl Decision {
         if bridge_uid(uid).is_none() {
             return;
         }
+        // rules 29: a vehicle a person's stand-down names takes no delivery
+        if self.rules.stand_down_unloads()
+            && let Some(play) = self.plays_in_force().into_iter().find(|p| p.kind == fleetmesh_decide::plays::PlayKind::StandDown && p.uids.contains(uid))
+        {
+            self.stood_down_unload(uid, parcel, &play, now).await;
+            return;
+        }
         // rules 8: a person's play holds it back: it waits at the hub, loaded, until the play ends
         let spec = self.rt().parcels.get(parcel).map(|p| p.spec.clone());
         let held = spec.and_then(|p| self.play_holding(&self.plays_in_force(), &p.from, &p.to, p.mass_kg, p.priority));
@@ -5381,6 +5388,50 @@ impl Decision {
             // the try is counted when it is back (`parcel_back`), as for a parcel kept by the look
             self.propose_return(uid, now, Some(parcel)).await;
         }
+    }
+
+    /// Rules 29 ([`fleetmesh_decide::STAND_DOWN_UNLOADS_SINCE`]): `uid`, which `play` stands down,
+    /// was to take `parcel`. On the ground at a hub the parcel comes off there and is offered to
+    /// another vehicle at once; in the air it comes home with it, as a recall. Neither is a try.
+    /// Under rules 28 the delivery was proposed again every 30 s with the parcel aboard, each held for
+    /// a person by the policy's stand-down rule.
+    async fn stood_down_unload(&self, uid: &DUid, parcel: &str, play: &fleetmesh_decide::plays::Play, now: Time) {
+        let reason = format!("play {} by {}: {uid} is stood down until inspected", play.id, play.by);
+        if let Some(h) = self.on_ground_at_hub(uid) {
+            {
+                let mut rt = self.rt();
+                rt.jobs.remove(uid);
+                rt.waits_said.remove(uid);
+                if let Some(r) = rt.parcels.get_mut(parcel) {
+                    r.state = PState::Ready;
+                    r.vehicle = None;
+                    r.spec.from = h.clone();
+                    r.not_before_ms = now.0;
+                }
+            }
+            self.log_delivery(
+                "parcel",
+                None,
+                Some(parcel),
+                &format!("parcel {parcel} off {uid} at {h}: {reason}; offered to another vehicle at once (not a try)"),
+                json!({ "state": "ready", "play": play.id, "stood_down": uid.as_str() }),
+            );
+            return;
+        }
+        let at_s = self.elapsed(&self.rt(), now);
+        let intent = self.rt().jobs.get(uid).and_then(|j| j.intent).map(|i| i.0);
+        {
+            let mut rt = self.rt();
+            rt.jobs.remove(uid);
+            rt.waits_said.remove(uid);
+            rt.recalled.insert(parcel.to_string(), (play.id, play.by.to_string(), play.hub.clone()));
+            *rt.recall_counts.entry(play.id).or_insert(0) += 1;
+            if let Some(r) = rt.parcels.get_mut(parcel) {
+                r.ended(TryEnd { stage: "deliver", ended: "recalled", codes: Vec::new(), detail: reason.clone(), vehicle: Some(uid.to_string()), intent, at_s });
+            }
+        }
+        self.log_delivery("recalled", Some(uid), Some(parcel), &format!("{uid} is brought home with {parcel}: {reason}"), json!({ "play": play.id, "stood_down": uid.as_str() }));
+        self.propose_return(uid, now, Some(parcel)).await;
     }
 
     /// Rules 29: who turned `id` down, from the dispatcher's withdrawal ("turned down by the watch

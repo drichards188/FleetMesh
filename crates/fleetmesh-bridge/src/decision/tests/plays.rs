@@ -345,3 +345,36 @@ async fn from_rules_29_a_closure_holds_back_a_parcel_whose_drop_point_it_holds()
         assert!(report.ok(), "rules {version}: replay mismatches: {:?}", report.mismatches);
     }
 }
+
+/// Rules 29 (`STAND_DOWN_UNLOADS_SINCE`): a vehicle a person's stand-down names, on its stand with
+/// a parcel aboard, leaves the parcel at its hub for another vehicle at once (not a try) and is
+/// proposed no delivery. Under rules 28 its delivery was proposed (and held for the person by the
+/// policy's stand-down rule) with the parcel aboard.
+#[tokio::test(start_paused = true)]
+async fn from_rules_29_a_stood_down_vehicle_leaves_its_parcel_at_its_hub() {
+    use fleetmesh_decide::delivery::{DzObservation, ObservedState};
+    for version in [fleetmesh_decide::STAND_DOWN_UNLOADS_SINCE - 1, fleetmesh_decide::STAND_DOWN_UNLOADS_SINCE] {
+        let r = super::lost_link::rig_rules(version);
+        r.vehicle(7, Firmware::Copter, "delivery_drone", (37.8040, -122.4650));
+        sleep(Duration::from_millis(500)).await;
+        let scope = crate::decision::plays::StandDownScope { uids: vec!["7".into()], ..Default::default() };
+        r.d.adopt_play(&op1(), PlayAsk { kind: PlayKind::StandDown, scope: Some(scope), recall: false, ..ground_stop("hub-presidio") }).expect("stood down");
+        let t = fleetmesh_decide::Clock::now(&r.clock);
+        r.d.feed().observations.insert("dz-harbour-17".into(), DzObservation { t, state: ObservedState::Clear, count: 0 });
+        r.d.test_parcel("p-1", "hub-presidio", "dz-harbour-17", 1.0, 1);
+        r.d.test_loaded("7", "p-1");
+        r.d.test_propose_deliver("7", "p-1").await;
+        let (state, returns, _, _, waits, _) = r.d.test_parcel_view("p-1").expect("p-1");
+        if version < fleetmesh_decide::STAND_DOWN_UNLOADS_SINCE {
+            assert_eq!(r.d.test_job_state("7"), Some(("Deliver".to_string(), true)), "rules {version}: its delivery proposed with the parcel aboard");
+            assert_eq!(state, "loaded", "rules {version}");
+        } else {
+            assert_eq!(r.d.test_job_state("7"), None, "rules {version}: no delivery for it");
+            assert_eq!((state, returns, waits), ("ready", 0, false), "rules {version}: at its hub for another vehicle now, not a try");
+            assert!(r.log.text().contains("parcel p-1 off 7 at hub-presidio"), "said");
+        }
+        let opts = replay::ReplayOptions { rules: replay::RulesAccepted::AtLeast(version), ..replay::ReplayOptions::default() };
+        let report = replay::replay_str_with(&r.log.text(), &opts).expect("log parses");
+        assert!(report.ok(), "rules {version}: replay mismatches: {:?}", report.mismatches);
+    }
+}
