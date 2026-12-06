@@ -142,3 +142,22 @@ def test_item_by_item_the_prompt_has_no_patterns():
     assert "## Incidents and plays" in full and "## Incidents and plays" not in items
     assert "recommend no play" in items and "## The situation summary" in items and "## Situation brief" in items
     assert "Waiting for your verdict now" in full and "—" not in full
+
+
+def test_both_drivers_batch_as_the_policy_says():
+    """Rules 28: `[officer.wake]` in the run's policy sets the triage batching (get_policy's answer
+    or the policy file); a figure given by hand wins; a policy without it changes nothing."""
+    from watch.wake import policy_wake, with_policy_wake
+
+    pol = {"officer": {"wake": {"batch_held_s": 20, "batch_alert_s": 60, "lead_s": 130}}}
+    want = {"triage_batch_s": 20.0, "triage_batch_alert_s": 60.0, "triage_lead_s": 130.0}
+    assert policy_wake(pol) == want and policy_wake({"t": 1.0, "policy": pol}) == want
+    b = Budgets()
+    assert with_policy_wake(b, {"policy": pol}, {"triage_lead_s": 45.0}) == {"triage_batch_s": 20.0,
+                                                                            "triage_batch_alert_s": 60.0}
+    assert (b.triage_batch_alert_s, b.triage_lead_s) == (60.0, Budgets.triage_lead_s)
+    b = Budgets()
+    assert with_policy_wake(b, {"officer": {"agent": "agent-watch"}}) == {} and b == Budgets()
+    # the live driver: what was given on its command line is kept
+    assert w.triage_given(w.parse_args(["--triage-lead-s", "45"])) == {"triage_lead_s": 45.0}
+    assert w.triage_given(w.parse_args([])) == {}

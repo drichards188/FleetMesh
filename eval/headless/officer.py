@@ -127,7 +127,7 @@ if str(REPO / "agents") not in sys.path:
 from watch.backend import BackendCrashed, LimitReached, LockdownBreach, PreflightError, excerpt  # noqa: E402
 from watch.picture import Poller, compose, render_mine, render_waiting, waiting_of  # noqa: E402
 from watch.repeats import WINDOW_S, Rulings  # noqa: E402
-from watch.wake import Budgets, Wake, Waker, wakes_per_hour  # noqa: E402
+from watch.wake import Budgets, Wake, Waker, wakes_per_hour, with_policy_wake  # noqa: E402
 
 # `-items`: the same officer triaging item by item (no incidents in its update, no plays: the
 # headless arm that pattern-first triage is compared with, 2026-12-05)
@@ -342,20 +342,25 @@ class OfficerConfig:
     # pattern first (False: item by item, the `-items` kinds)
     patterns: bool = True
     # triage items in batches, and an alert that comes back settled by the model's last ruling
-    # (agents/watch/wake.py, agents/watch/repeats.py)
-    triage_batch_s: float = Budgets.triage_batch_s
-    triage_batch_alert_s: float = Budgets.triage_batch_alert_s
-    triage_lead_s: float = Budgets.triage_lead_s
+    # (agents/watch/wake.py, agents/watch/repeats.py). None: the run's policy's `[officer.wake]`
+    # (rules 28), read at `begin` as the live driver reads it from get_policy, else the driver's own
+    triage_batch_s: float | None = None
+    triage_batch_alert_s: float | None = None
+    triage_lead_s: float | None = None
     repeat_window_s: float = WINDOW_S
     # the fake's time: `model` (charged as the model officer's turns were, fake_officer_time.toml)
     # or `instant` (latency.toml's a_s and c_s: `--officer fake-instant`)
     timing: str = "model"
 
+    def triage_given(self) -> dict[str, float]:
+        """The triage batching set by hand (the Budgets fields), which the policy does not override."""
+        return {f: float(v) for f in ("triage_batch_s", "triage_batch_alert_s", "triage_lead_s")
+                if (v := getattr(self, f)) is not None}
+
     def budgets(self) -> Budgets:
         return Budgets(max_wakes_per_hour=self.max_wakes_per_hour, max_turns_per_wake=self.max_turns_per_wake,
                        max_escalations=self.max_escalations, max_wakes=self.max_wakes, heartbeat_s=self.heartbeat_s,
-                       coalesce_s=self.coalesce_s, min_gap_s=self.min_gap_s, triage_batch_s=self.triage_batch_s,
-                       triage_batch_alert_s=self.triage_batch_alert_s, triage_lead_s=self.triage_lead_s)
+                       coalesce_s=self.coalesce_s, min_gap_s=self.min_gap_s, **self.triage_given())
 
 
 class Intervals:
@@ -527,6 +532,7 @@ class HeadlessOfficer:
         self.backend = backend
         self.agent = DEFAULT_AGENT
         self.policy: dict = {}
+        self.policy_wake: dict[str, float] = {}
         self.handle_alerts: set[str] = set()
         self.ctx: dict = {}
         self.sim: Any = None
@@ -622,6 +628,9 @@ class HeadlessOfficer:
         self.turn_down = dict(((off.get("handle") or {}).get("turn_down")) or {})
         plays = (ctx.get("policy") or {}).get("plays")
         self.play_codes = list((plays or {}).get("codes") or []) if isinstance(plays, dict) else []
+        # rules 28: the triage batching the run's policy asks of the drivers (`[officer.wake]`),
+        # where not set by hand, as the live driver takes it from get_policy
+        self.policy_wake = with_policy_wake(self.waker.budgets, ctx.get("policy") or {}, self.cfg.triage_given())
         run_dir = ctx.get("run_dir")
         if run_dir is not None:
             self._files["log"] = open(Path(run_dir) / "officer.jsonl", "a")
@@ -635,7 +644,8 @@ class HeadlessOfficer:
         self.aio = asyncio.new_event_loop()
         info = self.aio.run_until_complete(self.poller.open())
         self.bridge_tools = set(info.get("tools") or [])
-        self.log("connected", t_s=0.0, agent=self.agent, cursor=info.get("cursor"), tools=sorted(self.bridge_tools))
+        self.log("connected", t_s=0.0, agent=self.agent, cursor=info.get("cursor"), tools=sorted(self.bridge_tools),
+                 policy_wake=self.policy_wake)
         if self.kind == "ai":
             self._start_cli(ctx)
 
@@ -728,7 +738,10 @@ class HeadlessOfficer:
                                                  else "instant (fake-instant): a_s before the first call, c_s between, "
                                                       "a_s after the last"),
                 "timing": None if self.kind == "ai" else self.cfg.timing, "fake_time": self.fake_time,
-                "latency": self.latency.as_dict(), "poll_s": self.cfg.poll_s, "budgets": asdict(self.cfg.budgets()),
+                "latency": self.latency.as_dict(), "poll_s": self.cfg.poll_s, "budgets": asdict(self.waker.budgets),
+                "triage_batching_from": {f: ("given" if f in self.cfg.triage_given() else
+                                             "policy [officer.wake]" if f in self.policy_wake else "the driver's own")
+                                         for f in ("triage_batch_s", "triage_batch_alert_s", "triage_lead_s")},
                 "patterns": self.cfg.patterns, "repeat_window_s": self.cfg.repeat_window_s,
                 "max_tokens": self.cfg.max_tokens, "max_usd": self.cfg.max_usd,
                 "turn_timeout_s": self.cfg.turn_timeout_s,

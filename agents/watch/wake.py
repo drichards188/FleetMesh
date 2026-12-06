@@ -73,7 +73,9 @@ with the next update.
   (`triage.gone`: decided, cleared, released) wakes nothing. Each is its own decision, so a
   triage item is never held back as a repeat of an earlier one: the driver settles a returning
   alert it ruled on lately itself (agents/watch/repeats.py), and one it never ruled on waits for
-  a verdict like any other.
+  a verdict like any other. From rules 28 the three figures are the run's policy's
+  `[officer.wake]` (`with_policy_wake`): both drivers read them from the policy, so the batching
+  and the deadlines it is set against (`[officer.deadline_s]`) are logged and changed together.
 """
 
 from __future__ import annotations
@@ -288,10 +290,43 @@ class Budgets:
     flap_window_s: float = 300.0  # a second come-and-go within this is flapping
     max_escalations_per_subject: int = 2  # a run's escalations for one subject
     # triage items wait this long for others before they wake the model (held orders, alerts),
-    # and never later than `triage_lead_s` before their own deadline (0 and 0: wake at once)
+    # and never later than `triage_lead_s` before their own deadline (0 and 0: wake at once). The
+    # drivers' own, for a policy that names none: from rules 28 the run's policy's `[officer.wake]`
+    # sets them (`with_policy_wake`; sim/policy.toml: 20, 60 and 130 s), unless given by hand
     triage_batch_s: float = 20.0
     triage_batch_alert_s: float = 45.0
     triage_lead_s: float = 30.0
+
+
+# Rules 28: the run's policy says how the drivers batch the officer's turns (`[officer.wake]`,
+# OfficerPolicy::wake in crates/fleetmesh-decide/src/officer.rs), read from `get_policy` (the live
+# driver) or the run's policy file (the headless one); each key sets the Budgets field beside it.
+POLICY_WAKE = {"batch_held_s": "triage_batch_s", "batch_alert_s": "triage_batch_alert_s", "lead_s": "triage_lead_s"}
+
+
+def policy_wake(policy: Any) -> dict[str, float]:
+    """The triage batching a run's policy asks of the drivers, as the Budgets fields it sets (`{}`
+    where it names none, as a policy before rules 28 does). `policy`: get_policy's answer (the
+    policy under its `policy`) or the parsed policy file."""
+    doc = _d(policy)
+    doc = _d(doc.get("policy")) or doc
+    w = _d(_d(doc.get("officer")).get("wake"))
+    out: dict[str, float] = {}
+    for key, name in POLICY_WAKE.items():
+        v = w.get(key)
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0:
+            out[name] = float(v)
+    return out
+
+
+def with_policy_wake(b: Budgets, policy: Any, given: Any = ()) -> dict[str, float]:
+    """Set `b`'s triage batching from the policy's `[officer.wake]`, except the fields in `given`
+    (set by hand on the driver's command line, which wins); returns the fields it set."""
+    keep = set(given or ())
+    got = {k: v for k, v in policy_wake(policy).items() if k not in keep}
+    for k, v in got.items():
+        setattr(b, k, v)
+    return got
 
 
 def wakes_per_hour(sites: int, triage_batch_s: float = Budgets.triage_batch_s) -> int:

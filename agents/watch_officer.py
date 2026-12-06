@@ -51,7 +51,7 @@ from watch.limits import LimitHit  # noqa: E402
 from watch.picture import NoChangesTool, Poller, compose, render_mine, render_waiting  # noqa: E402
 from watch.repeats import WINDOW_S, Rulings  # noqa: E402
 from watch.situation import SituationLog  # noqa: E402
-from watch.wake import Budgets, Waker, Wake  # noqa: E402
+from watch.wake import Budgets, Waker, Wake, with_policy_wake  # noqa: E402
 
 PROMPT = HERE / "watch" / "prompt.md"
 # what the model is told of the operator's tasking: only where the live driver reads it (the headless
@@ -552,6 +552,11 @@ class Officer:
             return self.stop_reason or "until"
         # bridge_run: the bridge's audit-log run (a line's own run is this driver's)
         self.log.write("bridge.connected", cursor=info["cursor"], bridge_run=info["run"], tools=info["tools"])
+        # rules 28: the triage batching the run's policy asks for (`[officer.wake]`), where not
+        # given on the command line
+        wake_set = with_policy_wake(self.waker.budgets, self.poller.policy, triage_given(self.args))
+        if wake_set:
+            self.log.write("policy.wake", **wake_set)
         self.bridge_tools = set(info.get("tools") or [])
         if hasattr(self.backend, "fleetmesh_tools"):
             self.backend.fleetmesh_tools = set(info["tools"])
@@ -924,6 +929,13 @@ def make_backend(args, run_dir: Path, prompt_path: Path, prompt_text: str):
     return CodexBackend(cfg, run_dir, args.url, args.agent, key, prompt_text, max_turns=args.max_turns_per_wake)
 
 
+def triage_given(args) -> dict[str, float]:
+    """The triage batching given on the command line (the Budgets fields), which the policy's
+    `[officer.wake]` does not override."""
+    return {f: float(v) for f in ("triage_batch_s", "triage_batch_alert_s", "triage_lead_s")
+            if (v := getattr(args, f, None)) is not None}
+
+
 async def main_async(args) -> int:
     run_id = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()) + f"-{os.getpid()}"
     log = SituationLog(args.situation_log, run_id, echo=not args.quiet)
@@ -959,11 +971,13 @@ async def main_async(args) -> int:
     log.write("preflight", backend=args.backend, **pre)
     if args.preflight:
         return 0
+    # the triage batching given by hand wins; the rest is the run's policy's (read at connect,
+    # rules 28 `[officer.wake]`), else the driver's own
+    given = triage_given(args)
     budgets = Budgets(max_wakes_per_hour=args.max_wakes_per_hour, max_turns_per_wake=args.max_turns_per_wake,
                       max_escalations=args.max_escalations, max_wakes=args.max_wakes,
                       heartbeat_s=args.heartbeat_s, coalesce_s=args.coalesce_s, min_gap_s=args.min_gap_s,
-                      triage_batch_s=args.triage_batch_s, triage_batch_alert_s=args.triage_batch_alert_s,
-                      triage_lead_s=args.triage_lead_s)
+                      **given)
     waker = Waker(budgets, escalation=not args.no_escalation)
     key = args.key or os.environ.get("FLEETMESH_AGENT_KEY") or None
 
@@ -1028,13 +1042,15 @@ def parse_args(argv: list[str] | None = None):
     g.add_argument("--poll-s", type=float, default=2.0)
     g.add_argument("--coalesce-s", type=float, default=Budgets.coalesce_s)
     g.add_argument("--min-gap-s", type=float, default=Budgets.min_gap_s)
-    g.add_argument("--triage-batch-s", type=float, default=Budgets.triage_batch_s,
+    g.add_argument("--triage-batch-s", type=float, default=None,
                    help="a held order waiting for a verdict wakes the model after this long, so others join it "
-                        "(agents/watch/wake.py)")
-    g.add_argument("--triage-batch-alert-s", type=float, default=Budgets.triage_batch_alert_s,
-                   help="the same for an alert")
-    g.add_argument("--triage-lead-s", type=float, default=Budgets.triage_lead_s,
-                   help="and never later than this before the item's deadline")
+                        "(agents/watch/wake.py; default: the policy's [officer.wake] batch_held_s, else "
+                        f"{Budgets.triage_batch_s:g})")
+    g.add_argument("--triage-batch-alert-s", type=float, default=None,
+                   help=f"the same for an alert (default: batch_alert_s, else {Budgets.triage_batch_alert_s:g})")
+    g.add_argument("--triage-lead-s", type=float, default=None,
+                   help=f"and never later than this before the item's deadline (default: lead_s, else "
+                        f"{Budgets.triage_lead_s:g})")
     g.add_argument("--repeat-window-s", type=float, default=WINDOW_S,
                    help="an alert that comes back within this of the model's verdict on it gets the same verdict "
                         "from the driver, without a wake (agents/watch/repeats.py; 0: never)")

@@ -800,9 +800,10 @@ class RunConfig:
     officer_max_usd: float | None = None
     officer_turn_timeout_s: float = 900.0
     # its triage batches and its standing verdict on an alert that comes back (2026-12-05)
-    officer_triage_batch_s: float = Budgets.triage_batch_s
-    officer_triage_batch_alert_s: float = Budgets.triage_batch_alert_s
-    officer_triage_lead_s: float = Budgets.triage_lead_s
+    # None: the run's policy's [officer.wake] (rules 28), else the driver's own (agents/watch/wake.py)
+    officer_triage_batch_s: float | None = None
+    officer_triage_batch_alert_s: float | None = None
+    officer_triage_lead_s: float | None = None
     officer_repeat_window_s: float = WINDOW_S
     officer_heartbeat_s: float = OfficerConfig.heartbeat_s
 
@@ -815,7 +816,8 @@ class RunConfig:
         """The officer's configuration for a run of `run_s` simulated seconds (its order window and
         drain): its budgets by the run's sites and length where not given."""
         per_hour = (self.officer_max_wakes_per_hour if self.officer_max_wakes_per_hour is not None
-                    else officer_wakes_per_hour(self.sites, self.officer_triage_batch_s))
+                    else officer_wakes_per_hour(self.sites, Budgets.triage_batch_s if self.officer_triage_batch_s is None
+                                                       else self.officer_triage_batch_s))
         return OfficerConfig(kind=self.officer, backend="claude", model=self.officer_model, effort=self.officer_effort,
                              strong_model=self.officer_strong_model, escalation=self.officer_escalation,
                              poll_s=self.officer_poll_s,
@@ -1532,12 +1534,13 @@ def add_run_args(ap: argparse.ArgumentParser) -> None:
                         "call, and the update grows with the sites)")
     g.add_argument("--officer-max-usd", type=float, default=None, help="its spend per run at most (the CLI's estimate)")
     g.add_argument("--officer-turn-timeout-s", type=float, default=900.0, help="wall seconds a turn may take at most")
-    g.add_argument("--officer-triage-batch-s", type=float, default=Budgets.triage_batch_s,
-                   help="a held order waits this long for others before it wakes the officer (agents/watch/wake.py)")
-    g.add_argument("--officer-triage-batch-alert-s", type=float, default=Budgets.triage_batch_alert_s,
-                   help="the same for an alert")
-    g.add_argument("--officer-triage-lead-s", type=float, default=Budgets.triage_lead_s,
-                   help="and wakes it no later than this before its deadline")
+    g.add_argument("--officer-triage-batch-s", type=float, default=None,
+                   help="a held order waits this long for others before it wakes the officer (agents/watch/wake.py; "
+                        "default: the run's policy's [officer.wake] batch_held_s, else the driver's own)")
+    g.add_argument("--officer-triage-batch-alert-s", type=float, default=None,
+                   help="the same for an alert (default: batch_alert_s)")
+    g.add_argument("--officer-triage-lead-s", type=float, default=None,
+                   help="and wakes it no later than this before its deadline (default: lead_s)")
     g.add_argument("--officer-heartbeat-s", type=float, default=OfficerConfig.heartbeat_s,
                    help="its heartbeat with no trigger, doubling while nothing is new (agents/watch/wake.py; 0: none)")
     g.add_argument("--officer-repeat-window-s", type=float, default=WINDOW_S,
