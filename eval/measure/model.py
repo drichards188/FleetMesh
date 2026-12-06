@@ -234,6 +234,8 @@ class Model:
     # measure-13 (rules 28 STAND_DOWN_SCOPE_SINCE): a stood-down vehicle's inspection by its hub's
     # crew (`inspection` delivery events): t, uid, phase (started | done), play, hub, inspect_s
     inspections: list[dict[str, Any]] = field(default_factory=list)
+    # measure-14: each hub's charged packs as the bridge logged them (`hub` delivery events): t, hub, packs
+    hub_packs: list[dict[str, Any]] = field(default_factory=list)
     # measure-13: each control a person (or the script) took from an alert's card (`operator.action`
     # of action `alert.<control>`, not `alert.ack`): t, alert id, kind, control, the play it made
     alert_controls: list[dict[str, Any]] = field(default_factory=list)
@@ -310,6 +312,7 @@ def build(rd: RunDir) -> Model:
     declined: list[dict[str, Any]] = []
     alert_acks: list[dict[str, Any]] = []
     inspections: list[dict[str, Any]] = []
+    hub_packs: list[dict[str, Any]] = []
     alert_controls: list[dict[str, Any]] = []
     watch: list[tuple[float, bool]] = []
     platform: dict[str, str] = {}
@@ -397,6 +400,8 @@ def build(rd: RunDir) -> Model:
             elif kind == "disruption":
                 disruptions.append({"t": t, "uid": uid or (None if data.get("uid") is None else str(data.get("uid"))),
                                     "parcel": pid or data.get("parcel"), "data": data})
+            elif kind == "hub" and data.get("hub") and isinstance(data.get("packs"), (int, float)):
+                hub_packs.append({"t": t, "hub": str(data["hub"]), "packs": int(data["packs"])})
             elif kind == "inspection":
                 inspections.append({"t": t, "uid": uid, "phase": data.get("phase"), "play": data.get("play"),
                                     "hub": data.get("hub"), "inspect_s": data.get("inspect_s")})
@@ -569,7 +574,8 @@ def build(rd: RunDir) -> Model:
                  triage_alerts=triage_alerts, watch=watch, views=views, holds=holds, releases=releases,
                  orders_until_s=num(rd.run.get("orders_until_s")), drain_s=num(rd.run.get("drain_s")),
                  downs=downs, disruptions=disruptions, play_recs=play_recs, alerts=alerts, declined=declined,
-                 fleet_meta=meta, alert_acks=alert_acks, inspections=inspections, alert_controls=alert_controls)
+                 fleet_meta=meta, alert_acks=alert_acks, inspections=inspections, alert_controls=alert_controls,
+                 hub_packs=hub_packs)
 
 
 def play_answered(m: Model, play: Any) -> dict[str, Any]:

@@ -197,6 +197,31 @@ def test_a_van_for_an_outage_that_outlasts_the_run_is_charged_its_share_inside_t
     assert b["hub"] == "hub-a" and b["minutes_after_the_run"] == pytest.approx((5600.0 - 1800.0) / 60.0, abs=0.1)
     # each van's 600 s is in service, then its parcel waits for a vehicle at the other hub
     assert m["value"]["delay_s_by_cause"]["service"] == pytest.approx(1200.0, abs=1.0)
+    # measure-14: no divert in force at the end, so the hub's orders over the rest of the stated
+    # period (one in the 1,800 s window: 2 an hour) wait at the dark hub, forgone at their price
+    orders = 2.0 * (5600.0 - 1800.0) / 3600.0
+    assert b["position"] == "waits at the dark hub" and b["usd"] == pytest.approx(orders * 8.0, abs=0.01)
+    ahead = m["cost"]["other_losses"]["lines"]["outage_ahead"]
+    assert ahead["usd"] == b["usd"]
+
+
+def test_an_outage_ahead_carried_by_a_divert_is_charged_the_vans_it_needs(tmp_path):
+    # measure-14: the same outage with a divert of the hub in force at the end: the run is charged the
+    # share of its trip it did not carry and one trip each van_gather_s of the rest while orders come
+    log = Log()
+    log.run_event()
+    log.de(100, "disruption", detail="outage", id="o-1", type="hub_outage", source="placed", where="world",
+           phase="start", hub="hub-a", restore_est_s=5400.0, duration_s=9999.0)
+    log.add(250, "play.adopted", play={"id": 1, "kind": "divert", "hub": "hub-a", "to": "hub-b"})
+    for i in range(4):
+        log.job(150 + i, f"p-{i}", price=8.0, frm="hub-a", due_in_s=1000.0)
+    log.de(300, "parcel", parcel="p-0", detail="moved by van", state="diverted", play=1, **{"from": "hub-a"},
+           to="hub-b", by="van", trip="van-1", trip_parcels=1, ready_in_s=600.0)
+    m = compute(log.write(tmp_path / "r", run={"end_s": 1800.0, "duration_s": 1800.0}), write=False)
+    (b,) = m["cost"]["other_losses"]["beyond_run"]["hub_outages"]
+    share = (1800.0 - 300.0) / (5500.0 - 300.0)
+    # 8 orders an hour over 3,700 s: 8.2, so 9 trips' worth of orders, but one van each 900 s: 5 trips
+    assert b["position"] == "carried by van" and b["usd"] == pytest.approx(5 * 60.0 + 60.0 * (1 - share), abs=0.01)
 
 
 def test_goodwill_of_orders_turned_away_or_failed_is_counted_and_left_unpriced(tmp_path):

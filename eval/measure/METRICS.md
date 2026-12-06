@@ -26,6 +26,15 @@ the load.
   used 1.5 times the radius and 30 m and the measures charged every failsafe landing a crew, so a
   drone down 125 m from Pier 39 was home to the bridge and a crew's retrieval here. Each loss says
   `at_hub`.
+- **An outage that outlasts the run is priced to its stated end, for every arm alike** (section
+  8.6, `other_losses.outage_ahead`), the matching principle's other side. measure-13 took the part
+  of a van trip that serves the rest of the outage out of the run, but left the demand the van
+  carries over that rest out too, so the arm that moved a dark hub's work paid its in-run share and
+  the arm that let the hub sit paid nothing for the hour of orders it could not launch: on
+  fault-hub-outage seed 21, whose orders stop at 300 s, careful +10.67 against careless +47.43,
+  though careless ended with no charged pack at Crissy Field, three drones waiting for one and a
+  parcel unserved for 25 minutes. Now both are priced over the same horizon: the remedy at its cost,
+  the dark hub at the orders it forgoes (careful -$315.19, careless -$772.72 on rules 30).
 
 `measure-13` (2026-12-07) reads what decision rules 28 records, and changes the meanings below:
 
@@ -1760,12 +1769,31 @@ fault-hub-outage seed 21 the outage at 45 s was said at 165 s to last 90 minutes
 careful person's two trips at 200 and 226 s are charged 0.285 and 0.282 of $60 each, $34.01 of
 $120.
 
-What the outage goes on costing after the run is reported and not priced
-(`other_losses.beyond_run.hub_outages`): for each outage still in force at the end by its stated
-estimate, its minutes after the run, the hub's orders an hour in the order window, their mean
-price, the demand at stake (the product over those minutes) and whether a divert of the hub was in
-force at the end. What each arm would lose of that demand depends on packs and vehicles the run does
-not follow, so no arm is charged it.
+What the outage goes on costing after the run is reported (`other_losses.beyond_run.hub_outages`):
+for each outage still in force at the end by its stated estimate, its minutes after the run, the
+hub's orders an hour in the order window, their mean price, the demand at stake (the product over
+those minutes) and whether a divert of the hub was in force at the end. measure-13 priced none of
+it; from measure-14 it is priced to the stated end, the same horizon for every arm
+(`other_losses.lines.outage_ahead`, each outage's `position` and `usd`), since the trips' share
+taken out of the run serves exactly that rest:
+
+- **a divert of the hub in force at the end** carries the hub's orders over the rest at the
+  remedy's cost: by van, the share of the trips made for the outage that the run did not carry
+  (`1 - share` of each) and one more trip each `[couriers] van_gather_s` of the rest (the policy's
+  shortest time between two vans, rules 30; 900 s if the log has none), no more trips than orders;
+  to couriers, `[courier] usd_per_delivery` an order;
+- **none** leaves the orders at the dark hub: it launches one a charged pack it holds at the end
+  (its last `hub` record) and forgoes the rest at their mean price, as a declined order forgoes its
+  price.
+
+The deliveries' own value and operating cost after the run are left out on both sides, so the
+difference between two arms is the remedy's cost against the orders the dark hub forgoes. The rate
+is the window's, so a short window (fault-hub-outage's 300 s, eight orders at Crissy Field counting
+the two the previous watch left aboard) prices it roughly; the hub's chargers, packs in flight and
+vehicles based elsewhere are not followed. On fault-hub-outage seed 21 (63.9 minutes after the run,
+102 orders at $8.02): careless forgoes $820.18; the careful arm's one trip (rules 30 gathers the
+six parcels in one van) leaves $42.89 unshared and five more vans run, $342.89. Careful ends at
+-$315.19 against careless at -$772.72; without the outage ahead, +$27.70 against +$47.51.
 
 **Parcels on the ground by courier or van are in service (measure-13).** A parcel handed to a
 ground courier (`courier`) or put on a van to another hub (`diverted`) is on its way, as one aboard

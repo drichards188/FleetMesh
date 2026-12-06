@@ -7,6 +7,7 @@ replacing them costs and the deliveries their lost hours could have made (sectio
 from __future__ import annotations
 
 import hashlib
+import math
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -430,19 +431,43 @@ def other_losses(m: Model, tr: dict[str, Any] | None, costs: dict[str, Any] | No
              and (d.get("data") or {}).get("phase") not in ("miss", "end"))
     line("failed_attempt", "failed delivery attempts (customer contact, re-booking)", fa,
          _num((c.get("failed_attempt") or {}).get("usd")), "[failed_attempt] usd an attempt")
+    # measure-14: the outage ahead, priced to its stated end for every arm alike (beyond_run)
+    ahead = beyond_run(m, costs, lines.get("van"))
+    lines["outage_ahead"] = {"label": "hub outages that outlast the run, to their stated end",
+                             "count": ahead["orders_at_stake"], "unit_usd": None, "usd": ahead["usd"],
+                             "basis": ahead["basis"]}
     known = [x["usd"] for x in lines.values() if x["usd"] is not None]
     return {"lines": lines, "total_usd": round(sum(known), 2),
             "unpriced": sorted(k for k, x in lines.items() if x["usd"] is None and x["count"]),
-            "beyond_run": beyond_run(m)}
+            "beyond_run": ahead}
 
 
-def beyond_run(m: Model) -> dict[str, Any]:
-    """measure-13: what the run cannot score because it falls after its end, reported and never
-    priced: each hub outage still in force at the end whose latest stated estimate ends after it,
-    with the minutes left by that estimate, the hub's orders an hour in the order window and their
+def beyond_run(m: Model, costs: dict[str, Any] | None = None,
+               van: dict[str, Any] | None = None) -> dict[str, Any]:
+    """measure-13: each hub outage still in force at the end whose latest stated estimate ends after
+    it, with the minutes left by that estimate, the hub's orders an hour in the order window and their
     mean price (so the demand at stake in the rest of the outage), and whether a divert of the hub
-    was in force at the end. What each arm would lose then depends on packs and vehicles the run
-    does not follow."""
+    was in force at the end.
+
+    measure-14 prices it, the same horizon for every arm (the matching principle's other side: the
+    remedy's cost after the run was taken out of the run, so the demand it carries after the run is
+    weighed against it there). To the stated end, an arm with a divert of the hub in force carries
+    the hub's demand at the remedy's cost: by van, the share of its trips the run did not carry
+    (`van.usd_full` less `van.usd`) and one more trip each `[couriers] van_gather_s` of the rest
+    (the policy's, else 900 s) while orders come; to couriers, a courier's fee an order. An arm
+    without launches one order a charged pack the hub holds at the end (its last `hub` record) and
+    forgoes the rest at their mean price (the delivery's own operating cost is left out on both
+    sides)."""
+    c = costs or {}
+    pol = (m.run_started or {}).get("policy") or {}
+    gather = _num((pol.get("couriers") or {}).get("van_gather_s")) or 900.0
+    per_trip = _num((c.get("van") or {}).get("usd_per_trip"))
+    courier = _num((c.get("courier") or {}).get("usd_per_delivery"))
+    # the share of each trip made for an outage that the run did not carry, by hub
+    deferred: dict[str, float] = {}
+    for mt in (van or {}).get("matched") or []:
+        if per_trip is not None and isinstance(mt.get("share"), (int, float)):
+            deferred[str(mt.get("from"))] = deferred.get(str(mt.get("from")), 0.0) + per_trip * (1.0 - float(mt["share"]))
     window = m.orders_until_s if m.drained else m.end_s
     out = []
     for hub, os_ in outage_periods(m).items():
@@ -463,17 +488,42 @@ def beyond_run(m: Model) -> dict[str, Any]:
                     divert = str(p.get("id"))
                 elif e.get("type") == "play.ended" and divert is not None and str(p) == divert:
                     divert = None
+            divert_to = None
+            if divert is not None:
+                p = next((e.get("play") for e in m.plays if e.get("type") == "play.adopted" and isinstance(e.get("play"), dict)
+                          and str(e["play"].get("id")) == divert), None) or {}
+                divert_to = p.get("to")
+            orders = 0.0 if per_h is None else per_h * left_s / 3600.0
+            packs = next((h["packs"] for h in sorted(m.hub_packs, key=lambda h: h["t"], reverse=True)
+                          if h["hub"] == hub), 0)
+            if divert is not None and divert_to == "courier":
+                how, usd = "carried by couriers", None if courier is None else orders * courier
+            elif divert is not None:
+                trips = min(math.ceil(orders), math.ceil(left_s / gather))
+                how = "carried by van"
+                usd = None if per_trip is None else trips * per_trip + deferred.pop(hub, 0.0)
+            else:
+                how = "waits at the dark hub"
+                usd = None if mean is None else max(0.0, orders - packs) * mean
             out.append({"hub": hub, "outage_from_s": round(o["start_s"], 1), "stated_end_s": round(o["estimates"][-1][1], 1),
                         "minutes_after_the_run": round(left_s / 60.0, 1),
                         "orders_per_hour_in_window": None if per_h is None else round(per_h, 1),
                         "mean_price_usd": None if mean is None else round(mean, 2),
                         "demand_at_stake_usd": (None if per_h is None or mean is None
                                                 else round(per_h * left_s / 3600.0 * mean, 2)),
-                        "divert_in_force_at_end": divert})
-    return {"hub_outages": out,
-            "note": ("not priced: an outage that outlasts the run by its stated estimate goes on after the measures "
-                     "stop; the demand at stake is the hub's order rate in the window over the rest of the estimate, "
-                     "and what each arm would lose of it depends on packs and vehicles the run does not follow")}
+                        "divert_in_force_at_end": divert, "orders_at_stake": round(orders, 1),
+                        "charged_packs_at_end": packs, "position": how,
+                        "usd": None if usd is None else round(usd, 2)})
+    known = [o["usd"] for o in out if o["usd"] is not None]
+    return {"hub_outages": out, "orders_at_stake": round(sum(o["orders_at_stake"] for o in out), 1),
+            "usd": round(sum(known), 2) if out else 0.0,
+            "basis": ("measure-14: an outage that outlasts the run by its stated estimate, priced to that end for "
+                      "every arm: carried by a divert in force at its cost (the van trips' share the run did not "
+                      "carry and one trip each [couriers] van_gather_s of the rest, or a courier's fee an order), "
+                      "else the hub's orders an hour in the window over the rest, less one a charged pack it holds, "
+                      "forgone at their mean price"),
+            "note": ("the demand at stake is the hub's order rate in the window over the rest of the estimate; the "
+                     "deliveries' own operating cost and value after the run are left out on both sides")}
 
 
 def compute_cost(m: Model, run: dict[str, Any], value: dict[str, Any], outcomes: dict[str, dict[str, Any]],
