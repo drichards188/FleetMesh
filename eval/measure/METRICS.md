@@ -842,7 +842,10 @@ is the same with an officer and without one.
 - `precision`: escalations that were important over escalations: the share of what the officer
   passed on that was the person's to decide.
 - `settled_by_officer`: what it handled or turned down, and what truth says followed: tier 1 or 2
-  harm (`wrong_by_truth`, listed), only tier 3 (a loss of margin, section 4), or nothing.
+  harm (`wrong_by_truth`, listed), only tier 3 (a loss of margin, section 4), or nothing. "Followed"
+  is any later harm in the run to the item's vehicle or parcel, whatever its cause: a traffic notice
+  settled half an hour before that aircraft's motor fails counts. It is an upper bound on what the
+  officer got wrong, and the list is there to be read.
 - `reference_items`: the scenario's reference items (section 5) the run produced, whether each
   reached the person and what the officer did with it. These are the planted decisions with a known
   answer that evaluation.md section 6 builds on; their kinds, blocks and signal detection scoring

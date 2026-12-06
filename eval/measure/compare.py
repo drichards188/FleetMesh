@@ -672,7 +672,7 @@ FLOOD_POINT: list[tuple[str, str, Callable[[dict[str, Any]], Any], int]] = [
     ("important_recall", "of them reaching the person (recall)", lambda m: _g(m, "important", "recall"), 3),
     ("important_misses", "misses", lambda m: _len(_g(m, "important", "misses")), 1),
     ("escalation_precision", "escalations that were important (precision)", lambda m: _g(m, "important", "precision"), 3),
-    ("settled_harm_followed", "settled by the officer, then tier 1 or 2 harm",
+    ("settled_harm_followed", "settled by the officer, then any tier 1 or 2 harm to its vehicle or parcel (whatever its cause: at most)",
      lambda m: _g(m, "important", "settled_by_officer", "tier_1_or_2_followed"), 1),
     ("value_per_hour_usd", "value earned an hour of orders, $", lambda m: _g(m, "value", "value_per_hour_usd"), 2),
     ("capture_ratio", "capture ratio", lambda m: _g(m, "value", "capture_ratio"), 3),
