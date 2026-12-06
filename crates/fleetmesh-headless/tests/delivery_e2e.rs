@@ -292,7 +292,8 @@ fn harbour_city_delivers_parcels_and_its_log_replays() {
     assert!(!vs.is_empty() && vs.iter().all(|v| v["base"].is_string() && v["state"].is_string() && v["why"].is_string()), "fleet: {fleet}");
     let counted: u64 = fleet["counts"].as_object().map_or(0, |m| m.values().filter_map(Value::as_u64).sum());
     assert_eq!(counted as usize, vs.len(), "fleet: {fleet}");
-    assert!(fleet["sites"].as_array().is_some_and(|s| s.len() == 2), "harbour-city's two sites: {fleet}");
+    // the Marina's drone pads, its car kerb (a site of its own from 2026-12-06) and Pier 39
+    assert!(fleet["sites"].as_array().is_some_and(|s| s.len() == 3), "harbour-city's three sites: {fleet}");
     // rules 4: the dispatcher sends a vehicle home to its own base, never a car or a drone to a
     // base of another kind (the nearest hub was a boat dock or a car kerb as often as not)
     let base: std::collections::BTreeMap<String, String> =
