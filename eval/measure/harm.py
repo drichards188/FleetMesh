@@ -24,6 +24,7 @@ CONTACT_V_M = 5.0
 # columns), the proxy is one column: closer than half the pad minimum (policy
 # separation.pad_column_m, else this, rules 17's default), within CONTACT_V_M
 PAD_COLUMN_M = 4.0
+HUB_ZONE_M = 100.0         # policy rules.delivery.separation.hub_zone_m, its default
 
 
 # injected faults that bring a vehicle down (a `disruption` delivery event's `type`): a motor lost
@@ -303,6 +304,8 @@ def truth_harms(m: Model, truth: list[dict[str, Any]], places_: dict[str, list[d
     dsep = (((pol.get("rules") or {}).get("delivery") or {}).get("separation") or {})
     surface_min = float(dsep.get("surface_surface_m") or SURFACE_MIN_M)
     column_h = float(sep.get("pad_column_m") or PAD_COLUMN_M) / 2.0
+    # measure-15: the zone round a hub within which the hub sequences two of ours (rules 17)
+    hub_zone = float(dsep.get("hub_zone_m") or sep.get("hub_zone_m") or HUB_ZONE_M)
     reserve = ((pol.get("energy") or {}).get("reserve_pct")) or {"copter": 25.0, "plane": 20.0, "car": 15.0, "boat": 20.0}
     hubs = places_.get("hubs") or []
     zones = places_.get("zones") or []
@@ -490,7 +493,11 @@ def truth_harms(m: Model, truth: list[dict[str, Any]], places_: dict[str, list[d
                                              "at": [round(la1, 6), round(lo1, 6)],
                                              "platforms": [meta[u]["platform"] for u in pair]})
                     if h < min_h and vdist < min_v:
-                        if hub1 and hub2:
+                        # measure-15: both within `hub_zone_m` of one hub, the hub sequences them
+                        # (the rules' SEP_HUB_ZONE: "the hub sequences them"), as both over it
+                        in_zone = any(haversine_m(la1, lo1, hb["lat"], hb["lon"]) <= hub_zone
+                                      and haversine_m(la2, lo2, hb["lat"], hb["lon"]) <= hub_zone for hb in hubs)
+                        if (hub1 and hub2) or in_zone:
                             if not sep_open.get(pair):
                                 sep_hub_events += 1
                         elif not sep_open.get(pair):
