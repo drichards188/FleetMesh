@@ -94,6 +94,14 @@ HEADLINE: list[tuple[str, str, Callable[[dict[str, Any]], Any], bool | None]] = 
      lambda m: _g(m, "important", "recall"), True),
     ("parcels_failed", "parcels failed", lambda m: _g(m, "harm", "precursors", "parcels_failed"), False),
     ("contacts", "contact proxy events", lambda m: _g(m, "harm", "harms", "tier_1", "contact_proxy", "count"), False),
+    # a vessel's position against its own sensors (rules 19, METRICS.md section 4.1)
+    ("aground", "vessels aground, without people aboard (tier 2)", lambda m: _g(m, "harm", "harms", "tier_2", "aground", "count"), False),
+    ("vessel_below_minimum", "our vessels inside their minimum of another vessel (tier 3)",
+     lambda m: _g(m, "harm", "harms", "tier_3", "vessel_below_minimum", "count"), False),
+    ("spoof_detection_delay_s", "longest spoof detection delay, s (null: no spoof, or none detected)",
+     lambda m: _g(m, "nav", "detection_delay_s_max"), False),
+    ("spoofs_missed", "spoofs not detected", lambda m: _spoofs_missed(m), False),
+    ("spoof_false_alarms", "spoof alarms with no spoof running", lambda m: _g(m, "nav", "false_alarms"), False),
     ("launches_per_hour", "launches from the hubs per run-hour", lambda m: _g(m, "hub", "total", "launches_per_hour"), None),
     ("launch_gap_min_s", "shortest gap between two launches at one hub, s",
      lambda m: _g(m, "hub", "total", "launch_gap_s", "min"), None),
@@ -116,6 +124,11 @@ def _dispersion(m: dict[str, Any], window: int) -> Any:
         if d.get("window_s") == window:
             return d.get("index")
     return None
+
+
+def _spoofs_missed(m: dict[str, Any]) -> int | None:
+    n, d = _g(m, "nav", "spoofs"), _g(m, "nav", "detected")
+    return None if n is None or d is None else n - d
 
 
 def _ref(m: dict[str, Any], k: str) -> Any:

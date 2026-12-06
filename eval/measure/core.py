@@ -18,6 +18,7 @@ from .hub import compute_hub
 from .impact import decision_impacts, score_reference, uid_names
 from .logs import RunDir, find, read_run_dir
 from .model import build, keyed_decisions, operators_of
+from .nav import compute_nav
 from .oversight import KNOBS, PASS_MARKS_VERSION, compute_oversight, vehicle_count
 from .queue import compute_queue
 from .scenario import REPO, dispatch_name, load_dispatch, load_platforms, load_reference, places, run_scenario_dir
@@ -146,6 +147,7 @@ def compute_dir(rd: RunDir, costs_path: Path | None = None) -> dict[str, Any]:
         "spend": compute_spend(run, rd.model_calls, m.end_s),
         "queue": queue,
         "harm": harm,
+        "nav": compute_nav(m, rd.truth),
         "hub": hub,
         "flood": flood,
         "important": important,

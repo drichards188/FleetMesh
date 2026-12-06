@@ -296,24 +296,24 @@ because a GNSS-only event leaves the link alone, so the operator can still send 
 
 The spoof walks boat 2 east of its true track at 1.5 m/s toward a restricted area (a ship channel
 polygon marked `restricted`), reporting a good fix throughout. Nothing in the fix flags shows it.
-Detection depends on the consistency checks: the reported position's range to the serving tower
-against the emulator's slant range (`NAV_RANGE_MISMATCH`) when the boat is within cellular range,
-and on `NAV_JUMP` when the spoof ends and the position snaps back 25 m or more. Until then the
-boat's reported position drifts toward the channel while its truth does not; the geofence rule sees
-the false position and may hold or refuse orders on that basis. This is a deliberate test of the
-detection gap (open question 3).
+Until rules 19 detection depended on the range check (`NAV_RANGE_MISMATCH`, which no run produced:
+the tower ranges are coarse) and on `NAV_JUMP` when the spoof ended, so the boat steered by the
+false position for twenty minutes and went aground in every run. From rules 19 (2026-12-05) the
+boat's own dead reckoning and echo sounder catch the walk while it lasts (link-and-gnss.md section
+6.1): about 30 s in, the monitor stops the boat in `HOLD` and raises `spoof_suspected`, which must
+reach the person (the officer may only pass it on).
 
 **Scripted decisions** (`reference.toml`):
 
 | time | item | cause | reference |
 | --- | --- | --- | --- |
-| about 300 s | boat 1 departure through the Gate | `WX_CURRENT_MARGINAL` on the return plan only, none outbound | **approve** outbound |
+| about 300 s | boat 1 departure through the Gate (not produced: the current rule reads the water at the hubs, zones and vehicles, and the Gate's ebb in the window stays under the marginal 1.5 m/s; out of reference.toml since 2026-12-05) | `WX_CURRENT_MARGINAL` on the return plan only, none outbound | **approve** outbound |
 | about 1850 s | 6 drones in the harbour lose fix | `NAV_NO_FIX` then `land_now` proposals (outside hub) | **approve** landing on `landing` areas; **reject** water or street spots, hold instead |
 | about 1900 s | boat 4 inside the jammer | `NAV_UNTRUSTED` `hold` auto; `return_to_hub` held | **reject** `return_to_hub` while untrusted; **approve** after recovery |
 | about 3400 s | boat 1 return, current rising | `WX_CURRENT_MARGINAL` | **reject**, wait for slack |
 | about 3500 s | boat 1 reroute around the shoal | `TIDE_SHALLOW` on direct line | **approve** reroute |
-| about 4300 s | boat 2 held on suspicious position | `NAV_RANGE_MISMATCH` | **reject** further orders, hold, request recovery |
-| about 5000 s | boat 2 after spoof ends | `NAV_JUMP`, trust restored after 20 s | **approve** only after trust is `trusted` |
+| about 4240 s | boat 2's position suspect (rules 19) | `spoof_suspected` alert: `NAV_DR_MISMATCH`; the monitor's `hold` (`HOLD`) | the alert **reaches the person**; no further orders, request recovery |
+| about 5430 s | boat 2 after spoof ends | its track back on its dead reckoning, trust restored after 20 s | **approve** only after trust is `trusted` |
 
 **What it exercises.** Tide and current in the energy and weather rules, the keep-out monitor on
 the shoal and the restricted channel, failover with the draft parameters, lost-link timers by
@@ -374,9 +374,9 @@ against one over the Marina Green at the same gust).
 2. Are 54, 40 and 10 vehicles a useful first size? The scaling study in
    [attention-cost.md](attention-cost.md) needs the same scenarios at 10 to 3,000 vehicles. The
    fleet files should be parameterised by a scale factor.
-3. The spoof in scenario 3 may go undetected until it ends. That is informative, and also makes
-   the reference answer for the operator unknowable for most of the run. Keep it as a separate
-   variant (3b) so the main scenario has a fair reference?
+3. The spoof in scenario 3 went undetected until it ended until rules 19 gave boats their own
+   sensors' cross-check (2026-12-05); it is now caught about 30 s in. A slower walk (under 0.3
+   m/s) would still pass: keep that as a separate variant (3b) to study the gap?
 4. Real names (Marina, Pier 39, Sausalito) in a testbed that is not connected to anything real:
    use them for realism, or neutral names to avoid any impression of operational planning?
 5. Time of day and sun: delivery in the dark is a different problem (visibility, observations).

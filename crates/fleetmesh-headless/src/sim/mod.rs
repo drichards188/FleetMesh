@@ -34,6 +34,7 @@ use std::time::Duration;
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Method, Request, header};
+use fleetmesh_decide::geo::LonLat;
 use serde_json::{Value, json};
 use tokio::time::Instant;
 use tower::ServiceExt;
@@ -281,6 +282,25 @@ impl Episode {
     pub fn truth(&mut self) -> Result<Value, String> {
         let _g = self.rt.enter();
         let now = crate::clock::wall();
+        // the traffic the fleet does not control, as the simulator has it (evaluation only)
+        let others: Vec<(String, String, String, f64, f64, f64)> = self
+            .decision
+            .traffic()
+            .truth()
+            .and_then(|t| t["objects"].as_array().cloned())
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|o| {
+                Some((
+                    o["id"].as_str()?.to_string(),
+                    o["domain"].as_str()?.to_string(),
+                    o["class"].as_str().unwrap_or("").to_string(),
+                    o["lat"].as_f64()?,
+                    o["lon"].as_f64()?,
+                    o["alt_m"].as_f64().unwrap_or(0.0),
+                ))
+            })
+            .collect();
         let ours: Vec<Value> = (0..self.fleet.len())
             .map(|i| {
                 let blocked = self.emu.blocked(i);
@@ -325,6 +345,24 @@ impl Episode {
                 }
                 if let Some(w) = self.decision.weather_point_json(lat, lon) {
                     out["gust_mps"] = w["gust_mps"].clone();
+                }
+                // the nearest of the other traffic, horizontally, in each domain (a boat's
+                // separation is read against vessels, an aircraft's against aircraft)
+                let mut nearest = serde_json::Map::new();
+                for domain in ["surface", "air"] {
+                    let n = others
+                        .iter()
+                        .filter(|o| o.1 == domain)
+                        .map(|o| (fleetmesh_decide::geo::haversine_m(LonLat::new(lon, lat), LonLat::new(o.4, o.3)), o))
+                        .filter(|(h, _)| h.is_finite())
+                        .min_by(|a, b| a.0.total_cmp(&b.0));
+                    if let Some((h, o)) = n {
+                        let r1 = |x: f64| (x * 10.0).round() / 10.0;
+                        nearest.insert(domain.into(), json!({ "id": o.0, "class": o.2, "h_m": r1(h), "v_m": r1((alt - o.5).abs()) }));
+                    }
+                }
+                if !nearest.is_empty() {
+                    out["traffic_nearest"] = Value::Object(nearest);
                 }
                 out
             })

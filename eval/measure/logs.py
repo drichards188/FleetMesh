@@ -209,7 +209,8 @@ def slim_model_call(rec: dict[str, Any]) -> dict[str, Any]:
 
 def slim_truth(sample: dict[str, Any]) -> dict[str, Any]:
     keep = ("uid", "callsign", "lat", "lon", "alt_m", "mode", "armed", "speed_mps", "battery_consumed_mah",
-            "battery_capacity_mah", "battery_pct", "in_air", "failsafe", "agl_m", "platform", "link_blocked")
+            "battery_capacity_mah", "battery_pct", "in_air", "failsafe", "agl_m", "platform", "link_blocked",
+            "aground", "spoofed", "nav_err_m", "traffic_nearest")
     return {
         "t": sample.get("t"),
         "wall": sample.get("wall"),

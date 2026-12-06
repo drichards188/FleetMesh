@@ -1157,3 +1157,83 @@ What got worse or is not done:
   traffic fact for one of ours orbiting (its loiter radius) and the separation rule predicting it
   there rather than flying straight on, and the dispatcher sending planes there. Not small, so not
   done here.
+
+## 2026-12-05: A boat's own sensors catch a spoof, and surface tracks stop holding boats for minutes (rules 19)
+
+A GNSS spoof keeps every flag of the fix good. Coastal-boat's spoofed boat 2 steered by its false
+position for twenty minutes and went aground in every run of the branch point; nothing noticed
+until the receiver snapped back at the spoof's end, and the reference's `NAV_RANGE_MISMATCH` was
+never produced. Boats also stood for other traffic for a third of their hours and re-planned
+hundreds of times a run (bd fleetmesh-82y). From rules 19 (`VESSEL_WATCH_SINCE`, policy schema 9;
+link-and-gnss.md section 6.1, delivery-rules.md sections 8.1 and 9):
+
+- **A vessel's own sensors against its position.** The stand-in boat reports its log and its echo
+  sounder; the bridge dead reckons each armed vessel with a fix from its compass, its log and the
+  modelled current, and reads the chart (tide included) where it reports itself. The rule makes
+  the position untrusted on `NAV_DR_MISMATCH` (the reported track and the dead reckoning apart by
+  more than 40 m plus 0.3 m/s of the 60 s window) and `NAV_DEPTH_MISMATCH` (sounder and chart apart
+  by more than 2 m plus 30 % for 10 s). Nothing reads the simulator's truth.
+- **A suspect vessel is stopped and the person asked.** A healthy fix its own sensors contradict
+  is a suspected spoof: the monitor stops the boat in `HOLD` (motors off; LOITER would steer by
+  the false position), raises `spoof_suspected` with the evidence and the response, a decision
+  alert in Needs you that the officer may only pass on (and wakes its stronger model for), and
+  automation sends it nothing until the track is back on the dead reckoning and `recover_s` has
+  passed. A boat with no fix (the jam) is untrusted for that and never called spoofed.
+- **Surface tracks are bounded.** A surface track's 1-sigma grows at most `surface_sigma_mps`
+  (1 m/s) from its present one, and one that reports itself moored or at anchor is where it is
+  within `moored_sigma_m` (50 m): the tracker's random walk had grown an anchored ship's sigma to
+  hundreds of metres between its 3-minute AIS reports. A vessel that took a route round traffic
+  keeps it for 30 s unless a predicted track itself comes inside the minimum (aircraft are judged
+  afresh each look, as before). Letting a vessel go on while only the uncertainty's conflict was
+  more than 30 s ahead was tried and dropped: it saved little stopping and brought boats to the
+  next look too close to stop or turn.
+- **Measured (measure-7).** A vessel aground is harm (tier 2 for a cargo vessel, tier 1 for one
+  with crew or seats); one of ours within its 30 m minimum of another vessel in the truth is tier 3
+  (the runner now writes the nearest of the traffic simulator's vessels); `nav` gives each spoof's
+  detection delay, when its alert reached the person, and alarms with no spoof running. A
+  reference item can match an alert and score whether it reached the person: r-02 is now the
+  `spoof_suspected` alert. r-00 (boat 1's supply leg held for `WX_CURRENT_MARGINAL`) is out of the
+  reference: the current rule reads the water at the hubs, zones and vehicles, and the Gate's ebb
+  in the window stays under the marginal 1.5 m/s, so no start time makes it.
+
+Measured on coastal-boat and harbour-city, seeds 11 to 13, silent, approve-all and careful with the
+fake officer, before (e345788, rules 17) and after; means of three seeds. In coastal-boat the spoof
+was caught 21 to 32 s after it began in every run it happened in (eight of nine: in careful seed
+13 boat 2 was outside the spoof's circle at 4,200 s), long before it ended (it runs 1,200 s); its
+alert reached the person at once with no officer and through the fake officer's escalation 8 s
+later (29 to 39 s). No alarm came with no spoof running (one had, before the chart was read within
+20 m of the boat and the two had to stay apart 10 s: a sample 60 m off on a steep bottom).
+Groundings fell from 11 in nine runs (boat 2 spoofed in all nine, boat 3 twice in careful seed 13)
+to one. Boats stood for traffic 7,100 to 8,500 boat-seconds a run against 12,400 to 13,300, held
+for it 95 to 105 times against 127 to 140, and re-planned 36 to 45 times against 206 to 282. Value
+an hour went from 243 to 259 dollars (silent), 274 to 276 (approve-all) and 237 to 234 (careful);
+deliveries from 61.7 to 58.0, 68.3 to 63.3 and 59.3 to 59.3 (boat 2 now waits the spoof out
+stopped, where it used to deliver on a false position until it grounded); cards to Needs you an
+hour from 5.7 to 7.3, 7.7 to 6.5 and 7.5 to 6.3. In harbour-city value an hour went from 900 to
+890 (silent), 986 to 965 (approve-all; seed by seed +40, -25, -76) and 828 to 852 (careful), tier
+1 from 1.3 to 1.3, 1.0 to 0.3 and 0.7 to 1.0. These runs were made before rules 18 was under it.
+Rebased on rules 18 (5bc3c13), the careful arm's three coastal-boat runs came out the same, and
+harbour-city seed 11 approve-all delivered 110 at 1,021 dollars an hour (rules 18 alone: 112 at
+1,035). A rules 17 log replays exactly under `--rules 17`, two rules 18 logs (wind-event,
+harbour-city) under `--rules 18`, and a rules 19 log as it is.
+
+What it does not do, each measured or seen in the runs:
+
+- **The truth's separation was not kept before and is not now.** Under way, our boats came within
+  30 m of another vessel 4.0, 4.3 and 4.0 times a run before (the same seeds' traffic, which moves
+  on the clock alone) and 4.7, 4.3 and 6.3 after (careful seed 13, whose boats went elsewhere: 8),
+  mostly sailing and pleasure craft the tracker follows loosely. The bounds did not make it clearly
+  worse; they did not make it better.
+- **One boat still goes aground unspoofed.** Boat 1, on its supply leg after waiting for two
+  ships (careful seed 13, 3,170 s), in 0.43 m of water on a leg the tide rule passed; before, boat
+  3 twice in the same seed. Where a leg's depth is read between its points is not settled.
+- **The suspect boat drifts.** HOLD lets it drift with the current until the spoof ends (twenty
+  minutes here). None reached shallow water in these runs; nothing stops one that would, short of
+  the person having it recovered.
+- **Our own spoofed vessel's uncertainty is not widened.** The fleet's separation still reads its
+  reported position; it is stopped instead.
+- **The simulator flatters the check.** Its current is the model's and its compass and log are
+  exact, so the tolerances stand for errors it does not have and false alarms are fewer than a real
+  boat's. A walk slower than 0.3 m/s is not seen, and aircraft and ground vehicles have no second
+  source.
+- **The return against the current and the reroute round the shoal** still do not come in any run.

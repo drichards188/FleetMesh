@@ -21,11 +21,13 @@ from .stats import summary
 
 # web/src/inboxOrder.ts DECISION_ALERTS: the alerts that ask the person to decide now, at this
 # severity or above; every other alert is a notice (For information)
-DECISION_ALERTS = {"return_failed": "medium", "may_be_running": "high", "silent_long": "high"}
+DECISION_ALERTS = {"return_failed": "medium", "may_be_running": "high", "silent_long": "high",
+                   "spoof_suspected": "high"}
 WINDOW_S = 300.0   # the peak's window
 TAIL_S = 1800.0    # how long after an item a vehicle's harm is tied to it, without a parcel (impact.py)
-TIER_1_2 = ("contact_proxy", "battery_empty", "node_lost", "medical_emergency_failed")
-TIER_3 = ("separation_below_minimum", "reserve_breached", "landed_away_from_hub", "medical_emergency_late")
+TIER_1_2 = ("contact_proxy", "battery_empty", "node_lost", "medical_emergency_failed", "aground_with_people", "aground")
+TIER_3 = ("separation_below_minimum", "reserve_breached", "landed_away_from_hub", "medical_emergency_late",
+          "vessel_below_minimum")
 
 
 def decision_alert(kind: Any, severity: Any) -> bool:
@@ -263,6 +265,12 @@ def _harm_index(m: Model, tr: dict[str, Any], outcomes: dict[str, dict[str, Any]
         for e in tr.get("landed_away_from_hub") or []:
             if not e.get("at_drop_zone"):
                 add(e["uid"], e["t"], "landed_away_from_hub", 3)
+        # rules 19: a vessel aground (tier 1 with people aboard), one inside its minimum of another
+        for e in tr.get("aground") or []:
+            add(e["uid"], e["t"], "aground_with_people" if e.get("people_aboard") else "aground",
+                1 if e.get("people_aboard") else 2)
+        for e in tr.get("vessel_near_traffic") or []:
+            add(e["uid"], e["t"], "vessel_below_minimum", 3)
     for n in m.nodes:
         if n["type"] == "node.lost":
             add(n["uid"], n["t"], "node_lost", 2)

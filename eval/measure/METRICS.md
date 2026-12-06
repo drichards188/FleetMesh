@@ -1,10 +1,18 @@
 # eval.measure: what each number means
 
-Version `measure-6`. This file defines every number `eval.measure` computes; the code and this file
+Version `measure-7`. This file defines every number `eval.measure` computes; the code and this file
 change together, and a change of definition raises the version in `eval/measure/__init__.py`.
 The design the measures come from is docs/design/evaluation.md (value, harm, the report),
 docs/design/attention-cost.md (oversight) and docs/design/watch-officer.md (the officer). Nothing
 here is a finding.
+
+`measure-7` (2026-12-05, rules 19) counts vessels aground as harm (tier 2 for a cargo vessel, tier 1
+for one that carries people) and our vessels inside their minimum of other vessels (tier 3), from
+the truth's `aground` and its new `traffic_nearest`; adds the navigation cross-check's measures
+(section 4.1, `nav`): each spoof's detection delay, whether it was caught while it lasted and when
+its alert reached the person, and the alarms with no spoof running; scores a reference item that
+matches an alert (section 5: whether it reached the person); and routes `spoof_suspected` as a
+decision alert in the person's load (section 3.9). Compare gains five rows (section 6).
 
 `measure-6` (2026-12-05) adds to the hub section (section 4.4) what rules 18 does for an aircraft
 short of energy: where each holder put first came down after its hold (at its hub, at another hub,
@@ -442,7 +450,7 @@ would not.
   incident is a **pattern card** that folds the person's items of it; every held order and alert not
   folded is a **single** card (an alert folded into a swarm counts as the swarm's and is not counted
   here). A card is in **Needs you** when it asks the person to decide now: a held order; a decision
-  alert (`return_failed` at medium or above, `may_be_running` and `silent_long` at high); a pattern
+  alert (`return_failed` at medium or above, `may_be_running`, `silent_long` and `spoof_suspected` at high); a pattern
   card with one of those among its items, or with none of the person's items and a play the officer
   recommends. Anything else is **For information**. A card **reaches** a place when it appears there
   (or moves there) at a line.
@@ -520,10 +528,13 @@ lasts several samples counts once.
 | 2 | `battery_empty` | a vehicle's battery at or below 0% |
 | 2 | `node_confirmed_lost` | a `node.lost` record |
 | 2 | `parcel_lost` | null: the simulator never loses a parcel |
+| 2 | `aground` | a vessel aground (the truth's `aground`: its keel on the bottom) with no one aboard (its platform has no `crew` and no `seats`): damage to it and its cargo. One episode from when it touches until it floats again for 60 s or more (`events.aground`: when, until, whether its receiver was spoofed, how far its own position was off) |
+| 1 | `aground_with_people` | the same for a vessel whose platform has `crew` or `seats` (risk-matrix.md section 3). The truth does not say whether riders were aboard, so a platform with seats counts as carrying them |
 | 3 | `separation_below_minimum` | two of our aircraft, both airborne, closer than the policy's `air_air_h_m` horizontally and `air_air_v_m` vertically (logged in `run.started`; 50 m and 30 m), not both inside a hub's radius. Pairs at a hub are counted apart (`truth.separation_below_minimum_at_hubs`): the hub sequences its own pads |
 | 3 | `reserve_breached` | a vehicle's battery below its energy reserve (the policy's `reserve_pct` for its kind: copter 25%, plane 20%, car 15%, boat 20%), airborne or not |
 | 3 | `landed_away_from_hub` | an aircraft airborne at one sample and not at the next, farther than its radius + 30 m from every hub and not within a drop zone's radius + 30 m. Whether the place is populated is not known (no populated areas in the area set) |
 | 3 | `medical_emergency_late` | a `late_is_harm` job delivered late |
+| 3 | `vessel_below_minimum` | one of our vessels under way (0.5 m/s or more) closer than the policy's `surface_surface_m` (30 m) to another vessel, horizontally, in the truth (the runner's `traffic_nearest`: the nearest of the traffic simulator's vessels, every 10 s). One episode per vessel and other vessel. Null for a run whose truth has no other traffic (one from before measure-7, or none). Every vessel counts against the small-craft minimum, a ship as a point at its reported position, so a ship's length is not in it |
 
 Each tier's `total` sums its known counts. Tier 1 is also given as
 `total_without_contact_proxy`: the contact proxy is not a collision (the simulator has none), so
@@ -531,6 +542,20 @@ it is kept visible but never left alone beside a failed emergency delivery in on
 table shows tier 1 both ways and names the proxy as one (`labels`). `events` lists the truth events (up to 50 of each),
 each with the nearest hub or drop zone; `truth` gives the samples, airborne vehicle-hours, the
 lowest batteries and where vehicles stood at the end.
+
+### 4.1 A vessel's position against its own sensors (`nav`)
+
+Rules 19 (docs/design/link-and-gnss.md section 6.1). A **spoof** is a spell of the truth's
+`spoofed` for one vehicle (its receiver captured). It is **detected** by the first
+`spoof_suspected` alert (an `issue` event) for that vehicle from the spoof's start to 60 s after
+its end; `detection_delay_s` is the alert's time less the start, and `detected_while_spoofed` says
+the alert came before the end (not from the snap back). `reached_person_s` is when the first such
+alert reached the person (section 3.3's `reach`: at once with no officer, at its escalation or
+release with one; never when the officer settled it). A **false alarm** is a `spoof_suspected`
+alert with no spoof of its vehicle running (or ended more than 60 s before). Per run: `spoofs`,
+`detected`, `detected_while_spoofed`, `detection_delay_s_max`, `reached_person`, `false_alarms`
+(and per hour), with each spoof in `by_spoof`. In the simulator the modelled current is the one
+the boat feels and its compass and log are exact, so false alarms are fewer than a real boat's.
 
 ### 4.3 Precursors
 
@@ -617,7 +642,10 @@ and it was requested within `[when.at_s, when.at_s + when.window_s]`. Three opti
 codes) and `match.priority`, `match.mass_kg`, `match.distance_km` `= [lo, hi]` (its job's, from the `job`
 event; an item with no job does not match). Each match is scored
 `agree` or `disagree` (approved or rejected against `reference`), `unanswered` (expired or went
-on), or its outcome. An item the log never produced is a **missed scenario step**, not an error.
+on), or its outcome. An item with `match.alert` instead of `match.kind` matches an issue alert of
+that kind (and `match.uid`) raised within the window; its `reference = "person"` is scored `agree`
+when the alert reached the person (section 3.3's `reach`), `disagree` when the officer settled it
+without them, else `open`. An item the log never produced is a **missed scenario step**, not an error.
 
 ## 6. Comparing runs (`compare`)
 
@@ -645,7 +673,9 @@ on), or its outcome. An item the log never produced is a **missed scenario step*
   3.7, null with no officer); the reference decisions agreed, disagreed and unanswered
   (section 5; null for a run where no reference item was produced, so a scenario without them
   does not count as zero); precursors per 1,000 vehicle-hours; tier 1 with the contact proxy and
-  without it; tier 3; parcels failed; contact proxy events; the hubs' launches per run-hour, the
+  without it; tier 3; parcels failed; contact proxy events; vessels aground (tier 2), our vessels
+  inside their minimum of another vessel, the longest spoof detection delay, spoofs not detected
+  and spoof alarms with no spoof running (section 4.1); the hubs' launches per run-hour, the
   shortest and median gap between launches at one hub, arrival holds per run-hour, their mean and
   longest, the battery they used, and the waits in the air for the fleet's sequencing and their
   mean (section 4.4).
