@@ -132,6 +132,7 @@ const ALERT_HEADLINE: Record<string, string> = {
   restriction_ahead: 'Its way ahead is closed: send it round, hold it, or bring it home',
   landed_away: 'It landed away from any hub: fly it on, fly it home, or keep it for the crew',
   hub_weather: 'Nothing may take off there: bring those out home, and decide what waits',
+  pack_suspect: 'Its pack reads low for what its gauge says: pull that pack batch before more fly on it',
   delivery_failed: 'A delivery failed its tries: automation gave the parcel up',
   traffic_conflict: 'Traffic conflict automation could not clear: look at the traffic and the vehicle',
   traffic_noncooperative_near: 'Something with no broadcast is close to one of ours: only our own sensors see it',

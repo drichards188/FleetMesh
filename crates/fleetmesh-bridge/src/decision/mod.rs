@@ -795,7 +795,7 @@ impl Decision {
         let clock = SharedClock(p.clock);
         let rules = p.policy.rules.clone();
         let places = load_places(&world)?;
-        let scenario = Decision::load_scenario(&world.cfg.root)?;
+        let scenario = Decision::load_scenario(&world.cfg.root, &rules)?;
         let queue_cfg = p.policy.queue();
         // the operators this run admits, logged in run.started: every consequential operator
         // must be an operator too, or the bridge does not start
@@ -1958,6 +1958,22 @@ impl Decision {
                 }
             }
         });
+        // a live stack's stand-ins' disruption records (FLEETMESH_DISRUPTIONS), logged as they are
+        // appended: the world's events by value, as the headless episode logs its own
+        if let Some(path) = std::env::var("FLEETMESH_DISRUPTIONS").ok().filter(|p| !p.trim().is_empty()) {
+            let reader = self.clone();
+            tokio::spawn(async move {
+                let mut tail = disruptions::DisruptionTail::new(path);
+                let mut interval = tokio::time::interval(Duration::from_secs(1));
+                interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                loop {
+                    interval.tick().await;
+                    for rec in tail.read_new() {
+                        reader.record_disruption(&rec);
+                    }
+                }
+            });
+        }
         // the delivery runtime: feeds, follows, dispatches (it proposes as agents, never approves)
         let delivery = self.clone();
         tokio::spawn(async move {
@@ -2618,10 +2634,16 @@ impl Decision {
             all_alerts
                 .iter()
                 .map(|a| {
-                    let cause = (a.kind == "vehicle_down").then(|| {
-                        let how = self.world.vehicles().into_iter().find(|c| c.uid == a.uid).and_then(|c| c.read(|v| v.damage.and_then(|d| d.how)));
-                        controls::down_cause(how)
-                    });
+                    let cause = match a.kind {
+                        "vehicle_down" => {
+                            let how = self.world.vehicles().into_iter().find(|c| c.uid == a.uid).and_then(|c| c.read(|v| v.damage.and_then(|d| d.how)));
+                            Some(controls::down_cause(how))
+                        }
+                        // rules 26: what set it down: its battery failsafe (its pack is low), else
+                        // its own failsafe on its navigation or link
+                        "landed_away" if self.rules.fault_evidence() => Some(if self.battery_failsafe(&duid(a.uid)) { "battery" } else { "failsafe" }),
+                        _ => None,
+                    };
                     (a.id.clone(), (self.controls_for(a), cause))
                 })
                 .collect()
@@ -2645,7 +2667,7 @@ impl Decision {
                 }
                 // a hub out of action: its packs now and how long its own estimate says it has to go
                 if a["kind"] == "hub_outage"
-                    && let Some(hub) = id.strip_prefix("hub:")
+                    && let Some(hub) = id.strip_prefix("hub:").map(|h| h.split('#').next().unwrap_or(h))
                 {
                     let now_ms = self.clock.now().0;
                     if let Some((since, Some(est))) = self.rt().controls.outage_est.get(hub).copied() {

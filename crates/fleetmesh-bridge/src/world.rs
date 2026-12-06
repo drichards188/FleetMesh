@@ -76,16 +76,18 @@ pub struct Manifest {
     /// names for it (`home_hub`), and where it was launched (`home`), from which the bridge takes
     /// the hub it started at when the file names none.
     pub bases: BTreeMap<Uid, ManifestBase>,
-    /// Rules 25: what the fleet file says of a vehicle's software release and pack batch, where it
-    /// names them (a stand-down's scope).
+    /// Rules 25: what the fleet file says of a vehicle's software release, airframe batch and (rules
+    /// 26) pack batch, where it names them (a stand-down's scope).
     pub extras: BTreeMap<Uid, ManifestExtra>,
 }
 
-/// A vehicle's software release and pack batch, as the fleet file names them.
+/// A vehicle's software release, airframe batch and pack batch, as the fleet file names them.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ManifestExtra {
     pub release: Option<String>,
     pub batch: Option<String>,
+    /// Rules 26: the batch its packs come from (a `pack_suspect` names it; a stand-down's scope)
+    pub pack_batch: Option<String>,
 }
 
 /// A vehicle's home base as the manifest gives it.
@@ -131,9 +133,9 @@ impl Manifest {
                 m.bases.insert(uid, ManifestBase { home_hub, launched });
             }
             let text = |k: &str| entry.get(k).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
-            let (release, batch) = (text("release"), text("batch"));
-            if release.is_some() || batch.is_some() {
-                m.extras.insert(uid, ManifestExtra { release, batch });
+            let (release, batch, pack_batch) = (text("release"), text("batch"), text("pack_batch"));
+            if release.is_some() || batch.is_some() || pack_batch.is_some() {
+                m.extras.insert(uid, ManifestExtra { release, batch, pack_batch });
             }
             if let Some(port) = entry
                 .get("port")

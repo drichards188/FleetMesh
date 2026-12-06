@@ -87,6 +87,11 @@ link_host="${FLEETMESH_LINK_HOST:-127.0.0.1}"
 # jamming/spoofing); either variable name works
 FLEETMESH_LINK_EVENTS="${FLEETMESH_LINK_EVENTS:-${FLEETMESH_EVENTS:-}}"
 export FLEETMESH_EVENTS="$FLEETMESH_LINK_EVENTS"
+# the stand-ins append each disruption they put on a vehicle here and the bridge logs it in the
+# audit log as it is appended; emptied as the stack starts, so a run reads only its own
+export FLEETMESH_DISRUPTIONS="${FLEETMESH_DISRUPTIONS:-$PWD/logs/disruptions.jsonl}"
+mkdir -p "$(dirname "$FLEETMESH_DISRUPTIONS")"
+: > "$FLEETMESH_DISRUPTIONS"
 if [ -n "${FLEETMESH_LINK_EVENTS:-}" ] && [ ! -f "$FLEETMESH_LINK_EVENTS" ]; then
   echo "FLEETMESH_LINK_EVENTS: no file $FLEETMESH_LINK_EVENTS" >&2
   exit 1

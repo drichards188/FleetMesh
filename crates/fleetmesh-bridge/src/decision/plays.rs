@@ -49,7 +49,8 @@ pub struct PlayAsk {
     pub to: Option<String>,
 }
 
-/// Rules 25: what a stand-down is of: a platform, with its software release or its pack batch.
+/// Rules 25: what a stand-down is of: a platform, with its software release or its airframe
+/// batch; from rules 26 the vehicles carrying one pack batch.
 #[derive(Clone, Debug, Default, Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct StandDownScope {
@@ -59,6 +60,9 @@ pub struct StandDownScope {
     pub release: Option<String>,
     #[serde(default)]
     pub batch: Option<String>,
+    /// rules 26: the vehicles whose packs come from this batch (`pack_suspect`)
+    #[serde(default)]
+    pub pack_batch: Option<String>,
     /// or the vehicles themselves, by uid
     #[serde(default)]
     pub uids: Vec<String>,
@@ -68,10 +72,12 @@ impl StandDownScope {
     /// In words: "delivery drone release 4.2.1", "pack batch B-0611", "DRONE 1".
     fn words(&self) -> String {
         let p = self.platform.as_deref().unwrap_or("vehicles").replace('_', " ");
+        let packs = self.pack_batch.as_ref().map_or(String::new(), |b| format!(" on pack batch {b}"));
         match (&self.release, &self.batch) {
-            (Some(r), Some(b)) => format!("{p} release {r}, batch {b}"),
-            (Some(r), None) => format!("{p} release {r}"),
-            (None, Some(b)) => format!("{p} batch {b}"),
+            (Some(r), Some(b)) => format!("{p} release {r}, airframe batch {b}{packs}"),
+            (Some(r), None) => format!("{p} release {r}{packs}"),
+            (None, Some(b)) => format!("{p} airframe batch {b}{packs}"),
+            (None, None) if !packs.is_empty() => format!("{p}{packs}"),
             (None, None) => format!("{p} {}", self.uids.join(", ")),
         }
     }
@@ -102,8 +108,11 @@ impl Decision {
         let mut uids: Vec<fleetmesh_decide::Uid> = Vec::new();
         let mut scope_words = None;
         if let Some(s) = &ask.scope {
+            if s.pack_batch.is_some() && !self.rules.at_least(fleetmesh_decide::FAULT_EVIDENCE_SINCE) {
+                return Err(DecisionError::new(422, format!("these decision rules take no stand-down by pack batch (rules {})", fleetmesh_decide::FAULT_EVIDENCE_SINCE)));
+            }
             uids = if s.uids.is_empty() {
-                self.roster_match(s.platform.as_deref(), s.release.as_deref(), s.batch.as_deref())
+                self.roster_match_packs(s.platform.as_deref(), s.release.as_deref(), s.batch.as_deref(), s.pack_batch.as_deref())
             } else {
                 s.uids.iter().map(fleetmesh_decide::Uid::new).collect()
             };
@@ -294,7 +303,14 @@ impl Decision {
             }
         }
         self.agent_action(by, "play.recommended", &rec.to_string())?;
-        self.rt().play_recs.insert(incident.to_string(), rec.clone());
+        // an incident's play: its latest; rules 26: an alert's controls each (a closure and a
+        // stand-down for one vehicle down), the latest of each kind and scope
+        let key = if incident.starts_with("alert:") && self.rules.fault_evidence() {
+            format!("{incident}|{}|{}", kind.as_str(), rec.get("scope").map_or(String::new(), Value::to_string))
+        } else {
+            incident.to_string()
+        };
+        self.rt().play_recs.insert(key, rec.clone());
         self.publish();
         Ok(rec)
     }
@@ -302,7 +318,10 @@ impl Decision {
     /// The officer's recommendations for the incidents now open (one per incident, its latest).
     pub(super) fn play_recs_for(&self, incidents: &[super::incidents::Incident], alerts: &[super::alerts::Alert]) -> Vec<Value> {
         let mut rt = self.rt();
-        rt.play_recs.retain(|k, _| incidents.iter().any(|i| &i.id == k) || k.strip_prefix("alert:").is_some_and(|a| alerts.iter().any(|x| x.id == a)));
+        rt.play_recs.retain(|k, _| {
+            let k = k.split('|').next().unwrap_or(k);
+            incidents.iter().any(|i| i.id == k) || k.strip_prefix("alert:").is_some_and(|a| alerts.iter().any(|x| x.id == a))
+        });
         rt.play_recs.values().cloned().collect()
     }
 

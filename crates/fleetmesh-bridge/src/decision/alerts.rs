@@ -24,9 +24,10 @@ pub const SILENT_ASK_S: f64 = 300.0;
 /// same): a return that failed its tries, an order nothing confirmed that may be running, one of
 /// ours silent five minutes, a vessel whose own sensors contradict its position, and from rules 25
 /// a vehicle down, a hub out of power, an area published or closed ahead of a vehicle, a vehicle on
-/// the ground away from a hub, and the weather past a hard limit at a hub.
+/// the ground away from a hub, and the weather past a hard limit at a hub; from rules 26 a pack
+/// whose voltage disagrees with its gauge.
 pub const DECISION_KINDS: &[&str] =
-    &["return_failed", "may_be_running", "silent_long", "spoof_suspected", "vehicle_down", "hub_outage", "restriction_ahead", "landed_away", "hub_weather"];
+    &["return_failed", "may_be_running", "silent_long", "spoof_suspected", "vehicle_down", "hub_outage", "restriction_ahead", "landed_away", "hub_weather", "pack_suspect"];
 use crate::vehicle::{Uid, VehicleCell};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]

@@ -432,6 +432,8 @@ pub struct Scenario {
     pub disruptions: super::disruptions::World,
     /// The sites its bases are grouped under (display only).
     pub sites: Vec<Site>,
+    /// Rules 26: its own draws keyed by whole words ([`hash_words`]).
+    pub words: bool,
 }
 
 /// SplitMix64: a small seeded generator whose stream is the same on every host.
@@ -449,6 +451,9 @@ impl Rng {
     }
 }
 
+/// Under rules 25 and older: each byte XORed into SplitMix64's counter, where a small XOR and the
+/// counter's additions can cancel, so two names may draw the same stream (under seed 11, drop
+/// zones dz-wind-03 and dz-wind-10 did). Kept for replaying those runs' demand.
 fn hash_str(seed: u64, s: &str) -> u64 {
     let mut r = Rng(seed ^ 0xA5A5_5A5A_1234_5678);
     for b in s.bytes() {
@@ -458,12 +463,44 @@ fn hash_str(seed: u64, s: &str) -> u64 {
     r.next()
 }
 
+/// SplitMix64's output function.
+fn mix64(mut z: u64) -> u64 {
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
+/// Rules 26 ([`fleetmesh_decide::FAULT_EVIDENCE_SINCE`]): a stream's seed from the scenario's and a
+/// name, the name's bytes in 8-byte words, its length after them, every word folded through the
+/// mixer (as the stand-ins' hazard.rs `key`): two names meet only by a 64-bit collision.
+fn hash_words(seed: u64, s: &str) -> u64 {
+    let mut h = mix64(seed ^ 0xA5A5_5A5A_1234_5678);
+    for chunk in s.as_bytes().chunks(8) {
+        let mut w = [0u8; 8];
+        w[..chunk.len()].copy_from_slice(chunk);
+        h = mix64(h ^ u64::from_le_bytes(w)).wrapping_add(0x9E37_79B9_7F4A_7C15);
+    }
+    mix64(h ^ (s.len() as u64) ^ 0xD6E8_FEB8_6659_FD93)
+}
+
+/// The seed of the bridge's own stream named `s`: by whole words from rules 26, else as before.
+fn stream_seed(seed: u64, s: &str, words: bool) -> u64 {
+    if words { hash_words(seed, s) } else { hash_str(seed, s) }
+}
+
 impl Scenario {
     /// Load `dir` (`FLEETMESH_SCENARIO_DIR`); `scale` multiplies the demand's rate
     /// (`FLEETMESH_SCENARIO_SCALE`), as the fleet's scale multiplies its vehicles; `seed`, when
     /// given (`FLEETMESH_SCENARIO_SEED`), replaces scenario.toml's. No price list: the caller
     /// adds one ([`Prices::load`]).
+    #[cfg(test)]
     pub fn load(dir: &Path, root: &Path, scale: f64, seed: Option<u64>) -> Result<Scenario, String> {
+        Scenario::load_under(dir, root, scale, seed, true)
+    }
+
+    /// [`Scenario::load`] with its own draws keyed by whole words (`words`: rules 26,
+    /// [`fleetmesh_decide::FAULT_EVIDENCE_SINCE`]) or as under older rules.
+    pub fn load_under(dir: &Path, root: &Path, scale: f64, seed: Option<u64>, words: bool) -> Result<Scenario, String> {
         let read = |name: &str| -> Result<String, String> {
             std::fs::read_to_string(dir.join(name)).map_err(|e| format!("{}: {e}", dir.join(name).display()))
         };
@@ -506,9 +543,9 @@ impl Scenario {
             if g.commitments.values().any(|c| !(0.0..=1.0).contains(&c.share) || c.due_s.is_nan() || c.due_s <= 0.0) || shares > 1.0 + 1e-9 {
                 return Err(format!("{dname}: [demand.commitments]: each share is 0 to 1, together at most 1, and each due_s more than 0"));
             }
-            let mut rng = Rng(hash_str(sc.seed, "demand"));
+            let mut rng = Rng(stream_seed(sc.seed, "demand", words));
             // the commitment classes' own stream: one draw a parcel, whatever it gets
-            let mut crng = Rng(hash_str(sc.seed, "commitments"));
+            let mut crng = Rng(stream_seed(sc.seed, "commitments", words));
             let rate = (g.rate_per_min * scale / 60.0).max(1e-9);
             let until = g.until_s.unwrap_or(duration_s);
             let mut t = g.from_s;
@@ -585,6 +622,7 @@ impl Scenario {
             automation: d.automation,
             sites: d.site,
             disruptions,
+            words,
         })
     }
 
@@ -599,7 +637,7 @@ impl Scenario {
             return (ObservedState::Occupied, 1);
         }
         let p = self.busy.get(kind).copied().unwrap_or(0.0);
-        let h = hash_str(self.seed, zone);
+        let h = stream_seed(self.seed, zone, self.words);
         let is_busy = (h % 1000) as f64 / 1000.0 < p;
         if is_busy {
             let phase = (h >> 16) % 300;
@@ -1397,7 +1435,7 @@ impl Decision {
     /// Load the scenario named by `FLEETMESH_SCENARIO_DIR` (None without one), its seed replaced
     /// by `FLEETMESH_SCENARIO_SEED` when that is set, and the price list its jobs are priced from
     /// ([`Prices::load`]).
-    pub(super) fn load_scenario(root: &Path) -> Result<Option<Scenario>, String> {
+    pub(super) fn load_scenario(root: &Path, rules: &fleetmesh_decide::RulesConfig) -> Result<Option<Scenario>, String> {
         let Ok(dir) = std::env::var("FLEETMESH_SCENARIO_DIR") else { return Ok(None) };
         let dir = PathBuf::from(dir);
         let dir = if dir.is_absolute() { dir } else { root.join(dir) };
@@ -1407,7 +1445,7 @@ impl Decision {
             Some(s) => Some(s.trim().parse::<u64>().map_err(|e| format!("FLEETMESH_SCENARIO_SEED={s}: {e} (a whole number, 0 or more)"))?),
             None => None,
         };
-        let mut sc = Scenario::load(&dir, root, scale, seed)?;
+        let mut sc = Scenario::load_under(&dir, root, scale, seed, rules.fault_evidence())?;
         sc.prices = Prices::load(root)?;
         if let Some(p) = &sc.prices {
             p.covers(&sc.parcels)?;
@@ -1571,6 +1609,7 @@ impl Decision {
     }
 
     fn release_parcels(&self, now: Time) {
+        let mut waiting: BTreeSet<String> = BTreeSet::new();
         // rules 25: an order arriving at a hub that is not taking orders now (a ground stop, the
         // weather past a hard limit, a closure over the hub or the drop zone) is declined at
         // intake, as an on-demand service closes ordering; one a divert moves goes on from there
@@ -1581,6 +1620,11 @@ impl Decision {
                 rt.parcels.values().filter(|p| p.state == PState::Waiting && p.spec.ready_s <= el).map(|p| p.spec.clone()).collect()
             };
             for spec in arriving {
+                // rules 26: one the person is deciding the hub's work for waits for that decision
+                if self.intake_waits(&spec) {
+                    waiting.insert(spec.id.clone());
+                    continue;
+                }
                 if let Some((why, words)) = self.intake_refusal(&spec) {
                     self.decline_at_intake(&spec, why, &words, now);
                 }
@@ -1593,7 +1637,7 @@ impl Decision {
             let rt = &mut *guard;
             let prices = rt.scenario.as_ref().and_then(|s| s.prices.as_ref());
             for p in rt.parcels.values_mut() {
-                if p.state == PState::Waiting && p.spec.ready_s <= el {
+                if p.state == PState::Waiting && p.spec.ready_s <= el && !waiting.contains(&p.spec.id) {
                     p.state = PState::Ready;
                     // created now: its job is priced as it becomes ready
                     let job = prices.and_then(|pr| self.job_event(pr, &p.spec));
@@ -3114,13 +3158,31 @@ impl Decision {
                     };
                     match blocked {
                         Some(why) => Err(why),
-                        None => d.zone_look(&zone, d.clock.now(), true),
+                        None => match d.drop_fog(&zone) {
+                            Some(why) => Err(why),
+                            None => d.zone_look(&zone, d.clock.now(), true),
+                        },
                     }
                 }
                 None => Err("the decision layer is gone".into()),
             }),
             wait,
         })
+    }
+
+    /// Rules 26: the visibility at a drop point too low for the drop-time look to tell whether it
+    /// is clear ([`super::controls::DROP_LOOK_MIN_VIS_M`]): why, in words. None under older rules,
+    /// or with the point in sight. The drop then waits and the parcel comes home, as for a zone
+    /// that does not look clear: a missed drop in fog.
+    pub(super) fn drop_fog(&self, zone: &str) -> Option<String> {
+        if !self.rules.fault_evidence() {
+            return None;
+        }
+        let z = self.places.drop_zones.get(zone)?;
+        let at = z.at();
+        let v = self.weather_point_json(at.lat, at.lon)?["visibility_m"].as_f64()?;
+        (v < super::controls::DROP_LOOK_MIN_VIS_M)
+            .then(|| format!("the look cannot see the drop point: visibility {v:.0} m there, under the {:.0} m it needs", super::controls::DROP_LOOK_MIN_VIS_M))
     }
 
     /// A pickup at a hub by a vehicle already inside the hub's landing zone (on one of its pads)
@@ -6581,14 +6643,15 @@ impl Decision {
                     // an issue about a place, or another aircraft: it names the card
                     None => id
                         .strip_prefix("zone:")
-                        .or_else(|| id.strip_prefix("hub:"))
+                        // a revised outage's `hub:<hub>#<n>` (rules 26) names its hub
+                        .or_else(|| id.strip_prefix("hub:").map(|h| h.split('#').next().unwrap_or(h)))
                         .or_else(|| id.strip_prefix("weather:"))
                         .or_else(|| id.strip_prefix("traffic_disagree:"))
                         .map(str::to_string)
                         .or_else(|| (id == "traffic_picture").then(|| "traffic picture".to_string())),
                 };
                 let severity = match i.kind {
-                    "traffic_conflict" | "traffic_noncooperative_near" | "traffic_broadcast_disagrees" | "spoof_suspected" | "hub_outage" | "vehicle_down" | "restriction_ahead" | "landed_away" | "hub_weather" => {
+                    "traffic_conflict" | "traffic_noncooperative_near" | "traffic_broadcast_disagrees" | "spoof_suspected" | "hub_outage" | "vehicle_down" | "restriction_ahead" | "landed_away" | "hub_weather" | "pack_suspect" => {
                         super::alerts::Severity::High
                     }
                     _ => super::alerts::Severity::Medium,
@@ -7023,6 +7086,26 @@ mod prices_tests {
         assert_eq!(key(&sc), key(&without));
         assert!(without.parcels.iter().all(|p| p.service.is_none()));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rules_26_keys_the_bridges_own_draws_by_whole_words() {
+        // the old key gave two drop zones one busy pattern; the new one parts them, and reads
+        // the same name the same way
+        assert_eq!(hash_str(11, "dz-wind-03"), hash_str(11, "dz-wind-10"));
+        assert_ne!(hash_words(11, "dz-wind-03"), hash_words(11, "dz-wind-10"));
+        assert_eq!(hash_words(11, "demand"), stream_seed(11, "demand", true));
+        assert_eq!(hash_str(11, "demand"), stream_seed(11, "demand", false));
+        let names: Vec<String> = (1..=40).map(|i| format!("dz-wind-{i:02}")).chain((1..=300).map(|i| i.to_string())).collect();
+        let keys: BTreeSet<u64> = names.iter().map(|n| hash_words(11, n)).collect();
+        assert_eq!(keys.len(), names.len(), "no two names share a stream");
+        // a sound pack reads what its gauge implies; a weak one (half its rating, a quarter drawn)
+        // reads well under it
+        let sound = super::super::controls::pack_v_expected(75.0, 20.0);
+        assert!((sound - (12.0 * (3.3 + 0.85 * 0.75) - 0.72)).abs() < 1e-9);
+        let weak_soc = (0.5 - 0.25) / 0.5;
+        let weak_v = 12.0 * (3.3 + 0.85 * weak_soc) - 0.72;
+        assert!(sound - weak_v > super::super::controls::PACK_LOW_V, "{sound} against {weak_v}");
     }
 
     #[test]

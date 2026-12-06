@@ -192,6 +192,19 @@ rules, and flagged by its marker), and an aircraft's return leg planned round th
 hold by the keep-out monitor that is not a delivery try, a vehicle on the ground away from a hub
 that waits for the person, orders declined at intake, a power cut that leaves the hub open, the
 `hub_weather` and `landed_away` alerts, every alert logged as raised and cleared.
+
+Rules 26 (`FAULT_EVIDENCE_SINCE`) has the bridge read the evidence the faults leave, so the
+decisions rules 25 gave the person reach them: a pack whose voltage reads low for its gauge's
+charge (`pack_suspect`, naming its pack batch, with a stand-down of that batch, a scope refused
+under older rules), a vehicle its battery failsafe set down away from a hub raised as
+`landed_away` with that cause (rules 25 kept it from the dispatcher and so from the person), one a
+crew brought back to a hub waiting no more, a drop-time look that cannot see the drop point in fog,
+an order arriving at a hub closed by its weather waiting for the person's pending decision on the
+hub instead of being declined, a hub outage's slipping estimate raised again, several recommended
+controls kept for one alert, and the bridge's own draws (its demand, a zone's busy pattern) keyed
+by whole words (the old key could give two names one stream, so a rules 26 run's demand differs
+from a rules 25 run's on one seed). All of it is the bridge's and logged by value: no marker, and a
+rules 26 log replays clean under its own header and under rules 25's.
 Replay
 flags a log whose version is older than a
 marker it contains (an event that

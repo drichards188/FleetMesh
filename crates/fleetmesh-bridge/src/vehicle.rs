@@ -323,6 +323,10 @@ pub struct Vehicle {
     /// "Battery 1 is low" or "critical"): its own failsafe action runs, and the dispatcher gives it
     /// nothing more until a fresh pack (a charge reported back over 90%) clears it.
     pub battery_failsafe: Option<f64>,
+    /// Rules 26: its pack's voltage and current as SYS_STATUS reports them (V, A), beside the
+    /// gauge's charge: a pack weaker than its gauge reads low for the charge it claims.
+    pub battery_v: Option<f64>,
+    pub battery_a: Option<f64>,
     /// Rules 30: its own lost-link failsafe's parameters as it reported them, and the read's
     /// progress (`decision/lost_link_read.rs`).
     pub lost_link: LostLinkParams,
@@ -639,6 +643,9 @@ impl Vehicle {
             }
             MavMessage::SYS_STATUS(m) => {
                 self.battery_pct = (m.battery_remaining >= 0).then_some(m.battery_remaining);
+                // UINT16_MAX: no voltage; -1: no current
+                self.battery_v = (m.voltage_battery != u16::MAX && m.voltage_battery > 0).then(|| f64::from(m.voltage_battery) / 1000.0);
+                self.battery_a = (m.current_battery >= 0).then(|| f64::from(m.current_battery) / 100.0);
                 // a fresh pack clears the battery failsafe's mark
                 if self.battery_pct.is_some_and(|p| p > 90) {
                     self.battery_failsafe = None;

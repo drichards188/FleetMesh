@@ -40,6 +40,9 @@ use super::{Actor, Decision, DecisionError};
 
 /// A closure the console offers round where a vehicle came down, m.
 pub const CLOSURE_OFFER_M: f64 = 300.0;
+/// Rules 26: the narrowest closure offered (one that would have to be narrower to keep a hub out is
+/// not offered: the vehicle came down at the hub).
+pub const CLOSURE_MIN_M: f64 = 50.0;
 /// A ground courier's speed through the city, m/s (a bike courier, about 16 km/h), and the time it
 /// takes to come to the hub and take a parcel, s: first-draft planning figures.
 pub const COURIER_MPS: f64 = 4.5;
@@ -70,10 +73,38 @@ pub struct ControlsState {
     pub landed: BTreeSet<DUid>,
     /// Vehicles the person sent on from where they landed: not waiting again until they next fly.
     pub released: BTreeSet<DUid>,
+    /// Rules 26: (area, vehicle) the person sent round an area it was held short of: its order is
+    /// the dispatcher's again (refused, it is tried again and then brought home, as any refusal),
+    /// never again a silent wait for a person who has already answered.
+    pub sent_round: BTreeSet<(String, DUid)>,
     /// Alerts a person acknowledged: by whom, and when (ms).
     pub acked: BTreeMap<String, (String, i64)>,
     /// Land-now cards the navigation monitor withdrew, the vehicle landing on its own.
     pub moot: BTreeSet<DUid>,
+    /// Rules 26: since when (ms) each pack has read low for the charge its gauge claims, and the
+    /// vehicles whose pack has been raised (`pack_suspect`, once each).
+    pub pack_low: BTreeMap<DUid, i64>,
+    pub pack_raised: BTreeSet<DUid>,
+}
+
+/// Rules 26: the notional pack every platform here carries (crates/fleetmesh-standins battery.rs,
+/// first-draft values): 12 Li-ion cells, 3.3 V empty to 4.15 V full, linear in the charge, and a
+/// sag of 0.036 V an amp under load. What the gauge's charge implies the pack should read.
+pub const PACK_CELLS: f64 = 12.0;
+pub const PACK_CELL_EMPTY_V: f64 = 3.3;
+pub const PACK_CELL_FULL_V: f64 = 4.15;
+pub const PACK_SAG_V_PER_A: f64 = 0.036;
+/// A pack that reads this much under what its gauge implies (0.1 V a cell: well past the gauge's
+/// 1% steps and a cell's spread), for `PACK_LOW_S` together, holds less than its gauge says.
+pub const PACK_LOW_V: f64 = 1.2;
+pub const PACK_LOW_S: i64 = 10;
+/// Rules 26: the visibility at a drop point under which the drop-time look cannot tell whether it is
+/// clear (a camera looking down from the hover at 20 to 40 m and round the point: a judgement).
+pub const DROP_LOOK_MIN_VIS_M: f64 = 150.0;
+
+/// What the gauge's charge (%) implies the notional pack reads under `amps`, V.
+pub fn pack_v_expected(pct: f64, amps: f64) -> f64 {
+    PACK_CELLS * (PACK_CELL_EMPTY_V + (PACK_CELL_FULL_V - PACK_CELL_EMPTY_V) * (pct / 100.0).clamp(0.0, 1.0)) - amps.max(0.0) * PACK_SAG_V_PER_A
 }
 
 /// What a vehicle that came down says of its cause, from its own words and its gauge: `motor` (a
@@ -124,6 +155,17 @@ impl Decision {
 
     /// The vehicles of one platform with one release or batch (either left out: any).
     pub(super) fn roster_match(&self, platform: Option<&str>, release: Option<&str>, batch: Option<&str>) -> Vec<DUid> {
+        self.roster_match_packs(platform, release, batch, None)
+    }
+
+    /// Rules 26: a vehicle's pack batch, from the fleet file where it names one.
+    pub(super) fn pack_batch_of(&self, uid: &DUid) -> Option<String> {
+        let b = bridge_uid(uid)?;
+        self.world.manifest().extras.get(&b).and_then(|e| e.pack_batch.clone())
+    }
+
+    /// [`Decision::roster_match`], and (rules 26) of one pack batch.
+    pub(super) fn roster_match_packs(&self, platform: Option<&str>, release: Option<&str>, batch: Option<&str>, packs: Option<&str>) -> Vec<DUid> {
         let m = self.world.manifest();
         let mut out: Vec<DUid> = m
             .identities
@@ -133,6 +175,7 @@ impl Decision {
                 platform.is_none_or(|p| i.str("platform") == Some(p))
                     && release.is_none_or(|r| e.and_then(|e| e.release.as_deref()) == Some(r))
                     && batch.is_none_or(|b| e.and_then(|e| e.batch.as_deref()) == Some(b))
+                    && packs.is_none_or(|b| e.and_then(|e| e.pack_batch.as_deref()) == Some(b))
             })
             .map(|(u, _)| duid(*u))
             .collect();
@@ -156,6 +199,140 @@ impl Decision {
         self.watch_hub_weather(now);
         self.moot_landings();
         self.release_held_short(now);
+        if self.rules.fault_evidence() {
+            self.watch_packs(now);
+            self.watch_landings(now);
+        }
+    }
+
+    // ---- rules 26: the evidence faults leave ------------------------------------------------
+
+    /// Rules 26: a pack that reads low for the charge its gauge claims, for long enough, is put to
+    /// the person once (`pack_suspect`), naming its pack batch: its gauge still says it has charge,
+    /// and its battery failsafe will act on the voltage, wherever it is then.
+    fn watch_packs(&self, now: Time) {
+        let cells = self.world.vehicles();
+        for cell in cells {
+            let uid = duid(cell.uid);
+            if self.rt().controls.pack_raised.contains(&uid) {
+                continue;
+            }
+            let (pct, v, a, damaged) = cell.read(|x| (x.battery_pct, x.battery_v, x.battery_a, x.damage.is_some_and(|d| d.mobility)));
+            let (Some(pct), Some(v)) = (pct, v) else { continue };
+            let expected = pack_v_expected(f64::from(pct), a.unwrap_or(0.0));
+            if damaged || expected - v < PACK_LOW_V {
+                self.rt().controls.pack_low.remove(&uid);
+                continue;
+            }
+            let since = *self.rt().controls.pack_low.entry(uid.clone()).or_insert(now.0);
+            if now.0 - since < PACK_LOW_S * 1000 {
+                continue;
+            }
+            self.rt().controls.pack_raised.insert(uid.clone());
+            let name = self.callsign_of(&uid);
+            let batch = self.pack_batch_of(&uid);
+            let of = batch.as_ref().map_or(String::new(), |b| format!(" (pack batch {b})"));
+            let others = batch.as_ref().map_or(0, |b| self.roster_match_packs(None, None, None, Some(b)).len().saturating_sub(1));
+            let held = ((v / PACK_CELLS - PACK_CELL_EMPTY_V) / (PACK_CELL_FULL_V - PACK_CELL_EMPTY_V) * 100.0).clamp(0.0, 100.0);
+            self.raise(
+                format!("pack:{uid}"),
+                super::delivery_rt::Issue {
+                    kind: "pack_suspect",
+                    uid: Some(uid.clone()),
+                    problem: format!(
+                        "{name}'s pack{of} reads {v:.1} V where its gauge ({pct}%) implies about {expected:.1} V: it holds less than its gauge says, nearer {held:.0}% by its voltage"
+                    ),
+                    did: "nothing yet: its gauge still shows charge, so its energy checks pass; its own battery failsafe will act on the voltage (home, or a landing where it is)".into(),
+                    recommend: match &batch {
+                        Some(b) if others > 0 => format!("pull pack batch {b} from service (stand down the {} vehicles carrying it, those out brought home) until its packs are checked against their gauges", others + 1),
+                        Some(b) => format!("pull pack batch {b} from service and bring {name} home on the charge it truly has"),
+                        None => format!("bring {name} home on the charge it truly has and have its pack checked"),
+                    },
+                    at_wall_s: crate::clock::wall(),
+                    until_ms: None,
+                    intent: None,
+                    track_ids: Vec::new(),
+                },
+            );
+            self.log_delivery(
+                "pack",
+                Some(&uid),
+                None,
+                &format!("{name}'s pack{of} reads {v:.1} V against {expected:.1} V for its gauge's {pct}%"),
+                json!({ "voltage_v": (v * 100.0).round() / 100.0, "expected_v": (expected * 100.0).round() / 100.0, "gauge_pct": pct, "pack_batch": batch }),
+            );
+        }
+    }
+
+    /// Rules 26: a vehicle its own failsafe set down away from a hub is the person's
+    /// (`landed_away`) whatever put it down, a battery failsafe too (under rules 25 a vehicle
+    /// whose battery failsafe acted had no job of the dispatcher's, so nothing raised it); and one
+    /// a crew has brought back to a hub waits no more: what it carried is at that hub again, not a
+    /// try.
+    fn watch_landings(&self, now: Time) {
+        for cell in self.world.vehicles() {
+            let uid = duid(cell.uid);
+            let (pos, known, airborne, flying, landing, damaged) = cell.read(|v| {
+                (v.pos, v.alt_rel.is_some(), v.airborne(), v.kind.is_some_and(|k| k.flying()),
+                 v.mode.as_deref().is_some_and(|m| m.eq_ignore_ascii_case("LAND")), v.damage.is_some_and(|d| d.mobility))
+            });
+            let Some((lat, lon)) = pos else { continue };
+            // one the person sent on from there waits no more once it has flown
+            if airborne {
+                self.rt().controls.released.remove(&uid);
+            }
+            // one seen on the ground before its damage report came in (it lost power on its
+            // failsafe's descent): vehicle_down's now, its landed_away card withdrawn
+            if damaged && self.rt().controls.landed.remove(&uid) {
+                self.rt().issues.remove(&format!("landed:{uid}"));
+                continue;
+            }
+            if !flying || !known || airborne || damaged {
+                continue;
+            }
+            let at = LonLat::new(lon, lat);
+            let hub = self.places.hubs.values().find(|h| haversine_m(at, h.at()) <= h.radius_m * 1.5 + 30.0).map(|h| h.id.clone());
+            // still where it landed (waiting for the person, or sent on and not yet flown)
+            let waiting = {
+                let rt = self.rt();
+                rt.controls.landed.contains(&uid) || rt.controls.released.contains(&uid)
+            };
+            match (waiting, hub) {
+                (true, Some(hub)) => self.brought_back(&uid, &hub, now),
+                (false, None) if landing => {
+                    let at_zone = self.places.drop_zones.values().any(|z| haversine_m(at, z.at()) <= z.radius_m + 30.0);
+                    if at_zone {
+                        continue;
+                    }
+                    let parcel = self.rt().parcels.values().find(|p| p.vehicle.as_ref() == Some(&uid) && p.state == PState::Loaded).map(|p| p.spec.id.clone());
+                    self.landed_away_now(&uid, parcel.as_deref(), now);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Rules 26: a vehicle that waited away from a hub is at one again (a crew brought it back): it
+    /// waits no more, its alert is withdrawn and what it carried is at that hub again, offered
+    /// again at once (not a try).
+    fn brought_back(&self, uid: &DUid, hub: &str, now: Time) {
+        let parcel = {
+            let mut rt = self.rt();
+            rt.controls.landed.remove(uid);
+            rt.controls.released.remove(uid);
+            rt.issues.remove(&format!("landed:{uid}"));
+            rt.jobs.remove(uid);
+            let p = rt.parcels.values().find(|p| p.vehicle.as_ref() == Some(uid) && p.state == PState::Loaded).map(|p| p.spec.id.clone());
+            if let Some(p) = &p {
+                rt.energy_home.insert(p.clone());
+            }
+            p
+        };
+        let name = self.callsign_of(uid);
+        if let Some(p) = &parcel {
+            self.parcel_back(p, Some(hub), now, &format!("brought back with {name} by a crew"));
+        }
+        self.log_delivery("vehicle", Some(uid), parcel.as_deref(), &format!("{name} is back at {} (a crew brought it in): it may fly again", self.hub_name(hub)), json!({ "back": hub }));
     }
 
     /// The closures in force in the area set, and no other.
@@ -401,6 +578,21 @@ impl Decision {
         None
     }
 
+    /// Rules 26: whether an order for `hub` waits for the person's decision on the hub's work rather
+    /// than meet intake now: the weather is past a hard limit there and its `hub_weather` alert is
+    /// open, neither acknowledged nor answered (a divert or a ground stop answers it, and intake
+    /// reads those). Under rules 25 intake declined it at once, so what the person was about to
+    /// decide (hand the hub's parcels to couriers) was decided for the orders arriving while they
+    /// read the card, and how long the card took to reach them set how many.
+    pub(super) fn intake_waits(&self, spec: &ParcelSpec) -> bool {
+        if !self.rules.fault_evidence() || self.diverted_to(&spec.from).is_some() || self.hub_hard_weather(&spec.from).is_none() {
+            return false;
+        }
+        let id = format!("weather:{}", spec.from);
+        let rt = self.rt();
+        rt.issues.contains_key(&id) && !rt.controls.acked.contains_key(&id)
+    }
+
     /// An order declined at intake: a lost sale, logged with its reason, with no commitment (no job).
     pub(super) fn decline_at_intake(&self, spec: &ParcelSpec, why: &'static str, words: &str, now: Time) {
         let would = {
@@ -547,10 +739,23 @@ impl Decision {
         self.world.vehicles().into_iter().find(|c| c.uid == b).is_some_and(|c| c.read(|v| v.battery_failsafe.is_some()))
     }
 
+    /// Rules 26: whether the drop point of the parcel a vehicle carries is inside the area of a
+    /// `keepout:<area>:<uid>` alert.
+    fn drop_inside_area(&self, uid: &DUid, alert_id: &str) -> bool {
+        let Some(aid) = alert_id.strip_prefix("keepout:").and_then(|r| r.rsplit_once(':')).map(|(a, _)| a.to_string()) else { return false };
+        let rt = self.rt();
+        let Some(area) = rt.restrictions.iter().find(|(x, _, _)| *x == aid).map(|(_, _, a)| a.clone()) else { return false };
+        let zone = rt.parcels.values().find(|p| p.vehicle.as_ref() == Some(uid) && p.state == PState::Loaded).map(|p| p.spec.to.clone());
+        drop(rt);
+        zone.and_then(|z| self.places.drop_zones.get(&z).map(|z| z.at())).is_some_and(|p| area.contains(p))
+    }
+
     /// Whether a vehicle is held short of an area published or closed ahead of it, now.
     pub(super) fn held_short(&self, uid: &DUid) -> bool {
         let rt = self.rt();
-        rt.keepout_held.iter().any(|(aid, u)| u == uid && rt.restrictions.iter().any(|(x, _, _)| x == aid))
+        rt.keepout_held
+            .iter()
+            .any(|(aid, u)| u == uid && rt.restrictions.iter().any(|(x, _, _)| x == aid) && !rt.controls.sent_round.contains(&(aid.clone(), u.clone())))
     }
 
     /// Vehicles held short whose area is gone go on (the person may have chosen to wait).
@@ -583,6 +788,10 @@ impl Decision {
         }
         let Some(b) = bridge_uid(uid) else { return false };
         let Some(cell) = self.world.vehicles().into_iter().find(|c| c.uid == b) else { return false };
+        // rules 26: one that came down (its damage fact) is vehicle_down's, never landed away
+        if self.rules.fault_evidence() && cell.read(|v| v.damage.is_some_and(|d| d.mobility)) {
+            return false;
+        }
         // on the ground: its height above home known and under the airborne mark (armed or not: a
         // failsafe landing may leave its motors armed a while)
         let (pos, known, airborne, flying, landing) = cell.read(|v| {
@@ -622,14 +831,28 @@ impl Decision {
             format!(" with a {class} parcel aboard")
         });
         let nav = self.rt().nav.get(uid).map(|n| n.state.as_str()).unwrap_or("unknown");
+        // rules 26: one its battery failsafe set down says so (its pack is low, whatever its gauge)
+        let pack = self.rules.fault_evidence() && self.battery_failsafe(uid);
+        let (problem, recommend) = if pack {
+            let of = self.pack_batch_of(uid).map_or(String::new(), |b| format!(" (pack batch {b})"));
+            (
+                format!("{name} is on the ground away from any hub, {near}{what}: its battery failsafe landed it, its pack{of} too low to go on"),
+                "keep it there for the recovery crew: flown again on that pack it may come down on the way".to_string(),
+            )
+        } else {
+            (
+                format!("{name} is on the ground away from any hub, {near}{what}: it landed on its own (its failsafe); its navigation is {nav}"),
+                "fly it on to its drop or home once its navigation is trusted, or keep it there for the recovery crew".to_string(),
+            )
+        };
         self.raise(
             format!("landed:{uid}"),
             Issue {
                 kind: "landed_away",
                 uid: Some(uid.clone()),
-                problem: format!("{name} is on the ground away from any hub, {near}{what}: it landed on its own (its failsafe); its navigation is {nav}"),
+                problem,
                 did: "it stays where it is: nothing sends it off again without you".into(),
-                recommend: "fly it on to its drop or home once its navigation is trusted, or keep it there for the recovery crew".into(),
+                recommend,
                 at_wall_s: crate::clock::wall(),
                 until_ms: None,
                 intent: None,
@@ -703,6 +926,11 @@ impl Decision {
                 if rt.controls.landed.remove(&u) {
                     rt.controls.released.insert(u.clone());
                 }
+                // rules 26: sent round the areas it was held short of
+                if self.rules.fault_evidence() && waits == Some("restriction_ahead") {
+                    let held: Vec<(String, DUid)> = rt.keepout_held.iter().filter(|(_, x)| *x == u).cloned().collect();
+                    rt.controls.sent_round.extend(held);
+                }
                 if let Some(j) = rt.jobs.get_mut(&u) {
                     j.waits_person = None;
                     j.not_before_ms = now.0;
@@ -770,12 +998,24 @@ impl Decision {
                 let at = damage.and_then(|d| d.at);
                 let (platform, release, batch) = self.roster_of(&u);
                 let pname = platform.clone().unwrap_or_else(|| "vehicle".into()).replace('_', " ");
-                if let Some((lat, lon)) = at {
+                // rules 26: never round a hub (one that came down on or by its pads is the hub
+                // crew's to clear; a closure there closes the hub): as wide as keeps every hub's
+                // landing zone out, and none narrower than CLOSURE_MIN_M
+                let radius = at.map(|(lat, lon)| {
+                    if !self.rules.fault_evidence() {
+                        return CLOSURE_OFFER_M;
+                    }
+                    let p = LonLat::new(lon, lat);
+                    self.places.hubs.values().map(|h| haversine_m(p, h.at()) - h.radius_m).fold(CLOSURE_OFFER_M, f64::min)
+                });
+                if let (Some((lat, lon)), Some(r)) = (at, radius)
+                    && r >= CLOSURE_MIN_M
+                {
                     out.push(play(
                         "closure",
-                        format!("Close {CLOSURE_OFFER_M:.0} m round where {name} came down"),
+                        format!("Close {r:.0} m round where {name} came down"),
                         "routes are planned round it until you lift it; what flies into it is held short".into(),
-                        json!({ "kind": "closure", "hub": hub, "area": { "lat": lat, "lon": lon, "radius_m": CLOSURE_OFFER_M, "name": format!("round where {name} came down") } }),
+                        json!({ "kind": "closure", "hub": hub, "area": { "lat": lat, "lon": lon, "radius_m": r.floor(), "name": format!("round where {name} came down") } }),
                     ));
                 }
                 if let Some(r) = &release {
@@ -806,7 +1046,8 @@ impl Decision {
                 }
             }
             "hub_outage" | "hub_weather" => {
-                let hub = a.id.split_once(':').map(|(_, h)| h.to_string()).unwrap_or_default();
+                // `hub:<hub>`, or a revised outage's `hub:<hub>#<n>` (rules 26)
+                let hub = a.id.split_once(':').map(|(_, h)| h.split('#').next().unwrap_or(h).to_string()).unwrap_or_default();
                 let name = self.hub_name(&hub);
                 if a.kind == "hub_weather" {
                     out.push(play(
@@ -842,10 +1083,42 @@ impl Decision {
                     if a.kind == "hub_weather" { json!({ "kind": "divert", "hub": hub, "to": "courier", "lift": "conditions" }) } else { json!({ "kind": "divert", "hub": hub, "to": "courier" }) },
                 ));
             }
+            "pack_suspect" => {
+                // rules 26: pull the pack batch (the vehicles carrying it stand down, those out come
+                // home with what they carry)
+                let hub = self.home_hub(&u, None).unwrap_or_default();
+                if let Some(pb) = self.pack_batch_of(&u) {
+                    let n = self.roster_match_packs(None, None, None, Some(&pb)).len();
+                    out.push(play(
+                        "stand_down_pack_batch",
+                        format!("Pull pack batch {pb}: stand down the {n} vehicle(s) carrying it"),
+                        "they take no new trips until you lift it (their packs checked or replaced); those out come home with what they carry".into(),
+                        json!({ "kind": "stand_down", "hub": hub, "scope": { "pack_batch": pb }, "recall": true }),
+                    ));
+                } else {
+                    out.push(play(
+                        "stand_down_vehicle",
+                        format!("Stand down {} until its pack is checked", self.callsign_of(&u)),
+                        "it takes no new trips until you lift it; if it is out it comes home with what it carries".into(),
+                        json!({ "kind": "stand_down", "hub": hub, "scope": { "uids": [u.as_str()] }, "recall": true }),
+                    ));
+                }
+            }
+            "restriction_ahead" if self.rules.fault_evidence() && self.drop_inside_area(&u, &a.id) => {
+                // rules 26: its drop point is inside the area: there is no way round
+                out.push(vehicle("hold", "Hold it there", "its drop point is inside the area: it waits where it is until the area is gone"));
+                out.push(vehicle("home", "Bring it home", "its drop point is inside the area; back to its base with what it carries (not a try)"));
+            }
             "restriction_ahead" => {
                 out.push(vehicle("deliver", "Send it round", "on to its drop by a way planned round the area"));
                 out.push(vehicle("hold", "Hold it there", "it waits where it is until the area is gone"));
                 out.push(vehicle("home", "Bring it home", "back to its base with what it carries (not a try)"));
+            }
+            "landed_away" if self.rules.fault_evidence() && self.battery_failsafe(&u) => {
+                // rules 26: its battery failsafe set it down: its pack holds less than it needs
+                out.push(vehicle("hold", "Keep it for the recovery crew", "its pack set it down: it stays where it is, and what it carries waits with it until the crew brings both in"));
+                out.push(vehicle("home", "Fly it home on what its pack has left", "its battery failsafe acted: it may come down again on the way"));
+                out.push(vehicle("deliver", "Fly it on to its drop", "its battery failsafe acted: it may come down again on the way"));
             }
             "landed_away" => {
                 out.push(vehicle("deliver", "Fly it on to its drop", "it takes off again with what it carries, once its checks pass"));

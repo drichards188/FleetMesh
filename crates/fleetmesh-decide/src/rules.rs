@@ -289,7 +289,7 @@ pub enum UnknownEndurance {
 /// with the rules it was produced under. `run.started` records it. FleetMesh starts at 1;
 /// new behaviour is gated on a named `*_SINCE` constant set to the version that adds it
 /// (never a literal), and replay is taught the same gate in the same change.
-pub const RULES_VERSION: u32 = FAULT_DECISIONS_SINCE;
+pub const RULES_VERSION: u32 = FAULT_EVIDENCE_SINCE;
 
 /// Rules 2: delivery points are approved ahead of time and a person is asked only about an
 /// exception (docs/DECISIONS.md, 2026-11-25, "Routine deliveries need no person"). A drop zone
@@ -702,6 +702,34 @@ pub const FAULT_RESPONSE_SINCE: u32 = 24;
 ///   stake, and the scripted operators' handling time per item kind.
 pub const FAULT_DECISIONS_SINCE: u32 = 25;
 
+/// Rules 26: the bridge reads the evidence the faults leave, so the decisions rules 25 gave the
+/// person reach them (docs/design/disruptions.md section 3.3, bd fleetmesh-8ab.21). One version for
+/// one change, the last before the officer's measurement: each piece made a fault scenario's
+/// decision moot or its record wrong.
+///
+/// - **A pack whose voltage disagrees with its gauge** (`pack_suspect`, a decision alert): the
+///   voltage the vehicle reports (SYS_STATUS) against what its gauge's charge implies on the
+///   notional pack, for long enough to be no noise, raised once a vehicle, naming its pack batch,
+///   with a stand-down of that batch among its controls. Under rules 25 the voltage was not read.
+/// - **A vehicle its own failsafe landed away from a hub** is raised as `landed_away` whatever put
+///   it down (a battery failsafe too, which under rules 25 kept it from the dispatcher and so from
+///   the person), and one a crew has brought back to a hub waits no more: what it carried is at
+///   that hub again (not a try).
+/// - **The drop-time look reads the visibility at the drop point**: under the look's minimum it
+///   cannot tell whether the point is clear, so the drop waits and the parcel comes home (a missed
+///   drop in fog).
+/// - **A hub outage's estimate** that slips (the utility's revised time) is put to the person
+///   again with the new estimate.
+/// - **The bridge's own draws keyed by name** (its demand, a drop zone's busy pattern) fold whole
+///   words through the mixer: the old key XORed each byte into the generator's counter, where two
+///   names could meet (under seed 11, drop zones dz-wind-03 and dz-wind-10 drew one busy
+///   pattern). So a rules 26 run's demand differs from a rules 25 run's on the same seed.
+///
+/// Nothing here changes a check, a field of a decision's inputs or the plan: every piece is the
+/// bridge's and is logged by value (its alerts, the look's result, the parcels and their orders),
+/// so, as rules 23, it adds no marker; replay checks each decision under the log's rules.
+pub const FAULT_EVIDENCE_SINCE: u32 = 26;
+
 /// The fields each rules version added to what a log carries: (the version that added it, where
 /// it is). Replay flags a log whose `run.started` claims an older version but that carries one of
 /// them (an event that could not have existed then: a newer log given an older header).
@@ -867,6 +895,13 @@ impl RulesConfig {
     /// `[rules.silent]`, or its defaults.
     pub fn silent_rules(&self) -> crate::silent::SilentRules {
         self.silent.clone().unwrap_or_default()
+    }
+
+    /// Rules 26 ([`FAULT_EVIDENCE_SINCE`]): the bridge reads the evidence faults leave (a pack's
+    /// voltage against its gauge, a landing after a battery failsafe, the visibility at a drop, a
+    /// hub's slipping estimate) and keys its own draws by whole words.
+    pub fn fault_evidence(&self) -> bool {
+        self.at_least(FAULT_EVIDENCE_SINCE)
     }
 
     /// How fast the water or the wind carries one of ours that makes no way, by domain: the

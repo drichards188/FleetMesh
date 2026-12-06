@@ -2698,6 +2698,28 @@ mod plays {
         assert!(rep.mismatches.iter().any(|m| m.logged.starts_with("play.adopted.play.kind")), "{:?}", rep.mismatches);
     }
 
+    /// Rules 26 (FAULT_EVIDENCE_SINCE) is the bridge's: a stand-down and a delivery decided under it
+    /// replay clean, and the same log under a rules 25 header replays clean too (it adds no field
+    /// replay reads, as rules 23); the default rules read the faults' evidence, rules 25 did not.
+    #[test]
+    fn rules_26_is_the_bridges_and_its_log_replays_under_its_own_header_and_rules_25s() {
+        let mut r = Rig::new();
+        adopt(&mut r, stand_down()).expect("adopted");
+        let agent = r.agent(deliver());
+        assert_eq!(r.tier(agent).1, "(stand down)");
+        r.replays();
+        let text = r.log.text().replacen(
+            &format!("\"rules_version\":{}", fleetmesh_decide::RULES_VERSION),
+            &format!("\"rules_version\":{}", fleetmesh_decide::FAULT_EVIDENCE_SINCE - 1),
+            1,
+        );
+        // the edited header breaks the hash chain there, and nothing else: no marker, no decision
+        let rep = super::replay_any(&text);
+        assert!(rep.mismatches.iter().all(|m| m.what.starts_with("hash chain")), "{:?}", rep.mismatches);
+        assert!(RulesConfig::default().fault_evidence(), "the default rules are 26 or newer");
+        assert!(!RulesConfig { rules_version: fleetmesh_decide::FAULT_EVIDENCE_SINCE - 1, ..RulesConfig::default() }.fault_evidence());
+    }
+
     #[test]
     fn a_limits_play_sends_what_it_answers_and_leaves_the_rest_to_a_person() {
         let mut r = Rig::new();

@@ -51,7 +51,10 @@ pub struct DeliveryHazard {
 #[derive(Debug, Clone)]
 pub enum Effect {
     FailedAttempt { parcel: String },
-    HubOutage { hub: String, what: String, duration_s: f64, restore_est_s: Option<f64> },
+    /// `duration_s` is the truth (a range drawn from the seed: nobody knows it in advance);
+    /// `restore_est_s` the hub's first estimate, and `estimates` the revisions the utility posts,
+    /// each `[after_s, estimate_s]` from the outage's start: an estimate that slips.
+    HubOutage { hub: String, what: String, duration_s: f64, restore_est_s: Option<f64>, estimates: Vec<[f64; 2]>, drawn: Option<[f64; 2]> },
     Restriction { kind: String, name: String, ring: Vec<[f64; 2]>, notice_s: f64, duration_s: Option<f64> },
     Fog { lat: f64, lon: f64, radius_m: f64, visibility_m: f64, duration_s: f64 },
     /// A set piece of the scenario (a link or GNSS event, a crowd at a drop zone), recorded only.
@@ -69,6 +72,8 @@ pub struct Fault {
     pub effect: Effect,
     pub started: bool,
     pub ended: bool,
+    /// The revisions of its estimate posted so far (a hub outage's).
+    pub revised: usize,
 }
 
 impl Fault {
@@ -172,11 +177,27 @@ impl World {
             let effect = if text(e, "delivery").as_deref() == Some("failed_attempt") {
                 Effect::FailedAttempt { parcel: text(t, "parcel").ok_or_else(|| bad("a placed failed attempt names its parcel"))? }
             } else if text(e, "hub").is_some() {
+                // how long it truly lasts: a number, or [lo, hi] drawn from the seed (the same in
+                // every arm): nobody knows it in advance, the estimates are all anyone has
+                let (duration_s, drawn) = match t.get("duration_s") {
+                    Some(toml::Value::Array(a)) => match (num(a.first()), num(a.get(1))) {
+                        (Some(lo), Some(hi)) if hi >= lo && lo > 0.0 => (lo + unit(seed, &format!("outage:{id}")) * (hi - lo), Some([lo, hi])),
+                        _ => return Err(bad("duration_s = [lo, hi], above 0")),
+                    },
+                    v => (num(v).ok_or_else(|| bad("duration_s"))?, None),
+                };
+                let estimates: Vec<[f64; 2]> = t
+                    .get("estimates")
+                    .and_then(toml::Value::as_array)
+                    .map(|a| a.iter().filter_map(|x| x.as_array()).filter_map(|x| Some([num(x.first())?, num(x.get(1))?])).collect())
+                    .unwrap_or_default();
                 Effect::HubOutage {
                     hub: text(t, "hub").ok_or_else(|| bad("a hub outage names its hub (hub = \"...\")"))?,
                     what: text(e, "what").unwrap_or_else(|| "power".into()),
-                    duration_s: num(t.get("duration_s")).ok_or_else(|| bad("duration_s"))?,
+                    duration_s,
                     restore_est_s: num(t.get("restore_est_s")),
+                    estimates,
+                    drawn,
                 }
             } else if let Some(kind) = text(e, "restriction") {
                 if kind != "no_go" && kind != "restricted" {
@@ -235,6 +256,7 @@ impl World {
                 effect,
                 started: false,
                 ended: false,
+                revised: 0,
             });
         }
         // the scenario's set pieces, recorded at their times
@@ -264,6 +286,7 @@ impl World {
                 effect: Effect::SetPiece { duration_s: num(t.get("duration_s")), data },
                 started: false,
                 ended: false,
+                revised: 0,
             });
         }
         for t in tables("dropzone_event") {
@@ -277,6 +300,7 @@ impl World {
                 effect: Effect::SetPiece { duration_s: num(t.get("duration_s")), data: json!({ "zone": zone }) },
                 started: false,
                 ended: false,
+                revised: 0,
             });
         }
         Ok(w)
@@ -332,6 +356,26 @@ impl World {
             .min_by(f64::total_cmp)
     }
 
+    /// A hub outage's revised estimates posted by scenario second `el` while it lasts, each once:
+    /// (the fault, the revision's number from 1, the new estimate from now, s).
+    pub fn revisions_due(&mut self, el: f64) -> Vec<(Fault, usize, f64)> {
+        let mut out = Vec::new();
+        for f in &mut self.faults {
+            let Effect::HubOutage { estimates, .. } = &f.effect else { continue };
+            if !f.started || f.ended {
+                continue;
+            }
+            while let Some([after, est]) = estimates.get(f.revised).copied() {
+                if el < f.at_s + after {
+                    break;
+                }
+                f.revised += 1;
+                out.push((f.clone(), f.revised, est));
+            }
+        }
+        out
+    }
+
     /// The placed faults and set pieces that start or end by scenario second `el`, each once:
     /// (the fault, true for its start).
     pub fn due(&mut self, el: f64) -> Vec<(Fault, bool)> {
@@ -347,6 +391,58 @@ impl World {
             if f.started && !f.ended && f.duration_s().is_some_and(|d| el >= f.at_s + d) {
                 f.ended = true;
                 out.push((f.clone(), false));
+            }
+        }
+        out
+    }
+}
+
+/// The stand-ins' disruption records on a live stack (`FLEETMESH_DISRUPTIONS`: one JSON object a
+/// line, each with its `wall` time, appended by crates/fleetmesh-standins vehicle.rs
+/// `disruption_out`), read from where the last read stopped: each whole line once, a line still
+/// being written left for the next read, a line that does not parse skipped with a word.
+#[derive(Debug)]
+pub struct DisruptionTail {
+    path: std::path::PathBuf,
+    offset: u64,
+    partial: Vec<u8>,
+}
+
+impl DisruptionTail {
+    /// From the file's start (the stack truncates it as it starts).
+    pub fn new(path: impl Into<std::path::PathBuf>) -> DisruptionTail {
+        DisruptionTail { path: path.into(), offset: 0, partial: Vec::new() }
+    }
+
+    /// The records appended since the last read (none while the file is absent).
+    pub fn read_new(&mut self) -> Vec<Value> {
+        use std::io::{Read, Seek, SeekFrom};
+        let Ok(mut f) = std::fs::File::open(&self.path) else { return Vec::new() };
+        let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+        if len < self.offset {
+            // truncated (a new run): from its start again
+            self.offset = 0;
+            self.partial.clear();
+        }
+        if f.seek(SeekFrom::Start(self.offset)).is_err() {
+            return Vec::new();
+        }
+        let mut buf = Vec::new();
+        let Ok(n) = f.read_to_end(&mut buf) else { return Vec::new() };
+        self.offset += n as u64;
+        self.partial.extend_from_slice(&buf);
+        let Some(end) = self.partial.iter().rposition(|b| *b == b'\n') else { return Vec::new() };
+        let whole: Vec<u8> = self.partial.drain(..=end).collect();
+        let mut out = Vec::new();
+        for line in whole.split(|b| *b == b'\n') {
+            let line = String::from_utf8_lossy(line);
+            let line = line.trim();
+            if line.is_empty() {
+                continue;
+            }
+            match serde_json::from_str::<Value>(line) {
+                Ok(v) if v.is_object() => out.push(v),
+                _ => eprintln!("FLEETMESH_DISRUPTIONS: a line that is not a record, skipped: {}", &line[..line.len().min(120)]),
             }
         }
         out
@@ -381,8 +477,8 @@ impl super::Decision {
 
     /// A disruption the simulator put on one of the vehicles (the stand-ins' hazard.rs), logged by
     /// value as a world event: a `delivery.event` of kind `disruption`. No rule reads it. The
-    /// headless episode's (a live stack's stand-ins print theirs, not yet logged here).
-    #[cfg(fleetmesh_headless)]
+    /// headless episode hands each over as it happens; on a live stack the stand-ins append theirs
+    /// to `FLEETMESH_DISRUPTIONS`, which the decision loop reads ([`DisruptionTail`]).
     pub fn record_disruption(&self, rec: &Value) {
         let uid = rec["uid"].as_u64().and_then(|u| crate::vehicle::Uid::try_from(u).ok()).map(super::snapshot::duid);
         let detail = format!(
@@ -486,7 +582,7 @@ impl super::Decision {
                 format!("; the {class} parcel aboard is lost with it")
             });
             let (_, release, batch) = self.roster_of(&uid);
-            let shared = release.map(|r| format!("release {r}")).or_else(|| batch.map(|b| format!("pack batch {b}")));
+            let shared = release.map(|r| format!("release {r}")).or_else(|| batch.map(|b| format!("airframe batch {b}")));
             let others = shared.as_ref().map_or("others of its type".to_string(), |s| format!("the others on {s}"));
             self.raise(
                 id,
@@ -523,6 +619,40 @@ impl super::Decision {
         };
         for (f, start) in due {
             self.disruption_phase(&f, start, now, el);
+        }
+        let revised = self.rt().scenario.as_mut().map(|s| s.disruptions.revisions_due(el)).unwrap_or_default();
+        for (f, n, est) in revised {
+            self.outage_revised(&f, n, est, now, el);
+        }
+    }
+
+    /// A hub outage's estimate revised (the utility posts a new time): the world's record by value,
+    /// the estimate the person reads, and (rules 26) the person asked again with it, as a new alert.
+    fn outage_revised(&self, f: &Fault, n: usize, est: f64, now: fleetmesh_decide::Time, el: f64) {
+        let Effect::HubOutage { hub, what, .. } = &f.effect else { return };
+        let before = self
+            .rt()
+            .controls
+            .outage_est
+            .get(hub)
+            .copied()
+            .and_then(|(since, e)| e.map(|e| (e - now.ms_since(fleetmesh_decide::Time(since)) as f64 / 1000.0).max(0.0)));
+        self.rt().controls.outage_est.insert(hub.clone(), (now.0, Some(est)));
+        let mut rec = json!({
+            "id": f.id, "type": f.kind, "source": f.source, "where": "world", "phase": "revised", "t_s": (el * 10.0).round() / 10.0,
+            "hub": hub, "what": what, "estimate_s": est, "revision": n, "was_s": before.map(f64::round),
+        });
+        if let Some(c) = &f.cause {
+            rec["cause"] = json!(c);
+        }
+        self.log_delivery("disruption", None, None, &format!("{} ({}, {}): {hub}'s estimate revised: back in about {:.0} min", f.kind, f.id, f.source, est / 60.0), rec);
+        if self.rules.fault_evidence() {
+            let prefix = format!("hub:{hub}#");
+            let old: Vec<String> = self.rt().issues.keys().filter(|k| **k == format!("hub:{hub}") || k.starts_with(&prefix)).cloned().collect();
+            for k in old {
+                self.rt().issues.remove(&k);
+            }
+            self.raise_hub_outage(&format!("hub:{hub}#{}", n + 1), hub, what, Some(est), before, now);
         }
     }
 
@@ -576,10 +706,17 @@ impl super::Decision {
                     self.rt().restrictions.retain(|(id, _, _)| id != &f.id);
                 }
             }
-            Effect::HubOutage { hub, what, duration_s, restore_est_s } => {
+            Effect::HubOutage { hub, what, duration_s, restore_est_s, estimates, drawn } => {
                 rec["hub"] = json!(hub);
                 rec["what"] = json!(what);
-                rec["duration_s"] = json!(duration_s);
+                rec["duration_s"] = json!((duration_s * 10.0).round() / 10.0);
+                rec["restore_est_s"] = json!(restore_est_s);
+                if !estimates.is_empty() {
+                    rec["estimates"] = json!(estimates);
+                }
+                if let Some(r) = drawn {
+                    rec["duration_drawn_from"] = json!(r);
+                }
                 let id = format!("hub:{hub}");
                 if start {
                     self.rt().hubs_out.insert(hub.clone(), f.id.clone());
@@ -589,13 +726,17 @@ impl super::Decision {
                     self.rt().controls.outage_est.insert(hub.clone(), (now.0, *restore_est_s));
                     detail.push_str(&format!(": {hub} reports its {what} out"));
                     if respond {
-                        self.raise_hub_outage(&id, hub, what, *restore_est_s, now);
+                        self.raise_hub_outage(&id, hub, what, *restore_est_s, None, now);
                     }
                 } else {
                     self.rt().hubs_out.remove(hub);
                     self.rt().controls.power_out.remove(hub);
                     self.rt().controls.outage_est.remove(hub);
-                    self.rt().issues.remove(&id);
+                    let prefix = format!("{id}#");
+                    let old: Vec<String> = self.rt().issues.keys().filter(|k| **k == id || k.starts_with(&prefix)).cloned().collect();
+                    for k in old {
+                        self.rt().issues.remove(&k);
+                    }
                     detail.push_str(&format!(": {hub} reports its {what} back"));
                 }
             }
@@ -689,7 +830,7 @@ impl super::Decision {
 
     /// Rules 24: a hub out of action is the person's to plan around (where its fleet works from):
     /// what is closed, what automation does, what is left to decide.
-    fn raise_hub_outage(&self, id: &str, hub: &str, what: &str, restore_est_s: Option<f64>, now: fleetmesh_decide::Time) {
+    fn raise_hub_outage(&self, id: &str, hub: &str, what: &str, restore_est_s: Option<f64>, was_s: Option<f64>, now: fleetmesh_decide::Time) {
         let at = self.places.hubs.get(hub).map(|h| h.at());
         let others: Vec<(String, f64)> = {
             let mut v: Vec<(String, f64)> = self
@@ -715,7 +856,11 @@ impl super::Decision {
                 .filter(|c| self.home_hub(&super::snapshot::duid(c.uid), None).as_deref() == Some(hub))
                 .count();
         let packs = self.feed().hub_packs.get(hub).copied().unwrap_or_else(|| self.places.hubs.get(hub).map_or(0, |h| h.packs));
-        let back = restore_est_s.map_or("no estimate of when it is back".to_string(), |s| format!("its estimate: back in about {:.0} min", s / 60.0));
+        let back = match (restore_est_s, was_s) {
+            (Some(s), Some(w)) => format!("its estimate has slipped: back in about {:.0} min, where it said {:.0} min before", s / 60.0, w / 60.0),
+            (Some(s), None) => format!("its estimate: back in about {:.0} min", s / 60.0),
+            (None, _) => "no estimate of when it is back".to_string(),
+        };
         let name = self.hub_name(hub);
         let other = others.first().map_or("no other hub is open".to_string(), |(h, d)| format!("the nearest open hub is {}, {:.1} km away", self.hub_name(h), d / 1000.0));
         let flying = what == "power" && self.rules.at_least(fleetmesh_decide::FAULT_DECISIONS_SINCE);
@@ -790,6 +935,31 @@ pub fn restriction_area(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_stand_ins_disruption_file_is_read_line_by_line_once() {
+        let dir = std::env::temp_dir().join(format!("fleetmesh-disr-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("disruptions.jsonl");
+        let mut tail = DisruptionTail::new(&path);
+        assert!(tail.read_new().is_empty(), "no file yet: nothing");
+        std::fs::write(&path, "{\"id\":\"motor-1\",\"uid\":1,\"wall\":1.5}\nnot json\n{\"id\":\"part").expect("write");
+        let first = tail.read_new();
+        assert_eq!(first.len(), 1, "{first:?}");
+        assert_eq!(first[0]["id"], "motor-1");
+        assert!(tail.read_new().is_empty(), "nothing new, and the half line waits");
+        use std::io::Write;
+        let mut f = std::fs::OpenOptions::new().append(true).open(&path).expect("open");
+        writeln!(f, "ial\",\"uid\":2}}").expect("append");
+        let second = tail.read_new();
+        assert_eq!(second.len(), 1, "{second:?}");
+        assert_eq!((second[0]["id"].as_str(), second[0]["uid"].as_u64()), (Some("partial"), Some(2)));
+        // a new run truncates it: read from its start again
+        std::fs::write(&path, "{\"id\":\"again\"}\n").expect("truncate");
+        assert_eq!(tail.read_new()[0]["id"], "again");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     use super::*;
 
     const EVENTS: &str = r#"
@@ -882,5 +1052,28 @@ effect = { vehicle = "motor_loss" }
         let a = restriction_area("fire", "fire", "no_go", &ring_of(37.80, -122.44, 400.0), fleetmesh_decide::Time(1_000), None).expect("an area");
         assert!(a.contains(fleetmesh_decide::LonLat::new(-122.44, 37.80)));
         assert!(!a.contains(fleetmesh_decide::LonLat::new(-122.43, 37.80)), "about 880 m east");
+    }
+
+    #[test]
+    fn a_hub_outage_lasts_a_drawn_time_and_its_estimate_slips_once() {
+        let text = "[[fault]]\nid = \"cut\"\nhub = \"hub-a\"\nat_s = 45\nduration_s = [2400, 7200]\nrestore_est_s = 600\nestimates = [[120, 5400]]\neffect = { hub = \"outage\", what = \"power\" }\n";
+        let lasts = |seed: u64| match &World::parse(text, seed).expect("parses").faults[0].effect {
+            Effect::HubOutage { duration_s, restore_est_s, estimates, drawn, .. } => {
+                assert_eq!((*restore_est_s, estimates.clone(), *drawn), (Some(600.0), vec![[120.0, 5400.0]], Some([2400.0, 7200.0])));
+                *duration_s
+            }
+            _ => panic!("a hub outage"),
+        };
+        let d = lasts(41);
+        assert!((2400.0..=7200.0).contains(&d), "{d}");
+        assert_eq!(d, lasts(41), "the same seed, the same outage");
+        let mut w = World::parse(text, 41).expect("parses");
+        assert!(w.revisions_due(100.0).is_empty(), "not started");
+        assert_eq!(w.due(50.0).len(), 1, "it starts");
+        assert!(w.revisions_due(150.0).is_empty(), "45 + 120 s not reached");
+        let r = w.revisions_due(170.0);
+        assert_eq!(r.iter().map(|(_, n, est)| (*n, *est)).collect::<Vec<_>>(), [(1, 5400.0)]);
+        assert!(w.revisions_due(400.0).is_empty(), "once");
+        assert!(World::parse(&text.replace("[2400, 7200]", "[7200, 2400]"), 41).is_err(), "a range runs low to high");
     }
 }

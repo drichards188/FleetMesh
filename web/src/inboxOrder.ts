@@ -64,6 +64,8 @@ export const DECISION_ALERTS: Record<string, 'high' | 'medium'> = {
   restriction_ahead: 'high',
   landed_away: 'high',
   hub_weather: 'high',
+  // rules 26: a pack whose voltage disagrees with its gauge (pull its pack batch)
+  pack_suspect: 'high',
 }
 
 /** An alert as the Inbox weighs it: its kind and severity, and whether its vehicle is on the

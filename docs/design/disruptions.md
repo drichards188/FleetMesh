@@ -236,7 +236,7 @@ hazard with its rate, source, confidence and compression, the placed faults, wha
 and source; a run report and a comparison print every compressed hazard as "drawn at N times the
 real rate".
 
-The bridge's response is rules 21 (`FAULT_RESPONSE_SINCE`, rules-versioning.md): a vehicle that
+The bridge's response began with rules 21 (`FAULT_RESPONSE_SINCE`, rules-versioning.md): a vehicle that
 came down is its damage fact, refused any order that moves it (`ORDER_VEHICLE_DOWN`), offered
 nothing by the dispatcher, flies no route the fleet's spacing reads, has the parcel aboard failed
 with it, and is raised once as `vehicle_down`, straight to the person; two down at one hub are one
@@ -244,6 +244,25 @@ incident (a common cause). A hub that reports itself out is closed to orders whi
 (`ORDER_HUB_CLOSED`, returns to the nearest open hub, its parcels wait, its chargers stop) and
 raised as `hub_outage`, straight to the person. A pop-up restriction joins the area set when
 published; a vehicle whose way ahead enters it is held short and raised as `restriction_ahead`.
+Rules 25 (`FAULT_DECISIONS_SINCE`) gives the person the controls these decisions need (a closure,
+a stand-down of a release or a batch, a divert) and leaves a hub without power open on its charged
+packs. Rules 26 (`FAULT_EVIDENCE_SINCE`) reads the evidence the faults leave: a pack whose voltage
+reads low for its gauge (`pack_suspect`, naming its pack batch, with a stand-down of the batch), a
+landing by the battery failsafe away from a hub (`landed_away`, cause `battery`), a vehicle a crew
+brought back, the visibility at a drop point (a missed drop in fog), a hub outage's estimate as it
+slips; an order arriving at a hub closed by its weather waits for the person's decision on the hub.
+
+A fault can be a property of what vehicles carry: a `[[fault]]` or `[[hazard]]` that names a
+`release`, an airframe `batch` or a `pack_batch` strikes every vehicle carrying it (the fleet file
+names each unit's), a fault after the vehicles it names, in uid order at its `spacing_s`, each once
+it is in the air at or after its time. So a stand-down keeps the vehicles it holds on the ground
+clear of the fault, and the vehicles left flying meet it. An aircraft whose failsafe landed it
+intact away from home is brought back to its home on a fresh pack by a crew after the world's
+`[recovery] landed_away_s` (sim/world-hazards.toml, the same 1.5 h as the cost list's retrieval);
+the measures charge it as landed away (crew time, the time out of service), not as a hull loss, and
+a parachute descent as a repair (sim/costs.toml `[parachute]`). A hub outage's `duration_s` may be
+a range drawn from the seed, with `restore_est_s` and `estimates` (`[after_s, estimate_s]`) for the
+estimates the person reads.
 
 The measures charge each fault (eval/measure/causes.toml, METRICS.md 2.9): a cause per type, read
 from its record by `where = { type = ... }`, scoped to the vehicle it struck (the parcel aboard),
@@ -256,9 +275,8 @@ experts groups by.
 Not built: `[[cause]]` as one table with symptoms (a cause is a `cause` tag on the faults and set
 pieces that share it), `[[gap]]` beyond the battery and the obstacle (the wind the forecast
 misses, a mass, a drop point wrong in the picture), `[[request]]`, a demand symptom, a payload
-release that fails, a missed drop in fog (a bridge-side gate: the drop-time look would need the
-visibility), the wind's cost in energy, a common-mode fault drawn per release, and the live
-stack's audit record of the vehicles' draws (the file is written; the bridge does not read it).
+release that fails, the wind's cost in energy, and a common-mode fault drawn per release at a
+published rate (one is placed per release or batch, or drawn at a judged rate).
 
 ### 3.2 The world's hazards (2026-12-06)
 
@@ -291,7 +309,7 @@ whether FleetMesh has it: **yes**, **part** or **no**.
 
 | disruption | rate | source | who | here |
 | --- | --- | --- | --- | --- |
-| motor or propeller loss, flight termination, parachute | about 1.7e-4 per flight-hour (Poisson 95% 4.2e-6 to 9.3e-4), 9e-6 per flight: a best case | Manna: one propulsion loss (Balbriggan, 14 Jul 2022) in about 115,000 flights and 5,972 h, Apr 2020 to Aug 2023 (AAIU 2024-011, P; derived, low). The other accident once counted with it (Balbriggan, 4 Jun 2023, AAIU 2026-002) was a building struck on the descent; the operator classed its other rotor failures as human error; 3.1 minutes a flight says many flights were short or tests | vehicle acts; person for recovery, bystanders, the regulator, whether to ground | yes (`motor_loss`, with or without a parachute; rules 21 `vehicle_down`) |
+| motor or propeller loss, flight termination, parachute | about 1.7e-4 per flight-hour (Poisson 95% 4.2e-6 to 9.3e-4), 9e-6 per flight: a best case | Manna: one propulsion loss (Balbriggan, 14 Jul 2022) in about 115,000 flights and 5,972 h, Apr 2020 to Aug 2023 (AAIU 2024-011, P; derived, low). The other accident once counted with it (Balbriggan, 4 Jun 2023, AAIU 2026-002) was a building struck on the descent; the operator classed its other rotor failures as human error; 3.1 minutes a flight says many flights were short or tests | vehicle acts; person for recovery, bystanders, the regulator, whether to ground | yes (`motor_loss`, with or without a parachute; rules 21 `vehicle_down`, rules 25 a stand-down of the batch) |
 | common-mode fault after a software change: several vehicles, minutes apart | rare; per release, not per hour | Amazon MK30, Pendleton, 16 Dec 2024: "erroneously determined it had touched down" in the air, all six motors stopped, a second aircraft the same way four minutes later (NTSB WPR25LA063, P, high on facts) | person: fleet stand-down | part (a placed `false_landing` on named vehicles with a `cause`; not drawn per release) |
 | latent fleet-wide defect from a maintenance change | per procedure change | Manna, Balbriggan, 14 Jul 2022: propeller bolt fatigue after a new tightening procedure; the pilot's tablet showed "crit", then "Potential Motor Failure", then "Parachute Deployed" within about 5 s (AAIU 2024-011, P) | person: which aircraft to ground | no |
 | unexplained fault, parachute landing on or by a road | about 1 per 80,000 deliveries, publicised events only | Zipline, Texas, 26 Jul and 4 Sep 2026 (S; derived, low) | person when it lands in traffic | no |
@@ -338,7 +356,7 @@ In the Bay, interference is rare and usually announced; the scenarios treat it a
 | --- | --- | --- | --- | --- |
 | drop zone occupied | | harbour-city | policy | yes |
 | failed first delivery attempt | 3 to 8% of parcels | vendor data, definitions differ (S, low) | policy | yes (drawn per delivery, or placed on a parcel) |
-| hub outage (power, chargers, pads) | no rate | | person: where the fleet goes | yes (placed; rules 21 closes the hub, `hub_outage`) |
+| hub outage (power, chargers, pads) | no rate | | person: where the fleet goes | yes (placed, its duration drawn and its estimate slipping; rules 21 `hub_outage`, rules 25 leaves it open on its packs, rules 26 raises each revised estimate) |
 | road closure, traffic jam | not found | | policy for routing; person for a long closure | no |
 
 ### 4.6 Water

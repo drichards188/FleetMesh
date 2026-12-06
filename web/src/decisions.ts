@@ -296,6 +296,8 @@ export interface Alert {
     // hard limit at a hub
     | 'landed_away'
     | 'hub_weather'
+    // rules 26: a pack whose voltage disagrees with its gauge
+    | 'pack_suspect'
   severity: Severity
   /** the vehicle it is about; a traffic_picture_degraded alert is about none (null, absent or a uid
    *  the fleet does not have: the card names the picture instead) */
@@ -418,6 +420,7 @@ export const ALERT_LABEL: Record<Alert['kind'], string> = {
   restriction_ahead: 'AREA CLOSED AHEAD',
   landed_away: 'LANDED AWAY FROM A HUB',
   hub_weather: 'WEATHER PAST LIMITS AT HUB',
+  pack_suspect: 'PACK WEAKER THAN ITS GAUGE',
 }
 
 /** The alert kinds about other traffic: their cards link to the track as well as the vehicle. */
