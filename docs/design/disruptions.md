@@ -1130,3 +1130,11 @@ each flies away from the other. And an aircraft energy first is no longer held b
 (past the minimum) of one of ours holding still, which may itself be held by it: its check says it
 passes it; the minimum itself still holds or refuses as before. Both are the engine's, replayed
 from the logged traffic facts.
+
+**A holder short of energy is told of early** (`HOLD_ENERGY_EARLY_SINCE`). The hub queue's
+`hold_energy` came once the holder's spare would not last one more turn, after the point it is
+diverted at; now it comes as the holder first goes energy first (its spare short of its expected
+wait and `energy_lead_s`: two to three minutes of hover out), saying how long its spare lasts, while
+a landing at a free pad (the card's advice) can still be ordered. The air-wait watch (rules 28)
+still leaves arrival holds to the queue's own energy logic, which acts sooner than it would (energy
+first at the wait and two minutes, a divert at two turns, against the watch's two minutes alone).

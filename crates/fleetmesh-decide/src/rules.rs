@@ -1108,6 +1108,15 @@ pub const CLIMB_LEAVES_SINCE: u32 = 30;
 /// traffic facts, whose `energy_short_at` says energy first).
 pub const ENERGY_OVER_MARGINAL_SINCE: u32 = 30;
 
+/// Rules 30: a holder short of energy is told of as it goes energy first. Rules 18 raised
+/// `hold_energy` for an arrival hold only once its spare would not last one more turn (30 s of
+/// hover), after the point where it is diverted (two turns), so a diverted holder was never told
+/// of, and one that stayed was told of with half a minute left, too late for any response. From
+/// rules 30 it is raised when the holder first goes energy first (its spare short of its expected
+/// wait and `[rules.delivery.hub] energy_lead_s`, two to three minutes out), saying how long its
+/// spare lasts. The bridge's.
+pub const HOLD_ENERGY_EARLY_SINCE: u32 = 30;
+
 /// Rules 28: how far from the order's points a visibility sample still counts, m: the weather
 /// grid's spacing (sim/scenarios' `[terrain]`, about a kilometre), so the cell an order crosses is
 /// read and no other.
@@ -1533,6 +1542,12 @@ impl RulesConfig {
     /// a person ([`STALE_PICTURE_WAITS_SINCE`]).
     pub fn stale_picture_waits(&self) -> bool {
         self.at_least(STALE_PICTURE_WAITS_SINCE)
+    }
+
+    /// Rules 30: whether a holder short of energy is told of as it goes energy first
+    /// ([`HOLD_ENERGY_EARLY_SINCE`]).
+    pub fn hold_energy_early(&self) -> bool {
+        self.at_least(HOLD_ENERGY_EARLY_SINCE)
     }
 }
 

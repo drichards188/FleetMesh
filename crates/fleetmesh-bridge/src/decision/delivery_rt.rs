@@ -4054,17 +4054,25 @@ impl Decision {
                 }),
             );
         }
-        if short_in_s < turn && !hs.told {
+        // rules 30: told as it goes energy first, minutes before it is short (under rules 29 only
+        // once its spare would not last one more turn, after the point it is diverted at)
+        let early = self.rules.hold_energy_early() && first;
+        if (short_in_s < turn || early) && !hs.told {
             if let Some(h) = self.rt().holds.get_mut(uid) {
                 h.told = true;
             }
             let a = self.auto();
+            let problem = if short_in_s < turn {
+                format!("{uid} is holding for {} with {battery:.0}% battery: less than one more turn's wait above its {reserve:.0}% reserve and its way in", hs.hub)
+            } else {
+                format!("{uid} is holding for {} with {battery:.0}% battery: about {short_in_s:.0} s of hover above its {reserve:.0}% reserve and its way in", hs.hub)
+            };
             self.raise(
                 format!("hold_energy:{uid}"),
                 Issue {
                     kind: "hold_energy",
                     uid: Some(uid.clone()),
-                    problem: format!("{uid} is holding for {} with {battery:.0}% battery: less than one more turn's wait above its {reserve:.0}% reserve and its way in", hs.hub),
+                    problem,
                     did: format!("automation put it energy first at {}: departures that meet its way in wait, and it is diverted to another hub if one it can reach takes it", hs.hub),
                     recommend: "if it should not wait at all, order it a landing at a free pad yourself".into(),
                     at_wall_s: crate::clock::wall(),

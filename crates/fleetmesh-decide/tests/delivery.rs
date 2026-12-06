@@ -2976,6 +2976,9 @@ mod plays {
         // STALE_PICTURE_WAITS_SINCE is the bridge's: a delivery held for a stale picture waits for one
         assert!(RulesConfig::default().stale_picture_waits());
         assert!(!RulesConfig { rules_version: fleetmesh_decide::STALE_PICTURE_WAITS_SINCE - 1, ..RulesConfig::default() }.stale_picture_waits());
+        // HOLD_ENERGY_EARLY_SINCE is the bridge's: a holder short of energy is told of as it goes energy first
+        assert!(RulesConfig::default().hold_energy_early());
+        assert!(!RulesConfig { rules_version: fleetmesh_decide::HOLD_ENERGY_EARLY_SINCE - 1, ..RulesConfig::default() }.hold_energy_early());
     }
 
     /// Rules 28 (SILENT_SIGNALS_SINCE): the bridge's signals for what went silent; the policy logs
