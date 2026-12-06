@@ -266,3 +266,37 @@ def test_alerts_cost_the_person_time_and_the_tables_tell_careful_from_careless()
     acts = run_arm(follows, inbox(alerts=[down_alert()], recommended_plays=[rec]))
     assert [(a.action, (a.body or {}).get("kind")) for a in acts if a.action == "control"] == [("control", "closure")]
 
+
+def test_a_notice_costs_its_reading_and_an_escalated_one_is_read_as_a_decision():
+    """2026-12-06: every card on the person's screen costs time. A notice (no decision asked) is read
+    once for `info` seconds; one the officer escalated is read as an alert whatever its kind."""
+    careful = make_arm("careful", handling_s=10.0)
+    careful.hk.update({"alert": 20.0, "info": 4.0})
+    notice = {"id": "traffic:9", "kind": "traffic_picture_degraded", "severity": "info", "controls": []}
+    esc = {"id": "op:3", "kind": "not_moving", "severity": "warn", "controls": [],
+           "triage": {"stage": "escalated", "recommendation": "Look at it: stalled 4 min"}}
+    acts = run_arm(careful, inbox(card(5, {"PAYLOAD_NEAR_MAX": None}), alerts=[notice, esc]))
+    order = [(a.item, a.action, round(a.extra.get("due_s", 0.0))) for a in acts if not a.dropped]
+    # the escalated one first (20 s), then the notice (4 s), then the held order (10 s)
+    assert order == [("alert:op:3", "leave", 20), ("alert:traffic:9", "leave", 24), ("intent:5", "leave", 34)]
+    assert careful.describe()["handling_by_kind"]["info"] == 4.0
+    # read once: the same notice again costs nothing more
+    assert run_arm(careful, inbox(alerts=[notice]), until=400.0) == []
+
+
+def test_the_follower_decides_by_its_own_rules_where_the_officer_takes_no_stance():
+    """2026-12-06: careful-follows with no stance from the officer is the careful person (in
+    f-failed-delivery it left a last try the officer passed on unread to expire, failing the parcel)."""
+    follows = make_arm("careful-follows", handling_s=10.0)
+    unread = card(5, {"WX_GUST_LIMIT_MARGINAL": GUST_OK})
+    unread["triage"] = {"stage": "escalated", "recommendation": "Not read: its last try: yours to weigh (fake officer)"}
+    said = card(6, {"WX_GUST_LIMIT_MARGINAL": GUST_OK})
+    said["triage"] = {"stage": "escalated", "recommendation": "Don't send: the gusts are rising"}
+    acts = {a.item: (a.action, a.extra.get("rule")) for a in run_arm(follows, inbox(unread, said))}
+    assert acts["intent:5"] == ("approve", "inside-the-soft-band"), "its own rule, as careful"
+    assert acts["intent:6"] == ("reject", "follow-the-officer")
+    # an alert the officer recommended nothing for gets the careful person's own controls
+    acts = run_arm(follows, inbox(alerts=[down_alert()]))
+    assert [(a.action, (a.body or {}).get("kind")) for a in acts if a.action == "control"] == \
+        [("control", "closure"), ("control", "stand_down")]
+

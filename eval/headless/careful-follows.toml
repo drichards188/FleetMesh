@@ -1,20 +1,23 @@
 # The careful-follows operator's table (eval/headless/arms.py, `careful-follows`, decision rules
-# 25 and 26): the same serial person, who does what the AI watch officer recommends. A held order whose
-# recommendation says "Send" is approved and one that says "Don't send" is rejected; a play the
-# officer recommends for a pattern is adopted at the first look; a control it recommends for an
-# alert is taken (a play it recommended, or a vehicle's action its line names as `[id]`). With no recommendation, the order is left to its deadline and the alert
-# acknowledged. It measures what following the advice is worth, whatever the advice.
-name = "careful-follows-1"
+# 25 and 26): the careful person, who does what the AI watch officer recommends where it takes a
+# stance. A held order whose recommendation says "Send" is approved and one that says "Don't send"
+# is rejected; a play the officer recommends for a pattern is adopted at the first look; a control
+# it recommends for an alert is taken (a play it recommended, or a vehicle's action its line names
+# as `[id]`). It measures what following the advice is worth.
+#
+# Where the officer takes no stance (no recommendation, or a line that says neither, as "Not read:
+# yours to weigh"), the person decides by their own careful rules (`then`, careful.toml), as a
+# person weighing advice would. Until 2026-12-06 the follower left such an order to its deadline
+# and acknowledged such an alert: in f-failed-delivery a last try the officer passed on unread
+# was left to expire and its parcel failed.
+name = "careful-follows-2"
+then = "careful.toml"
 
 [[rule]]
 name = "follow-the-officer"
 follow = true
 action = "leave"
 reason = "the AI watch officer's recommendation, followed"
-
-[default]
-action = "leave"
-reason = "no recommendation to follow: left to its deadline and the policy's default"
 
 # a vehicle on the ground the officer says to fly on "once its navigation is trusted": the
 # recommendation's own condition, waited for (looked at again until it holds)
@@ -34,10 +37,7 @@ follow = true
 ack = true
 reason = "the control the AI watch officer recommended for it, taken"
 
-[alert_default]
-ack = true
-reason = "no recommendation: acknowledged"
-
+# the officer's plays only: a pattern it recommends none for is decided item by item
 [play]
 families = ["weather", "traffic", "separation", "navigation", "link", "energy", "airspace", "drop zone", "vehicle down",
             "pack batch"]
