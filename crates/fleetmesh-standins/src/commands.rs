@@ -318,6 +318,23 @@ fn command(v: &mut Vehicle, from: (u8, u8), c: Cmd) {
             v.set_gripper(c.p[1] == 1.0);
             MavResult::MAV_RESULT_ACCEPTED
         }
+        // param1 1: reboot the autopilot. On the ground and disarmed only, as ArduPilot refuses it
+        // armed. 2026-12-06: the C2's word that the vehicle was inspected (a stand-down's end):
+        // a fault its release or airframe batch carries and that has not yet struck it is put
+        // right (hazard.rs `inspected`); nothing else of a reboot is modelled
+        MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN => {
+            if c.p[0] != 1.0 {
+                MavResult::MAV_RESULT_UNSUPPORTED
+            } else if v.st.armed || v.airborne() {
+                MavResult::MAV_RESULT_TEMPORARILY_REJECTED
+            } else {
+                let (now, callsign) = (v.now(), v.cfg.callsign.clone());
+                if let Some(h) = v.hazards.as_mut() {
+                    h.inspected(now, &callsign);
+                }
+                MavResult::MAV_RESULT_ACCEPTED
+            }
+        }
         MAV_CMD_BATTERY_RESET => {
             v.reset_battery();
             MavResult::MAV_RESULT_ACCEPTED

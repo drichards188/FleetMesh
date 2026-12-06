@@ -1336,6 +1336,32 @@ impl VehicleHazards {
         std::mem::take(&mut self.records)
     }
 
+    /// Inspected on the ground (2026-12-06): the placed faults still waiting on this vehicle that
+    /// its release or airframe batch carries (a software or build fault: rolled back or put right
+    /// by the inspection) are cleared and recorded (`phase = "inspected"`); a pack lot's is not (a
+    /// swap or a recovery fits another pack of the lot). Returns the ids cleared.
+    pub fn inspected(&mut self, now: f64, callsign: &str) -> Vec<String> {
+        let cat = self.cat.clone();
+        let mut cleared = Vec::new();
+        self.placed.retain(|&(_, i)| {
+            let f = &cat.faults[i];
+            let carrier = f.tags.release.is_some() || f.tags.batch.is_some();
+            if carrier {
+                cleared.push(f.id.clone());
+            }
+            !carrier
+        });
+        for id in &cleared {
+            let f = cat.faults.iter().find(|f| &f.id == id).expect("listed");
+            self.records.push(json!({
+                "id": id, "type": f.kind, "source": "placed", "where": "vehicle", "phase": "inspected",
+                "t_s": (now * 10.0).round() / 10.0, "uid": self.uid, "callsign": callsign, "cause": f.cause,
+                "effect": { "cleared": "inspected on the ground: what its release or batch carried is put right" },
+            }));
+        }
+        cleared
+    }
+
     /// Whether its radio is silent now.
     pub fn muted(&self, now: f64) -> bool {
         now < self.dropout_until
@@ -1620,6 +1646,12 @@ from_s = 0
         assert!(!four.tick(229.0, &flying(0.1)).iter().any(|s| matches!(s, Event::Effect(Effect::FalseLanding, _))));
         assert!(four.tick(231.0, &Status { dt: 0.1, ..Status::default() }).iter().all(|s| !matches!(s, Event::Effect(Effect::FalseLanding, _))), "kept on the ground: not yet");
         assert!(four.tick(400.0, &flying(0.1)).iter().any(|s| matches!(s, Event::Effect(Effect::FalseLanding, _))), "flown later: it meets it");
+        // 2026-12-06: inspected on the ground before it flies again, it never meets it
+        let mut inspected = VehicleHazards::new(cat.clone(), 1, 4, "delivery_drone", 12.0).expect("a carrier");
+        assert!(inspected.tick(231.0, &Status { dt: 0.1, ..Status::default() }).is_empty());
+        assert_eq!(inspected.inspected(240.0, "DRONE 4"), vec!["cm".to_string()]);
+        assert!(!inspected.tick(400.0, &flying(0.1)).iter().any(|s| matches!(s, Event::Effect(Effect::FalseLanding, _))), "put right");
+        assert!(inspected.take_records().iter().any(|r| r["phase"] == "inspected" && r["id"] == "cm"));
         // vehicle 3 carries no PB-1 pack: the lot's hazard draws nothing for it
         let three = VehicleHazards::new(cat, 1, 3, "delivery_drone", 12.0).expect("the fault's");
         assert!(three.streams.is_empty());
