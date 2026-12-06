@@ -897,6 +897,14 @@ pub const STAND_DOWN_SCOPE_SINCE: u32 = 28;
 /// minimum"), the kerb being its own site so the same-hub exemption of rules 5 did not reach it.
 pub const STANDS_OFF_ROAD_SINCE: u32 = 28;
 
+/// Rules 28: a parcel the plan cannot place does not keep its drop zone's turn. One arrival at a
+/// zone at a time offers each plan only the first parcel for a zone (bd fleetmesh-fzi); a parcel
+/// first in the assigner's order that no vehicle could take (its range, its battery) was offered
+/// first plan after plan and held the zone's turn all hour (the runner's finding). From rules 28 a
+/// parcel the last plan left unassigned is still offered but yields its zone's turn to the next
+/// parcel for that zone. The bridge's; what each plan is given is logged with it.
+pub const ZONE_TURN_YIELD_SINCE: u32 = 28;
+
 /// Rules 28: how far from the order's points a visibility sample still counts, m: the weather
 /// grid's spacing (sim/scenarios' `[terrain]`, about a kilometre), so the cell an order crosses is
 /// read and no other.
@@ -1220,6 +1228,12 @@ impl RulesConfig {
     /// ([`STAND_DOWN_SCOPE_SINCE`]).
     pub fn stand_down_scope(&self) -> bool {
         self.at_least(STAND_DOWN_SCOPE_SINCE)
+    }
+
+    /// Rules 28: whether a parcel a plan could not place yields its zone's turn
+    /// ([`ZONE_TURN_YIELD_SINCE`]).
+    pub fn zone_turn_yield(&self) -> bool {
+        self.at_least(ZONE_TURN_YIELD_SINCE)
     }
 }
 

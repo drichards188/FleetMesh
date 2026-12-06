@@ -868,6 +868,12 @@ the end of the hour for drones parked on that hub's stands ("closest approach 1.
 minimum"): the kerb is its own site, so the rules 5 exemption for an order that leaves or reaches
 the parked vehicle's own hub did not reach it. One in the air there still counts.
 
+**A parcel no plan can place yields its zone's turn** (`ZONE_TURN_YIELD_SINCE`). One arrival at
+a drop zone at a time offers each plan only the first parcel for a zone; one first in the
+assigner's order that no vehicle could take (its range, its battery) was offered first plan after
+plan and held the zone's turn all hour. A parcel the last plan left unassigned is still offered,
+but the next parcel for its zone is offered beside it.
+
 **Our own drone in a link gap is not traffic** (`OWN_IN_GAPS_SINCE`; the audit's B1, the "ghost"
 non-cooperative tracks). The cause was the bridge's: the tracker drops sensors' detections of our
 own vehicles against where the bridge knows them, if that is under five seconds old, and in a

@@ -1352,6 +1352,9 @@ pub struct Runtime {
     short_said: BTreeSet<String>,
     /// The parcels whose wait for their drop zone (another parcel for it offered first) was logged.
     zone_wait_said: BTreeSet<String>,
+    /// Rules 28 ([`fleetmesh_decide::ZONE_TURN_YIELD_SINCE`]): the parcels the last plan left
+    /// unassigned: offered again, they do not keep their zone's turn.
+    pub(super) zone_yield: BTreeSet<String>,
     /// Parcels a vehicle is bringing home for a fresh pack, its battery no longer covering their
     /// delivery with margin (bd fleetmesh-7ad): not a try; offered again once it is home.
     pub(super) energy_home: BTreeSet<String>,
@@ -4325,6 +4328,10 @@ impl Decision {
             taken.extend(plan.assignments.iter().map(|a| a.vehicle.clone()));
             plans.push((input, plan));
         }
+        // rules 28: what these plans could not place yields its zone's turn in the next
+        if self.rules.zone_turn_yield() {
+            self.rt().zone_yield = plans.iter().flat_map(|(_, p)| p.unassigned.iter().map(|(id, _)| id.clone())).collect();
+        }
         // bd fleetmesh-7ad: a parcel no free vehicle's battery covers is not left waiting for one to
         // come home fresh: the fullest that could carry it gets a fresh pack
         self.packs_for_waiting(&plans);
@@ -4568,9 +4575,14 @@ impl Decision {
         let mut first: BTreeMap<String, String> = BTreeMap::new();
         let mut offered: BTreeSet<String> = BTreeSet::new();
         let mut waits: Vec<(String, String, String)> = Vec::new();
+        // rules 28: one the last plan could not place is offered, yielding its zone's turn
+        let yields: BTreeSet<String> = if self.rules.zone_turn_yield() { self.rt().zone_yield.clone() } else { BTreeSet::new() };
         for p in all {
             match first.get(&p.zone) {
                 Some(other) => waits.push((p.id.clone(), p.zone.clone(), other.clone())),
+                None if yields.contains(&p.id) => {
+                    offered.insert(p.id.clone());
+                }
                 None => {
                     first.insert(p.zone.clone(), p.id.clone());
                     offered.insert(p.id.clone());

@@ -231,3 +231,14 @@ async fn one_plan_offers_one_parcel_per_drop_zone_the_most_urgent_first() {
     r.d.test_one_per_zone(&[("p-a", "dz-harbour-17", 1), ("p-b", "dz-harbour-17", 3)]);
     assert_eq!(delivery_events(&r, "wait").len(), 1);
 }
+
+/// Rules 28 (`ZONE_TURN_YIELD_SINCE`): a parcel the last plan left unassigned is offered again but
+/// yields its zone's turn, so the next parcel for that zone is offered beside it.
+#[tokio::test(start_paused = true)]
+async fn a_parcel_the_last_plan_could_not_place_yields_its_zones_turn() {
+    let r = rig();
+    r.d.rt().zone_yield.insert("p-b".into());
+    let offered = r.d.test_one_per_zone(&[("p-a", "dz-harbour-17", 1), ("p-b", "dz-harbour-17", 3)]);
+    assert_eq!(offered, vec!["p-a".to_string(), "p-b".to_string()]);
+    assert!(fleetmesh_decide::RulesConfig::default().at_least(fleetmesh_decide::ZONE_TURN_YIELD_SINCE));
+}
