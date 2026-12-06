@@ -563,20 +563,36 @@ def test_the_fake_officer_over_a_real_episode(tmp_path):
     assert verdicts and all(e["by"] == "agent-watch" for e in verdicts)
     routed = {e["item"]: e for e in audit if e["type"] == "triage.routed"}
     td = run["officer"]["policy_officer"]["handle"]["turn_down"]
+    # rules 28: an item the officer could only pass on is the person's at once (routed with advise)
+    advise = {k for k, e in routed.items() if (e.get("route") or {}).get("advise") is True}
+    assert advise, "the wind's held orders the officer may not turn down go to the person at once"
+    advised = 0
     for v in verdicts:
         kind = routed[v["item"]]["input"]["kind"]
         cls = routed[v["item"]]["input"]["class"]
         handle = set(run["officer"]["policy_officer"]["handle"]["alerts"])
+        if v["item"] in advise:
+            # its only verdict there is advice (an escalation), never a settlement or a turn-down
+            assert v["verdict"] == "escalated" and v["recommendation"], v
+            advised += 1
+            continue
         if v["verdict"] == "turned_down":
             # 2026-12-06: the dispatcher's order held for codes the policy lets it turn down
             assert cls == "held" and kind in td["kinds"], v
             assert any(c in td["codes"] for c in routed[v["item"]]["input"]["codes"]), v
             continue
+        if cls == "alert" and kind in handle and v["verdict"] == "escalated":
+            # a notice it passes on when the stake says so: an urgent parcel's failure, a parcel at
+            # risk a courier can save (agents/watch/prompt.md)
+            assert kind in ("delivery_failed", "parcel_at_risk"), v
+            continue
         assert v["verdict"] == ("handled" if cls == "alert" and kind in handle else "escalated"), v
     spend = run["officer_spend"]
-    # at the model's pace many items reach the person before the officer's verdict (their deadline
-    # passed): refused, as the model officer's were (the 2026-12-06 audit: 75 of 205 at 1 site)
-    assert spend["verdicts"].get("escalated", {}).get("accepted", 0) >= 1
+    # the fake gives its advice on what went to the person at once, as the prompt asks of the model
+    # officer, and counts it apart from its own triage
+    # (its driver may repeat advice on an alert that comes back soon, as it repeats any verdict)
+    assert 1 <= spend["advice"]["given"] <= advised, (spend["advice"], advised)
+    assert spend["verdicts"].get("escalated", {}).get("accepted", 0) >= advised
     # every verdict in the log is the officer's own (in a turn) or the driver's repeat of one on an
     # alert that came back within its window (no model call); the spend record has both
     own = sum(c["accepted"] for c in spend["verdicts"].values())

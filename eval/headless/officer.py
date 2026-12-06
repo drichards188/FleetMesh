@@ -160,6 +160,12 @@ FAKE_PLAY_WHY = "{why}\n- fake officer: its play table ({table}) for a {family} 
 FAKE_TURNED_DOWN = ("fake officer: held only for {codes}, which the policy lets it turn down; not flying is the "
                     "conservative answer and the parcel is offered again later")
 FAKE_FAILED_URGENT = "Order again: {parcel} is {what} and its delivery failed (fake officer)"
+# rules 28: advice on an item that is the person's already (the note the bridge asks for beside it)
+FAKE_ADVICE_NOTE = "fake officer: the person's already (the policy keeps it for them); this is its advice"
+# rules 28: a parcel about to miss its commitment that a courier can still save, when the stake is
+# worth a courier (agents/watch/prompt.md "A commitment about to be missed")
+AT_RISK = "parcel_at_risk"
+FAKE_AT_RISK_COURIER = "Send it by courier: {parcel} is {what} and a drone cannot make it [courier] (fake officer)"
 # a parcel whose lateness is harm to someone outside the fleet: never turned down, never settled
 URGENT_PRIORITY = 3
 # The fake officer's rule table for the alerts that ask the person to decide (decision rules 25 and
@@ -172,6 +178,13 @@ URGENT_PRIORITY = 3
 FAKE_ALERT_RULES: tuple[dict, ...] = (
     {"kinds": ("vehicle_down",), "causes": ("impact",), "controls": ("closure",),
      "line": "Close round where it came down: it hit something, people may be near"},
+    # rules 28: a down's cause read from its evidence (agents/watch/prompt.md): its pack (pull the
+    # pack batch its card offers) or the gust where it came down (the card's recalling ground stop,
+    # lifted by the gusts), never its release's or batch's stand-down
+    {"kinds": ("vehicle_down",), "causes": ("pack",), "controls": ("closure", "stand_down_pack_batch"),
+     "line": "Close round it and pull its pack batch: its pack was low when it came down"},
+    {"kinds": ("vehicle_down",), "causes": ("weather",), "controls": ("closure", "ground_stop"),
+     "line": "Close round it and bring the hub's drones home until the gusts drop: the weather's, not a fault"},
     # 2026-12-06: one that came down while its hub's gusts were past the soft limit is the weather's
     # (an upset reads "motor" on its card, docs/design/disruptions.md section 8): no stand-down
     {"kinds": ("vehicle_down",), "in_gusts": True, "controls": ("closure", "ground_stop"),
@@ -193,6 +206,13 @@ FAKE_ALERT_RULES: tuple[dict, ...] = (
      "line": "Keep it for the recovery crew: its pack set it down"},
     {"kinds": ("landed_away",), "controls": ("deliver",),
      "line": "Fly it on once its navigation is trusted"},
+    # rules 28's alert controls (agents/watch/prompt.md): a suspect fix kept stopped until it is
+    # found by other means; a vehicle automation stopped bringing home, landed where it is (its
+    # return failed three times, and it hovers on its pack meanwhile)
+    {"kinds": ("spoof_suspected",), "controls": ("hold",),
+     "line": "Keep it stopped until it is found by other means: its fix disagrees with its own reckoning"},
+    {"kinds": ("return_failed",), "controls": ("land",),
+     "line": "Land it where it is: its return failed three times and it hovers on its pack meanwhile"},
 )
 FAKE_ALERT_WHY = "{line}\n- fake officer: its rule for {kind} alerts, from the alert's facts alone"
 
@@ -441,25 +461,42 @@ def _tokens(usage: dict | None) -> dict[str, int]:
             "cache_read": int(u.get("cache_read_input_tokens") or 0), "output": int(u.get("output_tokens") or 0)}
 
 
+def to_advise(tri: Any) -> bool:
+    """Whether an item's triage says it is the person's already and waits for the officer's advice
+    (rules 28 OFFICER_ADVISES_SINCE: `stage` bypassed, `advice` pending)."""
+    return isinstance(tri, dict) and tri.get("stage") == "bypassed" and tri.get("advice") == "pending"
+
+
+def advise_items(inbox: dict) -> set[str]:
+    """The items of a `get_inbox` answer that are the person's already and wait for the officer's
+    advice (rules 28)."""
+    out: set[str] = set()
+    for x in (inbox.get("pending") or []) + (inbox.get("alerts") or []):
+        tri = x.get("triage") if isinstance(x, dict) else None
+        if to_advise(tri) and tri.get("item"):
+            out.add(str(tri["item"]))
+    return out
+
+
 def waiting_items(inbox: dict, deadlines: dict[str, float] | None = None) -> list[tuple[str, str, str]]:
     """The items of a `get_inbox` answer (the officer's view) that wait for its verdict:
     (item, class, kind), soonest deadline first where the wake said it (`triage.item` changes'
-    `deadline_t`), else in the Inbox's order."""
-    out: list[tuple[str, str, str, float, int]] = []
+    `deadline_t`), else in the Inbox's order; then (rules 28) those that are the person's already
+    and wait only for its advice, which no deadline holds (`advise_items`)."""
+    out: list[tuple[str, str, str, bool, float, int]] = []
     dl = deadlines or {}
     n = 0
-    for card in inbox.get("pending") or []:
-        tri = card.get("triage") if isinstance(card, dict) else None
-        if isinstance(tri, dict) and tri.get("stage") == "with_officer" and tri.get("item"):
-            out.append((tri["item"], "held", str(card.get("kind")), dl.get(tri["item"], float("inf")), n))
-            n += 1
-    for a in inbox.get("alerts") or []:
-        tri = a.get("triage") if isinstance(a, dict) else None
-        if isinstance(tri, dict) and tri.get("stage") == "with_officer" and tri.get("item"):
-            out.append((tri["item"], "alert", str(a.get("kind")), dl.get(tri["item"], float("inf")), n))
-            n += 1
-    out.sort(key=lambda x: (x[3], x[4]))
-    return [(k, c, kind) for k, c, kind, _, _ in out]
+    for cls, xs in (("held", inbox.get("pending") or []), ("alert", inbox.get("alerts") or [])):
+        for x in xs:
+            tri = x.get("triage") if isinstance(x, dict) else None
+            if not (isinstance(tri, dict) and tri.get("item")):
+                continue
+            advise = to_advise(tri)
+            if tri.get("stage") == "with_officer" or advise:
+                out.append((tri["item"], cls, str(x.get("kind")), advise, dl.get(tri["item"], float("inf")), n))
+                n += 1
+    out.sort(key=lambda x: (x[3], x[4], x[5]))
+    return [(k, c, kind) for k, c, kind, _, _, _ in out]
 
 
 def fake_verdict(item: str, cls: str, kind: str, handle_alerts: set[str]) -> dict:
@@ -502,6 +539,29 @@ def urgent(parcel: dict | None) -> str | None:
     if isinstance(p.get("priority"), int) and p["priority"] >= URGENT_PRIORITY:
         return "urgent (priority 3)"
     return None
+
+
+def worth_a_courier(parcel: dict | None) -> str | None:
+    """Why a parcel at risk is worth a courier (agents/watch/prompt.md: an urgent or medical
+    parcel, a cut-off with a miss charge; a standard parcel's late charge is less than a courier),
+    or None. Read from `get_parcels` (its `priority`, `class` and `job`)."""
+    what = urgent(parcel)
+    if what:
+        return what
+    job = (parcel or {}).get("job") or {}
+    if not isinstance(job, dict):
+        return None
+    if job.get("late_is_harm"):
+        return "a parcel whose lateness is a harm"
+    miss = job.get("miss_usd")
+    if job.get("cut_off") and isinstance(miss, (int, float)) and miss > 0:
+        return f"due by a cut-off (${miss:.2f} if it is missed)"
+    return None
+
+
+def offers(alert: dict | None, control: str) -> bool:
+    """Whether an alert's card offers a control (by id)."""
+    return any(isinstance(c, dict) and c.get("id") == control for c in (alert or {}).get("controls") or [])
 
 
 default_play_codes = plays_by_pattern.default_play_codes
@@ -554,6 +614,10 @@ class HeadlessOfficer:
         self.preflight_info: dict | None = None
         self.n = 0
         self.wake_deadlines: dict[str, float] = {}
+        # rules 28: the items that came to it only for advice (the person's already), and its
+        # verdicts on them (an escalation each: its advice), counted apart from its own triage
+        self.advise_seen: set[str] = set()
+        self.advice = {"given": 0, "refused": 0}
         self.fake_done: set[str] = set()
         self.fake_recs: set[tuple[str, str]] = set()  # (alert, control body) it recommended
         # pattern first (2026-12-06): the play table, the codes a play may answer (the run's
@@ -764,6 +828,9 @@ class HeadlessOfficer:
             "charge_s": round(tt["charge_s"], 2), "token_charge_s": round(tt["token_charge_s"], 2),
             "busy_s": round(tt["busy_s"], 2),
             "verdicts": self.verdicts, "other_tools": self.other_tools,
+            # rules 28: of those verdicts, the escalations on items that were the person's already
+            # (advice, never a delay), apart; `items` the items it was asked to advise on
+            "advice": {**self.advice, "items": len(self.advise_seen)},
             "repeat_verdicts": tt["repeat_verdicts"], "repeat_refused": tt["repeat_refused"],
             "items_in_updates": tt["items_in_updates"],
             "off_watch": self.off, "budget": {"max_tokens": self.cfg.max_tokens, "max_usd": self.cfg.max_usd,
@@ -800,6 +867,10 @@ class HeadlessOfficer:
             if isinstance(c, dict) and c.get("kind") == "triage.item" and isinstance(c.get("deadline_t"), (int, float)):
                 self.wake_deadlines[str(c.get("item"))] = float(c["deadline_t"])
                 self.fake_done.discard(str(c.get("item")))  # routed again: a new round to triage
+            elif isinstance(c, dict) and c.get("kind") == "triage.item" and c.get("advise") is True:
+                # rules 28: the person's already; only its advice is asked for
+                self.advise_seen.add(str(c.get("item")))
+                self.fake_done.discard(str(c.get("item")))
         changes = self.settle_repeats(changes, t)
         if changes:
             self.waker.add(changes, self.epoch_s(t))
@@ -949,6 +1020,8 @@ class HeadlessOfficer:
             v = str(args.get("verdict"))
             c = self.verdicts.setdefault(v, {"accepted": 0, "refused": 0, "repeated": 0})
             c["accepted" if ok else "refused"] += 1
+            if isinstance(args, dict) and str(args.get("item")) in self.advise_seen:
+                self.advice["given" if ok else "refused"] += 1
         else:
             key = tool if ok else f"{tool} (refused)"
             self.other_tools[key] = self.other_tools.get(key, 0) + 1
@@ -961,9 +1034,16 @@ class HeadlessOfficer:
         items = waiting_items(view, self.wake_deadlines)
         ok = lambda out: not (out or {}).get("is_error") and "protocol_error" not in (out or {})  # noqa: E731
         cards = {f"intent:{c.get('id')}": c for c in view.get("pending") or [] if isinstance(c, dict)}
-        # the parcels, read once when an item needs one (a turn-down, a failed delivery)
-        needs = any((cls == "held" and turn_down_codes_of(cards.get(item), self.turn_down) is not None)
+        # rules 28: the items that are the person's already and wait only for advice
+        adv = advise_items(view)
+        self.advise_seen |= adv
+        alert_of = {str((a.get("triage") or {}).get("item") or f"alert:{a.get('id')}"): a
+                    for a in view.get("alerts") or [] if isinstance(a, dict)}
+        # the parcels, read once when an item needs one (a turn-down, a failed delivery, a parcel
+        # at risk a courier could save)
+        needs = any((cls == "held" and item not in adv and turn_down_codes_of(cards.get(item), self.turn_down) is not None)
                     or (cls == "alert" and kind == "delivery_failed" and kind in self.handle_alerts)
+                    or (cls == "alert" and kind == AT_RISK and offers(alert_of.get(item), "courier"))
                     for item, cls, kind in items if item not in self.fake_done)
         parcels: dict[str, dict] = {}
         if needs:
@@ -1043,7 +1123,10 @@ class HeadlessOfficer:
                 continue
             card = cards.get(item)
             parcel = str(((card or {}).get("params") or {}).get("parcel") or "")
-            td = turn_down_codes_of(card, self.turn_down) if cls == "held" else None
+            advise = item in adv
+            # an item that is the person's already takes only advice (an escalation): it is never
+            # turned down or settled (the bridge would refuse either)
+            td = turn_down_codes_of(card, self.turn_down) if cls == "held" and not advise else None
             # a parcel already brought back once (a failed drop, a turn-down, a rejection) fails at
             # its next return: not the officer's to end (2026-12-06, fault-failed-delivery)
             last_try = int((parcels.get(parcel) or {}).get("returns") or 0) >= 1
@@ -1056,7 +1139,17 @@ class HeadlessOfficer:
                     if parcel:
                         self.fake_turned_down.add(parcel)
                     continue
-            v = fake_verdict(item, cls, kind, self.handle_alerts)
+            v = fake_verdict(item, cls, kind, set() if advise else self.handle_alerts)
+            if advise:
+                v["note"] = FAKE_ADVICE_NOTE
+            if v["verdict"] == "handled" and kind == AT_RISK:
+                # a parcel a courier can still bring in time, whose stake is worth one, is passed
+                # on with the courier named (agents/watch/prompt.md); any other is a notice
+                p = str(item).split("at_risk:", 1)[-1]
+                what = worth_a_courier(parcels.get(p))
+                if what and offers(alert_of.get(item), "courier"):
+                    v = {"item": item, "verdict": "escalated", "note": FAKE_ESCALATED_NOTE,
+                         "recommendation": FAKE_AT_RISK_COURIER.format(parcel=p, what=what)}
             if v["verdict"] == "handled" and kind == "delivery_failed":
                 # a failed delivery of a parcel whose lateness is harm is never a notice
                 p = str(item).split("delivery:", 1)[-1]
