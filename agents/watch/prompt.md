@@ -173,7 +173,7 @@ A single alert can need one: recommend it with `recommend_play`, the incident `a
 kind and the control's `body` as `control`. You never take one yourself.
 
 - `closure`: a keep-out round a place (where a vehicle came down, a crane in a corridor): routes
-  are planned round it until the person lifts it. Right after the first strike or the first
+  are planned round it until the person lifts it. Right after the first collision or the first
   vehicle down, while people may be near the wreck.
 - `stand_down`: the vehicles of one software release or one airframe or pack batch take no trips
   until inspected, and those out come home. Right when what brought one down could be in the
