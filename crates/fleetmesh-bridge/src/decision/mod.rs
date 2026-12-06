@@ -2759,6 +2759,26 @@ impl Decision {
                 {
                     a["nav"] = json!(self.rt().nav.get(&duid(u)).map(|n| n.state.as_str()).unwrap_or("unknown"));
                 }
+                // rules 31: a parcel at risk: what its lateness puts at stake ($: a cut-off's price
+                // and miss charge, else the late charge's cap) and what a courier takes (s)
+                if self.rules.at_risk_early()
+                    && a["kind"] == signals::AT_RISK
+                    && let Some(p) = id.strip_prefix("at_risk:")
+                {
+                    let (stake, d) = {
+                        let rt = self.rt();
+                        let r = rt.parcels.get(p);
+                        let stake = r.and_then(|r| r.job.as_ref()).map(|j| if j.cut_off { j.stake_usd() } else { j.late_cap_usd });
+                        let d = r.and_then(|r| Some(fleetmesh_decide::geo::haversine_m(self.places.hubs.get(&r.spec.from)?.at(), self.places.drop_zones.get(&r.spec.to)?.at())));
+                        (stake, d)
+                    };
+                    if let Some(s) = stake {
+                        a["stake_usd"] = json!((s * 100.0).round() / 100.0);
+                    }
+                    if let Some(d) = d {
+                        a["courier_s"] = json!(self.courier_s(d).round());
+                    }
+                }
                 // rules 31: a play that ran out: what it was (its kind, hub and codes), so whether
                 // it still stands can be weighed from the card
                 if self.rules.wait_controls()

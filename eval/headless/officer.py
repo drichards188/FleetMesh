@@ -624,7 +624,17 @@ def worth_a_courier(parcel: dict | None) -> str | None:
     miss = job.get("miss_usd")
     if job.get("cut_off") and isinstance(miss, (int, float)) and miss > 0:
         return f"due by a cut-off (${miss:.2f} if it is missed)"
+    # rules 31: a late charge whose cap is more than a courier's fee (rent or buy, as the careful
+    # person's table weighs the card's stake_usd)
+    cap = job.get("late_cap_usd")
+    if isinstance(cap, (int, float)) and cap > COURIER_FEE_USD:
+        return f"late at up to ${cap:.2f}, more than a courier"
     return None
+
+
+# a ground courier's fee as the prompt and the careful table weigh it (sim/costs.toml [courier]:
+# DoorDash Drive's base fee within 5 miles)
+COURIER_FEE_USD = 9.75
 
 
 # a cut-off this near, with a miss charge, is not turned down (the parcel is offered again only

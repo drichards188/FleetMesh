@@ -45,14 +45,15 @@ async fn a_parcel_about_to_miss_its_commitment_is_raised_once_by_its_hub_and_a_c
     assert!(["p-1", "p-2", "p-3"].iter().all(|p| alert(&r, &format!("at_risk:{p}")).is_none()), "the drone takes these in time");
     let a = alert(&r, "at_risk:p-4").expect("p-4 at risk");
     assert_eq!((a.kind, a.severity), ("parcel_at_risk", crate::decision::alerts::Severity::Medium));
-    let b = alert(&r, "at_risk:p-9").expect("p-9 at risk");
-    assert_eq!(b.severity, crate::decision::alerts::Severity::Info, "nothing helps: a notice");
-    assert_eq!(delivery_events(&r, "issue").iter().filter(|e| e["data"]["kind"] == "parcel_at_risk").count(), 4, "raised once each");
+    // rules 31 (AT_RISK_EARLY_SINCE): nothing helps and its lateness is no harm: no card, logged
+    assert!(alert(&r, "at_risk:p-9").is_none(), "nothing helps: no card");
+    assert_eq!(delivery_events(&r, "at_risk").iter().filter(|e| e["data"]["phase"] == "late_projected" && e["parcel"] == "p-9").count(), 1, "logged once");
+    assert_eq!(delivery_events(&r, "issue").iter().filter(|e| e["data"]["kind"] == "parcel_at_risk").count(), 3, "raised once each");
     let inbox = r.d.inbox_json();
     let card = |id: &str| inbox["alerts"].as_array().expect("alerts").iter().find(|x| x["id"] == id).cloned().expect("card");
     let controls: Vec<String> = card("at_risk:p-4")["controls"].as_array().into_iter().flatten().filter_map(|c| c["id"].as_str().map(str::to_string)).collect();
     assert_eq!(controls, ["courier", "ack"], "a courier, and seen");
-    assert!(card("at_risk:p-9")["controls"].is_null(), "a notice offers nothing");
+    assert!(card("at_risk:p-4")["courier_s"].as_f64().is_some_and(|s| s > 1800.0), "{}", card("at_risk:p-4"));
     // one pattern of its hub, whose card sends the three a courier can save
     let pattern = inbox["incidents"].as_array().expect("incidents").iter().find(|i| i["family"] == "commitments").cloned().expect("a pattern");
     assert_eq!(pattern["hub"], "hub-presidio");
@@ -65,7 +66,7 @@ async fn a_parcel_about_to_miss_its_commitment_is_raised_once_by_its_hub_and_a_c
     let couriers: Vec<serde_json::Value> = delivery_events(&r, "parcel").into_iter().filter(|e| e["data"]["state"] == "courier").collect();
     assert_eq!(couriers.len(), 3);
     assert!(couriers.iter().all(|e| e["data"]["trips"] == 1 && e["data"]["by"] == "op-1"), "{couriers:?}");
-    assert!(alert(&r, "at_risk:p-4").is_none() && alert(&r, "at_risk:p-9").is_some(), "the saved ones close; the notice stays");
+    assert!(alert(&r, "at_risk:p-4").is_none(), "the saved ones close");
     assert!(couriers.iter().all(|e| e["data"]["eta_s"].as_f64().is_some_and(|t| t > 1800.0)), "a courier's realistic time: {couriers:?}");
     let actions = r.log.text().lines().filter(|l| l.contains("\"operator.action\"") && l.contains("alert.courier")).count();
     assert_eq!(actions, 1, "one control, logged as the person's, naming the alert");

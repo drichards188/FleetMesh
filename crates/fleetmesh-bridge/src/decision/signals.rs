@@ -171,6 +171,10 @@ impl Decision {
             v.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         }
         let ahead_of = |o: &Open| -> usize { waiting_due.get(&o.hub).and_then(|v| v.iter().position(|(_, id)| *id == o.id)).unwrap_or(0) };
+        // rules 31: how long each hub held now (its weather past a hard limit, a ground stop, out
+        // of action) is likely to keep its departures on the ground, s
+        let early = self.rules.at_risk_early();
+        let hub_hold = if early { self.hub_holds(now) } else { BTreeMap::new() };
         let ids: BTreeSet<&str> = open.iter().map(|o| o.id.as_str()).collect();
         let gone: Vec<String> = self.rt().controls.at_risk.keys().filter(|k| !ids.contains(k.as_str())).cloned().collect();
         for p in gone {
@@ -196,14 +200,20 @@ impl Decision {
             } else {
                 0.0
             };
-            let earliest = el + wait + launch + leg / mps + DROP_S;
+            // rules 31: one not yet in the air waits out its hub's hold first
+            let hold = if on_way { 0.0 } else { hub_hold.get(&o.hub).copied().unwrap_or(0.0) };
+            let earliest = el + wait + hold + launch + leg / mps + DROP_S;
             let slack = o.due_s - earliest;
             // one a vehicle has (on its way, or loading at the hub) is late only if it cannot make
             // it leaving now; one still waiting for a vehicle is at risk inside the margin, once it
-            // has waited a dispatch round (one given a vehicle at once is not)
+            // has waited a dispatch round (one given a vehicle at once is not; rules 31: at once at
+            // a hub held, whose departures wait whatever the dispatcher does)
             let has_vehicle = o.vehicle.is_some();
-            let at_risk = if has_vehicle { slack < 0.0 } else { slack < margin && el - o.ready_s >= WAITED_S };
+            let at_risk = if has_vehicle { slack < 0.0 } else { slack < margin && (el - o.ready_s >= WAITED_S || hold > 0.0) };
             let raised = self.rt().controls.at_risk.get(&o.id).cloned();
+            // a courier takes it only while it waits at its hub, off any vehicle
+            let courier_s = self.courier_s(haversine_m(hub, zone));
+            let courier = o.state == PState::Ready && o.vehicle.is_none() && el + courier_s <= o.due_s;
             if !at_risk {
                 // once a vehicle has it in time, or room again (a margin's half: no flapping)
                 if raised.is_some() && (has_vehicle || slack >= margin * 1.5) {
@@ -211,12 +221,28 @@ impl Decision {
                 }
                 continue;
             }
-            if raised.is_some() {
+            if let Some(r) = raised {
+                // rules 31: a card raised for the courier that can no longer make it, for a parcel
+                // whose lateness is no harm, asks nothing any more
+                if early && r.courier && !courier && !o.harm {
+                    self.clear_at_risk(&o.id, "a ground courier can no longer bring it in time either");
+                }
                 continue;
             }
-            // a courier takes it only while it waits at its hub, off any vehicle
-            let courier_s = self.courier_s(haversine_m(hub, zone));
-            let courier = o.state == PState::Ready && o.vehicle.is_none() && el + courier_s <= o.due_s;
+            // rules 31: nothing anyone can do (no courier in time, its lateness no harm): logged
+            // once for the measure, no card
+            if early && !courier && !o.harm {
+                if self.rt().controls.at_risk_quiet.insert(o.id.clone()) {
+                    self.log_delivery(
+                        "at_risk",
+                        aboard_of.as_ref(),
+                        Some(&o.id),
+                        &format!("{} will likely miss its due time ({:.0} s to spare at the earliest) and nothing faster can take it: no card", o.id, slack),
+                        json!({ "phase": "late_projected", "hub": o.hub, "due_s": o.due_s, "earliest_s": earliest.round(), "slack_s": slack.round(), "hold_s": hold.round(), "on_way": on_way, "courier": false, "courier_s": courier_s.round() }),
+                    );
+                }
+                continue;
+            }
             let severity = if o.harm {
                 Severity::High
             } else if courier {
@@ -274,6 +300,33 @@ impl Decision {
                 json!({ "phase": "raised", "hub": o.hub, "due_s": o.due_s, "earliest_s": earliest.round(), "slack_s": slack.round(), "margin_s": margin, "on_way": on_way, "courier": courier, "courier_s": courier_s.round() }),
             );
         }
+    }
+
+    /// Rules 31 ([`fleetmesh_decide::AT_RISK_EARLY_SINCE`]): how long each hub whose departures are
+    /// held now is likely to stay held, s. Out of action: what its own estimate has left, else as
+    /// long as it has been out; its weather past a hard limit or a person's ground stop: as long as
+    /// it has been held (a hold that has lasted long is likely to last as long again), and at least
+    /// the five minutes inside the limits a stop's lift waits for.
+    pub(super) fn hub_holds(&self, now: Time) -> BTreeMap<String, f64> {
+        let floor = super::delivery_rt::PLAY_CLEAR_S as f64;
+        let stops: BTreeSet<String> =
+            self.plays_in_force().into_iter().filter(|p| p.kind == fleetmesh_decide::plays::PlayKind::GroundStop).map(|p| p.hub).collect();
+        let closed = self.hubs_closed();
+        let mut rt = self.rt();
+        let weather: BTreeSet<String> = rt.controls.weather_raised.clone();
+        let held: BTreeSet<String> = stops.iter().chain(weather.iter()).chain(closed.iter()).cloned().collect();
+        rt.controls.hub_held_since.retain(|h, _| held.contains(h));
+        let mut out = BTreeMap::new();
+        for h in held {
+            let since = *rt.controls.hub_held_since.entry(h.clone()).or_insert(now.0);
+            let lasted = (now.0 - since).max(0) as f64 / 1000.0;
+            let est = match rt.controls.outage_est.get(&h).copied().filter(|_| closed.contains(&h)) {
+                Some((at, Some(est))) => (est - (now.0 - at).max(0) as f64 / 1000.0).max(0.0),
+                _ => lasted.max(floor),
+            };
+            out.insert(h, est);
+        }
+        out
     }
 
     /// Rules 28: a parcel's at-risk alert is withdrawn.

@@ -284,6 +284,18 @@ controls = ["courier"]
 ack = true
 reason = "its lateness is a harm and a courier still makes it in time: send it by courier"
 
+# Decision rules 31: rent or buy. A parcel a courier can still save whose card says more is at stake
+# than a courier costs (sim/costs.toml [courier]: DoorDash Drive's base fee, $9.75 within 5 miles,
+# which this person knows as the price list): the courier, before the loss is bought by waiting.
+[[alert]]
+name = "worth-a-courier"
+kinds = ["parcel_at_risk"]
+severities = ["medium"]
+stake_over_usd = 9.75
+controls = ["courier"]
+ack = true
+reason = "a courier still makes it in time and more is at stake than a courier's fee: send it by courier"
+
 # Decision rules 31: a vehicle that has waited long for its navigation: an aircraft landed where it
 # is (hovering on its pack meanwhile, its fix not trusted to fly it home), a boat towed in.
 [[alert]]

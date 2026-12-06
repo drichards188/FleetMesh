@@ -1247,3 +1247,18 @@ up. One that still waits in the air after being brought home short of energy has
 it is proposed once going home would leave it under half its reserve: a precautionary landing,
 decided as any landing away from a hub is (by the person), announced on its `hold_energy` card;
 turned down or left, it is automation's again.
+
+**A parcel at risk is raised while a remedy works, and only then** (`AT_RISK_EARLY_SINCE`). The
+projection of a parcel's earliest arrival assumed its hub's drones could leave now, so under a
+weather stop or an outage it showed time to spare while nothing could take off, and the margin it
+was raised inside (10 min) is shorter than any ground courier (20 min to collect, then the ride):
+of 466 raises in the audited runs none offered a courier, and each card asked nothing. Now a parcel
+not yet in the air waits out its hub's hold in the projection: an outage's own estimate of what is
+left, else as long as the hold has lasted (one that has lasted long is likely to last as long again)
+and at least the five minutes a stop's lift waits for. A parcel at a held hub is looked at at once.
+The card is raised only where a courier still brings it in time (medium) or its lateness is a harm
+(high, whatever it offers), is withdrawn once a courier can no longer make it for a parcel whose
+lateness is no harm, and carries what is at stake (`stake_usd`: a cut-off's price and miss charge,
+else the late charge's cap) and what a courier takes (`courier_s`), so the person can rent the
+courier or buy the loss. Any other parcel likely late is logged once (`at_risk`, phase
+`late_projected`) for the measure, with no card.

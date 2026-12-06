@@ -3016,6 +3016,9 @@ mod plays {
     // ENERGY_FIRST_SINCE is the bridge's: short of energy, home first or down before the failsafe
     assert!(RulesConfig::default().energy_first());
     assert!(!RulesConfig { rules_version: fleetmesh_decide::ENERGY_FIRST_SINCE - 1, ..RulesConfig::default() }.energy_first());
+    // AT_RISK_EARLY_SINCE is the bridge's: a parcel at risk raised while a remedy works
+    assert!(RulesConfig::default().at_risk_early());
+    assert!(!RulesConfig { rules_version: fleetmesh_decide::AT_RISK_EARLY_SINCE - 1, ..RulesConfig::default() }.at_risk_early());
     // RETURN_EXPIRED_AGAIN_SINCE is the bridge's: a return left unanswered is proposed again
         assert!(RulesConfig::default().return_expired_again());
         assert!(!RulesConfig { rules_version: fleetmesh_decide::RETURN_EXPIRED_AGAIN_SINCE - 1, ..RulesConfig::default() }.return_expired_again());

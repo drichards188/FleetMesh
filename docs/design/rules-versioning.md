@@ -352,6 +352,12 @@ hover left above its reserve and its way in than the hub's energy lead keeps on 
 whose own predicted track, without its uncertainty, stays outside the minimum, and one brought home
 short of energy and still waiting in the air has its landing where it is proposed by the dispatcher
 once going home would leave it under half its reserve (`LAND_SHORT_RESERVE_FRAC`); the bridge's.
+`AT_RISK_EARLY_SINCE`: a parcel not yet in the air waits out its hub's hold in the projection of its
+earliest arrival (an outage's own estimate left; a weather or ground stop as long as it has lasted,
+at least `PLAY_CLEAR_S`), one at a held hub is looked at without waiting a dispatch round, a
+`parcel_at_risk` card is raised only where a courier still makes it or its lateness is a harm and
+withdrawn once the courier no longer can, any other likely late is an `at_risk` event of phase
+`late_projected` with no card, and the card carries `stake_usd` and `courier_s`; the bridge's.
 
 Replay
 flags a log whose version is older than a

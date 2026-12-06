@@ -1233,6 +1233,20 @@ pub const WAIT_CONTROLS_SINCE: u32 = 31;
 /// bridge's.
 pub const ENERGY_FIRST_SINCE: u32 = 31;
 
+/// Rules 31: a parcel at risk is raised while a remedy still works, and only then. Rules 28 to 30
+/// projected a parcel's earliest arrival as though its hub's drones could leave now, so under a
+/// weather stop or an outage it said there was time to spare while nothing could take off, and
+/// raised it inside a 10 min margin shorter than any ground courier takes: of 466 raises on the
+/// audited runs none offered a courier, and each was a card that asked nothing (audit 2, finding
+/// 5). From rules 31 a parcel not yet in the air waits out its hub's hold in the projection (an
+/// outage's own estimate left; a weather or ground stop as long as it has lasted, at least the
+/// five minutes its lift waits), so it is raised while a courier still makes it; one at a held hub
+/// is looked at without waiting a dispatch round; a card is raised only where something can be done
+/// (a courier in time) or its lateness is a harm, and is withdrawn once the courier can no longer
+/// make it; any other likely late is logged (`at_risk`, phase `late_projected`), no card. Its card
+/// carries what is at stake and what a courier takes. The bridge's.
+pub const AT_RISK_EARLY_SINCE: u32 = 31;
+
 /// Rules 28: how far from the order's points a visibility sample still counts, m: the weather
 /// grid's spacing (sim/scenarios' `[terrain]`, about a kilometre), so the cell an order crosses is
 /// read and no other.
@@ -1719,6 +1733,12 @@ impl RulesConfig {
     /// and is landed when it cannot ([`ENERGY_FIRST_SINCE`]).
     pub fn energy_first(&self) -> bool {
         self.at_least(ENERGY_FIRST_SINCE)
+    }
+
+    /// Rules 31: whether a parcel at risk is projected through its hub's hold and raised only where
+    /// something can be done ([`AT_RISK_EARLY_SINCE`]).
+    pub fn at_risk_early(&self) -> bool {
+        self.at_least(AT_RISK_EARLY_SINCE)
     }
 }
 

@@ -120,8 +120,11 @@ wider spacing for it.
 past its due time or cut-off less the policy's margin (`[alerts] at_risk_margin_s`). The dispatcher
 already sends it first; when a ground courier could still bring it in time its card offers that
 (`courier`): escalate it with "[courier]" on line 1 when the stake is worth a courier (an urgent or
-medical parcel, a cut-off with a miss charge; a standard parcel's late charge is at most a few
-dollars, less than a courier), and settle it otherwise. One whose lateness is a harm (the alert is
+medical parcel, a cut-off with a miss charge, a late charge whose cap is more than a courier's fee
+of about $10; the card's `stake_usd` says what is at stake and `courier_s` how long a courier
+takes; a standard parcel's late charge is at most a few dollars, less than a courier), and settle
+it otherwise. From rules 31 a parcel nothing can bring in time and whose lateness is no harm is not
+raised at all, and one at a hub whose departures are held is raised while a courier still makes it. One whose lateness is a harm (the alert is
 `high`: an urgent or medical parcel) is never a notice, whatever its card offers: escalate it, so
 the person can tell whoever waits for it or order it another way. Any other whose card offers
 nothing is a notice.

@@ -412,9 +412,10 @@ CAREFUL_ACTIONS = ("approve", "reject", "leave")
 # offers, in order; `a|b`: the first of them it offers), `follow` (take the control the officer
 # recommended for it), `ack`.
 ALERT_KEYS = {"name", "kinds", "causes", "nav", "relook_s", "controls", "follow", "ack", "reason", "longer_than_s",
-              "severities", "open_for_s", "again_when_open_s", "play_kinds"}
+              "severities", "open_for_s", "again_when_open_s", "play_kinds", "stake_over_usd"}
 # 2026-12-07 (decision rules 31): `play_kinds` (a `play_expired` alert's play is of one of these
-# kinds: the card names it, `play.kind`).
+# kinds: the card names it, `play.kind`); `stake_over_usd` (a parcel at risk whose card says more
+# than this is at stake, `stake_usd`: what a remedy is weighed against).
 # 2026-12-07: `severities` (the alert's severity is one of these: a parcel at risk is high when its
 # lateness is a harm, medium when only a courier still makes it); `open_for_s` (the alert has stood
 # at least this long, s, or "courier": as long as a ground courier takes, read from the card's
@@ -473,6 +474,8 @@ def load_table(path: Path | str | None = None) -> dict:
         for k in ("kinds", "causes", "nav", "controls", "severities", "play_kinds"):
             if k in r and not (isinstance(r[k], list) and all(isinstance(x, str) for x in r[k])):
                 raise TableError(f"{path}: alert rule {r['name']}: {k} is a list of strings")
+        if "stake_over_usd" in r and not (isinstance(r["stake_over_usd"], (int, float)) and not isinstance(r["stake_over_usd"], bool)):
+            raise TableError(f"{path}: alert rule {r['name']}: stake_over_usd is dollars")
         for k in ("open_for_s", "again_when_open_s"):
             v = r.get(k)
             if k in r and not (v == "courier" or (isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0)):
@@ -659,6 +662,9 @@ def alert_rule(alert: dict, table: dict, advised: bool = True, now_epoch: float 
         if "severities" in r and alert.get("severity") not in r["severities"]:
             continue
         if "play_kinds" in r and (alert.get("play") or {}).get("kind") not in r["play_kinds"]:
+            continue
+        stake = alert.get("stake_usd")
+        if "stake_over_usd" in r and not (isinstance(stake, (int, float)) and stake > float(r["stake_over_usd"])):
             continue
         # a hub out for longer than this by its own estimate (none given: longer)
         if "longer_than_s" in r and isinstance(alert.get("restore_in_s"), (int, float)) \

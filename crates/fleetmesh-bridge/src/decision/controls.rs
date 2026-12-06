@@ -154,6 +154,10 @@ pub struct ControlsState {
     pub energy_first_said: BTreeSet<DUid>,
     pub energy_landed: BTreeSet<DUid>,
     pub energy_land_asked: BTreeMap<DUid, fleetmesh_decide::IntentId>,
+    /// Rules 31 ([`fleetmesh_decide::AT_RISK_EARLY_SINCE`]): since when each hub's departures have
+    /// been held (ms), and the parcels logged as likely late with nothing to be done (no card).
+    pub hub_held_since: BTreeMap<String, i64>,
+    pub at_risk_quiet: BTreeSet<String>,
     /// Rules 28: the parcels raised at risk of missing their commitment, and when they were last
     /// looked at (ms).
     pub at_risk: BTreeMap<String, super::signals::AtRisk>,
