@@ -86,6 +86,7 @@ an agent approve for a person.
 
 from __future__ import annotations
 
+import re
 import hashlib
 import tomllib
 from dataclasses import dataclass, field
@@ -393,7 +394,8 @@ CAREFUL_ACTIONS = ("approve", "reject", "leave")
 # decision rules 25: how the person answers an alert that asks for a decision. `kinds` (alert
 # kinds), `causes` (a vehicle down's `cause`), `nav` (a vehicle's navigation now: unless it is one
 # of these, look again after `relook_s`), `controls` (the alert's controls to take, by id, those it
-# offers, in order), `follow` (take the control the officer recommended for it), `ack`.
+# offers, in order; `a|b`: the first of them it offers), `follow` (take the control the officer
+# recommended for it), `ack`.
 ALERT_KEYS = {"name", "kinds", "causes", "nav", "relook_s", "controls", "follow", "ack", "reason", "longer_than_s"}
 
 
@@ -581,7 +583,7 @@ def decision_alerts(inbox: dict) -> list[dict]:
 
 @dataclass
 class _Task:
-    kind: str  # item | play | alert | control
+    kind: str  # item | play | alert | control | ack (an alert's, after its controls)
     key: str
     start: float
     due: float
@@ -672,7 +674,11 @@ class CarefulArm(Arm):
         wanted: list[dict] = []
         if r.get("follow"):
             wanted += self._recommended_controls(inbox, aid, offered)
-        wanted += [offered[c] for c in r.get("controls") or [] if c in offered and offered[c] not in wanted]
+        # each entry a control id, or alternatives `a|b`: the first of them the alert offers
+        for c in r.get("controls") or []:
+            pick = next((x for x in str(c).split("|") if x in offered), None)
+            if pick is not None and offered[pick] not in wanted:
+                wanted.append(offered[pick])
         start = max(self.free_at, t)
         for c in wanted:
             self.followups.append(_Task("control", task.key, start, start + self.hk["control"], card=now,
@@ -680,7 +686,14 @@ class CarefulArm(Arm):
                                         rule=r["name"], path=str(c.get("path"))))
             start += self.hk["control"]
         out: list[Action] = []
-        if r.get("ack", not wanted) and "ack" in offered:
+        if r.get("ack", not wanted) and "ack" in offered and wanted:
+            # acknowledged once its controls are taken: the card stays open while the person acts
+            # on it, so what waits on the decision (rules 26: orders at a hub closed by its
+            # weather) waits until it is made. The record carries the read's time.
+            self.followups.append(_Task("ack", task.key, start, start, card=now, reason=reason, rule=r["name"],
+                                        body={"read_s": self.hk["alert"], "read_started_s": task.start,
+                                              "read_due_s": task.due}))
+        elif r.get("ack", not wanted) and "ack" in offered:
             out.append(Action("ack", task.key, reason=reason, handling_s=self.hk["alert"], card=now,
                               extra={**extra, "rule": r["name"]}))
         elif not wanted:
@@ -689,16 +702,28 @@ class CarefulArm(Arm):
         return out
 
     def _recommended_controls(self, inbox: dict, aid: str, offered: dict[str, dict]) -> list[dict]:
-        """The controls the officer recommended for an alert (`recommended_plays` naming
-        `alert:<id>`), as the alert offers them."""
+        """The controls the officer recommended for an alert, as the alert offers them: its plays
+        (`recommended_plays` naming `alert:<id>`, matched by kind and, where it names one, scope),
+        then a vehicle's action its recommendation's first line names as `[id]`."""
         out = []
         for r in inbox.get("recommended_plays") or []:
             if not isinstance(r, dict) or r.get("incident") != f"alert:{aid}":
                 continue
             for c in offered.values():
-                if (c.get("body") or {}).get("kind") == r.get("kind") and c not in out:
-                    out.append(c)
-                    break
+                body = c.get("body") or {}
+                if body.get("kind") != r.get("kind") or c in out:
+                    continue
+                if r.get("scope") is not None and body.get("scope") != r.get("scope"):
+                    continue
+                out.append(c)
+                break
+        alert = next((a for a in inbox.get("alerts") or [] if isinstance(a, dict) and str(a.get("id")) == aid), None)
+        tri = (alert or {}).get("triage") or {}
+        line = str(tri.get("recommendation") or "").splitlines()[:1] if isinstance(tri, dict) else []
+        for cid in re.findall(r"\[([a-z_]+)\]", line[0] if line else ""):
+            c = offered.get(cid)
+            if c is not None and c not in out and c.get("path") != "/api/plays":
+                out.append(c)
         return out
 
     # ---- the play ----
@@ -778,6 +803,13 @@ class CarefulArm(Arm):
                 if cur.kind == "alert":
                     out.extend(self._answer_alert(cur, inbox, t))
                     continue
+                if cur.kind == "ack":
+                    read = cur.body or {}
+                    out.append(Action("ack", cur.key, reason=cur.reason, handling_s=float(read.get("read_s") or 0.0),
+                                      card=cur.card, extra={"started_s": read.get("read_started_s"),
+                                                            "due_s": read.get("read_due_s"), "acked_s": cur.due,
+                                                            "table": self.table["name"], "rule": cur.rule}))
+                    continue
                 if cur.kind == "control":
                     self.counts["controls"] += 1
                     out.append(Action("control", cur.key, reason=cur.reason, handling_s=spent, card=cur.card,
@@ -812,7 +844,7 @@ class CarefulArm(Arm):
             if self.followups:
                 nxt = self.followups.pop(0)
                 nxt.start = max(self.free_at, t)
-                nxt.due = nxt.start + self.hk["control"]
+                nxt.due = nxt.start + (0.0 if nxt.kind == "ack" else self.hk["control"])
                 self.current = nxt
                 continue
             task = self._alert_task(inbox, t)

@@ -86,7 +86,7 @@ lift = "wind"
 recall = false
 reason = "a weather pattern at one hub: one standing decision instead of one per order"
 
-# Decision rules 25: the alerts that ask for a decision, each read in `alert` seconds and each
+# Decision rules 25 and 26: the alerts that ask for a decision, each read in `alert` seconds and each
 # control taken in `control` seconds (policy [console] script_handling_s). The controls are the
 # ones the alert offers, by id, in this order; those it does not offer are skipped.
 [[alert]]
@@ -126,11 +126,26 @@ ack = true
 reason = "back soon by its own estimate: keep flying on the packs it has rather than move everything"
 
 [[alert]]
+name = "pack-weaker-than-its-gauge"
+kinds = ["pack_suspect"]
+controls = ["stand_down_pack_batch", "stand_down_vehicle"]
+ack = true
+reason = "a pack holds less than its gauge says: pull its batch from service before another comes down on one"
+
+[[alert]]
 name = "area-ahead"
 kinds = ["restriction_ahead"]
-controls = ["deliver"]
+controls = ["deliver|home"]
 ack = false
-reason = "send it round: its new route is planned clear of the area"
+reason = "send it round: its new route is planned clear of the area (home when its drop point is inside it)"
+
+[[alert]]
+name = "landed-away-on-its-pack"
+kinds = ["landed_away"]
+causes = ["battery"]
+controls = ["hold"]
+ack = false
+reason = "its battery failsafe set it down: keep it for the crew rather than fly it on that pack"
 
 [[alert]]
 name = "landed-away"

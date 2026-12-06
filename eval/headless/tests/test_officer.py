@@ -14,8 +14,8 @@ from pathlib import Path
 import pytest
 
 from eval.headless.arms import ScriptArm
-from eval.headless.officer import (FAKE_RECOMMEND_HELD, HeadlessOfficer, Intervals, OfficerConfig, fake_verdict,
-                                   label, own_time, parse_label, waiting_items)
+from eval.headless.officer import (FAKE_RECOMMEND_HELD, HeadlessOfficer, Intervals, OfficerConfig, fake_alert_advice,
+                                   fake_verdict, label, own_time, parse_label, waiting_items)
 from eval.headless.latency import Latency
 from eval.headless.run import PY, RunConfig, Stepper, resolve_binary, run_episode
 from watch.backend import Turn
@@ -290,6 +290,27 @@ def test_what_the_fake_officer_does():
     assert v == {"item": "intent:3", "verdict": "escalated", "note": v["note"], "recommendation": FAKE_RECOMMEND_HELD}
 
 
+def test_the_fake_officers_rule_table_for_decision_alerts():
+    def ctl(cid, path="/api/plays", **body):
+        return {"id": cid, "path": path, "body": body}
+    down = {"id": "down:1", "kind": "vehicle_down", "cause": "fault",
+            "controls": [ctl("closure", kind="closure"), ctl("stand_down_release", kind="stand_down", scope={"release": "4.2.1"}),
+                         ctl("ground_stop", kind="ground_stop"), ctl("ack", path="/api/alerts/down:1/ack")]}
+    plays, line = fake_alert_advice(down)
+    assert [c["id"] for c in plays] == ["closure", "stand_down_release"], "the batch one is not offered; no ground stop"
+    assert "[closure] [stand_down_release]" in line
+    hub = {"id": "hub:a", "kind": "hub_outage", "restore_in_s": 600,
+           "controls": [ctl("divert_hub", kind="divert", to="hub-b"), ctl("divert_courier", kind="divert", to="courier")]}
+    assert fake_alert_advice(hub)[0] == [], "back soon by its estimate: keep flying"
+    plays, _ = fake_alert_advice({**hub, "id": "hub:a#2", "restore_in_s": 5400})
+    assert [c["id"] for c in plays] == ["divert_hub"], "the estimate slipped: move the work"
+    landed = {"id": "landed:3", "kind": "landed_away", "cause": "battery",
+              "controls": [ctl("hold", path="/api/vehicles/3/hold"), ctl("deliver", path="/api/vehicles/3/deliver")]}
+    plays, line = fake_alert_advice(landed)
+    assert plays == [] and line.endswith("[hold] (fake officer)"), "a vehicle's action is named, not recommended as a play"
+    assert fake_alert_advice({"id": "z", "kind": "not_moving"}) == ([], None)
+
+
 # ---- the model officer's accounting, with a stand-in CLI ----------------------------------------
 
 class SlowRunner:
@@ -495,8 +516,10 @@ def test_the_fake_officer_over_a_real_episode(tmp_path):
     for d in lines(out / "decisions.jsonl"):
         assert (d["card"].get("triage") or {}).get("stage") in ("escalated", "untriaged", "bypassed")
     # and the console's views of what the person handled
+    # (a decide view for every decision sent, the ones the engine voided at approval as the world
+    # had moved on included: the person decided them)
     views = [e for e in audit if e["type"] == "operator.view"]
-    decided = [d for d in lines(out / "decisions.jsonl") if d["status"] == 200]
+    decided = [d for d in lines(out / "decisions.jsonl") if d["status"] == 200 or (d["status"] == 409 and d["action"] == "approve")]
     assert len([v for v in views if v["view"]["event"] == "decide"]) == len(decided)
     assert all(v["operator"] == "op-script" for v in views)
     assert run["views"]["refused"] == {}

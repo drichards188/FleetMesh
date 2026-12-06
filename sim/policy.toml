@@ -117,10 +117,13 @@ held = 60              # an order waiting for a person (a model's turn takes ten
 alert = 90
 before_expiry_s = 15   # an order reaches the person at least this long before its approval expires
 
-# straight to the person, never held for the officer
+# straight to the person, never held for the officer. A vehicle held short of an area
+# (restriction_ahead) goes by the officer, as one landed away does (2026-12-06): its choice is a
+# vehicle's action (round, wait, home), which the officer can name only in its verdict
+# (agents/watch/prompt.md); the vehicle holds where it is meanwhile
 [officer.bypass]
 kinds = ["land_now", "abort"]                              # their approval expires in 30 s
-alerts = ["damaged", "node_reported_again", "silent_long", "vehicle_down", "hub_outage", "restriction_ahead"]
+alerts = ["damaged", "node_reported_again", "silent_long", "vehicle_down", "hub_outage"]
 severity = []
 
 # what the officer may settle without the person; anything else it may only pass on. The notices

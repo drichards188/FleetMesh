@@ -118,6 +118,65 @@ FAKE_PLAY_WHY = ("fake officer: {n} items of one weather cause at {hub} in ten m
                  "- codes {codes}\n- not read: a ground stop is this stand-in's answer to every weather pattern")
 # the families the fake officer answers with a play (a ground stop), pattern-first
 FAKE_PLAY_FAMILIES = ("weather",)
+# The fake officer's rule table for the alerts that ask the person to decide (decision rules 25 and
+# 26): the first rule an alert matches gives the controls it recommends, by the alert's own control
+# ids, those it offers, in order. A stand-in for judgement written from what each control is for
+# (agents/watch/prompt.md), never from a scenario's reference answers. A play (closure, stand-down,
+# divert, ground stop) is recommended with `recommend_play` on `alert:<id>`; a vehicle's action
+# (send it round, fly it on, keep it for the crew) is named in the recommendation's first line as
+# `[id]`, which a follower reads (eval/headless/arms.py `careful-follows`).
+FAKE_ALERT_RULES: tuple[dict, ...] = (
+    {"kinds": ("vehicle_down",), "causes": ("impact",), "controls": ("closure",),
+     "line": "Close round where it came down: it hit something, people may be near"},
+    {"kinds": ("vehicle_down",), "controls": ("closure", "stand_down_release", "stand_down_batch"),
+     "line": "Close round it and stand down its release and batch: the others may share the fault"},
+    {"kinds": ("hub_weather",), "controls": ("ground_stop", "divert_courier"),
+     "line": "Bring the hub's drones home and send what waits by courier until it clears"},
+    {"kinds": ("hub_outage",), "longer_than_s": 900.0, "controls": ("divert_hub",),
+     "line": "Move the hub's parcels and drones: its estimate is longer than its packs last"},
+    {"kinds": ("hub_outage",), "controls": (),
+     "line": "Keep flying on the packs it has: back soon by its own estimate"},
+    {"kinds": ("pack_suspect",), "controls": ("stand_down_pack_batch", "stand_down_vehicle"),
+     "line": "Pull the pack batch: the others may hold less than their gauges say"},
+    {"kinds": ("restriction_ahead",), "controls": ("deliver|home",),
+     "line": "Send it round, its new way planned clear of the area; home if its drop is inside it"},
+    {"kinds": ("landed_away",), "causes": ("battery",), "controls": ("hold",),
+     "line": "Keep it for the recovery crew: its pack set it down"},
+    {"kinds": ("landed_away",), "controls": ("deliver",),
+     "line": "Fly it on once its navigation is trusted"},
+)
+FAKE_ALERT_WHY = "{line}\n- fake officer: its rule for {kind} alerts, from the alert's facts alone"
+
+
+def fake_alert_rule(alert: dict) -> dict | None:
+    """The first of [`FAKE_ALERT_RULES`] an alert matches (None: no rule)."""
+    for r in FAKE_ALERT_RULES:
+        if alert.get("kind") not in r["kinds"]:
+            continue
+        if "causes" in r and alert.get("cause") not in r["causes"]:
+            continue
+        # a hub out longer than this by its own estimate (none given: longer)
+        est = alert.get("restore_in_s")
+        if "longer_than_s" in r and isinstance(est, (int, float)) and est <= r["longer_than_s"]:
+            continue
+        return r
+    return None
+
+
+def fake_alert_advice(alert: dict) -> tuple[list[dict], str | None]:
+    """What the fake officer recommends for an alert: the plays to recommend (the controls, each
+    by `recommend_play` with its body) and its recommendation's first line, every control named
+    as `[id]`."""
+    r = fake_alert_rule(alert)
+    if r is None:
+        return [], None
+    offered = {str(c.get("id")): c for c in alert.get("controls") or [] if isinstance(c, dict)}
+    # each a control id, or alternatives `a|b`: the first of them the alert offers
+    picks = [next((x for x in c.split("|") if x in offered), None) for c in r["controls"]]
+    taken = [offered[c] for c in picks if c is not None]
+    plays = [c for c in taken if c.get("path") == "/api/plays"]
+    ids = " ".join(f"[{c.get('id')}]" for c in taken)
+    return plays, f"{r['line']} {ids}".strip() + " (fake officer)"
 
 
 def base_kind(officer: str) -> str:
@@ -346,6 +405,7 @@ class HeadlessOfficer:
         self.n = 0
         self.wake_deadlines: dict[str, float] = {}
         self.fake_done: set[str] = set()
+        self.fake_recs: set[tuple[str, str]] = set()  # (alert, control body) it recommended
         self._deferred_logged = False
         self.rulings = Rulings(cfg.repeat_window_s)
         self.totals: dict[str, Any] = {
@@ -750,6 +810,30 @@ class HeadlessOfficer:
                     line = "a play is in force at its hub"
                 for k in inc.get("waiting") or []:
                     pattern[str(k)] = FAKE_RECOMMEND_PATTERN.format(incident=iid, play=line)
+        # decision rules 25 and 26: the controls it recommends for each decision alert in its view,
+        # before any verdict (the person's card leads with them): those waiting for it, and those
+        # the policy sends straight to the person (`[officer.bypass]`), which it may still advise on
+        advice: dict[str, str] = {}
+        for a in view.get("alerts") or []:
+            if not isinstance(a, dict) or a.get("kind") in self.handle_alerts or a.get("acked"):
+                continue
+            tri = a.get("triage") if isinstance(a.get("triage"), dict) else {}
+            item = str(tri.get("item") or f"alert:{a.get('id')}")
+            if item in self.fake_done:
+                continue
+            plays, line = fake_alert_advice(a)
+            for c in plays:
+                body = c.get("body") or {}
+                key = (str(a.get("id")), json.dumps(body, sort_keys=True))
+                if key in self.fake_recs:
+                    continue
+                why = FAKE_ALERT_WHY.format(line=line, kind=a.get("kind"))
+                out = yield ("recommend_play", {"incident": f"alert:{a.get('id')}", "kind": body.get("kind"),
+                                                "control": body, "why": why})
+                if not (out or {}).get("is_error") and "protocol_error" not in (out or {}):
+                    self.fake_recs.add(key)
+            if line:
+                advice[item] = line
         for item, cls, kind in items:
             # the bridge's view (decision/mod.rs `inbox_json`) marks an alert the officer handled
             # as with_officer again; the fake remembers its own verdicts and does not repeat one
@@ -758,6 +842,8 @@ class HeadlessOfficer:
             v = fake_verdict(item, cls, kind, self.handle_alerts)
             if v["verdict"] == "escalated" and item in pattern:
                 v["recommendation"] = pattern[item]
+            elif v["verdict"] == "escalated" and item in advice:
+                v["recommendation"] = advice[item]
             out = yield ("triage_item", v)
             if not (out or {}).get("is_error") and "protocol_error" not in (out or {}):
                 self.fake_done.add(item)
