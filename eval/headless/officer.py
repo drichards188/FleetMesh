@@ -36,6 +36,18 @@ the person. Here the same officer runs beside any operator arm, so that "the per
     fake-instant
            the same fake on the old instant charge (a check of its rules, never a result).
 
+Where the fake differs from the model officer's prompt (agents/watch/prompt.md), as of 2026-12-06,
+so a fake result is read for what it is: it posts no situation summary; it names no odd ones out
+in a pattern (an item of another cause at the hub, or an urgent parcel, gets the pattern's line
+like the rest, where the prompt keeps an urgent parcel outside any play); it turns a held order
+down without reading its `stake` (the prompt escalates instead when a cut-off is near and the miss
+large); it reads no order's detail, so every escalation it makes without a rule is "Not read:";
+and it settles every notice the policy lets it settle without weighing whether the facts can be
+trusted (the prompt's fourth test). What it does as the prompt says: settle the policy's notices,
+look up the parcel before settling a failed delivery and escalate an urgent or medical one, turn
+down only for the policy's codes and never an urgent parcel or a last try, soonest deadline
+first, one play per pattern from its table, the controls its rule table names on decision alerts.
+
 The run's group is the arm with the officer named (`label`): `ai+officer`, `silent+officer`,
 `approve-all+fake-officer`; run.json's `arm` is that label (eval/measure groups by variant and
 arm), `operator_arm` the operator's arm, and `officer` what the officer was.
