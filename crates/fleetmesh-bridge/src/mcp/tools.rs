@@ -501,7 +501,9 @@ pub fn tools() -> Vec<Tool> {
                  this); alerts raised and cleared; intents created or changed state (yours \
                  marked mine); new vehicle events; and, with a watch officer on watch, Inbox \
                  items that came to it for triage (triage.item: give each a verdict with \
-                 triage_item before its deadline_t) or left it without one (triage.gone). \
+                 triage_item before its deadline_t; one with advise: true is the person's \
+                 already, and your escalated verdict on it is your advice) or left it without \
+                 one (triage.gone). \
                  Pass the cursor of your last answer as \
                  since; the first call (no since) answers a cursor to start from, and a \
                  cursor of an earlier bridge answers reset. Changes are seen between reads \

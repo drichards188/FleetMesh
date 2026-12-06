@@ -139,14 +139,36 @@ marginal = "stop"
 # to the person with its recommendation. An item it has not triaged by its deadline reaches the
 # person anyway, marked untriaged, and everything it held does when it goes quiet. With no officer
 # running, nothing changes. The officer approves nothing: an order it holds stays pending as before.
+#
+# Rules 28 (policy schema 12, docs/design/disruptions.md section 8.9): what the officer could only
+# pass on (an alert outside [officer.handle], an order it may not turn down) goes to the person at
+# once and the officer's verdict on it is advice shown when it comes, so only what the officer can
+# settle waits for it. The timings are set from the measured turn (2026-12-06, the AI officer's
+# headless runs: median 36 to 43 s, 90th percentile 95 to 127 s): a deadline shorter than the
+# drivers' batching wait plus a slow turn released most items untriaged (60 s for an order with a
+# 20 s batch and a 95 to 127 s turn). Judgements, each:
+# - deadline_s.held 150: a 20 s batch plus a slow turn (127 s), and the order still reaches the
+#   person before_expiry_s before its approval expires (a delivery's 300 s);
+# - deadline_s.alert 300: a 60 s batch plus a slow turn, twice over (what waits is a notice);
+# - answer_within_s 240: an officer that polls but has not acted within this long of an item it
+#   holds is off watch until it acts (a stuck turn, a model that never answers), so its items go
+#   to the person rather than wait out every deadline;
+# - [officer.wake]: the drivers gather held orders 20 s and alerts 60 s before a turn, and start
+#   one 130 s (a slow turn) before the earliest deadline whatever they have gathered.
 [officer]
 agent = "agent-watch"
 absent_after_s = 20
+answer_within_s = 240
 
 [officer.deadline_s]
-held = 60              # an order waiting for a person (a model's turn takes tens of seconds)
-alert = 90
+held = 150             # an order waiting for a person (rules 28: a batch and a slow turn)
+alert = 300
 before_expiry_s = 15   # an order reaches the person at least this long before its approval expires
+
+[officer.wake]
+batch_held_s = 20
+batch_alert_s = 60
+lead_s = 130
 
 # straight to the person, never held for the officer. A vehicle held short of an area
 # (restriction_ahead) goes by the officer, as one landed away does (2026-12-06): its choice is a

@@ -486,6 +486,14 @@ impl Policy {
         {
             p.visibility_as_group = None;
         }
+        // rules 28: the officer's answer time and the drivers' batching, keys older rules never
+        // had
+        if !self.rules.at_least(crate::rules::OFFICER_ADVISES_SINCE)
+            && let Some(o) = self.officer.as_mut()
+        {
+            o.answer_within_s = None;
+            o.wake = None;
+        }
         // rules 28: a stand-down's own longest life, a key older rules never had (theirs lasted
         // `max_s`, as every play)
         if !self.rules.at_least(crate::rules::ALERT_CONTROLS_SINCE)

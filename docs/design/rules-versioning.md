@@ -239,7 +239,11 @@ retried, a suspect vehicle held and released, an expired play raised again and a
 lost-link pattern's ground stop), a card held short of an area closes once a recall took its
 vehicle home, a person's own closure sends round it vehicles whose drop is outside it, and a
 stand-down lasts up to `[plays] stand_down_max_s`, a policy key dropped under older rules and
-found by its marker (`policy.plays.stand_down_max_s`).
+found by its marker (`policy.plays.stand_down_max_s`). `OFFICER_ADVISES_SINCE`: what the watch
+officer cannot settle goes to the person at once, its advice after (`officer::route_under`, which
+replay re-derives under the log's rules; an escalation on an advised item is accepted), presence
+is read from its answers as well as its polls, and the policy grows `[officer] answer_within_s`
+and `[officer.wake]`, dropped under older rules and found by their markers.
 Replay
 flags a log whose version is older than a
 marker it contains (an event that

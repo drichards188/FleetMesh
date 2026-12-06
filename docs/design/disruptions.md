@@ -777,3 +777,18 @@ it), and raises a card only for one whose drop point is inside; an alert id with
 outage) is escaped in its controls' paths (from `SILENT_SIGNALS_SINCE`). A stand-down lasts up to
 `[plays] stand_down_max_s` (86400 s: a fault's stand-down lasts until its vehicles are inspected,
 which in any run means until a person lifts it), and a stand-down adopted without a time takes it.
+
+**The officer delays nothing it cannot settle** (`OFFICER_ADVISES_SINCE`; the audit's B6, B8).
+An item the officer could only pass on (an alert outside `[officer.handle] alerts`, an order it
+may not turn down) goes to the person at once, routed with `advise`; the officer's escalation on
+it is advice the card shows when it comes (replay accepts an escalation, and only that, on such an
+item). So only what it can settle (notices, the turn-downs) waits for it, and the deadlines are
+set for those from the measured turn (median 36 to 43 s, 90th percentile 95 to 127 s; judgements):
+an order 150 s (a 20 s batch and a slow turn, still `before_expiry_s` ahead of a delivery's 300 s
+expiry), an alert 300 s (a 60 s batch and a slow turn, twice). Under rules 27 an order's 60 s was
+shorter than a batch and a slow turn, so most reached the person untriaged after the full wait.
+Presence is read from answers as well as polls: an officer that holds an item and makes no call
+but its change feed's poll for `[officer] answer_within_s` (240 s) is off watch, its items the
+person's, until it acts again; polls alone kept a stuck officer on watch. The drivers' batching
+is the policy's `[officer.wake]` (gather orders 20 s and alerts 60 s; start a turn 130 s, a slow
+turn, before the earliest deadline), which the drivers read from `get_policy`.

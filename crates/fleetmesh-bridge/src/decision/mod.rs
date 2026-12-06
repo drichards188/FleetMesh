@@ -2454,6 +2454,15 @@ impl Decision {
         }
     }
 
+    /// Rules 28: the watch officer acted (an MCP call other than its change feed's poll): what
+    /// keeps it on watch while it holds an item ([`fleetmesh_decide::OFFICER_ADVISES_SINCE`]).
+    pub fn agent_acted(&self, agent: &fleetmesh_decide::AgentId) {
+        let officer = self.lock().engine.policy().officer.as_ref().map(|o| o.agent.clone());
+        if officer.as_deref() == Some(agent.as_str()) {
+            self.triage.lock().unwrap_or_else(|e| e.into_inner()).acted(clock::wall());
+        }
+    }
+
     /// The watch officer's verdict on an item it holds (rules 7, docs/design/watch-officer.md
     /// section 4): logged, or refused with why.
     pub fn triage_verdict(&self, by: &fleetmesh_decide::AgentId, item: &str, mut v: triage::VerdictIn) -> Result<Value, String> {
@@ -2509,7 +2518,7 @@ impl Decision {
             .collect();
         let events = {
             let mut t = self.triage.lock().unwrap_or_else(|e| e.into_inner());
-            t.step(&officer, now, clock::wall(), triage::Items { held, alerts: alert_items, left })
+            t.step_under(&officer, Some(&self.rules), now, clock::wall(), triage::Items { held, alerts: alert_items, left })
         };
         for ev in events {
             if let Err(e) = core.engine.record_triage(ev) {

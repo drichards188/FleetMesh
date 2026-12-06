@@ -676,6 +676,10 @@ impl ServerHandler for Handler {
     ) -> Result<CallToolResponse, ErrorData> {
         let agent = self.0.agent(&ctx)?;
         let _busy = self.0.busy(&agent, session_of(&ctx));
+        // rules 28: the watch officer acts in a turn (any call but its change feed's poll)
+        if request.name != "get_changes" {
+            self.0.decision.agent_acted(&agent);
+        }
         let args = request.arguments.unwrap_or_default();
         tools::call(&self.0, &agent, &request.name, args)
             .await

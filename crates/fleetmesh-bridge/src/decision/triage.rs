@@ -40,8 +40,9 @@ pub fn alert_key(id: &str) -> String {
 pub enum Stage {
     /// With the officer until `deadline`.
     Officer { deadline: Time },
-    /// Straight to the person (the policy's bypass).
-    Person { why: String },
+    /// Straight to the person (the policy's bypass; rules 28: `advise`, one the officer could only
+    /// pass on, whose advice it may still give).
+    Person { why: String, advise: bool },
     /// The officer's verdict.
     Decided { verdict: Verdict, note: String, recommendation: Option<String>, intents: Vec<IntentId>, at: Time },
     /// Reached the person without a verdict.
@@ -54,6 +55,8 @@ pub struct Record {
     pub input: TriageInput,
     pub about: Value,
     pub entered: Time,
+    /// When it entered, on the bridge's clock (s): rules 28's presence reads it.
+    pub entered_wall: f64,
     pub stage: Stage,
     /// When the item left the Inbox (the order decided, the alert cleared).
     pub ended: Option<(Time, String)>,
@@ -77,7 +80,9 @@ impl Record {
                 "stage": "escalated", "note": note, "recommendation": recommendation, "intents": intents, "at_t": at.0 as f64 / 1000.0,
             })),
             Stage::Released { why, at } => Some(json!({ "stage": "untriaged", "why": why, "at_t": at.0 as f64 / 1000.0 })),
-            Stage::Person { why } => Some(json!({ "stage": "bypassed", "why": why })),
+            Stage::Person { why, advise: false } => Some(json!({ "stage": "bypassed", "why": why })),
+            // rules 28: the person's at once; the officer's advice follows
+            Stage::Person { why, advise: true } => Some(json!({ "stage": "bypassed", "why": why, "advice": "pending" })),
             _ => None,
         }
     }
@@ -98,7 +103,7 @@ impl Record {
     pub fn json(&self) -> Value {
         let (stage, extra) = match &self.stage {
             Stage::Officer { deadline } => ("with_officer", json!({ "deadline_t": deadline.0 as f64 / 1000.0 })),
-            Stage::Person { why } => ("bypassed", json!({ "why": why })),
+            Stage::Person { why, advise } => ("bypassed", if *advise { json!({ "why": why, "advise": true }) } else { json!({ "why": why }) }),
             Stage::Decided { verdict, note, recommendation, intents, at } => (
                 match verdict {
                     Verdict::Handled => "handled",
@@ -144,6 +149,10 @@ pub struct VerdictIn {
 pub struct Triage {
     /// The officer's last MCP call (wall clock, s).
     last_seen: Option<f64>,
+    /// Rules 28: its last call other than its change feed's poll (wall clock, s), and since when
+    /// it has been off watch for not answering (it comes back once it acts after that).
+    last_acted: Option<f64>,
+    unanswered_since: Option<f64>,
     on_watch: bool,
     /// The items in the Inbox now that triage has a record of.
     active: BTreeMap<String, Record>,
@@ -204,13 +213,52 @@ impl Triage {
         self.last_seen = Some(wall);
     }
 
+    /// Rules 28: the officer acted (an MCP call other than its change feed's poll; wall clock, s).
+    pub fn acted(&mut self, wall: f64) {
+        self.last_acted = Some(wall);
+    }
+
+    /// Rules 28: whether the officer, polling, has left an item it holds unanswered past
+    /// `answer_within_s` (no call but its poll since the item came), or has not acted since it was
+    /// found so: then it is off watch, as an absent one is.
+    fn unanswered(&mut self, p: &OfficerPolicy, wall: f64) -> bool {
+        let Some(within) = p.answer_within_s else { return false };
+        if let Some(since) = self.unanswered_since {
+            if self.last_acted.is_some_and(|a| a >= since) {
+                self.unanswered_since = None;
+            } else {
+                return true;
+            }
+        }
+        let late = self
+            .active
+            .values()
+            .filter(|r| matches!(r.stage, Stage::Officer { .. }))
+            .any(|r| wall - r.entered_wall > f64::from(within) && self.last_acted.is_none_or(|a| a < r.entered_wall));
+        if late {
+            self.unanswered_since = Some(wall);
+        }
+        late
+    }
+
     /// One tick: presence, new items routed, deadlines, items that left. Returns the events to
-    /// log, in order (the caller logs them under the decision lock).
+    /// log, in order (the caller logs them under the decision lock). The tests' (no rules given:
+    /// routed as rules 27 routed).
+    #[cfg(test)]
     pub fn step(&mut self, p: &OfficerPolicy, now: Time, wall: f64, items: Items) -> Vec<EventBody> {
+        self.step_under(p, None, now, wall, items)
+    }
+
+    /// One tick under the run's rules: presence, new items routed, deadlines, items that left; the
+    /// events to log, in order. From rules 28 what the officer cannot settle goes to the person at
+    /// once, and an officer that polls without answering is off watch.
+    pub fn step_under(&mut self, p: &OfficerPolicy, rules: Option<&RulesConfig>, now: Time, wall: f64, items: Items) -> Vec<EventBody> {
         let mut out = Vec::new();
         let agent = AgentId::new(&p.agent);
-        // presence
-        let present = self.last_seen.is_some_and(|s| wall - s <= f64::from(p.absent_after_s));
+        let advises = rules.is_some_and(RulesConfig::officer_advises);
+        // presence (rules 28: by its answers, not its polls alone)
+        let polled = self.last_seen.is_some_and(|s| wall - s <= f64::from(p.absent_after_s));
+        let present = polled && !(advises && self.unanswered(p, wall));
         let mut current: BTreeSet<String> = items.held.iter().chain(items.alerts.iter()).map(|(k, _, _)| k.clone()).collect();
         if present != self.on_watch {
             self.on_watch = present;
@@ -257,13 +305,16 @@ impl Triage {
                 if self.active.contains_key(&k) || self.before_watch.contains(&k) {
                     continue;
                 }
-                let route = fleetmesh_decide::officer::route(p, &input, now);
+                let route = match rules {
+                    Some(r) => fleetmesh_decide::officer::route_under(p, &input, now, r),
+                    None => fleetmesh_decide::officer::route(p, &input, now),
+                };
                 let stage = match &route {
                     Route::Officer { deadline_t } => Stage::Officer { deadline: *deadline_t },
-                    Route::Person { why } => Stage::Person { why: why.clone() },
+                    Route::Person { why, advise } => Stage::Person { why: why.clone(), advise: *advise },
                 };
                 out.push(EventBody::TriageRouted { item: k.clone(), input: input.clone(), route, about: about.clone() });
-                self.active.insert(k.clone(), Record { item: k, input, about, entered: now, stage, ended: None });
+                self.active.insert(k.clone(), Record { item: k, input, about, entered: now, entered_wall: wall, stage, ended: None });
             }
         }
         current.clear();
@@ -311,6 +362,16 @@ impl Triage {
                 format!("{item}: an item is intent:<id> or alert:<id>, as get_inbox's triage.item names it")
             }
         })?;
+        // rules 28: one the person has at once takes the officer's advice: an escalation
+        if matches!(r.stage, Stage::Person { advise: true, .. }) && rules.officer_advises() {
+            if verdict != Verdict::Escalated {
+                return Err(format!("{item} is the person's already: you may only advise them on it (escalate it with your recommendation)"));
+            }
+            if note.trim().is_empty() || recommendation.as_deref().is_none_or(|s| s.trim().is_empty()) {
+                return Err("advice needs a note and a recommendation for the person".into());
+            }
+            return Ok(());
+        }
         if !matches!(r.stage, Stage::Officer { .. }) {
             return Err(format!("{item} is not the officer's to triage (it is {})", r.json()["stage"].as_str().unwrap_or("")));
         }
@@ -348,6 +409,20 @@ impl Triage {
         self.active
             .values()
             .filter_map(|r| match r.stage {
+                // rules 28: one the person has at once, whose advice the officer may give
+                Stage::Person { advise: true, .. } => Some((
+                    r.item.clone(),
+                    json!({
+                        "item": r.item,
+                        "class": r.input.class,
+                        "item_kind": r.input.kind,
+                        "severity": r.input.severity,
+                        "codes": r.input.codes,
+                        "proposed_by": r.input.agent,
+                        "about": r.about,
+                        "advise": true,
+                    }),
+                )),
                 Stage::Officer { deadline } => Some((
                     r.item.clone(),
                     json!({
@@ -375,7 +450,8 @@ impl Triage {
             .chain(self.history.iter())
             .filter(|r| matches!(&r.stage, Stage::Decided { verdict, .. } if *verdict != Verdict::Escalated))
             .count();
-        json!({ "on_watch": self.on_watch, "with_officer": with_officer, "handled": handled })
+        let to_advise = self.active.values().filter(|r| matches!(r.stage, Stage::Person { advise: true, .. })).count();
+        json!({ "on_watch": self.on_watch, "with_officer": with_officer, "handled": handled, "to_advise": to_advise })
     }
 
     /// `GET /api/triage`: every item triaged this run, the open ones first, then the rest newest

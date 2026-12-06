@@ -810,6 +810,22 @@ pub const DOWN_EVIDENCE_SINCE: u32 = 28;
 ///   and found by its marker (`policy.plays.stand_down_max_s`) under an older header.
 pub const ALERT_CONTROLS_SINCE: u32 = 28;
 
+/// Rules 28: the watch officer never delays what it cannot settle (the audit's B6, B8):
+///
+/// - **Straight to the person, advice after.** An item the officer could only pass on (an alert
+///   not in `[officer.handle] alerts`; an order it may not turn down) goes to the person at once
+///   ([`crate::officer::route_under`]: `Route::Person` with `advise`), and the officer's verdict on
+///   it, an escalation only, is its advice, shown on the card when it comes. Replay re-derives the
+///   routing under the log's rules and accepts an escalation on an advised item.
+/// - **Presence by turns, not polls.** The officer that polls but has not acted (any call but its
+///   change feed's poll) within `[officer] answer_within_s` of an item it holds is off watch, as an
+///   absent one is, until it acts again (the bridge's; `triage.watch` logs it).
+/// - **Its timings are the policy's.** `[officer.deadline_s]` is set from the measured turn (median
+///   36 to 43 s, 90th percentile 95 to 127 s), and the drivers' batching waits are the policy's
+///   `[officer.wake]` (logged with the run). Both keys are dropped from the logged policy under
+///   older rules and found by their markers under an older header.
+pub const OFFICER_ADVISES_SINCE: u32 = 28;
+
 
 /// The fields each rules version added to what a log carries: (the version that added it, where
 /// it is). Replay flags a log whose `run.started` claims an older version but that carries one of
@@ -855,6 +871,9 @@ pub const RULES_MARKERS: &[(u32, &str)] = &[
     (PATTERN_LIMITS_SINCE, "policy.plays.visibility_as_group"),
     (SILENT_SIGNALS_SINCE, "policy.alerts"),
     (ALERT_CONTROLS_SINCE, "policy.plays.stand_down_max_s"),
+    (OFFICER_ADVISES_SINCE, "policy.officer.answer_within_s"),
+    (OFFICER_ADVISES_SINCE, "policy.officer.wake"),
+    (OFFICER_ADVISES_SINCE, "triage.routed.route.advise"),
 ];
 
 /// The newest decision rules this build can decide under and replay: [`RULES_VERSION`] itself,
@@ -1077,6 +1096,12 @@ impl RulesConfig {
     /// ([`ALERT_CONTROLS_SINCE`]).
     pub fn alert_controls(&self) -> bool {
         self.at_least(ALERT_CONTROLS_SINCE)
+    }
+
+    /// Rules 28: whether what the watch officer cannot settle goes straight to the person, its
+    /// advice after ([`OFFICER_ADVISES_SINCE`]).
+    pub fn officer_advises(&self) -> bool {
+        self.at_least(OFFICER_ADVISES_SINCE)
     }
 }
 

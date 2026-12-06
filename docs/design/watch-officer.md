@@ -112,6 +112,15 @@ issue, 30 s for a held order, less than `approval.expire_s`; `sim/policy.toml` g
 is spent or it hits a usage limit: nothing waits on a silent officer. An urgent item (a safety
 order, a high-severity alert) bypasses triage and goes straight to the person.
 
+From rules 28 (`OFFICER_ADVISES_SINCE`, disruptions.md section 8.9) the officer delays nothing it
+cannot settle: an alert outside `[officer.handle] alerts` and an order it may not turn down go to
+the person at once (`triage.routed` with `advise`), and its escalation on one is advice the card
+shows when it comes. Presence is read from its answers as well as its polls: an officer that holds
+an item and makes no call but its change feed's poll for `[officer] answer_within_s` is off watch
+until it acts again. The deadlines (`sim/policy.toml`: 150 s for an order, 300 s for an alert)
+and the drivers' batching (`[officer.wake]`) are set from the measured turn (median 36 to 43 s,
+90th percentile 95 to 127 s).
+
 ## 6. The policy
 
 The policy file says what the officer may take, so the limit is the maintainer's, logged at the

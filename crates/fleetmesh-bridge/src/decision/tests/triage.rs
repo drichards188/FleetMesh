@@ -72,11 +72,21 @@ async fn an_alert_goes_to_the_officer_first_and_reaches_the_person_only_as_it_sa
     r.d.tick();
     let v = VerdictIn { verdict: Verdict::Handled, note: "fine".into(), recommendation: None, intents: vec![] };
     assert!(r.d.triage_verdict(&officer(), "alert:nav:7", v).is_err(), "return_failed is not the officer's to settle");
+    // rules 28: what it cannot settle is the person's at once, its advice after
+    let shown = person_sees(&r, "nav:7").expect("the person's at once");
+    assert_eq!((shown["triage"]["stage"].as_str(), shown["triage"]["advice"].as_str()), (Some("bypassed"), Some("pending")), "{shown}");
+    let v = VerdictIn { verdict: Verdict::Escalated, note: "its link is weak there".into(), recommendation: Some("land it where it is [land]".into()), intents: vec![] };
+    r.d.triage_verdict(&officer(), "alert:nav:7", v).expect("its advice");
+    assert_eq!(person_sees(&r, "nav:7").expect("still the person's")["triage"]["stage"], "escalated");
+    issue(&r, "drop_not_clear", "delivery:p-8");
     r.d.agent_seen(&officer());
+    r.d.tick();
+    r.d.agent_acted(&officer());
     let alert_s = r.d.lock().engine.policy().officer.as_ref().expect("[officer]").deadline_s.alert;
     r.clock.advance_ms(i64::from(alert_s) * 1000 + 1_000);
+    r.d.agent_seen(&officer());
     r.d.tick();
-    let shown = person_sees(&r, "nav:7").expect("the deadline passed: the person's");
+    let shown = person_sees(&r, "delivery:p-8").expect("the deadline passed: the person's");
     assert_eq!(shown["triage"]["stage"], "untriaged");
     r.replays();
 }
@@ -195,4 +205,31 @@ async fn a_vehicle_whose_item_is_with_the_officer_does_not_ask_for_the_person() 
     r.d.triage_verdict(&officer(), "alert:delivery:p-9", v).expect("an escalation");
     let (state, why) = row(&r);
     assert_eq!(state, "attention", "passed on: the person's ({why})");
+}
+
+/// Rules 28 (OFFICER_ADVISES_SINCE): an officer that polls but does not answer what it holds
+/// within `answer_within_s` is off watch, its items the person's, until it acts again.
+#[tokio::test(start_paused = true)]
+async fn an_officer_that_polls_without_answering_goes_off_watch_until_it_acts() {
+    let r = rig();
+    r.vehicle(7, Firmware::Copter, "delivery_drone", (LAT, LON));
+    r.d.agent_seen(&officer());
+    r.d.tick();
+    issue(&r, "drop_not_clear", "delivery:p-3");
+    r.d.tick();
+    assert!(person_sees(&r, "delivery:p-3").is_none(), "with the officer");
+    let within = r.d.lock().engine.policy().officer.as_ref().expect("[officer]").answer_within_s.expect("answer_within_s");
+    for _ in 0..=within / 10 {
+        r.clock.advance_ms(10_000);
+        r.d.agent_seen(&officer());
+        r.d.tick();
+    }
+    let shown = person_sees(&r, "delivery:p-3").expect("unanswered: the person's");
+    assert_eq!(shown["triage"]["why"], "officer_absent", "{shown}");
+    assert_eq!(r.d.triage_json()["counts"]["on_watch"], false, "polls alone do not keep it on watch");
+    r.d.agent_acted(&officer());
+    r.d.agent_seen(&officer());
+    r.d.tick();
+    assert_eq!(r.d.triage_json()["counts"]["on_watch"], true, "back once it acts");
+    r.replays();
 }

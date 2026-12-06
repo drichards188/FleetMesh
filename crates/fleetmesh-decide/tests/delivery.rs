@@ -2780,6 +2780,30 @@ mod plays {
         assert!(RulesConfig::default().alert_controls());
     }
 
+    /// Rules 28 (OFFICER_ADVISES_SINCE): the officer's answer time and the drivers' batching are
+    /// logged with the policy from rules 28 only, and a rules 28 log under a rules 27 header is
+    /// found by their markers.
+    #[test]
+    fn rules_28_logs_the_officers_timings_and_their_markers_find_an_older_header() {
+        let r = Rig::new();
+        r.replays();
+        assert!(r.log.text().contains("\"answer_within_s\"") && r.log.text().contains("\"lead_s\""));
+        let text = r.log.text().replacen(
+            &format!("\"rules_version\":{}", fleetmesh_decide::RULES_VERSION),
+            &format!("\"rules_version\":{}", fleetmesh_decide::OFFICER_ADVISES_SINCE - 1),
+            1,
+        );
+        let rep = super::replay_any(&text);
+        for key in ["policy.officer.answer_within_s", "policy.officer.wake"] {
+            assert!(rep.mismatches.iter().any(|m| m.logged == key), "{key}: {:?}", rep.mismatches);
+        }
+        let mut p = Policy::load(&root().join("sim/policy.toml")).expect("policy");
+        p.rules.rules_version = fleetmesh_decide::OFFICER_ADVISES_SINCE - 1;
+        let old = Rig::with_policy(p);
+        assert!(!old.log.text().contains("answer_within_s"));
+        assert!(RulesConfig::default().officer_advises());
+    }
+
     /// Rules 28 (DOWN_EVIDENCE_SINCE) is the bridge's, logged by value (a `down` event's `cause`
     /// and `over_people`): the engine's own decisions do not change, so a log under it replays clean;
     /// the default rules read the evidence, rules 27 did not.

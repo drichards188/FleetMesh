@@ -1323,6 +1323,17 @@ fn replay_inner<S: AsRef<str>>(
                         format!("absent before rules {}", crate::rules::PATTERN_LIMITS_SINCE),
                     );
                 }
+                // rules 28: the officer's answer time and the drivers' batching, keys rules 27 did
+                // not have
+                if !p.rules.at_least(crate::rules::OFFICER_ADVISES_SINCE)
+                    && let Some(o) = p.officer.as_ref()
+                {
+                    for (key, there) in [("policy.officer.answer_within_s", o.answer_within_s.is_some()), ("policy.officer.wake", o.wake.is_some())] {
+                        if there {
+                            bad(&mut r, e, None, "a field newer than the log's rules version (rules markers)", key.into(), format!("absent before rules {}", crate::rules::OFFICER_ADVISES_SINCE));
+                        }
+                    }
+                }
                 // rules 28: a stand-down's own longest life, a key rules 27 did not have
                 if !p.rules.at_least(crate::rules::ALERT_CONTROLS_SINCE) && p.plays.as_ref().is_some_and(|x| x.stand_down_max_s.is_some()) {
                     bad(
@@ -5526,6 +5537,8 @@ struct TriageCheck {
     absent_at: Option<Time>,
     /// the items the officer holds: their inputs and deadlines
     open: BTreeMap<String, (crate::officer::TriageInput, Time)>,
+    /// rules 28: the items the person has at once whose advice the officer may still give
+    advised: BTreeSet<String>,
 }
 
 /// How late past its deadline a held item may be released: the bridge releases on its one-second
@@ -5601,12 +5614,18 @@ impl TriageCheck {
                 if self.open.contains_key(item) {
                     problem("an item routed again while the officer still held it", item.clone(), String::new());
                 }
-                let want = crate::officer::route(officer, input, e.t);
+                let want = crate::officer::route_under(officer, input, e.t, &pol.rules);
                 if &want != route {
                     problem("triage routing differs", json(route), json(&want));
                 }
-                if let crate::officer::Route::Officer { deadline_t } = route {
-                    self.open.insert(item.clone(), (input.clone(), *deadline_t));
+                match route {
+                    crate::officer::Route::Officer { deadline_t } => {
+                        self.open.insert(item.clone(), (input.clone(), *deadline_t));
+                    }
+                    crate::officer::Route::Person { advise: true, .. } => {
+                        self.advised.insert(item.clone());
+                    }
+                    _ => {}
                 }
             }
             EventBody::TriageVerdict { item, by, verdict, .. } => {
@@ -5615,6 +5634,13 @@ impl TriageCheck {
                 }
                 if !self.on_watch {
                     problem("a triage verdict while the officer was off watch", item.clone(), String::new());
+                }
+                // rules 28: its advice on an item the person has at once: an escalation, once
+                if self.advised.remove(item) {
+                    if *verdict != Verdict::Escalated {
+                        problem("a triage verdict outside what the policy lets the officer do", format!("{verdict:?} on {item}"), "an escalation (advice) on an item the person has".into());
+                    }
+                    return out;
                 }
                 match self.open.remove(item) {
                     None => problem("a triage verdict on an item the officer did not hold", item.clone(), String::new()),

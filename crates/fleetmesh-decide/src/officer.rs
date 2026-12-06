@@ -35,6 +35,35 @@ pub struct OfficerPolicy {
     pub bypass: Bypass,
     #[serde(default)]
     pub handle: Handle,
+    /// Rules 28 ([`crate::rules::OFFICER_ADVISES_SINCE`]): the officer that polls but has not acted
+    /// within this long of an item it holds is off watch until it acts again, s (absent: polls
+    /// alone keep it on watch, as under older rules).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer_within_s: Option<u32>,
+    /// Rules 28: how the drivers batch the officer's turns (absent: the drivers' own).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wake: Option<Wake>,
+}
+
+/// `[officer.wake]` (rules 28): how long a driver gathers items before it starts the officer's
+/// turn, and how long before the earliest deadline it starts one whatever it has gathered, s. The
+/// drivers (agents/watch/wake.py, eval/headless/officer.py) read them from `get_policy`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Wake {
+    /// Gather held orders this long after the first arrives.
+    pub batch_held_s: u32,
+    /// Gather alerts this long after the first arrives.
+    pub batch_alert_s: u32,
+    /// Start a turn this long before the earliest deadline among the items gathered: at least a
+    /// slow turn's length, or the deadline passes during it.
+    pub lead_s: u32,
+}
+
+impl Default for Wake {
+    fn default() -> Self {
+        Wake { batch_held_s: 20, batch_alert_s: 60, lead_s: 130 }
+    }
 }
 
 fn default_agent() -> String {
@@ -141,6 +170,9 @@ impl OfficerPolicy {
         if self.absent_after_s == 0 {
             return Err("officer.absent_after_s must be > 0".into());
         }
+        if self.answer_within_s == Some(0) {
+            return Err("officer.answer_within_s must be > 0".into());
+        }
         if self.deadline_s.held == 0 || self.deadline_s.alert == 0 {
             return Err("officer.deadline_s.held and .alert must be > 0".into());
         }
@@ -194,12 +226,48 @@ pub struct TriageInput {
 #[serde(tag = "route", rename_all = "snake_case")]
 pub enum Route {
     Officer { deadline_t: Time },
-    Person { why: String },
+    /// Rules 28: `advise`: the officer could only pass it on, so it is the person's at once and
+    /// the officer's verdict on it (an escalation) is advice shown when it comes.
+    Person {
+        why: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        advise: bool,
+    },
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+/// Rules 28: whether the officer could settle an item itself (mark an alert handled, or have the
+/// dispatcher withdraw an order it may turn down), rather than only pass it on.
+pub fn can_settle(p: &OfficerPolicy, item: &TriageInput, rules: &crate::rules::RulesConfig) -> bool {
+    match item.class {
+        ItemClass::Alert => p.handle.alerts.contains(&item.kind),
+        ItemClass::Held => {
+            let t = &p.handle.turn_down;
+            item.agent.as_deref() == Some(DISPATCHER) && t.kinds.contains(&item.kind) && !SAFETY_KINDS.contains(&item.kind.as_str()) && t.allows_codes(&item.codes, rules)
+        }
+    }
+}
+
+/// [`route`] under the run's rules: from rules 28 ([`crate::rules::OFFICER_ADVISES_SINCE`]) an
+/// item the officer could only pass on goes to the person at once, its advice after.
+pub fn route_under(p: &OfficerPolicy, item: &TriageInput, now: Time, rules: &crate::rules::RulesConfig) -> Route {
+    let r = route(p, item, now);
+    if rules.officer_advises() && matches!(r, Route::Officer { .. }) && !can_settle(p, item, rules) {
+        let what = match item.class {
+            ItemClass::Alert => format!("the officer may not settle a {} alert", item.kind),
+            ItemClass::Held => format!("the officer may not turn this {} order down", item.kind),
+        };
+        return Route::Person { why: format!("{what}: the person's at once, its advice after"), advise: true };
+    }
+    r
 }
 
 /// Where an item that appeared at `now` goes (docs/design/watch-officer.md sections 2 and 5).
 pub fn route(p: &OfficerPolicy, item: &TriageInput, now: Time) -> Route {
-    let person = |why: String| Route::Person { why };
+    let person = |why: String| Route::Person { why, advise: false };
     match item.class {
         ItemClass::Held => {
             if p.bypass.kinds.contains(&item.kind) {
@@ -292,6 +360,26 @@ mod tests {
 
     fn alert(kind: &str, severity: &str) -> TriageInput {
         TriageInput { class: ItemClass::Alert, kind: kind.into(), severity: Some(severity.into()), source: None, agent: None, codes: vec![], expires_t: None }
+    }
+
+    /// Rules 28 (OFFICER_ADVISES_SINCE): what the officer could only pass on is the person's at
+    /// once, its advice after; what it can settle waits for it as before; rules 27 sent both to it.
+    #[test]
+    fn what_the_officer_cannot_settle_goes_to_the_person_at_once_from_rules_28() {
+        let p = policy();
+        let now = Time::from_secs(1000);
+        let r28 = crate::rules::RulesConfig { rules_version: crate::rules::OFFICER_ADVISES_SINCE, ..Default::default() };
+        let r27 = crate::rules::RulesConfig { rules_version: crate::rules::OFFICER_ADVISES_SINCE - 1, ..Default::default() };
+        let failed = alert("return_failed", "high");
+        assert!(matches!(route_under(&p, &failed, now, &r28), Route::Person { advise: true, .. }));
+        assert!(matches!(route_under(&p, &failed, now, &r27), Route::Officer { .. }));
+        assert!(matches!(route_under(&p, &alert("drop_not_clear", "medium"), now, &r28), Route::Officer { .. }), "a notice it settles");
+        assert!(matches!(route_under(&p, &held("deliver", "agent", Some(1300)), now, &r28), Route::Officer { .. }), "an order it may turn down");
+        let other = TriageInput { codes: vec!["WX_GUST_LIMIT_MARGINAL".into()], ..held("deliver", "agent", Some(1300)) };
+        assert!(matches!(route_under(&p, &other, now, &r28), Route::Person { advise: true, .. }), "one it may not turn down");
+        let logged = serde_json::to_value(route_under(&p, &failed, now, &r28)).expect("json");
+        assert_eq!(logged["advise"], true);
+        assert!(serde_json::to_value(route(&p, &failed, now)).expect("json").get("advise").is_none(), "older logs unchanged");
     }
 
     #[test]

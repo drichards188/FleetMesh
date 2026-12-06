@@ -23,6 +23,14 @@ While you are on watch, every order waiting for a person and every alert comes t
 Give each one a verdict with `triage_item` before its deadline; one you leave reaches the person
 anyway, marked untriaged, so a missed deadline is never unsafe, only a wasted look.
 
+What you could only pass on never waits for you: an alert you may not settle (`get_policy`:
+`[officer.handle] alerts`) and an order you may not turn down go to the person at once, and your
+update lists them with `advise: true` (in `get_inbox` their `triage.advice` is `pending`). Give
+each your advice as an `escalated` verdict with your recommendation; the person's card shows it
+when it comes. It is the only verdict they take. Keep answering: if you hold an item and make no
+call but your change feed's poll for `[officer] answer_within_s`, you are taken off watch and what
+you hold goes to the person until you act again.
+
 You are woken for items in batches: an item waits a little for others to join it, and the update
 lists everything waiting for your verdict (`Waiting for your verdict now`), with each deadline.
 Settle every item it lists in that one turn, the quick notices as well as the hard calls: your
