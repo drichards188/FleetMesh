@@ -282,7 +282,9 @@ replay finds under an older header. `CLOSURE_HOLDS_DROPS_SINCE`: a person's clos
 from every hub, the parcels for a drop point inside it or within an aircraft's geofence buffer and
 10 m of its edge (none offered or proposed; one loaded leaves its vehicle at the hub, one in the
 air comes home with it as a recall, neither a try), and intake declines new orders for such a
-drop point; the bridge's.
+drop point; the bridge's. `TURN_DOWN_AS_REJECTION_SINCE`: the watch officer's turn-down of a held
+pickup or delivery ends as a person's rejection does (the parcel stays at its hub or is brought
+back, the vehicle free at once, offered again after `retry_after_s`, a try); the bridge's.
 
 Replay
 flags a log whose version is older than a

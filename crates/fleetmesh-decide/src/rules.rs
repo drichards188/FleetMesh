@@ -983,6 +983,18 @@ pub const AGROUND_TOW_SINCE: u32 = 29;
 /// one loaded waits at its hub; intake declines new orders for such a drop point. The bridge's.
 pub const CLOSURE_HOLDS_DROPS_SINCE: u32 = 29;
 
+/// Rules 29: the watch officer's turn-down of a held pickup or delivery ends as a person's
+/// rejection does. Under rules 28 a turned-down delivery kept its parcel aboard and its vehicle on
+/// the job for `retry_after_s` (10 min) and a turned-down pickup kept the vehicle out of the plan as
+/// long, though the docs and the policy said a turn-down counts as a person's rejection: on
+/// harbour-city-marine-layer seed 21 (careful, with the fake officer) PLANE 1, the only vehicle that
+/// carries the 2.4 kg medical parcel p-0037, sat loaded with another parcel from 1,204 s to 1,876 s
+/// and p-0037 was never delivered (with the person alone the rejection freed the plane and p-0037
+/// was delivered at 1,361 s). From rules 29 the parcel stays at its hub (a vehicle on the ground
+/// there leaves it) or its vehicle in the air brings it back, the vehicle is free at once, and the
+/// parcel is offered again after `retry_after_s`, a try. The bridge's.
+pub const TURN_DOWN_AS_REJECTION_SINCE: u32 = 29;
+
 /// Rules 28: how far from the order's points a visibility sample still counts, m: the weather
 /// grid's spacing (sim/scenarios' `[terrain]`, about a kilometre), so the cell an order crosses is
 /// read and no other.
@@ -1355,6 +1367,12 @@ impl RulesConfig {
     /// ([`CLOSURE_HOLDS_DROPS_SINCE`]).
     pub fn closure_holds_drops(&self) -> bool {
         self.at_least(CLOSURE_HOLDS_DROPS_SINCE)
+    }
+
+    /// Rules 29: whether the watch officer's turn-down ends as a person's rejection does
+    /// ([`TURN_DOWN_AS_REJECTION_SINCE`]).
+    pub fn turn_down_as_rejection(&self) -> bool {
+        self.at_least(TURN_DOWN_AS_REJECTION_SINCE)
     }
 }
 

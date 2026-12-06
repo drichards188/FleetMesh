@@ -986,3 +986,15 @@ whose drop point is inside it or within an aircraft's geofence buffer and 10 m
 the dispatcher offers and proposes it nothing until the closure is lifted; one already loaded on its
 stand comes off and waits at its hub, the vehicle free; one in the air comes home with it as a
 recall; neither is a try. Intake declines new orders for such a drop point, as for one inside.
+
+**The watch officer's turn-down ends as a person's rejection does** (`TURN_DOWN_AS_REJECTION_SINCE`).
+The docs and the policy said an officer's turn-down counts as a person's rejection, but under
+rules 28 a turned-down delivery kept its parcel aboard and its vehicle on the job for
+`retry_after_s` (10 min), and a turned-down pickup kept the vehicle out of the plan as long. On
+harbour-city-marine-layer seed 21 (careful, with the fake officer) PLANE 1, the only vehicle that
+carries the 2.4 kg medical parcel p-0037, was turned down with another parcel aboard at 1,204 s
+and sat loaded until 1,876 s; p-0037 was never delivered. With the person alone the rejection
+freed the plane and p-0037 was delivered at 1,361 s. Now the parcel stays at its hub (a vehicle on
+the ground there leaves it) or its vehicle in the air brings it back, the vehicle is free at once,
+and the parcel is offered again after `retry_after_s`, a try; it is not counted as a person's
+rejection, and its record says the officer turned it down.

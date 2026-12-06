@@ -1060,7 +1060,8 @@ const ENDS_KEPT: usize = 6;
 pub struct TryEnd {
     /// `pickup`, `deliver`, `look` (the look before departure or over the zone kept it) or `return`
     pub stage: &'static str,
-    /// how it ended: `rejected` (a check refused it, or a person did: its words say which),
+    /// how it ended: `rejected` (a check refused it, a person did, or from rules 29 the watch
+    /// officer turned it down: its words say which),
     /// `failed` (the vehicle or the task layer), `expired` (nobody decided in time), `voided`,
     /// `aborted`, `kept` (the look kept it aboard or at the hub), `recalled` (a person's ground
     /// stop brought it home, rules 9), or `pack` (its vehicle's battery no longer covered the
@@ -2628,7 +2629,11 @@ impl Decision {
                     && let Some(by) = self.rejected_by(id)
                 {
                     // bd fleetmesh-n15.9: a person's reject: not now, a try, offered again later
-                    self.person_turned_down(uid, Stage::Pickup, id, &p, &by, now).await;
+                    self.person_turned_down(uid, Stage::Pickup, id, &p, &by, true, now).await;
+                } else if job.turned_down && state != State::Done && self.rules.turn_down_as_rejection() {
+                    // rules 29: the watch officer's turn-down, as a person's reject
+                    let by = self.turned_down_by(id);
+                    self.person_turned_down(uid, Stage::Pickup, id, &p, &by, false, now).await;
                 } else {
                     let end = self.order_end("pickup", uid, id, state, now);
                     {
@@ -2716,7 +2721,15 @@ impl Decision {
                 if state == State::Rejected
                     && let Some(by) = self.rejected_by(id)
                 {
-                    self.person_turned_down(uid, Stage::Deliver, id, &p, &by, now).await;
+                    self.person_turned_down(uid, Stage::Deliver, id, &p, &by, true, now).await;
+                    return;
+                }
+                // rules 29: the watch officer's turn-down ends as a person's reject does: the parcel
+                // stays at the hub or comes back, the vehicle is free, a try. Under rules 28 the
+                // vehicle kept it aboard and waited `retry_after_s` with it
+                if job.turned_down && self.rules.turn_down_as_rejection() {
+                    let by = self.turned_down_by(id);
+                    self.person_turned_down(uid, Stage::Deliver, id, &p, &by, false, now).await;
                     return;
                 }
                 // bd fleetmesh-7ad: refused because its battery no longer covers it (its dry run
@@ -5307,8 +5320,10 @@ impl Decision {
     /// back by a return decided as any return, and it is offered again after `retry_after_s`,
     /// counted as a try: a parcel rejected `max_tries` times fails, its reason saying a person
     /// turned it down each time. Before, a rejected delivery failed its parcel outright and a
-    /// rejected pickup offered it again at once.
-    async fn person_turned_down(&self, uid: &DUid, stage: Stage, id: IntentId, parcel: &str, by: &str, now: Time) {
+    /// rejected pickup offered it again at once. Rules 29: the watch officer's turn-down ends the
+    /// same way (`person` false: `by` is the officer, and it is not counted as a person's).
+    #[allow(clippy::too_many_arguments)]
+    async fn person_turned_down(&self, uid: &DUid, stage: Stage, id: IntentId, parcel: &str, by: &str, person: bool, now: Time) {
         let a = self.auto();
         let at_s = self.elapsed(&self.rt(), now);
         let what = if stage == Stage::Pickup { "pickup" } else { "delivery" };
@@ -5331,12 +5346,15 @@ impl Decision {
             rt.jobs.remove(uid);
             rt.waits_said.remove(uid);
             let Some(r) = rt.parcels.get_mut(parcel) else { return };
-            r.person_rejections += 1;
+            if person {
+                r.person_rejections += 1;
+            }
+            let held = if words.is_empty() { String::new() } else { format!(" (it was held for: {words})") };
             r.ended(TryEnd {
                 stage: if stage == Stage::Pickup { "pickup" } else { "deliver" },
                 ended: "rejected",
                 codes: codes.clone(),
-                detail: format!("{note}: a person turned its {what} down{}", if words.is_empty() { String::new() } else { format!(" (it was held for: {words})") }),
+                detail: if person { format!("{note}: a person turned its {what} down{held}") } else { format!("{note}{held}") },
                 vehicle: Some(uid.to_string()),
                 intent: Some(id.0),
                 at_s,
@@ -5345,23 +5363,38 @@ impl Decision {
         };
         let hub = if stage == Stage::Pickup { None } else { self.on_ground_at_hub(uid) };
         let back = stage == Stage::Pickup || hub.is_some();
+        let (did, so_far) = if person { ("rejected", format!(" ({n} turned down by a person so far)")) } else { ("turned down", String::new()) };
         self.log_delivery(
             "turned_down",
             Some(uid),
             Some(parcel),
             &format!(
-                "{by} rejected {uid}'s {what} of {parcel} ({id}): not this order now; {}; offered again in {:.0} min, a try ({n} turned down by a person so far)",
+                "{by} {did} {uid}'s {what} of {parcel} ({id}): not this order now; {}; offered again in {:.0} min, a try{so_far}",
                 if back { format!("{parcel} stays at its hub") } else { format!("{uid} brings {parcel} back") },
                 a.retry_after_s / 60.0
             ),
-            json!({ "intent": id.0, "by": by, "order": if stage == Stage::Pickup { "pickup" } else { "deliver" }, "codes": codes, "home": !back }),
+            json!({ "intent": id.0, "by": by, "officer": !person, "order": if stage == Stage::Pickup { "pickup" } else { "deliver" }, "codes": codes, "home": !back }),
         );
         if back {
-            self.parcel_back(parcel, hub.as_deref(), now, &format!("kept at its hub: {by} rejected its {what}"));
+            self.parcel_back(parcel, hub.as_deref(), now, &format!("kept at its hub: {by} {did} its {what}"));
         } else {
             // the try is counted when it is back (`parcel_back`), as for a parcel kept by the look
             self.propose_return(uid, now, Some(parcel)).await;
         }
+    }
+
+    /// Rules 29: who turned `id` down, from the dispatcher's withdrawal ("turned down by the watch
+    /// officer <id>: <why>"); "the watch officer" when the trail does not say.
+    fn turned_down_by(&self, id: IntentId) -> String {
+        let core = self.lock();
+        let reason = core.engine.intent(id).and_then(|i| i.history().last().map(|h| h.reason.clone())).unwrap_or_default();
+        reason
+            .find("turned down by ")
+            .map(|i| &reason[i + "turned down by ".len()..])
+            .and_then(|r| r.split(": ").next())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("the watch officer")
+            .to_string()
     }
 
     /// bd fleetmesh-n15.9: the operator who rejected `id` while it waited for a person (a refusal

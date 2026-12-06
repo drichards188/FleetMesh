@@ -2949,6 +2949,9 @@ mod plays {
         // a drop point it holds (inside it or within the geofence's buffer of its edge)
         assert!(RulesConfig::default().closure_holds_drops());
         assert!(!RulesConfig { rules_version: fleetmesh_decide::CLOSURE_HOLDS_DROPS_SINCE - 1, ..RulesConfig::default() }.closure_holds_drops());
+        // TURN_DOWN_AS_REJECTION_SINCE is the bridge's: the officer's turn-down ends as a rejection
+        assert!(RulesConfig::default().turn_down_as_rejection());
+        assert!(!RulesConfig { rules_version: fleetmesh_decide::TURN_DOWN_AS_REJECTION_SINCE - 1, ..RulesConfig::default() }.turn_down_as_rejection());
     }
 
     /// Rules 28 (SILENT_SIGNALS_SINCE): the bridge's signals for what went silent; the policy logs

@@ -264,3 +264,43 @@ async fn an_alert_that_changes_its_kind_or_severity_is_triaged_again() {
     assert_eq!(routed, 2, "routed again");
     r.replays();
 }
+
+/// Rules 29 (`TURN_DOWN_AS_REJECTION_SINCE`): the watch officer's turn-down of a held delivery ends
+/// as a person's rejection does: the parcel comes off at its hub, the vehicle is free at once, and
+/// the parcel is offered again after `retry_after_s`, a try (not counted as a person's). Under
+/// rules 28 the vehicle kept the parcel aboard, on the job, for `retry_after_s`.
+#[tokio::test(start_paused = true)]
+async fn from_rules_29_an_officers_turn_down_frees_the_vehicle_as_a_rejection_does() {
+    for version in [fleetmesh_decide::TURN_DOWN_AS_REJECTION_SINCE - 1, fleetmesh_decide::TURN_DOWN_AS_REJECTION_SINCE] {
+        let r = super::lost_link::rig_rules(version);
+        r.vehicle(7, Firmware::Copter, "delivery_drone", (37.8040, -122.4650));
+        sleep(Duration::from_millis(500)).await;
+        let zone = "dz-harbour-17".to_string();
+        r.d.test_parcel("p-1", "hub-presidio", &zone, 1.0, 1);
+        r.d.test_loaded("7", "p-1");
+        let req = IntentRequest {
+            task: "confirm_drop_zone".into(),
+            uids: vec![7],
+            params: crate::tasks::TaskParams { parcel: Some("p-1".into()), drop_zone: Some(zone), ..Default::default() },
+            constraints: Default::default(),
+            rationale: Some("a held order of the dispatcher's, for the test".into()),
+            group: None,
+        };
+        let id = r.d.agent_propose(&fleetmesh_decide::AgentId::new("dispatcher"), req).await.expect("proposed").id;
+        r.d.test_job("7", "p-1", true, id);
+        r.d.officer_turn_down(id, &officer(), "the margin home is thin over water").expect("turned down");
+        r.d.test_follow().await;
+        let (state, returns, by_person, _, waits, _) = r.d.test_parcel_view("p-1").expect("p-1");
+        if version < fleetmesh_decide::TURN_DOWN_AS_REJECTION_SINCE {
+            assert_eq!(r.d.test_job_state("7"), Some(("Deliver".to_string(), false)), "rules {version}: the vehicle keeps it, on the job");
+            assert_eq!(state, "loaded", "rules {version}");
+        } else {
+            assert_eq!(r.d.test_job_state("7"), None, "rules {version}: the vehicle is free");
+            assert_eq!((state, returns, by_person, waits), ("ready", 1, 0, true), "rules {version}: at its hub, a try, offered again later");
+            assert!(r.log.text().contains("agent-watch turned down 7's delivery of p-1"), "said as the officer's");
+        }
+        let opts = replay::ReplayOptions { rules: replay::RulesAccepted::AtLeast(version), ..replay::ReplayOptions::default() };
+        let report = replay::replay_str_with(&r.log.text(), &opts).expect("log parses");
+        assert!(report.ok(), "rules {version}: replay mismatches: {:?}", report.mismatches);
+    }
+}
