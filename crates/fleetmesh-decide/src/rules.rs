@@ -289,7 +289,7 @@ pub enum UnknownEndurance {
 /// with the rules it was produced under. `run.started` records it. FleetMesh starts at 1;
 /// new behaviour is gated on a named `*_SINCE` constant set to the version that adds it
 /// (never a literal), and replay is taught the same gate in the same change.
-pub const RULES_VERSION: u32 = ENERGY_PRIORITY_SINCE;
+pub const RULES_VERSION: u32 = VESSEL_WATCH_SINCE;
 
 /// Rules 2: delivery points are approved ahead of time and a person is asked only about an
 /// exception (docs/DECISIONS.md, 2026-11-25, "Routine deliveries need no person"). A drop zone
@@ -583,6 +583,33 @@ pub const PAD_COLUMN_SINCE: u32 = 17;
 /// turn_s`, `energy_lead_s` and `release_s` (schema 8).
 pub const ENERGY_PRIORITY_SINCE: u32 = 18;
 
+/// Rules 19: a vessel keeps watch on its own position and on the vessels around it (bd
+/// fleetmesh-nwz, fleetmesh-82y; docs/design/link-and-gnss.md section 6.1, delivery-rules.md
+/// sections 8.1 and 9).
+///
+/// - **Its position against its own sensors.** A spoofed receiver reports a good fix (satellites,
+///   DOP and fix type stay healthy), so the fix's flags never showed it, and the range check had
+///   no range to compare. From rules 19 the bridge keeps, for each of our vessels, a dead
+///   reckoning from what the vessel's own compass, speed log (its speed through the water) and
+///   the modelled current say, and compares the GNSS track with it (`NavFacts::dr_offset_m` over
+///   `dr_span_s`); and the depth its echo sounder reads with the charted depth, tide included, at
+///   the position it reports (`sounded_depth_m`, `chart_depth_m`). The navigation rule holds a
+///   position untrusted when the track has left the dead reckoning by more than
+///   `dr_tol_m + dr_drift_mps x dr_span_s` (`NAV_DR_MISMATCH`), or the sounder and the chart
+///   disagree by more than `depth_tol_m + depth_tol_frac x` the charted depth
+///   (`NAV_DEPTH_MISMATCH`): `[rules.delivery.nav.cross_check]`. What untrusted means is
+///   unchanged (orders that depend on the position are refused, a return is held for a person).
+/// - **Other vessels within what a vessel can do.** The tracker's constant-velocity filter grows
+///   a track's uncertainty as time to the power one and a half, and a vessel reporting itself moored or
+///   at anchor reports every three minutes, so a moored ferry's 1-sigma was 300 m and more and a
+///   radar-only small craft's 140 m a minute ahead: boats stopped for a fifth to two fifths of a
+///   run. From rules 19 a surface track's predicted 1-sigma grows from its present one at most
+///   `surface_sigma_mps` (`[rules.delivery.separation.traffic]`), and one that reports itself
+///   moored or at anchor is taken where it is within `moored_sigma_m`. Minimums are unchanged.
+///
+/// The policy grows `[rules.delivery.nav.cross_check]` and the two traffic keys (schema 9).
+pub const VESSEL_WATCH_SINCE: u32 = 19;
+
 /// The fields each rules version added to what a log carries: (the version that added it, where
 /// it is). Replay flags a log whose `run.started` claims an older version but that carries one of
 /// them (an event that could not have existed then: a newer log given an older header).
@@ -616,6 +643,9 @@ pub const RULES_MARKERS: &[(u32, &str)] = &[
     (PAD_COLUMN_SINCE, "intent.created.intent.task.at a hold's holding position"),
     (ENERGY_PRIORITY_SINCE, "policy.rules.delivery.hub.energy_lead_s"),
     (ENERGY_PRIORITY_SINCE, "check.result.inputs.delivery.traffic.energy_short_at"),
+    (VESSEL_WATCH_SINCE, "policy.rules.delivery.nav.cross_check"),
+    (VESSEL_WATCH_SINCE, "policy.rules.delivery.separation.traffic.surface_sigma_mps"),
+    (VESSEL_WATCH_SINCE, "check.result.inputs.delivery.nav.dr_offset_m"),
 ];
 
 /// The newest decision rules this build can decide under and replay: [`RULES_VERSION`] itself,
@@ -638,7 +668,12 @@ pub const PREPARED_SPACE_MAX_AGE_MS: i64 = 5_000;
 /// keys it does not log). Schema 2 (rules 2, [`STANDING_APPROVALS_SINCE`]) adds
 /// `[rules.delivery.dropzone] standing_approvals`; schema 3 (rules 3,
 /// [`TRAFFIC_SEPARATION_SINCE`]) adds `[rules.delivery.separation.traffic]`.
-pub const POLICY_SCHEMA: u32 = ENERGY_PRIORITY_SCHEMA;
+pub const POLICY_SCHEMA: u32 = VESSEL_WATCH_SCHEMA;
+
+/// The policy schema rules 19 logs: `[rules.delivery.nav.cross_check]` and
+/// `[rules.delivery.separation.traffic] surface_sigma_mps`, `moored_sigma_m`
+/// ([`VESSEL_WATCH_SINCE`]).
+pub const VESSEL_WATCH_SCHEMA: u32 = 9;
 
 /// The policy schema rules 18 logs: `[rules.delivery.hub] turn_s`, `energy_lead_s` and
 /// `release_s` ([`ENERGY_PRIORITY_SINCE`]).
@@ -740,12 +775,15 @@ impl RulesConfig {
         self.silent_rules().drift_mps
     }
 
-    /// The policy schema a run under these rules logs (`run.started`'s `policy_schema`): 8 from
+    /// The policy schema a run under these rules logs (`run.started`'s `policy_schema`): 9 from
+    /// rules 19 (`[rules.delivery.nav.cross_check]`, the surface traffic keys), 8 from
     /// rules 18 (the hub's energy figures), 7 from rules 17 (`pad_column_m`), 6 from rules 12
     /// (`[risk]`), 5 from rules 8 (`[plays]`), 4 from rules 7 (`[officer]`), 3 from rules 3 (the
     /// traffic figures), 2 from rules 2 (`standing_approvals`), 1 before.
     pub fn policy_schema(&self) -> u32 {
-        if self.at_least(ENERGY_PRIORITY_SINCE) {
+        if self.at_least(VESSEL_WATCH_SINCE) {
+            VESSEL_WATCH_SCHEMA
+        } else if self.at_least(ENERGY_PRIORITY_SINCE) {
             ENERGY_PRIORITY_SCHEMA
         } else if self.at_least(PAD_COLUMN_SINCE) {
             PAD_COLUMN_SCHEMA

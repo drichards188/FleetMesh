@@ -430,6 +430,17 @@ impl Policy {
             d.hub.energy_lead_s = None;
             d.hub.release_s = None;
         }
+        // rules 19: the vessel's cross-check and the surface traffic bounds, keys older rules
+        // never had
+        if !self.rules.at_least(crate::rules::VESSEL_WATCH_SINCE)
+            && let Some(d) = self.rules.delivery.as_mut()
+        {
+            d.nav.cross_check = None;
+            if let Some(t) = d.separation.traffic.as_mut() {
+                t.surface_sigma_mps = None;
+                t.moored_sigma_m = None;
+            }
+        }
         self
     }
 

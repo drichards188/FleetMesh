@@ -26,7 +26,7 @@ mod boat;
 mod copter;
 mod drifter;
 pub mod holding;
-mod marine;
+pub(crate) mod marine;
 pub mod modes;
 mod plane;
 mod rover;

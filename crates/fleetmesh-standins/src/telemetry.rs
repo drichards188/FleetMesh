@@ -143,10 +143,10 @@ pub fn send(v: &mut Vehicle) {
         if let Some(m) = build(v, e.id) {
             v.link.send(&m);
         }
-        if e.id == HEARTBEAT_DATA::ID
-            && let Some(m) = riders(v)
-        {
-            v.link.send(&m);
+        if e.id == HEARTBEAT_DATA::ID {
+            for m in [riders(v), speed_log(v), sounder(v)].into_iter().flatten() {
+                v.link.send(&m);
+            }
         }
         let mut next = e.next_ms + u64::from(e.interval_ms);
         if next <= now_ms {
@@ -191,6 +191,58 @@ pub fn riders(v: &Vehicle) -> Option<MavMessage> {
         time_boot_ms: v.time_boot_ms() as u32,
         name: CharArray::<10>::from(PASSENGERS_NAME),
         value: i32::try_from(n).unwrap_or(i32::MAX),
+    }))
+}
+
+/// The NAMED_VALUE_FLOAT a vessel reports its speed through the water under (its speed log; the
+/// bridge's `STW_NAME`).
+pub const STW_NAME: &str = "STW";
+
+/// Whether the vehicle is a vessel on the surface (a boat or a sailboat): it carries a speed log
+/// and an echo sounder.
+fn vessel(v: &Vehicle) -> bool {
+    v.behavior.mav_type() == MavType::MAV_TYPE_SURFACE_BOAT
+}
+
+/// A vessel's speed through the water from its log (a paddle-wheel or Doppler log on a NMEA bus,
+/// which a script on the autopilot reports with each heartbeat): NAMED_VALUE_FLOAT [`STW_NAME`],
+/// m/s. It does not depend on GNSS. None for anything else.
+pub fn speed_log(v: &Vehicle) -> Option<MavMessage> {
+    if !vessel(v) {
+        return None;
+    }
+    Some(MavMessage::NAMED_VALUE_FLOAT(NAMED_VALUE_FLOAT_DATA {
+        time_boot_ms: v.time_boot_ms() as u32,
+        name: CharArray::<10>::from(STW_NAME),
+        value: v.st.speed.abs() as f32,
+    }))
+}
+
+/// A vessel's echo sounder, as ArduRover reports a downward rangefinder on a boat: WATER_DEPTH,
+/// `distance` the water below its transducer (at its keel, so the depth of the water less its
+/// draft; 0 aground), with the position the vehicle believes it is at. Read where the hull really
+/// is (its conditions sample), so it does not follow a spoofed position. Unhealthy outside the
+/// area the conditions cover. None for anything else, or before its first sample.
+pub fn sounder(v: &Vehicle) -> Option<MavMessage> {
+    if !vessel(v) {
+        return None;
+    }
+    let sample = v.water.as_ref().and_then(|w| w.latest())?;
+    let draft = crate::behavior::marine::hull_draft_m(&v.cfg.spec);
+    let depth = sample.water_depth_m.filter(|_| sample.in_area());
+    let st = &v.st;
+    Some(MavMessage::WATER_DEPTH(WATER_DEPTH_DATA {
+        time_boot_ms: v.time_boot_ms() as u32,
+        id: 0,
+        healthy: u8::from(depth.is_some()),
+        lat: (st.lat * 1e7) as i32,
+        lng: (st.lon * 1e7) as i32,
+        alt: st.alt as f32,
+        roll: 0.0,
+        pitch: 0.0,
+        yaw: wrap180(st.heading).to_radians() as f32,
+        distance: depth.map_or(0.0, |d| (d - draft).max(0.0)) as f32,
+        temperature: 0.0,
     }))
 }
 
@@ -278,11 +330,19 @@ pub fn throttle_pct(v: &Vehicle) -> u16 {
     pct.clamp(0.0, 100.0).round() as u16
 }
 
+/// The velocity over ground the vehicle reports (east, north), m/s: its own, with a spoofer's walk
+/// on it while its receiver is captured (the receiver's velocity agrees with its false position).
+fn reported_ve_vn(v: &Vehicle) -> (f64, f64) {
+    let (wn, we) = if v.nav.fix { v.nav.walk_ne } else { (0.0, 0.0) };
+    (v.st.ve + we, v.st.vn + wn)
+}
+
 fn vfr_hud(v: &Vehicle) -> MavMessage {
     let st = &v.st;
+    let (ve, vn) = reported_ve_vn(v);
     MavMessage::VFR_HUD(VFR_HUD_DATA {
         airspeed: st.speed as f32,
-        groundspeed: st.ve.hypot(st.vn) as f32,
+        groundspeed: ve.hypot(vn) as f32,
         heading: st.heading as i16,
         throttle: throttle_pct(v),
         alt: st.alt as f32,
@@ -292,14 +352,15 @@ fn vfr_hud(v: &Vehicle) -> MavMessage {
 
 fn global_position_int(v: &Vehicle) -> MavMessage {
     let st = &v.st;
+    let (ve, vn) = reported_ve_vn(v);
     MavMessage::GLOBAL_POSITION_INT(GLOBAL_POSITION_INT_DATA {
         time_boot_ms: v.time_boot_ms() as u32,
         lat: (st.lat * 1e7) as i32,
         lon: (st.lon * 1e7) as i32,
         alt: (st.alt * 1000.0) as i32,
         relative_alt: ((st.alt - st.home.2) * 1000.0) as i32,
-        vx: (st.vn * 100.0) as i16,
-        vy: (st.ve * 100.0) as i16,
+        vx: (vn * 100.0) as i16,
+        vy: (ve * 100.0) as i16,
         vz: (-st.vz * 100.0) as i16,
         hdg: (st.heading * 100.0) as u16,
     })

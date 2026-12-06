@@ -243,6 +243,9 @@ export interface Alert {
     | 'node_reported_again'
     // the navigation monitor proposed a safe order for a vehicle whose navigation is untrusted
     | 'nav_monitor'
+    // rules 19: a vessel's own sensors (compass, log, sounder) contradict a position whose fix looks
+    // healthy, as a spoofed receiver's does; it is stopped and the person asked to confirm it
+    | 'spoof_suspected'
     // automation kept a parcel: its drop zone did not look clear (before departure or over it)
     | 'drop_not_clear'
     // parcels wait for a drop zone nobody approved as a delivery point
@@ -342,6 +345,7 @@ export const ALERT_LABEL: Record<Alert['kind'], string> = {
   node_lost: 'CONFIRMED LOST',
   node_reported_again: 'LOST, REPORTING AGAIN',
   nav_monitor: 'NAVIGATION MONITOR ACTED',
+  spoof_suspected: 'POSITION SUSPECT: SPOOF?',
   drop_not_clear: 'NOT DELIVERED: ZONE NOT CLEAR',
   zone_not_approved: 'DROP ZONE NOT APPROVED',
   return_failed: 'RETURN FAILED',

@@ -176,6 +176,38 @@ truth is never on the MAVLink wire.
 Firmware reactions (`failsafe.rs`): a Copter's EKF failsafe lands (or holds altitude); a Rover's
 holds; a Plane flies on. The `FS_EKF_*` parameters set these.
 
+### 6.1 A vessel's own sensors against its position (rules 19, 2026-12-05)
+
+A spoof leaves every flag good, so the navigation rule's fix checks cannot see it. A boat carries
+two sensors a receiver cannot capture, and the stand-in reports both: its log (speed through the
+water, `NAMED_VALUE_FLOAT` `STW`) and its echo sounder (`WATER_DEPTH`: the water under its keel
+where it truly is, read once a second). Its compass heading is the attitude it already sends. The
+spoofed walk shows in the reported velocity as well as the position (`VFR_HUD` and
+`GLOBAL_POSITION_INT`), as an EKF following a walked fix reports it.
+
+The bridge (`crates/fleetmesh-bridge/src/decision/vessel_watch.rs`) dead reckons each armed vessel
+with a 3D fix from heading, speed through the water and the modelled current (the water sample it
+holds nearest, read where the dead reckoning puts the vessel once the two have parted), and
+compares the displacement with the reported track's over a rolling window: apart by more than
+`dr_tol_m + dr_drift_mps x span` is `NAV_DR_MISMATCH`. Once apart, the dead reckoning is held from
+where they last agreed (carried across a gap in the log on its last velocity) until the reported
+track comes back to it. The sounder's depth plus the draft against the chart's (tide included) at
+the reported position (a water sample within 20 m of it), apart by more than
+`depth_tol_m + depth_tol_frac x chart` for 10 s, is `NAV_DEPTH_MISMATCH`. Both make the position untrusted (`[rules.delivery.nav.cross_check]`;
+shipped: 60 s window, 40 m plus 0.3 m/s, 2 m plus 30 %). Nothing reads the simulator's truth.
+
+A vessel whose fix looks healthy and whose own sensors contradict it is suspect: the monitor stops
+it in `HOLD` (motors off, drifting with the current, as keeping station would steer by the false
+position), raises `spoof_suspected` (a decision alert: Needs you; the officer may only pass it on)
+and sends no order of its own until its navigation is trusted again. A vessel with no fix (a jam)
+is untrusted for that and is never called spoofed.
+
+Limits: in the simulator the modelled current is the current the boat feels and its compass and
+log are exact, so the tolerances stand for errors a real boat has and the simulator does not; a
+walk under `dr_drift_mps` is not seen (the slow, careful spoof of section 9, question 4, for boats
+only); a vessel standing at its berth or with no log reading is not checked; aircraft and ground
+vehicles have no second source yet.
+
 ## 7. The two FLEETMESH-REVIEW placeholders
 
 ### 7.1 SATCOM fixed parameters (`crates/fleetmesh-linkemu/src/sat.rs`, `RealSpace::load`)
@@ -262,7 +294,9 @@ operator notices a spoof cannot also display it.
 3. Should failover parameters be per platform, not per link class? An offshore boat may want a
    longer hold than a drone.
 4. The GNSS spoofing detection gap: the navigation rule cannot see a slow, careful walk. Is that
-   the point (a study of a weakness) or a gap to close with a second position source?
+   the point (a study of a weakness) or a gap to close with a second position source? Closed for
+   vessels down to `dr_drift_mps` (section 6.1, rules 19); open for aircraft and ground vehicles,
+   and for a walk slower than the dead reckoning's own drift.
 5. Replacement models for the two placeholders: how detailed? Options are a regional table with
    scripted outages, or a coarse sky-view map baked from building heights.
 6. Clean up classes no delivery platform uses (`acoustic`, `tether`, Iridium, Ku GEO) once the

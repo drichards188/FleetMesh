@@ -261,6 +261,17 @@ pub struct Vehicle {
     /// How far the last reported position was from where the one before it, carried along its
     /// velocity, put it, m: the navigation rule's jump check (a position that walks off fast).
     pub nav_jump_m: Option<f64>,
+    /// A vessel's speed through the water from its log (NAMED_VALUE_FLOAT [`STW_NAME`]), m/s, and
+    /// when it came (the bridge's clock): with its compass heading and the current, its dead
+    /// reckoning (rules 19).
+    pub stw_mps: Option<(f64, f64)>,
+    /// A vessel's echo sounder (WATER_DEPTH): the water below its transducer, m, and when it came;
+    /// None while the sounder reports itself unhealthy.
+    pub sounding_m: Option<(f64, f64)>,
+    /// Rules 19: the navigation monitor holds this vehicle's position suspect (its GNSS disagrees
+    /// with its own dead reckoning or echo sounder): a hold stops a vessel's motors (HOLD) rather
+    /// than keeping station on that position (LOITER).
+    pub position_suspect: bool,
     /// The position and time (wall s) the jump check carries forward from.
     nav_prev: Option<((f64, f64), f64)>,
     pub mission_seq: Option<u16>,
@@ -333,6 +344,9 @@ pub struct Vehicle {
 
 /// The NAMED_VALUE_INT a vehicle reports its riders aboard under (`Vehicle::passengers`).
 pub const PASSENGERS_NAME: &str = "PAX";
+
+/// The NAMED_VALUE_FLOAT a vessel reports its speed through the water under (`Vehicle::stw_mps`).
+pub const STW_NAME: &str = "STW";
 
 /// Arrival times (the bridge's clock, `clock::wall`, s) of the messages behind each decision fact.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -586,6 +600,16 @@ impl Vehicle {
                 };
                 self.passengers = Some(n);
                 self.seen.passengers = Some(clock::wall());
+            }
+            MavMessage::NAMED_VALUE_FLOAT(m) if mav::chars_to_string(&m.name) == STW_NAME => {
+                let v = f64::from(m.value);
+                if v.is_finite() && v >= 0.0 {
+                    self.stw_mps = Some((v, clock::wall()));
+                }
+            }
+            MavMessage::WATER_DEPTH(m) => {
+                let d = f64::from(m.distance);
+                self.sounding_m = (m.healthy != 0 && d.is_finite() && d >= 0.0).then(|| (d, clock::wall()));
             }
             MavMessage::GPS_RAW_INT(m) => {
                 self.gps_fix = m.fix_type as u8;

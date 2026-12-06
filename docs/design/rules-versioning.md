@@ -157,6 +157,11 @@ position (`intent.created.intent.task.at`: `PAD_COLUMN_SINCE`), flagged in a log
 `energy_lead_s`, `release_s`, policy schema 8) and a place in the hub's queue that is energy first
 (`check.result.inputs.delivery.traffic.energy_short_at`: `ENERGY_PRIORITY_SINCE`), flagged in a log
 that claims rules 17 or older.
+Rules 19 marks a vessel's cross-check against its own sensors
+(`policy.rules.delivery.nav.cross_check` and the surface track bounds
+`policy.rules.delivery.separation.traffic.surface_sigma_mps` and `moored_sigma_m`, policy schema 9;
+`check.result.inputs.delivery.nav.dr_offset_m`, `dr_span_s`, `sounded_depth_m`, `chart_depth_m`:
+`VESSEL_WATCH_SINCE`), flagged in a log that claims rules 18 or older.
 Replay
 flags a log whose version is older than a
 marker it contains (an event that

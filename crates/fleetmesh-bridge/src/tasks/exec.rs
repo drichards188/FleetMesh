@@ -1789,10 +1789,13 @@ impl Task<'_> {
     }
 
     async fn hold(&self) -> Result {
+        // rules 19: a boat whose position the navigation monitor holds suspect stops its motors
+        // (HOLD) rather than keeping station (LOITER), which would steer by that position
+        let hold_mode = if self.kind == Kind::Boat && self.v().read(|s| s.position_suspect) { "HOLD" } else { self.caps.hold };
         let number = self
             .v()
             .read(|s| s.mav_type)
-            .and_then(|t| mav::mode_number(t, self.caps.hold));
+            .and_then(|t| mav::mode_number(t, hold_mode));
         if let Some(n) = number
             && self.mode_after_restart(n, "holding")?
         {
@@ -1803,7 +1806,7 @@ impl Task<'_> {
             );
             return Ok(());
         }
-        self.mark_starting(&format!("commanding {}", self.caps.hold))?;
+        self.mark_starting(&format!("commanding {hold_mode}"))?;
         // a fixed wing in the air and disarmed (a stand-in Puma spawned aloft before its first
         // order, one an autopilot disarmed in flight) glides with its throttle off: its hold
         // mode alone sends it down into the sea, so it is armed first and holds at its height
@@ -1814,7 +1817,7 @@ impl Task<'_> {
             self.op().narrate("airborne and disarmed: arming before it holds");
             self.ensure_armed().await?;
         }
-        let mode = self.set_mode(self.caps.hold).await?;
+        let mode = self.set_mode(hold_mode).await?;
         self.op().set(OpState::Acked, "accepted");
         self.wait_mode(mode).await?;
         self.op().set(OpState::Done, "holding");

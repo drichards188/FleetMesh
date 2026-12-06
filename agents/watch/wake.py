@@ -130,8 +130,9 @@ def _flap_escalates(c: Change) -> bool:
 
 
 # Triage items the stronger model takes: the navigation monitor acted on a vehicle whose fix is in
-# doubt (a spoof or a jam looks like this).
-GRAVE_TRIAGE = ("nav_monitor",)
+# doubt (a spoof or a jam looks like this), or found a vessel's position contradicted by its own
+# sensors (rules 19: a suspected spoof).
+GRAVE_TRIAGE = ("nav_monitor", "spoof_suspected")
 
 # The trigger table. `wake`: the change wakes the model. `escalate`: that wake goes to the
 # stronger model (a suspected spoof). Kinds not listed are notes.

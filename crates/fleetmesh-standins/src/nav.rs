@@ -181,6 +181,10 @@ pub struct Nav {
     pub spoof_n: f64,
     pub spoof_e: f64,
     pub spoofed: bool,
+    /// How fast the spoofer walks the receiver's position now (north, east), m/s: a spoofer that
+    /// moves the position moves its velocity with it, so the receiver's (and the EKF's) velocity
+    /// agrees with the false track (0 once the walk has reached its offset, and unspoofed).
+    pub walk_ne: (f64, f64),
     /// per outage: unseen velocity (wind, current) and accelerometer bias, m/s and m/s^2
     drift: (f64, f64),
     bias: (f64, f64),
@@ -215,6 +219,7 @@ impl Nav {
             spoof_n: 0.0,
             spoof_e: 0.0,
             spoofed: false,
+            walk_ne: (0.0, 0.0),
             drift: (0.0, 0.0),
             bias: (0.0, 0.0),
             tracked: !fix,
@@ -267,14 +272,17 @@ impl Nav {
                 } else {
                     1.0
                 };
-                (self.spoof_n, self.spoof_e) = (n * k, e * k);
+                let (n, e) = (n * k, e * k);
+                self.walk_ne = if i.dt > 0.0 { ((n - self.spoof_n) / i.dt, (e - self.spoof_e) / i.dt) } else { (0.0, 0.0) };
+                (self.spoof_n, self.spoof_e) = (n, e);
             }
             None if self.spoofed => {
                 // the true signals again: the receiver jumps back by the whole offset
                 self.spoofed = false;
                 (self.spoof_n, self.spoof_e) = (0.0, 0.0);
+                self.walk_ne = (0.0, 0.0);
             }
-            None => {}
+            None => self.walk_ne = (0.0, 0.0),
         }
         if self.fix {
             self.fixed(i, rng, out)

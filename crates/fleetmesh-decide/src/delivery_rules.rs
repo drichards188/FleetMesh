@@ -2089,7 +2089,15 @@ pub fn approved_point(z: &crate::delivery::DropZone, di: &DeliveryInputs) -> boo
 // ---- navigation integrity ---------------------------------------------------------------------
 
 /// A vehicle's trust state with the causes, from the facts it reported and the bridge's checks.
-pub fn nav_state(v: &VehicleFacts, nav: Option<&NavFacts>, world: &WorldSnapshot, d: &DeliveryRules) -> (NavTrust, Vec<(&'static str, String)>) {
+/// `cross_check`: rules 19 ([`crate::rules::VESSEL_WATCH_SINCE`]), a vessel's position against its
+/// own dead reckoning and echo sounder.
+pub fn nav_state(
+    v: &VehicleFacts,
+    nav: Option<&NavFacts>,
+    world: &WorldSnapshot,
+    d: &DeliveryRules,
+    cross_check: bool,
+) -> (NavTrust, Vec<(&'static str, String)>) {
     let k = &d.nav;
     let mut causes: Vec<(&'static str, String)> = Vec::new();
     let Some(pos) = &v.position else {
@@ -2164,6 +2172,35 @@ pub fn nav_state(v: &VehicleFacts, nav: Option<&NavFacts>, world: &WorldSnapshot
             untrusted = true;
             causes.push(("NAV_IMPOSSIBLE_SPEED", format!("reported speed {s:.1} m/s is above {:.1}", max * k.speed_factor)));
         }
+        // rules 19: the reported position against what the vessel's own sensors say (a spoofed
+        // receiver keeps its fix, satellites and DOP healthy, so nothing above sees it)
+        if cross_check {
+            let cc = k.cross_check_knobs();
+            if let (Some(off), Some(span)) = (n.dr_offset_m, n.dr_span_s)
+                && off > cc.dr_tolerance_m(span)
+            {
+                untrusted = true;
+                causes.push((
+                    "NAV_DR_MISMATCH",
+                    format!(
+                        "the reported track is {off:.0} m from the vessel's own dead reckoning (compass, speed through the water, current) over {span:.0} s, more than {:.0} m",
+                        cc.dr_tolerance_m(span)
+                    ),
+                ));
+            }
+            if let (Some(sd), Some(cd)) = (n.sounded_depth_m, n.chart_depth_m)
+                && (sd - cd).abs() > cc.depth_tolerance_m(cd)
+            {
+                untrusted = true;
+                causes.push((
+                    "NAV_DEPTH_MISMATCH",
+                    format!(
+                        "the echo sounder reads {sd:.1} m of water where the chart gives {cd:.1} m at the reported position, more than {:.1} m apart",
+                        cc.depth_tolerance_m(cd)
+                    ),
+                ));
+            }
+        }
     }
     let mut state = if untrusted {
         NavTrust::Untrusted
@@ -2230,6 +2267,16 @@ fn nav_fact(code: &str, v: &VehicleFacts, nav: Option<&NavFacts>, world: &WorldS
             named("jump").value(n.jump_m?, "m").limits(None, Some(k.jump_m + 3.0 * n.h_acc_m.unwrap_or(0.0)))
         }
         "NAV_RANGE_MISMATCH" => named("range_error").value(nav?.range_mismatch_m?, "m").limits(None, Some(k.range_tol_m)),
+        // rules 19
+        "NAV_DR_MISMATCH" => {
+            let n = nav?;
+            named("dead_reckoning_offset").value(n.dr_offset_m?, "m").limits(None, Some(k.cross_check_knobs().dr_tolerance_m(n.dr_span_s?)))
+        }
+        "NAV_DEPTH_MISMATCH" => {
+            let n = nav?;
+            let (sd, cd) = (n.sounded_depth_m?, n.chart_depth_m?);
+            named("depth_disagreement").value((sd - cd).abs(), "m").limits(None, Some(k.cross_check_knobs().depth_tolerance_m(cd)))
+        }
         "NAV_IMPOSSIBLE_SPEED" => {
             let max = v.platform.as_ref()?.max_mps? * k.speed_factor;
             named("speed").value(nav?.speed_mps?, "m/s").limits(None, Some(max))
@@ -2256,7 +2303,7 @@ pub fn nav_integrity(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig
     per_vehicle(spec, world, r, |uid, v| {
         let mut x = Verdict::new(r, uid);
         let nav = inputs(world).and_then(|di| di.nav.get(uid));
-        let (state, causes) = nav_state(v, nav, world, &d);
+        let (state, causes) = nav_state(v, nav, world, &d, cfg.at_least(crate::rules::VESSEL_WATCH_SINCE));
         let air = v.platform.as_ref().is_none_or(|p| p.domain == Domain::Air);
         let then = match &spec.task {
             Task::Abort { then, .. } => Some(*then),

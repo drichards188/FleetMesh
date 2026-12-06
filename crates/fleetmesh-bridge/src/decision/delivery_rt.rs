@@ -887,6 +887,11 @@ struct Job {
     via: Vec<LonLat>,
     /// Rules 3: tried a route round other traffic during this wait.
     replanned: bool,
+    /// When it last took a route round other traffic under way (ms): for `traffic_replan_after_s`
+    /// after, it keeps to that route unless the traffic's own predicted track, without its
+    /// uncertainty, comes within the minimum (bd fleetmesh-82y: re-planned every 2 s, each a new
+    /// delivery order asked about again).
+    replanned_ms: Option<i64>,
     /// Rules 7: the watch officer turned this job's held order down: its next proposal waits
     /// `retry_after_s`, and the turn-down counts as a try.
     turned_down: bool,
@@ -965,6 +970,7 @@ impl Job {
             escalated: false,
             via: Vec::new(),
             replanned: false,
+            replanned_ms: None,
             turned_down: false,
             by_play: false,
             wants: Vec::new(),
@@ -1048,6 +1054,13 @@ pub struct Runtime {
     nav_proposed: BTreeMap<DUid, NavAction>,
     /// When the navigation monitor last put a boat left drifting in HOLD back on station (ms).
     station_asked: BTreeMap<DUid, i64>,
+    /// Rules 19: each of our vessels' dead reckoning against its reported track.
+    vessel_dr: BTreeMap<DUid, super::vessel_watch::DeadReckoning>,
+    /// Rules 19: since when a vessel's echo sounder and the chart have been apart (ms).
+    depth_apart_since: BTreeMap<DUid, i64>,
+    /// Rules 19: the stop the navigation monitor ordered for a vessel whose position its own
+    /// sensors contradict (the order, ms), while it lasts.
+    suspect_stops: BTreeMap<DUid, (Option<IntentId>, i64)>,
     pub delivered: u32,
     /// A vehicle whose pickup was refused or failed waits before it is offered another parcel.
     cooldown: BTreeMap<DUid, i64>,
@@ -1558,6 +1571,8 @@ impl Decision {
             .take(80)
             .collect();
         sites.extend(vehicle_sites);
+        // rules 19: where the dead reckoning puts a vessel whose reported track has parted from it
+        sites.extend(self.rt().vessel_dr.values().filter_map(|dr| dr.reckoned()));
         let mut facts: Vec<WxFact> = {
             let rt = self.rt();
             match &rt.scenario {
@@ -2568,6 +2583,8 @@ impl Decision {
                 && v.armed
                 && v.mode.as_deref() == Some("HOLD")
                 && v.nav_ready_fact(mono).is_some_and(|(ready, _)| ready)
+                // rules 19: one stopped because its position is suspect stays stopped
+                && !v.position_suspect
         });
         if !held {
             return false;
@@ -2588,6 +2605,17 @@ impl Decision {
         let pos = v.position.as_ref()?.value;
         let d = self.rules.delivery_rules();
         let draft = platform.draft_m.unwrap_or(0.0);
+        // its own echo sounder first, which reads where the hull is (a spoofed position puts the
+        // chart's depth somewhere else)
+        let wall = crate::clock::wall();
+        let sounded = bridge_uid(uid)
+            .and_then(|b| self.world.vehicles().into_iter().find(|c| c.uid == b))
+            .and_then(|c| c.read(|x| x.sounding_m))
+            .filter(|(_, t)| wall - t <= super::vessel_watch::SENSOR_MAX_AGE_S)
+            .map(|(s, _)| s + draft);
+        if let Some(depth) = sounded {
+            return (depth < draft + d.weather.keel_hard_m).then_some((depth, draft));
+        }
         let depth = self
             .feed()
             .weather
@@ -5023,6 +5051,10 @@ impl Decision {
         let world = self.snapshot();
         let d = self.rules.delivery_rules();
         let Some(di) = world.delivery.as_ref() else { return };
+        // rules 19: each vessel's position against its own dead reckoning and echo sounder
+        let cross_on = self.rules.at_least(fleetmesh_decide::VESSEL_WATCH_SINCE);
+        let cross = if cross_on { self.watch_vessels(&world, now) } else { BTreeMap::new() };
+        let mut suspect: Vec<(DUid, Vec<(&'static str, String)>)> = Vec::new();
         let mut falls: Vec<Fall> = Vec::new();
         {
             let mut rt = self.rt();
@@ -5032,8 +5064,18 @@ impl Decision {
                 if let Some(n) = bare.as_mut() {
                     n.prev_state = None;
                     n.good_for_s = None;
+                    if let Some(c) = cross.get(uid) {
+                        c.fill(n);
+                    }
                 }
-                let (raw, causes) = fleetmesh_decide::delivery_rules::nav_state(v, bare.as_ref(), &world, &d);
+                let (raw, causes) = fleetmesh_decide::delivery_rules::nav_state(v, bare.as_ref(), &world, &d, cross_on);
+                // suspect: its own sensors contradict a position whose fix looks healthy (a vessel
+                // with no fix, or reckoning on its own, is already untrusted for that, not spoofed)
+                let crossed = causes.iter().any(|(c, _)| super::vessel_watch::CROSS_CODES.contains(c));
+                let fixless = causes.iter().any(|(c, _)| super::vessel_watch::FIXLESS_CODES.contains(c));
+                if crossed && !fixless {
+                    suspect.push((uid.clone(), causes.clone()));
+                }
                 let seen = rt.nav.entry(uid.clone()).or_insert(NavSeen { state: NavTrust::Unknown, good_since_ms: None });
                 if raw >= seen.state || seen.state == NavTrust::Unknown {
                     // a worse (or the same) state at once; the first reading as it is
@@ -5050,6 +5092,10 @@ impl Decision {
                 }
             }
         }
+        // rules 19: a vessel its own sensors contradict is stopped and the person told
+        if cross_on {
+            self.watch_suspects(&suspect, now).await;
+        }
         for (uid, state, causes) in falls {
             let why: Vec<String> = causes.iter().map(|(c, t)| format!("{c}: {t}")).collect();
             if state == NavTrust::Untrusted {
@@ -5064,6 +5110,10 @@ impl Decision {
                 json!({ "state": state.as_str(), "causes": causes.iter().map(|(c, _)| *c).collect::<Vec<_>>() }),
             );
             if state != NavTrust::Untrusted {
+                continue;
+            }
+            // rules 19: a position its own sensors contradict is stopped above, with its own alert
+            if causes.iter().any(|(c, _)| super::vessel_watch::CROSS_CODES.contains(c)) {
                 continue;
             }
             // only a vehicle with an order running (or about to) needs a safe one
@@ -5150,6 +5200,180 @@ impl Decision {
                 None,
                 &format!("{uid}'s fix is back and its EKF failsafe left it in HOLD, drifting: it is put back on station (i{})", id.0),
                 json!({ "state": "station", "hold": id.0 }),
+            );
+        }
+    }
+
+    /// Rules 19, each second: every vessel's dead reckoning from its own compass, log and the
+    /// modelled current against its reported track, and its echo sounder against the chart where
+    /// it reports itself ([`super::vessel_watch`]). The facts go to the feed every decision reads
+    /// (`NavFacts::dr_offset_m` and the rest) and are returned for the monitor's own reading now.
+    /// Only an armed vessel with a 3D fix, a fresh log and heading and a current known where it is
+    /// is reckoned; anything else starts its reckoning again.
+    fn watch_vessels(&self, world: &fleetmesh_decide::WorldSnapshot, now: Time) -> BTreeMap<DUid, super::vessel_watch::Cross> {
+        use super::vessel_watch::{CHART_NEAR_M, Cross, DEPTH_APART_S, Reading, SENSOR_MAX_AGE_S, chart_depth, nearest};
+        let d = self.rules.delivery_rules();
+        let k = d.nav.cross_check_knobs();
+        let weather: Vec<WxFact> = self
+            .feed()
+            .weather
+            .iter()
+            .filter(|w| world.t.ms_since(w.t) as f64 / 1000.0 <= d.weather.max_age_s)
+            .cloned()
+            .collect();
+        let near = fleetmesh_decide::rules::FLOOD_NEAR_M;
+        let wall = crate::clock::wall();
+        let fresh = |x: Option<(f64, f64)>| x.filter(|(_, t)| wall - t <= SENSOR_MAX_AGE_S).map(|(v, _)| v);
+        let cells = self.world.vehicles();
+        let mut out = BTreeMap::new();
+        for (uid, v) in &world.vehicles {
+            let Some(p) = v.platform.as_ref().filter(|p| p.domain == fleetmesh_decide::Domain::Surface) else { continue };
+            let Some(b) = bridge_uid(uid) else { continue };
+            let Some(cell) = cells.iter().find(|c| c.uid == b) else { continue };
+            let (armed, heading, stw, sounding) = cell.read(|x| (x.armed, x.yaw.or(x.heading), fresh(x.stw_mps), fresh(x.sounding_m)));
+            let pos = v.position.as_ref().map(|f| f.value);
+            let sample = pos.and_then(|at| nearest(weather.iter(), at, near));
+            // once its track has parted from the dead reckoning, the water is read where the dead
+            // reckoning puts it (the reported position may be false)
+            let reckoned = self.rt().vessel_dr.get(uid).and_then(|dr| dr.reckoned());
+            let water = reckoned.and_then(|at| nearest(weather.iter(), at, near)).or(sample);
+            let fix = v.gps_fix.as_ref().is_some_and(|f| f.value >= 3)
+                && !matches!(v.nav_source.as_ref().map(|s| s.value), Some(fleetmesh_decide::world::NavSource::DeadReckoning | fleetmesh_decide::world::NavSource::None));
+            // aground by its own sounder: the water does not carry it
+            let aground = sounding.is_some_and(|s| s < d.weather.keel_hard_m);
+            let current = water.and_then(|w| Some([w.current_e_mps?, w.current_n_mps?])).map(|c| if aground { [0.0, 0.0] } else { c });
+            let apart = {
+                let mut rt = self.rt();
+                let dr = rt.vessel_dr.entry(uid.clone()).or_default();
+                match (armed && fix, pos, heading, stw, current) {
+                    (true, Some(at), Some(heading_deg), Some(stw_mps), Some(current_en)) => {
+                        dr.step(Reading { t_s: now.0 as f64 / 1000.0, at, heading_deg, stw_mps, current_en }, &k)
+                    }
+                    _ => dr.coast(now.0 as f64 / 1000.0, pos, &k),
+                }
+            };
+            let sounded = sounding.filter(|_| armed).map(|s| s + p.draft_m.unwrap_or(0.0));
+            // the chart where it reports itself: a sample close enough that the bottom's slope
+            // between does not matter (one from the last few seconds at its own position)
+            let chart = sounded.and(pos.and_then(|at| nearest(weather.iter(), at, CHART_NEAR_M))).and_then(chart_depth);
+            // the two apart for a moment (a steep bottom between the sample and a vessel at speed)
+            // are not reported: only once they have stayed apart DEPTH_APART_S
+            let (sounded, chart) = {
+                let apart_now = matches!((sounded, chart), (Some(s), Some(c)) if (s - c).abs() > k.depth_tolerance_m(c));
+                let mut rt = self.rt();
+                if apart_now {
+                    let since = *rt.depth_apart_since.entry(uid.clone()).or_insert(now.0);
+                    if ((now.0 - since) as f64) / 1000.0 < DEPTH_APART_S { (None, None) } else { (sounded, chart) }
+                } else {
+                    rt.depth_apart_since.remove(uid);
+                    (sounded, chart)
+                }
+            };
+            out.insert(uid.clone(), Cross { apart, sounded_depth_m: sounded.filter(|_| chart.is_some()), chart_depth_m: chart });
+        }
+        self.feed().nav_cross = out.clone();
+        out
+    }
+
+    /// Rules 19: a vessel whose reported position its own dead reckoning or echo sounder
+    /// contradicts (a spoofed receiver keeps a healthy fix) is stopped where it is, motors off
+    /// (a hold that keeps station would steer by the suspect position, so the hold is executed as
+    /// HOLD, [`crate::vehicle::Vehicle::position_suspect`]), and the person is told with the
+    /// evidence (`spoof_suspected`, high: the officer may only pass it on), for as long as its
+    /// navigation stays untrusted. Automation sends it nothing of its own meanwhile (its position
+    /// is untrusted). Runtime only: the stop is decided as any hold.
+    async fn watch_suspects(&self, suspect: &[(DUid, Vec<(&'static str, String)>)], now: Time) {
+        let cells = self.world.vehicles();
+        let mark = |uid: &DUid, on: bool| {
+            if let Some(b) = bridge_uid(uid)
+                && let Some(c) = cells.iter().find(|c| c.uid == b)
+            {
+                c.write(|v| v.position_suspect = on);
+            }
+        };
+        // a vessel whose navigation is trusted again (or degraded): no longer suspect
+        let over: Vec<DUid> = {
+            let rt = self.rt();
+            rt.suspect_stops
+                .keys()
+                .filter(|u| !suspect.iter().any(|(s, _)| s == *u))
+                .filter(|u| rt.nav.get(*u).is_some_and(|n| matches!(n.state, NavTrust::Trusted | NavTrust::Degraded)))
+                .cloned()
+                .collect()
+        };
+        for uid in over {
+            self.rt().suspect_stops.remove(&uid);
+            mark(&uid, false);
+            self.log_delivery("nav", Some(&uid), None, &format!("{uid}'s position agrees with its own sensors again"), json!({ "state": "cross_check_clear" }));
+        }
+        for (uid, causes) in suspect {
+            mark(uid, true);
+            let evidence: Vec<String> =
+                causes.iter().filter(|(c, _)| super::vessel_watch::CROSS_CODES.contains(c)).map(|(c, t)| format!("{c}: {t}")).collect();
+            let first = !self.rt().suspect_stops.contains_key(uid);
+            if first {
+                self.rt().suspect_stops.insert(uid.clone(), (None, now.0));
+                self.log_delivery(
+                    "nav",
+                    Some(uid),
+                    None,
+                    &format!("{uid}'s reported position is suspect: {}", evidence.join("; ")),
+                    json!({ "state": "suspect", "causes": causes.iter().map(|(c, _)| *c).collect::<Vec<_>>() }),
+                );
+            }
+            // stopped once: an armed vessel that steers by its position (under way, or keeping
+            // station), again if it is moving on the position some other way
+            let Some(b) = bridge_uid(uid) else { continue };
+            let steering = cells
+                .iter()
+                .find(|c| c.uid == b)
+                .is_some_and(|c| c.read(|v| v.armed && !matches!(v.mode.as_deref(), Some("HOLD" | "MANUAL" | "ACRO" | "STEERING"))));
+            let asked = self.rt().suspect_stops.get(uid).copied();
+            let due = steering && asked.is_some_and(|(id, at)| id.is_none() || now.0 - at >= 30_000);
+            if due {
+                let req = IntentRequest {
+                    task: "hold".into(),
+                    uids: vec![b],
+                    params: TaskParams::default(),
+                    constraints: Default::default(),
+                    rationale: Some(format!(
+                        "nav-monitor: {uid}'s reported position is suspect ({}): stopped where it is, motors off, as keeping station would steer by that position",
+                        evidence.join("; ")
+                    )),
+                    group: None,
+                };
+                if let Some(id) = self.propose(NAV_MONITOR, req, "hold").await {
+                    self.rt().suspect_stops.insert(uid.clone(), (Some(id), now.0));
+                }
+            }
+            let stop = self.rt().suspect_stops.get(uid).and_then(|(id, _)| *id);
+            let parcel = self.rt().jobs.get(uid).and_then(|j| j.parcel.clone());
+            let a = self.auto();
+            self.keep_issue(
+                format!("spoof_suspected:{uid}"),
+                Issue {
+                    kind: "spoof_suspected",
+                    uid: Some(uid.clone()),
+                    problem: format!(
+                        "{uid}'s reported position is suspect, though its fix looks healthy (satellites, accuracy), as a spoofed receiver's does: {}",
+                        evidence.join("; ")
+                    ),
+                    did: format!(
+                        "{}; automation sends it no order while its position is untrusted{}",
+                        match stop {
+                            Some(id) => format!("the navigation monitor stopped it where it is, motors off, drifting with the current (i{}), as keeping station would steer by that position", id.0),
+                            None => "it is not steering by its position (stopped, or under manual control)".to_string(),
+                        },
+                        parcel.map_or(String::new(), |p| format!("; {p} stays aboard"))
+                    ),
+                    recommend: "confirm where it really is by other means (its camera or radar, someone nearby) and keep it stopped; its position is trusted again once its GNSS agrees with its own dead reckoning and sounder (a spoof ending snaps it back). If it is drifting toward danger, have it recovered".into(),
+                    at_wall_s: crate::clock::wall(),
+                    until_ms: None,
+                    intent: stop,
+                    track_ids: Vec::new(),
+                },
+                (a.hold_retry_s * 2.0 * 1000.0) as i64,
+                now,
             );
         }
     }
@@ -5364,11 +5588,28 @@ impl Decision {
             let samples = fleetmesh_decide::traffic::trajectory(&ahead, speed, alt, d.separation.step_s, horizon);
             let found = fleetmesh_decide::traffic::assess(&samples, &ahead, speed, platform.domain, true, &b.picture, world.t, &k, d.separation.surface_surface_m, relevant);
             let Some(c) = found.conflicts.first().cloned() else { continue };
+            // a vessel that took a route round other traffic moments ago keeps to it unless the
+            // traffic's predicted track itself, without its uncertainty, comes within the minimum
+            // (rules 19, bd fleetmesh-82y; before it, each new look could stop it or route it round
+            // again); an aircraft is judged afresh each look, as before
+            let recent = self.rules.at_least(fleetmesh_decide::VESSEL_WATCH_SINCE)
+                && platform.domain == fleetmesh_decide::Domain::Surface
+                && job.replanned_ms.is_some_and(|t| now.0 - t < (a.traffic_replan_after_s * 1000.0) as i64);
+            if recent {
+                let nominal = fleetmesh_decide::delivery::TrafficKnobs { sigma_factor: 0.0, ..k.clone() };
+                if fleetmesh_decide::traffic::assess(&samples, &ahead, speed, platform.domain, true, &b.picture, world.t, &nominal, d.separation.surface_surface_m, relevant)
+                    .conflicts
+                    .is_empty()
+                {
+                    continue;
+                }
+            }
             let here = fleetmesh_decide::traffic::trajectory(&[pos], 0.0, alt, d.separation.step_s, horizon);
             let hover_ok = fleetmesh_decide::traffic::assess(&here, &[pos], 0.0, platform.domain, true, &b.picture, world.t, &k, d.separation.surface_surface_m, relevant).conflicts.is_empty();
             let stop = if platform.domain == fleetmesh_decide::Domain::Surface { "stops and stands off" } else { "holds where it is" };
             // a route round it, when holding here does not keep it clear
             if !hover_ok
+                && !recent
                 && job.stage == Stage::Deliver
                 && let Some(wps) = fleetmesh_decide::traffic::detour(pos, dest, speed, alt, platform.domain, true, &b.picture, world.t, &k, d.separation.step_s, d.separation.surface_surface_m, d.reroute.auto_added_pct / 100.0, relevant)
                 // a boat's waypoint on the water, a car's on land (bd fleetmesh-3mq)
@@ -5382,6 +5623,7 @@ impl Decision {
                         j.not_before_ms = now.0;
                         j.waiting_since_ms = Some(now.0);
                         j.replanned = true;
+                        j.replanned_ms = Some(now.0);
                     }
                 }
                 self.log_delivery(
@@ -5938,7 +6180,7 @@ impl Decision {
                         .or_else(|| (id == "traffic_picture").then(|| "traffic picture".to_string())),
                 };
                 let severity = match i.kind {
-                    "traffic_conflict" | "traffic_noncooperative_near" | "traffic_broadcast_disagrees" => super::alerts::Severity::High,
+                    "traffic_conflict" | "traffic_noncooperative_near" | "traffic_broadcast_disagrees" | "spoof_suspected" => super::alerts::Severity::High,
                     _ => super::alerts::Severity::Medium,
                 };
                 super::alerts::Alert {

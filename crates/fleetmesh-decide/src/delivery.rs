@@ -560,6 +560,24 @@ pub struct NavFacts {
     pub prev_state: Option<NavTrust>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub good_for_s: Option<f64>,
+    /// Rules 19 ([`crate::rules::VESSEL_WATCH_SINCE`]): how far the reported (GNSS) track has moved
+    /// from the vessel's own dead reckoning (its compass heading and speed through the water from
+    /// its log, plus the modelled current), m, over `dr_span_s`: the distance between where the
+    /// reported position has gone and where the dead reckoning says it went, from one starting
+    /// point. Absent: no dead reckoning (not a vessel, no log or heading, no current known, its
+    /// fix lost, at its berth). Never logged under older rules.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dr_offset_m: Option<f64>,
+    /// ... and how long that dead reckoning has run, s.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dr_span_s: Option<f64>,
+    /// Rules 19: the depth of the water under the vessel as its echo sounder reads it (the
+    /// sounding below its transducer plus its draft), m ...
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sounded_depth_m: Option<f64>,
+    /// ... and as the chart gives it, tide included, at the position it reports, m.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chart_depth_m: Option<f64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -982,6 +1000,18 @@ pub struct TrafficKnobs {
     pub underway_mps: f64,
     /// The picture older than this is unknown, s.
     pub max_age_s: f64,
+    /// Rules 19 (policy schema 9, [`crate::rules::VESSEL_WATCH_SINCE`]): a surface track's
+    /// predicted 1-sigma grows from its present one at most this fast, m/s. The tracker's
+    /// constant-velocity filter grows it as time to the power one and a half, past any change of
+    /// course or speed a vessel makes in a minute or two. Absent: no bound (rules 18 and before).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface_sigma_mps: Option<f64>,
+    /// Rules 19: a surface track that reports itself moored or at anchor (AIS navigational
+    /// status) is taken where it is, its 1-sigma at most this, m: such a vessel reports every
+    /// three minutes, and the filter's growth between reports made a moored ferry 300 m and more
+    /// uncertain. Leaving, it reports under way, and every few seconds. Absent: as any track.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moored_sigma_m: Option<f64>,
 }
 
 impl Default for TrafficKnobs {
@@ -1004,6 +1034,8 @@ impl Default for TrafficKnobs {
             ship_classes: ["cargo", "tanker", "passenger", "ferry"].map(String::from).to_vec(),
             underway_mps: 0.5,
             max_age_s: 10.0,
+            surface_sigma_mps: None,
+            moored_sigma_m: None,
         }
     }
 }
@@ -1038,6 +1070,11 @@ impl TrafficKnobs {
         for (name, x) in nonneg {
             if !(x.is_finite() && x >= 0.0) {
                 return Err(format!("rules.delivery.separation.traffic.{name} must not be negative"));
+            }
+        }
+        for (name, x) in [("surface_sigma_mps", self.surface_sigma_mps), ("moored_sigma_m", self.moored_sigma_m)] {
+            if x.is_some_and(|x| !(x.is_finite() && x > 0.0)) {
+                return Err(format!("rules.delivery.separation.traffic.{name} must be above 0"));
             }
         }
         if self.horizon_s > 1800.0 || self.surface_horizon_s > 3600.0 {
@@ -1083,6 +1120,77 @@ pub struct NavKnobs {
     pub recover_s: f64,
     /// A reported speed above this times the platform's `max_mps` is impossible.
     pub speed_factor: f64,
+    /// Rules 19 (policy schema 9, [`crate::rules::VESSEL_WATCH_SINCE`]):
+    /// `[rules.delivery.nav.cross_check]`, how far a vessel's position may stray from its own dead
+    /// reckoning and its echo sounder from the chart; [`CrossCheckKnobs::default`] when absent.
+    /// Never logged under older rules.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cross_check: Option<CrossCheckKnobs>,
+}
+
+impl NavKnobs {
+    /// Rules 19: `[rules.delivery.nav.cross_check]`, or its defaults.
+    pub fn cross_check_knobs(&self) -> CrossCheckKnobs {
+        self.cross_check.clone().unwrap_or_default()
+    }
+}
+
+/// Rules 19 ([`crate::rules::VESSEL_WATCH_SINCE`]): a vessel's position against what its own
+/// sensors say (docs/design/link-and-gnss.md section 6.1, delivery-rules.md section 9). Every
+/// figure is a draft.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct CrossCheckKnobs {
+    /// The bridge compares the reported track with the dead reckoning over this window, s, and
+    /// once they part keeps the dead reckoning from the window's start until they agree again.
+    pub window_s: f64,
+    /// Disagreement allowed between the reported track and the dead reckoning at any span, m
+    /// (the GNSS's own error, the sampling of heading and log once a second).
+    pub dr_tol_m: f64,
+    /// ... growing by this for every second of the span, m/s: what the dead reckoning cannot
+    /// know (the error of the current model, the compass's deviation, the log's calibration, the
+    /// wind's leeway).
+    pub dr_drift_mps: f64,
+    /// Disagreement allowed between the sounded and the charted depth, m ...
+    pub depth_tol_m: f64,
+    /// ... plus this share of the charted depth (a chart's soundings and the grid between them).
+    pub depth_tol_frac: f64,
+}
+
+impl Default for CrossCheckKnobs {
+    fn default() -> Self {
+        CrossCheckKnobs { window_s: 60.0, dr_tol_m: 40.0, dr_drift_mps: 0.3, depth_tol_m: 2.0, depth_tol_frac: 0.3 }
+    }
+}
+
+impl CrossCheckKnobs {
+    /// How far the reported track may be from the dead reckoning after `span_s`, m.
+    pub fn dr_tolerance_m(&self, span_s: f64) -> f64 {
+        self.dr_tol_m + self.dr_drift_mps * span_s.max(0.0)
+    }
+
+    /// How far the sounded depth may be from the charted one, m.
+    pub fn depth_tolerance_m(&self, chart_m: f64) -> f64 {
+        self.depth_tol_m + self.depth_tol_frac * chart_m.max(0.0)
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        for (name, x, lo) in [
+            ("window_s", self.window_s, 5.0),
+            ("dr_tol_m", self.dr_tol_m, 1.0),
+            ("dr_drift_mps", self.dr_drift_mps, 0.0),
+            ("depth_tol_m", self.depth_tol_m, 0.1),
+            ("depth_tol_frac", self.depth_tol_frac, 0.0),
+        ] {
+            if !(x.is_finite() && x >= lo) {
+                return Err(format!("rules.delivery.nav.cross_check.{name} must be at least {lo}"));
+            }
+        }
+        if self.window_s > 600.0 || self.depth_tol_frac > 1.0 {
+            return Err("rules.delivery.nav.cross_check: window_s at most 600, depth_tol_frac at most 1".into());
+        }
+        Ok(())
+    }
 }
 
 impl Default for NavKnobs {
@@ -1097,6 +1205,7 @@ impl Default for NavKnobs {
             range_tol_m: 150.0,
             recover_s: 20.0,
             speed_factor: 1.2,
+            cross_check: None,
         }
     }
 }
@@ -1293,6 +1402,9 @@ impl DeliveryRules {
         }
         if let Some(t) = &self.separation.traffic {
             t.validate()?;
+        }
+        if let Some(c) = &self.nav.cross_check {
+            c.validate()?;
         }
         // rules 17: a pad minimum is a few metres, never more than the air minimum it stands in for
         if let Some(p) = self.separation.pad_column_m

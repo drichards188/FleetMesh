@@ -809,15 +809,21 @@ fn the_shipped_policy_routes_every_delivery_kind_as_the_design_says() {
     assert_eq!(q.expire_s(TaskKind::SwapBattery), 900);
     assert!(q.queues(TaskKind::Deliver));
     // the policy's delivery numbers are the code's defaults: one set, not two (it writes out
-    // rules 2's standing approvals, rules 3's traffic figures, rules 17's pad minimum and rules 18's
-    // hub energy figures, which the code's default leaves implied)
+    // rules 2's standing approvals, rules 3's traffic figures, rules 17's pad minimum, rules 18's
+    // hub energy figures and rules 19's vessel cross-check and surface track bounds, which the
+    // code's default leaves implied)
     let mut defaults = fleetmesh_decide::delivery::DeliveryRules::default();
     defaults.dropzone.standing_approvals = Some(true);
-    defaults.separation.traffic = Some(fleetmesh_decide::delivery::TrafficKnobs::default());
+    defaults.separation.traffic = Some(fleetmesh_decide::delivery::TrafficKnobs {
+        surface_sigma_mps: Some(1.0),
+        moored_sigma_m: Some(50.0),
+        ..fleetmesh_decide::delivery::TrafficKnobs::default()
+    });
     defaults.separation.pad_column_m = Some(fleetmesh_decide::delivery::PAD_COLUMN_M);
     defaults.hub.turn_s = Some(fleetmesh_decide::delivery::HUB_TURN_S);
     defaults.hub.energy_lead_s = Some(fleetmesh_decide::delivery::HUB_ENERGY_LEAD_S);
     defaults.hub.release_s = Some(fleetmesh_decide::delivery::HUB_RELEASE_S);
+    defaults.nav.cross_check = Some(fleetmesh_decide::delivery::CrossCheckKnobs::default());
     // the other modes' own weather limits are the policy's alone (the code's defaults go by
     // autopilot kind); no last-mile platform has any, so its limits are still the code's
     let own = p.rules.delivery_rules().weather.platform;
@@ -3859,4 +3865,60 @@ fn a_rules_18_place_energy_first_replays_and_given_a_rules_17_header_is_found() 
     let rep = fleetmesh_decide::replay::replay_with(&events, &opts);
     assert!(rep.mismatches.iter().any(|m| m.what.contains("rules markers") && m.logged.contains("traffic.energy_short_at")), "{:?}", rep.mismatches);
     assert!(rep.mismatches.iter().any(|m| m.what.contains("rules markers") && m.logged.contains("hub.energy_lead_s")), "{:?}", rep.mismatches);
+}
+
+// ---- rules 19: a vessel's position against its own dead reckoning and echo sounder ------------
+
+/// A boat's navigation facts: a healthy fix, and its own sensors' cross-check (60 s of dead
+/// reckoning `dr_offset_m` from the reported track; the sounder's and the chart's depth).
+fn boat_nav(dr_offset_m: f64, sounded_m: f64, chart_m: f64) -> NavFacts {
+    NavFacts { dr_offset_m: Some(dr_offset_m), dr_span_s: Some(60.0), sounded_depth_m: Some(sounded_m), chart_depth_m: Some(chart_m), ..good_nav() }
+}
+
+fn nav_under(w: &WorldSnapshot, cfg: &RulesConfig) -> (Outcome, Vec<String>) {
+    let rs = run_with(deliver(), w, cfg);
+    let r = result(&rs, RuleId::NavIntegrity);
+    (r.outcome, r.codes.clone())
+}
+
+#[test]
+fn from_rules_19_a_healthy_fix_its_own_dead_reckoning_or_sounder_contradicts_is_untrusted() {
+    let mut w = boat_at(hub());
+    // within the shipped tolerances (40 m and 0.3 m/s over 60 s: 58 m; 2 m and 30 % of 8 m: 4.4 m)
+    di(&mut w).nav.insert(sky(), boat_nav(50.0, 10.0, 8.0));
+    assert_eq!(nav_under(&w, &under(VESSEL_WATCH_SINCE)).0, Outcome::Pass);
+    // the reported track 70 m off its own dead reckoning: a spoof's walk, though the fix looks healthy
+    di(&mut w).nav.insert(sky(), boat_nav(70.0, 10.0, 8.0));
+    let (o, c) = nav_under(&w, &under(VESSEL_WATCH_SINCE));
+    assert_eq!(o, Outcome::Fail, "{c:?}");
+    assert!(c.contains(&"NAV_DR_MISMATCH".to_string()), "{c:?}");
+    // the sounder reads 3 m where the chart at the reported position gives 12 m (tolerance 5.6 m)
+    di(&mut w).nav.insert(sky(), boat_nav(10.0, 3.0, 12.0));
+    let (o, c) = nav_under(&w, &under(VESSEL_WATCH_SINCE));
+    assert_eq!(o, Outcome::Fail, "{c:?}");
+    assert!(c.contains(&"NAV_DEPTH_MISMATCH".to_string()), "{c:?}");
+    // before rules 19 the same facts are not read: the slow spoof passes, the gap rules 18 had
+    di(&mut w).nav.insert(sky(), boat_nav(70.0, 3.0, 12.0));
+    assert_eq!(nav_under(&w, &under(ENERGY_PRIORITY_SINCE)).0, Outcome::Pass);
+}
+
+#[test]
+fn a_rules_19_cross_check_replays_and_given_an_older_header_is_found() {
+    let mut r = Rig::new();
+    r.world = boat_at(hub());
+    di(&mut r.world).nav.insert(sky(), boat_nav(5.0, 8.0, 8.0));
+    r.agent(deliver());
+    let text = r.log.text();
+    assert!(text.contains("dr_offset_m"), "the cross-check is logged with the decision");
+    let report = r.replays();
+    assert!(report.rules_version >= VESSEL_WATCH_SINCE, "{}", report.rules_version);
+    // the same log with a rules 18 header carries facts rules 18 never read
+    let mut events = fleetmesh_decide::audit::parse_log(&text).expect("parses");
+    let Some(EventBody::RunStarted { rules_version, .. }) = events.first_mut().map(|e| &mut e.body) else {
+        panic!("a log starts with run.started");
+    };
+    *rules_version = Some(ENERGY_PRIORITY_SINCE);
+    let opts = fleetmesh_decide::replay::ReplayOptions { rules: fleetmesh_decide::replay::RulesAccepted::AtLeast(1), ..Default::default() };
+    let rep = fleetmesh_decide::replay::replay_with(&events, &opts);
+    assert!(rep.mismatches.iter().any(|m| m.what.contains("rules markers") && m.logged.contains("delivery.nav.dr_offset_m")), "{:?}", rep.mismatches);
 }

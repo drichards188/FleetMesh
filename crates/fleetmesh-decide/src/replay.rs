@@ -1350,6 +1350,29 @@ fn replay_inner<S: AsRef<str>>(
                         format!("absent before rules {}", crate::rules::ENERGY_PRIORITY_SINCE),
                     );
                 }
+                // rules 19: the vessel's cross-check and the surface traffic bounds, keys rules 18
+                // did not have
+                if !p.rules.at_least(crate::rules::VESSEL_WATCH_SINCE)
+                    && let Some(d) = p.rules.delivery.as_ref()
+                {
+                    let mut newer: Vec<&str> = Vec::new();
+                    if d.nav.cross_check.is_some() {
+                        newer.push("policy.rules.delivery.nav.cross_check");
+                    }
+                    if d.separation.traffic.as_ref().is_some_and(|t| t.surface_sigma_mps.is_some() || t.moored_sigma_m.is_some()) {
+                        newer.push("policy.rules.delivery.separation.traffic.surface_sigma_mps");
+                    }
+                    for what in newer {
+                        bad(
+                            &mut r,
+                            e,
+                            None,
+                            "a field newer than the log's rules version (rules markers)",
+                            what.into(),
+                            format!("absent before rules {}", crate::rules::VESSEL_WATCH_SINCE),
+                        );
+                    }
+                }
                 // rules 10: the relying party and the passkeys the run started with
                 if let Some(pk) = listed.as_ref().and_then(|ro| ro.passkeys.as_ref())
                 {
@@ -5866,6 +5889,26 @@ fn check_markers(r: &mut ReplayReport, e: &Event, id: IntentId, w: &WorldSnapsho
                 "a field newer than the log's rules version (rules markers)",
                 format!("check.result.inputs.delivery.traffic.energy_short_at on {}", first.join(", ")),
                 format!("absent before rules {}", crate::rules::ENERGY_PRIORITY_SINCE),
+            );
+        }
+    }
+    // rules 19: a vessel's dead reckoning and echo sounder in the navigation rule's inputs
+    if !rules.at_least(crate::rules::VESSEL_WATCH_SINCE) {
+        let checked: Vec<String> = w
+            .delivery
+            .iter()
+            .flat_map(|d| d.nav.iter())
+            .filter(|(_, n)| n.dr_offset_m.is_some() || n.dr_span_s.is_some() || n.sounded_depth_m.is_some() || n.chart_depth_m.is_some())
+            .map(|(u, _)| u.to_string())
+            .collect();
+        if !checked.is_empty() {
+            bad(
+                r,
+                e,
+                Some(id),
+                "a field newer than the log's rules version (rules markers)",
+                format!("check.result.inputs.delivery.nav.dr_offset_m on {}", checked.join(", ")),
+                format!("absent before rules {}", crate::rules::VESSEL_WATCH_SINCE),
             );
         }
     }

@@ -334,7 +334,14 @@ in `crates/fleetmesh-decide/src/traffic.rs`.
 | surface | any other vessel | `surface_surface_m` 30 m | 60 s | `SEP_TRAFFIC_CONFLICT` |
 | ground | none: no traffic model | | | |
 
-Each minimum is widened by the prediction's 1-sigma times `sigma_factor` (1.0); the vertical
+Each minimum is widened by the prediction's 1-sigma times `sigma_factor` (1.0). From rules 19
+(`VESSEL_WATCH_SINCE`, bd fleetmesh-82y) a surface track's 1-sigma grows from its present one at
+most `surface_sigma_mps` (1 m/s), and one that reports itself moored or at anchor is where it is,
+within `moored_sigma_m` (50 m): the tracker's random walk had grown an anchored ship's sigma to
+hundreds of metres between its 3-minute AIS reports, and a small craft's to a minimum no route
+cleared, so boats stood for minutes and re-planned every 2 s. Under way, a vessel that took a
+route round traffic keeps it for `traffic_replan_after_s` unless a predicted track itself (no
+sigma) comes inside the minimum. The vertical
 1-sigma grows at most `vrate_mps` (1 m/s) from the track's own (a level aircraft's altitude does
 not random-walk; its reported vertical rate is in the prediction). Both altitudes are above mean
 sea level (a pressure altitude brought there with the QNH, its conversion's uncertainty in the
@@ -614,11 +621,21 @@ The rule therefore also checks, from facts the bridge already has:
   more than `nav.range_tol_m` (default 150, tower geometry is coarse), `NAV_RANGE_MISMATCH`;
 - **impossible place:** the position is on the wrong surface for the platform (a car in water, a
   boat on land by more than 40 m), `NAV_WRONG_SURFACE`;
-- **speed:** reported speed above `max_mps` times 1.2, `NAV_IMPOSSIBLE_SPEED`.
+- **speed:** reported speed above `max_mps` times 1.2, `NAV_IMPOSSIBLE_SPEED`;
+- **a vessel's own sensors** (from rules 19, `VESSEL_WATCH_SINCE`): the reported track against the
+  vessel's dead reckoning from its compass, its log and the modelled current, apart by more than
+  `cross_check.dr_tol_m` (40) plus `dr_drift_mps` (0.3) times the span, `NAV_DR_MISMATCH`; its echo
+  sounder against the chart (tide included) at the reported position, apart by more than
+  `depth_tol_m` (2) plus `depth_tol_frac` (0.3) of the chart's depth (for 10 s: the bridge does not
+  report a moment's disagreement over a steep bottom), `NAV_DEPTH_MISMATCH`. The
+  bridge measures both (link-and-gnss.md section 6.1) and logs them as the rule's facts
+  (`dr_offset_m`, `dr_span_s`, `sounded_depth_m`, `chart_depth_m`); a run under older rules reads
+  neither.
 
-These catch a spoofer that walks fast or far, not a slow, careful one. The design says so plainly:
-the rule reduces exposure, it does not guarantee detection. A scenario can test how far off a
-vehicle can be walked before anything notices.
+These catch a spoofer that walks fast or far, and a vessel's walk faster than its dead reckoning's
+drift; not a slow, careful one, and not an aircraft's. The design says so plainly: the rule reduces
+exposure, it does not guarantee detection. A scenario can test how far off a vehicle can be walked
+before anything notices.
 
 **State changes have hysteresis.** A vehicle moves to a worse state at once and returns to a
 better one only after `nav.recover_s` (default 20 s) of meeting the better state's conditions. After
@@ -656,6 +673,15 @@ it is and proposes again, and a delivery refused only for `NAV_*` codes is not c
 boat drifted aground (the water within `FLOOD_NEAR_M` of it shallower than its draft and the hard
 keel clearance) is offered no parcel and sent no order while it is, and the person is told once
 (`aground` issue). A boat may still go aground while it drifts: that is what the firmware does.
+
+**A suspected spoof (rules 19, runtime).** A vessel whose fix looks healthy (no `NAV_NO_FIX`,
+`NAV_STALE_POSITION` or `NAV_DEAD_RECKONING`) and whose own sensors contradict it
+(`NAV_DR_MISMATCH`, `NAV_DEPTH_MISMATCH`) is suspect. The monitor proposes a `hold` that the bridge
+sends as `HOLD` (motors off, drifting; LOITER would steer by the false position), again every 30 s
+while it is under way, and raises `spoof_suspected` (high: Needs you; the officer may only pass it
+on) with the evidence. It is not put back on station when its fix looks good, and the dispatcher
+sends it nothing until its navigation is trusted again: the reported track back on its dead
+reckoning (a spoof's end snaps it back) and `recover_s` after.
 
 **Knobs.** The numbers in the table and the lists above, under `[nav]` in `sim/rules.toml`.
 

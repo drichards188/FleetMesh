@@ -73,6 +73,7 @@ pub mod plays;
 pub(crate) mod terrain;
 pub mod traffic;
 pub mod triage;
+pub mod vessel_watch;
 #[cfg(test)]
 mod tests;
 
@@ -1723,6 +1724,14 @@ impl Decision {
                 n.good_for_s = Some(*good_for);
             }
         }
+        // rules 19: a vessel's own dead reckoning and echo sounder against its reported position
+        if self.rules.at_least(fleetmesh_decide::VESSEL_WATCH_SINCE) {
+            for (uid, c) in &feed.nav_cross {
+                if let Some(n) = di.nav.get_mut(uid) {
+                    c.fill(n);
+                }
+            }
+        }
         drop(feed);
         di
     }
@@ -2843,6 +2852,9 @@ pub struct DeliveryFeed {
     /// Each vehicle's navigation trust as the monitor holds it and how long better conditions
     /// have held (the hysteresis the rules read).
     pub nav_hysteresis: BTreeMap<DUid, (fleetmesh_decide::delivery::NavTrust, f64)>,
+    /// Rules 19: each vessel's dead reckoning and echo sounder against its reported position
+    /// ([`vessel_watch`]), for the navigation rule.
+    pub nav_cross: BTreeMap<DUid, vessel_watch::Cross>,
     /// Rules 5: each vehicle's dispatched route (a delivery, a return, a reroute, a transit), its
     /// points in travel order, for the separation rule's prediction of the fleet's own vehicles
     /// (the part still ahead of each is cut at each decision).

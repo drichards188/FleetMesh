@@ -333,6 +333,13 @@ ship_cross_ahead_s = 300.0                  # and it does not cross the course a
 ship_classes = ["cargo", "tanker", "passenger", "ferry"]
 underway_mps = 0.5                          # a vessel slower than this is not under way
 max_age_s = 10.0                            # a picture older than this is unknown
+# Rules 19 (policy schema 9): other vessels within what a vessel can do. The tracker's filter grows
+# a track's 1-sigma as time to the power 1.5, past any change of course or speed a vessel makes in a
+# minute or two (a radar-only small craft was 140 m uncertain a minute ahead, a ship 560 m four
+# minutes ahead), and a vessel moored or at anchor reports by AIS only every three minutes (a moored
+# ferry was 300 m and more uncertain). Drafts.
+surface_sigma_mps = 1.0                     # a surface track's 1-sigma grows from its present one at most this fast
+moored_sigma_m = 50.0                       # one that reports itself moored or at anchor is where it is, within this
 
 [rules.delivery.nav]
 trusted_acc_m = { air = 5.0, ground = 8.0, surface = 10.0 }
@@ -344,6 +351,21 @@ jump_m = 30.0
 range_tol_m = 150.0
 recover_s = 20.0
 speed_factor = 1.2
+
+# Rules 19 (policy schema 9): a vessel's position against its own sensors (delivery-rules.md
+# section 9, link-and-gnss.md section 6.1). A spoofed receiver keeps a healthy fix, so the bridge
+# keeps a dead reckoning for each of our vessels from its compass, its speed log (speed through the
+# water) and the modelled current, and compares the GNSS track with it; and compares the depth its
+# echo sounder reads with the chart's (tide included) at the position it reports. Either apart by
+# more than its tolerance makes the position untrusted (NAV_DR_MISMATCH, NAV_DEPTH_MISMATCH). In the
+# simulator the current model is the current the vessels feel and the stand-ins' compass and log are
+# exact, so the tolerances stand for real errors the simulation does not have. Drafts.
+[rules.delivery.nav.cross_check]
+window_s = 60.0          # the track and the dead reckoning are compared over this; once apart, from its start until they agree again
+dr_tol_m = 40.0          # apart by this at any span (the GNSS's error, sampling once a second)
+dr_drift_mps = 0.3       # and by this more each second of the span (the current model's error, compass deviation, log calibration, leeway)
+depth_tol_m = 2.0        # sounder and chart apart by this ...
+depth_tol_frac = 0.3     # ... plus this share of the charted depth
 
 [rules.delivery.dropzone]
 standing_approvals = true                   # rules 2: an approved delivery point (the places

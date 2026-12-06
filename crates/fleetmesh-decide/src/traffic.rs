@@ -132,7 +132,29 @@ fn along(pts: &[LonLat], speed: f64, t: f64) -> LonLat {
 
 /// A track's predicted position `dt_s` after the picture's time: where, at what altitude, with
 /// what horizontal and vertical 1-sigma. None past the end of the tracker's prediction.
+///
+/// Rules 19 ([`crate::rules::VESSEL_WATCH_SINCE`], the policy's `surface_sigma_mps` and
+/// `moored_sigma_m`, absent under older rules): a vessel that reports itself moored or at anchor is
+/// where it is, its 1-sigma at most `moored_sigma_m`; any other surface track's 1-sigma grows from
+/// its present one at most `surface_sigma_mps`.
 fn track_at(t: &TrackFact, dt_s: f64, k: &TrafficKnobs) -> Option<(LonLat, Option<f64>, f64, Option<f64>)> {
+    let (at, alt, h, v) = track_at_filter(t, dt_s, k)?;
+    if t.domain != Domain::Surface {
+        return Some((at, alt, h, v));
+    }
+    if let Some(m) = k.moored_sigma_m
+        && (t.has_flag("moored") || t.has_flag("at_anchor"))
+    {
+        return Some((t.at, alt, h.min(m), v));
+    }
+    match k.surface_sigma_mps {
+        Some(r) => Some((at, alt, h.min(t.h_sigma_m + r * dt_s.max(0.0)), v)),
+        None => Some((at, alt, h, v)),
+    }
+}
+
+/// [`track_at`] as the tracker's filter predicts it.
+fn track_at_filter(t: &TrackFact, dt_s: f64, k: &TrafficKnobs) -> Option<(LonLat, Option<f64>, f64, Option<f64>)> {
     let cap_v = |sv: Option<f64>| -> Option<f64> {
         // a level aircraft's altitude does not random-walk: the growth is capped at vrate
         let cap = t.v_sigma_m.map(|v0| v0 + k.vrate_mps * dt_s.max(0.0));

@@ -32,6 +32,8 @@ assert.ok(isDecisionAlert({ kind: 'return_failed', severity: 'high' }) && !isDec
 assert.equal(alertRank('lost_link', 'high'), RANK.note, 'its failsafe answers it')
 assert.equal(alertRank('silent_long', 'high'), RANK.alert, 'a long silence: is it lost?')
 assert.equal(alertRank('silent_long', 'high', { onReview: true }), RANK.note, 'on the Review: that card asks')
+// rules 19: a vessel whose own sensors contradict its position asks the person where it is
+assert.equal(alertRank('spoof_suspected', 'high'), RANK.alert, 'a suspected spoof: where is it really?')
 
 // an incident: as its most pressing item of the person's; with none, a recommended play asks them
 assert.equal(incidentRank([RANK.note, RANK.approval], false), RANK.approval)
