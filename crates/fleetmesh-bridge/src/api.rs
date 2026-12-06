@@ -92,6 +92,8 @@ pub fn router(app: App) -> Router {
         .route("/api/triage", get(triage))
         .route("/api/plays", get(plays_list).post(plays_adopt))
         .route("/api/plays/{id}/lift", post(plays_lift))
+        .route("/api/vehicles/{uid}/{action}", post(vehicle_action))
+        .route("/api/alerts/{id}/ack", post(alert_ack))
         .route("/api/swarms", get(swarms))
         .route("/api/parcels", get(parcels))
         .route("/api/hubs", get(hubs))
@@ -535,6 +537,56 @@ async fn plays_lift(State(app): State<App>, Path(id): Path<u64>, headers: Header
         Err(e) => return decision_error(e),
     };
     match app.decision.lift_play(&op, id) {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => decision_error(e),
+    }
+}
+
+/// A note a person may give with an action on a vehicle or an alert.
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ActionNote {
+    #[serde(default)]
+    note: Option<String>,
+}
+
+fn action_note(body: &Bytes) -> Result<ActionNote, Response> {
+    if body.iter().all(u8::is_ascii_whitespace) {
+        return Ok(ActionNote::default());
+    }
+    serde_json::from_slice::<ActionNote>(body).map_err(|e| error(StatusCode::UNPROCESSABLE_ENTITY, format!("an action's body: {e}")))
+}
+
+/// `POST /api/vehicles/{uid}/{deliver|hold|home}` (rules 25): a person's choice for a vehicle that
+/// waits for them (held short of an area, on the ground away from a hub). Logged as
+/// `operator.action` `vehicle.<action>`.
+async fn vehicle_action(State(app): State<App>, Path((uid, action)): Path<(crate::vehicle::Uid, String)>, headers: HeaderMap, body: Bytes) -> Response {
+    let note = match action_note(&body) {
+        Ok(n) => n,
+        Err(r) => return r,
+    };
+    let op = match app.auth.actor(&headers, false) {
+        Ok(op) => op,
+        Err(e) => return decision_error(e),
+    };
+    match app.decision.vehicle_action(&op, uid, &action, note.note.as_deref()).await {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => decision_error(e),
+    }
+}
+
+/// `POST /api/alerts/{id}/ack` (rules 25): a person has seen an alert and acts no further on it.
+/// Logged as `operator.action` `alert.ack`.
+async fn alert_ack(State(app): State<App>, Path(id): Path<String>, headers: HeaderMap, body: Bytes) -> Response {
+    let note = match action_note(&body) {
+        Ok(n) => n,
+        Err(r) => return r,
+    };
+    let op = match app.auth.actor(&headers, false) {
+        Ok(op) => op,
+        Err(e) => return decision_error(e),
+    };
+    match app.decision.ack_alert(&op, &id, note.note.as_deref()) {
         Ok(v) => Json(v).into_response(),
         Err(e) => decision_error(e),
     }

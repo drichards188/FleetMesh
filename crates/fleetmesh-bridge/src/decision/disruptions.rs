@@ -118,7 +118,7 @@ fn text(t: &toml::Table, k: &str) -> Option<String> {
 }
 
 /// A circle's ring of points, (lon, lat), closed.
-fn ring_of(lat: f64, lon: f64, r_m: f64) -> Vec<[f64; 2]> {
+pub(super) fn ring_of(lat: f64, lon: f64, r_m: f64) -> Vec<[f64; 2]> {
     let n = 24;
     let mut out: Vec<[f64; 2]> = (0..n)
         .map(|i| {
@@ -360,7 +360,10 @@ impl super::Decision {
         if !self.rules.at_least(fleetmesh_decide::FAULT_RESPONSE_SINCE) {
             return Default::default();
         }
-        self.rt().hubs_out.keys().cloned().collect()
+        // rules 25: a hub whose power is out stays open on the packs it has (its chargers stop)
+        let rt = self.rt();
+        let power = if self.rules.at_least(fleetmesh_decide::FAULT_DECISIONS_SINCE) { rt.controls.power_out.clone() } else { Default::default() };
+        rt.hubs_out.keys().filter(|h| !power.contains(*h)).cloned().collect()
     }
 
     /// The places as the checks and the dispatcher read them now: the world's, with every hub
@@ -440,7 +443,7 @@ impl super::Decision {
             let name = callsign.unwrap_or_else(|| uid.to_string());
             let parcel = self.rt().parcels.values().find(|p| p.vehicle.as_ref() == Some(&uid) && p.state == super::delivery_rt::PState::Loaded).map(|p| p.spec.id.clone());
             let at = d.at.map(|(lat, lon)| (lat, lon, fleetmesh_decide::LonLat::new(lon, lat)));
-            let near = at.and_then(|(_, _, p)| self.places.nearest_hub(p)).map(|(h, m)| format!(", {:.1} km from {}", m / 1000.0, h.id)).unwrap_or_default();
+            let near = at.and_then(|(_, _, p)| self.places.nearest_hub(p)).map(|(h, m)| format!(", {:.1} km from {}", m / 1000.0, self.hub_name(&h.id))).unwrap_or_default();
             let place = at.map_or("where it was last seen".to_string(), |(lat, lon, _)| format!("at {lat:.5},{lon:.5}{near}"));
             self.log_delivery("down", Some(&uid), parcel.as_deref(), &format!("{name} came down {place}: {}", d.how.unwrap_or("")), json!({ "how": d.how, "at": d.at.map(|(lat, lon)| [lon, lat]), "parcel": parcel }));
             // the parcel aboard is lost with it: failed, never offered again
@@ -460,18 +463,27 @@ impl super::Decision {
                 }
                 self.log_delivery("parcel", Some(&uid), Some(p), &format!("parcel {p} failed: lost with {name}, which came down"), json!({ "state": "failed", "reason": end }));
             }
+            // the autopilot's own message (in brackets) is for the details line, not the sentence
+            let how = d.how.map_or("a loss of propulsion", |h| h.split(" (").next().unwrap_or(h));
+            let aboard = parcel.as_ref().map_or(String::new(), |p| {
+                let class = self.rt().parcels.get(p).and_then(|r| r.job.as_ref().map(|j| j.class.replace('_', " "))).unwrap_or_else(|| "parcel".into());
+                format!("; the {class} parcel aboard is lost with it")
+            });
+            let (_, release, batch) = self.roster_of(&uid);
+            let shared = release.map(|r| format!("release {r}")).or_else(|| batch.map(|b| format!("pack batch {b}")));
+            let others = shared.as_ref().map_or("others of its type".to_string(), |s| format!("the others on {s}"));
             self.raise(
                 id,
                 super::delivery_rt::Issue {
                     kind: "vehicle_down",
                     uid: Some(uid.clone()),
-                    problem: format!(
-                        "{name} came down {place}, by {}{}",
-                        d.how.unwrap_or("a loss of propulsion"),
-                        parcel.as_ref().map_or(String::new(), |p| format!("; {p} is aboard it"))
-                    ),
-                    did: "its order is over: no order moves it until it is recovered (ORDER_VEHICLE_DOWN), and the dispatcher sends it nothing".into(),
-                    recommend: "send a crew to recover it and keep people clear of where it lies; tell the customer if a parcel was aboard; if another of its type comes down, consider grounding the type".into(),
+                    problem: format!("{name} came down {place}: {how}{aboard}"),
+                    did: "it takes no more orders until it is recovered; the dispatcher sends it nothing".into(),
+                    recommend: if self.rules.at_least(fleetmesh_decide::FAULT_DECISIONS_SINCE) {
+                        format!("send a crew to recover it and keep people clear of where it lies (close the area round it); if what brought it down could be in {others}, stand them down until they are inspected")
+                    } else {
+                        "send a crew to recover it and keep people clear of where it lies; tell the customer if a parcel was aboard; if another of its type comes down, consider grounding the type".into()
+                    },
                     at_wall_s: crate::clock::wall(),
                     until_ms: None,
                     intent: None,
@@ -555,12 +567,16 @@ impl super::Decision {
                 let id = format!("hub:{hub}");
                 if start {
                     self.rt().hubs_out.insert(hub.clone(), f.id.clone());
+                    if what == "power" {
+                        self.rt().controls.power_out.insert(hub.clone());
+                    }
                     detail.push_str(&format!(": {hub} reports its {what} out"));
                     if respond {
                         self.raise_hub_outage(&id, hub, what, *restore_est_s, now);
                     }
                 } else {
                     self.rt().hubs_out.remove(hub);
+                    self.rt().controls.power_out.remove(hub);
                     self.rt().issues.remove(&id);
                     detail.push_str(&format!(": {hub} reports its {what} back"));
                 }
@@ -628,13 +644,21 @@ impl super::Decision {
                     super::delivery_rt::Issue {
                         kind: "restriction_ahead",
                         uid: Some(uid.clone()),
-                        problem: format!("{callsign}'s way ahead enters {name} ({}), published during the run", area.kind.as_str()),
-                        did: if inside {
-                            "nothing: it is inside the area already, and stopping there is no better".into()
-                        } else {
-                            "held it where it is (a hold, sent at once); new orders whose routes cross the area are refused".into()
+                        problem: format!(
+                            "{callsign}'s way ahead enters {name}, a {} {}",
+                            area.kind.as_str().replace('_', "-"),
+                            if aid.starts_with("closure-") { "area closed by a person" } else { "area published during the run" }
+                        ),
+                        did: match (inside, self.rules.at_least(fleetmesh_decide::FAULT_DECISIONS_SINCE)) {
+                            (true, _) => "nothing: it is inside the area already, and stopping there is no better".into(),
+                            (false, false) => "held it where it is (a hold, sent at once); new orders whose routes cross the area are refused".into(),
+                            (false, true) => "held it where it is (a hold, sent at once): nothing sends it on through the area; new orders are planned round it".into(),
                         },
-                        recommend: "send it round the area or home by a way clear of it; check the rest of the fleet's routes".into(),
+                        recommend: if self.rules.at_least(fleetmesh_decide::FAULT_DECISIONS_SINCE) {
+                            "send it round the area to its drop, hold it there until the area is gone, or bring it home".into()
+                        } else {
+                            "send it round the area or home by a way clear of it; check the rest of the fleet's routes".into()
+                        },
                         at_wall_s: crate::clock::wall(),
                         until_ms: area.valid_until.map(|t| t.0),
                         intent,
@@ -674,15 +698,30 @@ impl super::Decision {
                 .count();
         let packs = self.feed().hub_packs.get(hub).copied().unwrap_or_else(|| self.places.hubs.get(hub).map_or(0, |h| h.packs));
         let back = restore_est_s.map_or("no estimate of when it is back".to_string(), |s| format!("its estimate: back in about {:.0} min", s / 60.0));
-        let other = others.first().map_or("no other hub is open".to_string(), |(h, d)| format!("the nearest open hub is {h}, {:.1} km away", d / 1000.0));
+        let name = self.hub_name(hub);
+        let other = others.first().map_or("no other hub is open".to_string(), |(h, d)| format!("the nearest open hub is {}, {:.1} km away", self.hub_name(h), d / 1000.0));
+        let flying = what == "power" && self.rules.at_least(fleetmesh_decide::FAULT_DECISIONS_SINCE);
+        let (problem, did, recommend) = if flying {
+            (
+                format!("{name} has lost its power ({back}): its chargers are off, so the {packs} charged pack(s) on hand are all it has until the power is back; {based} vehicle(s) are based there and {waiting} parcel(s) wait at it"),
+                format!("it stays open and keeps launching on the packs it has; when they run out its drones wait on the ground there ({other})"),
+                "ration the packs: keep them for the urgent parcels, and move the rest of the work (its parcels by van and its drones, or the parcels to ground couriers) to another hub".to_string(),
+            )
+        } else {
+            (
+                format!("{name} has lost its {what} ({back}): its chargers are down and nothing can be loaded or swapped there; {packs} charged pack(s) on hand, {based} vehicle(s) based there, {waiting} parcel(s) waiting at it"),
+                format!("closed {name} to orders: no pickup or swap goes there, returns go to the nearest open hub ({other}), its parcels wait at it"),
+                "decide where its fleet works from until it is back: wait it out, or move its vehicles and parcels to another hub; tell the customers whose parcels will be late".to_string(),
+            )
+        };
         self.raise(
             id.to_string(),
             super::delivery_rt::Issue {
                 kind: "hub_outage",
                 uid: None,
-                problem: format!("{hub} reports its {what} out ({back}): its chargers are down and nothing can be loaded or swapped there; {packs} charged pack(s) on hand, {based} vehicle(s) based there, {waiting} parcel(s) waiting at it"),
-                did: format!("closed {hub} to orders: no pickup or swap goes there, returns go to the nearest open hub ({other}), its parcels wait at it"),
-                recommend: "decide where its fleet works from until it is back: wait it out, or move its vehicles and parcels to another hub; tell the customers whose parcels will be late".into(),
+                problem,
+                did,
+                recommend,
                 at_wall_s: crate::clock::wall(),
                 until_ms: None,
                 intent: None,

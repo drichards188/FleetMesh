@@ -58,6 +58,7 @@
 pub mod agent;
 pub(crate) mod alerts;
 mod civil;
+pub mod controls;
 mod failsafe;
 pub mod groups;
 mod message;
@@ -466,6 +467,9 @@ pub struct Decision {
     /// The delivery runtime: the scenario's parcels, the dispatcher's jobs, the navigation monitor
     /// ([`delivery_rt`]).
     runtime: Mutex<delivery_rt::Runtime>,
+    /// Rules 25: the diverts in force, by play id: (from, to) ([`controls`]). A lock of their own:
+    /// a vehicle's base reads them where the runtime's is held.
+    diverts: Mutex<BTreeMap<u64, (String, String)>>,
     /// The company's picture of the traffic the fleet does not control ([`traffic`], rules 3).
     traffic: traffic::Picture,
     /// The watch settings this run decides under (`Policy::effective_watch`; see
@@ -848,6 +852,7 @@ impl Decision {
             places,
             feed: Mutex::new(DeliveryFeed::default()),
             runtime: Mutex::new(delivery_rt::Runtime::new(scenario)),
+            diverts: Mutex::new(BTreeMap::new()),
             traffic: traffic::Picture::new(traffic::Settings::from_env(&world_root)),
             audit_path: p.audit_path,
             anchors: std::sync::OnceLock::new(),
@@ -2021,9 +2026,12 @@ impl Decision {
             // the batch's anchor: this tick's decisions and those logged since the last tick
             crate::perf::time("decision.commit_anchors", || self.commit_anchors());
         }
-        // rules 7: the watch officer's triage of what the Inbox now holds (outside the lock: the
-        // alerts read it themselves)
-        crate::perf::time("decision.step_triage", || self.step_triage());
+        // rules 25: every alert logged as it is raised and cleared, officer or not; rules 7: the
+        // watch officer's triage of what the Inbox now holds (outside the lock: the alerts read it
+        // themselves)
+        let alerts = crate::perf::time("decision.alerts", || self.current_alerts());
+        self.log_alerts(&alerts);
+        crate::perf::time("decision.step_triage", || self.step_triage(alerts));
         // rules 8: plays whose time ran out or whose end condition cleared
         crate::perf::time("decision.step_plays", || self.step_plays());
         // rules 30: each vehicle's own lost-link failsafe read from it (outside the lock: it
@@ -2464,10 +2472,9 @@ impl Decision {
 
     /// One tick of the officer's triage (rules 7): presence, new items routed, deadlines, items
     /// that left; each step logged.
-    fn step_triage(&self) {
+    fn step_triage(&self, alerts: Vec<alerts::Alert>) {
         let officer = self.lock().engine.policy().officer.clone();
         let Some(officer) = officer else { return };
-        let alerts = self.current_alerts();
         let mut core = self.lock();
         let now = self.clock.now();
         let held: Vec<_> = core.engine.inbox().into_iter().map(triage::held_item).collect();
@@ -2515,10 +2522,18 @@ impl Decision {
         };
         // what waiting costs for each held order's parcel (its commitment, minutes left, penalty;
         // docs/design/delivery-orders.md section 13), read with the engine's lock released
+        // rules 25: a weather hold's card shows the stake only where the policy says so
+        let stake_on_weather = self.lock().engine.policy().console.as_ref().is_none_or(|c| c.stake_on_weather_holds);
         let held: Vec<(IntentId, Value)> = held
             .into_iter()
             .map(|(id, mut v)| {
-                if let Some(s) = self.stake_for(id, v["params"]["parcel"].as_str()) {
+                let weather_only = {
+                    let codes: Vec<&str> = v["checks"].as_array().into_iter().flatten().filter(|c| c["outcome"] != "pass").flat_map(|c| c["codes"].as_array().into_iter().flatten().filter_map(|x| x.as_str())).collect();
+                    !codes.is_empty() && codes.iter().all(|c| matches!(incidents::family(c), Some("weather" | "separation")))
+                };
+                if (stake_on_weather || !weather_only)
+                    && let Some(s) = self.stake_for(id, v["params"]["parcel"].as_str())
+                {
                     v["stake"] = s;
                 }
                 (id, v)
@@ -2597,10 +2612,45 @@ impl Decision {
             Some((list, folds)) => (json!(list), Some(folds)),
             None => (json!(alerts), None),
         };
+        // rules 25: the controls that fit each alert, how a vehicle came down, and whether a person
+        // acknowledged it
+        let extra: BTreeMap<String, (Vec<Value>, Option<&'static str>)> = if self.rules.at_least(fleetmesh_decide::FAULT_DECISIONS_SINCE) {
+            all_alerts
+                .iter()
+                .map(|a| {
+                    let cause = (a.kind == "vehicle_down").then(|| {
+                        let how = self.world.vehicles().into_iter().find(|c| c.uid == a.uid).and_then(|c| c.read(|v| v.damage.and_then(|d| d.how)));
+                        controls::down_cause(how)
+                    });
+                    (a.id.clone(), (self.controls_for(a), cause))
+                })
+                .collect()
+        } else {
+            BTreeMap::new()
+        };
+        let acked = self.rt().controls.acked.clone();
         if let Some(list) = alerts.as_array_mut() {
             for a in list {
                 if let Some(n) = a["id"].as_str().and_then(|id| alert_notes.get(id)) {
                     a["triage"] = n.clone();
+                }
+                let Some(id) = a["id"].as_str().map(str::to_string) else { continue };
+                if let Some((c, cause)) = extra.get(&id) {
+                    if !c.is_empty() {
+                        a["controls"] = json!(c);
+                    }
+                    if let Some(cause) = cause {
+                        a["cause"] = json!(cause);
+                    }
+                }
+                // a vehicle on the ground away from a hub: its navigation now (fly it on once trusted)
+                if a["kind"] == "landed_away"
+                    && let Some(u) = a["uid"].as_u64()
+                {
+                    a["nav"] = json!(self.rt().nav.get(&duid(u)).map(|n| n.state.as_str()).unwrap_or("unknown"));
+                }
+                if let Some((by, t)) = acked.get(&id) {
+                    a["acked"] = json!({ "by": by, "t": *t as f64 / 1000.0 });
                 }
             }
         }
@@ -2608,7 +2658,23 @@ impl Decision {
         // rules 8: the plays in force beside them
         let incidents = if self.rules.at_least(fleetmesh_decide::PLAYS_SINCE) { self.incidents_of(&all_held, &all_alerts) } else { Vec::new() };
         let plays = self.plays_json()["plays"].clone();
-        let recommended = self.play_recs_for(&incidents);
+        let recommended = self.play_recs_for(&incidents, &all_alerts);
+        // rules 25: a pattern of vehicles down offers what its latest alert offers
+        let incidents: Vec<Value> = incidents
+            .iter()
+            .map(|i| {
+                let mut v = json!(i);
+                if i.family == "vehicle down"
+                    && let Some(a) = i.items.iter().rev().filter_map(|k| k.strip_prefix("alert:")).find_map(|id| all_alerts.iter().find(|a| a.id == id))
+                {
+                    let c = extra.get(&a.id).map(|(c, _)| c.clone()).unwrap_or_default();
+                    if !c.is_empty() {
+                        v["controls"] = json!(c);
+                    }
+                }
+                v
+            })
+            .collect();
         let mut v = json!({
             "pending": pending,
             "alerts": alerts,

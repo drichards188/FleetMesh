@@ -1300,6 +1300,17 @@ fn replay_inner<S: AsRef<str>>(
                         format!("absent before rules {}", crate::rules::RISK_MATRIX_SINCE),
                     );
                 }
+                // rules 25: the console's settings, a section rules 24 did not have
+                if !p.rules.at_least(crate::rules::FAULT_DECISIONS_SINCE) && p.console.is_some() {
+                    bad(
+                        &mut r,
+                        e,
+                        None,
+                        "a field newer than the log's rules version (rules markers)",
+                        "policy.console".into(),
+                        format!("absent before rules {}", crate::rules::FAULT_DECISIONS_SINCE),
+                    );
+                }
                 // rules 7: the watch officer's triage, a section rules 6 did not have
                 if !p.rules.at_least(crate::rules::OFFICER_TRIAGE_SINCE) && p.officer.is_some() {
                     bad(
@@ -4800,9 +4811,21 @@ impl PlayCheck {
                     for_s: u32::try_from(span.max(0) / 1000).unwrap_or(u32::MAX),
                     lifts: play.lifts.clone(),
                     recall: play.recall,
+                    area: play.area.clone(),
+                    uids: play.uids.clone(),
+                    scope: play.scope.clone(),
+                    to: play.to.clone(),
                 };
                 if let Some(why) = pp.refuse(&req) {
                     out.push((format!("a play outside the policy's [plays]: {why}"), json(play), json(pp)));
+                }
+                // rules 25: a closure, a stand-down or a divert (rules markers)
+                if play.rules_25() && !pol.rules.at_least(crate::rules::FAULT_DECISIONS_SINCE) {
+                    out.push((
+                        "a field newer than the log's rules version (rules markers)".into(),
+                        format!("play.adopted.play.kind {}", play.kind.as_str()),
+                        format!("absent before rules {}", crate::rules::FAULT_DECISIONS_SINCE),
+                    ));
                 }
                 // rules 9: a ground stop that brings vehicles home (rules markers)
                 if play.recall && !pol.rules.at_least(crate::rules::GROUND_STOP_RECALL_SINCE) {

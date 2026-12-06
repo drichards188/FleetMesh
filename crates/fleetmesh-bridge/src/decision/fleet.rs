@@ -300,7 +300,9 @@ impl Decision {
     /// home.
     pub(super) fn home_hub(&self, uid: &DUid, ap_home: Option<LonLat>) -> Option<String> {
         let base = bridge_uid(uid).and_then(|b| self.world.manifest().bases.get(&b).cloned()).unwrap_or_default();
-        resolve_home(&self.places, base.home_hub.as_deref(), base.launched.map(|(lon, lat)| LonLat::new(lon, lat)), ap_home)
+        let home = resolve_home(&self.places, base.home_hub.as_deref(), base.launched.map(|(lon, lat)| LonLat::new(lon, lat)), ap_home);
+        // rules 25: a divert in force bases the vehicles of its hub at the other while it stands
+        if self.rules.at_least(fleetmesh_decide::FAULT_DECISIONS_SINCE) { self.rebased(home) } else { home }
     }
 
     /// `GET /api/fleet`: the states and what each means, the sites, each base (hub) with its

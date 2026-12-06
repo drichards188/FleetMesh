@@ -663,6 +663,13 @@ def plan(fleet, platforms):
                 if sim != "standin":
                     sys.exit(f'{where}: a starting charge is a stand-in\'s (SITL starts full): set sim = "standin"')
                 vehicles[-1]["battery_pct"] = float(pct)
+            for key in ("release", "batch"):
+                # its software release and its pack or airframe batch (decision rules 25: what a
+                # person stands down until inspected): only when the unit names them
+                if unit.get(key):
+                    if not isinstance(unit[key], str):
+                        sys.exit(f"{where}: {key} is a name, as a string")
+                    vehicles[-1][key] = unit[key]
             if unit.get("swarm"):
                 # the swarm it belongs to (fleet_swarms): only when it has one, so a fleet without
                 # swarms writes the manifest it always did

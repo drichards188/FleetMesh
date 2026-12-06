@@ -313,6 +313,40 @@ pub struct Policy {
     /// matrix. Absent from logs of older rules.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub risk: Option<crate::risk::RiskPolicy>,
+    /// `[console]` (rules 25, policy schema 10): what the person's cards show that a study may
+    /// vary, and the scripted operators' handling times ([`ConsolePolicy`]). Absent: the defaults.
+    /// Absent from logs of older rules.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub console: Option<ConsolePolicy>,
+}
+
+/// `[console]` (rules 25, [`crate::rules::FAULT_DECISIONS_SINCE`]): settings of what the person
+/// is shown, not of any decision, kept in the policy so a run logs them and a study varies them
+/// (`--set console.stake_on_weather_holds=false`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConsolePolicy {
+    /// Whether the card of an order held or refused for the weather shows what waiting costs its
+    /// parcel (its stake). On by default; air ambulance practice keeps the patient out of the
+    /// go or no-go call, so a study may turn it off.
+    #[serde(default = "yes")]
+    pub stake_on_weather_holds: bool,
+    /// The scripted operators' handling time per kind of item, s (eval/headless/arms.py reads it
+    /// from `GET /api/policy`; no decision reads it): `order` (a held order), `alert`, `pattern`
+    /// (an incident's card) and `control` (adopting or lifting a play, a vehicle action). A kind
+    /// left out takes the arm's `--handling-s`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub script_handling_s: BTreeMap<String, f64>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+impl Default for ConsolePolicy {
+    fn default() -> Self {
+        ConsolePolicy { stake_on_weather_holds: true, script_handling_s: BTreeMap::new() }
+    }
 }
 
 /// The keys a policy file may set looser than the file it extends (a file that extends none:
@@ -411,6 +445,10 @@ impl Policy {
         // rules 8: plays, which older rules never had
         if !self.rules.at_least(crate::rules::PLAYS_SINCE) {
             self.plays = None;
+        }
+        // rules 25: the console's settings, which older rules never had
+        if !self.rules.at_least(crate::rules::FAULT_DECISIONS_SINCE) {
+            self.console = None;
         }
         // rules 12: the decision matrix, which older rules never had
         if !self.rules.at_least(crate::rules::RISK_MATRIX_SINCE) {
@@ -1104,6 +1142,11 @@ pub fn decide(spec: &IntentSpec, world: &WorldSnapshot, policy: &Policy) -> Poli
     // rules 8: a ground stop sends an agent's departure from its hub to a person
     if policy.rules.at_least(crate::rules::PLAYS_SINCE) {
         crate::plays::route_ground_stop(spec, world, &mut d);
+    }
+    // rules 25: a stand-down sends an agent's pickup or delivery for the vehicles it names to a
+    // person
+    if policy.rules.at_least(crate::rules::FAULT_DECISIONS_SINCE) {
+        crate::plays::route_stand_down(spec, world, &mut d);
     }
     if !spec.kind().needs_consequential_authority() {
         // an agent's order on a vehicle with a consequential order in play (pending, approved or

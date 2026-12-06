@@ -2638,11 +2638,49 @@ mod plays {
             for_s: 1800,
             lifts: Some("gusts under 11 m/s for 5 min".into()),
             recall: false,
+            area: None,
+            uids: vec![],
+            scope: None,
+            to: None,
         }
     }
 
     fn ground_stop() -> PlayRequest {
-        PlayRequest { kind: PlayKind::GroundStop, hub: "hub-presidio".into(), codes: vec![], limits: PlayLimits::default(), except_priority: Some(3), for_s: 600, lifts: None, recall: false }
+        PlayRequest { kind: PlayKind::GroundStop, hub: "hub-presidio".into(), codes: vec![], limits: PlayLimits::default(), except_priority: Some(3), for_s: 600, lifts: None, recall: false, area: None, uids: vec![], scope: None, to: None }
+    }
+
+    fn stand_down() -> PlayRequest {
+        PlayRequest { kind: PlayKind::StandDown, uids: vec![sky()], scope: Some("delivery_drone release 4.2.1".into()), ..ground_stop() }
+    }
+
+    #[test]
+    fn a_stand_down_sends_agents_orders_for_its_vehicles_to_a_person_from_rules_25_and_replays() {
+        let mut r = Rig::new();
+        let id = adopt(&mut r, stand_down()).expect("adopted");
+        let agent = r.agent(deliver());
+        assert_eq!((r.state(agent), r.tier(agent).1), (State::PendingApproval, "(stand down)".to_string()));
+        // an urgent parcel does not lift it: the vehicle is what is stood down
+        di(&mut r.world).parcels.get_mut("p-1").expect("p-1").priority = Some(3);
+        let urgent = r.agent(deliver());
+        assert_eq!(r.tier(urgent).1, "(stand down)");
+        di(&mut r.world).parcels.get_mut("p-1").expect("p-1").priority = None;
+        let s = r.engine.open_operator_session(OperatorId::new("op-1")).expect("session");
+        r.engine.end_play(id, "lifted: inspected", Some(s.authority())).expect("lifted");
+        let after = r.agent(deliver());
+        assert_eq!(r.state(after), State::AutoApproved, "lifted: as before");
+        assert!(r.log.text().contains("\"kind\":\"stand_down\""), "the play is logged with its kind");
+        r.replays();
+        // a closure and a divert are refused under rules 24, and a rules 25 play given a rules 24
+        // header is found by its marker
+        let mut old = Rig::with_policy(Policy {
+            rules: RulesConfig { rules_version: fleetmesh_decide::FAULT_DECISIONS_SINCE - 1, ..RulesConfig::default() },
+            ..Policy::load(&root().join("sim/policy.toml")).expect("policy")
+        });
+        assert!(adopt(&mut old, stand_down()).is_err(), "rules 24 take no stand-down");
+        assert!(adopt(&mut old, PlayRequest { kind: PlayKind::Divert, to: Some("hub-pier".into()), ..ground_stop() }).is_err());
+        let text = r.log.text().replacen(&format!("\"rules_version\":{}", fleetmesh_decide::RULES_VERSION), &format!("\"rules_version\":{}", fleetmesh_decide::FAULT_DECISIONS_SINCE - 1), 1);
+        let rep = super::replay_any(&text);
+        assert!(rep.mismatches.iter().any(|m| m.logged.starts_with("play.adopted.play.kind")), "{:?}", rep.mismatches);
     }
 
     #[test]

@@ -292,11 +292,19 @@ pub struct PostSummaryParams {
 
 #[derive(Deserialize, JsonSchema)]
 pub struct RecommendPlayParams {
-    /// The incident, as get_inbox's `incidents[].id` names it (`weather@hub-crissy`).
+    /// The incident, as get_inbox's `incidents[].id` names it (`weather@hub-crissy`), or one
+    /// alert's card as `alert:<alerts[].id>` (`alert:down:7`).
     pub incident: String,
     /// `ground_stop` (no agent's departure leaves the hub without the person) or `limits` (an
-    /// order held only for the play's codes, within its limits, goes as the person decided).
+    /// order held only for the play's codes, within its limits, goes as the person decided); and
+    /// the controls an alert offers (its `controls[].body.kind`): `closure` (a keep-out round a
+    /// place), `stand_down` (a platform's release or a pack batch takes no trips until inspected),
+    /// `divert` (a hub's parcels and vehicles go to another hub or to ground couriers).
     pub kind: String,
+    /// With `closure`, `stand_down` or `divert`: what the alert's control names (its `body`:
+    /// `area`, `scope`, `to`, `recall`, `lift`), so the person adopts what you read.
+    #[serde(default)]
+    pub control: Option<Value>,
     /// With `limits`: the longest trip in metres (max_trip_m), the heaviest parcel in kg
     /// (max_mass_kg), the lowest battery in percent (min_battery_pct).
     #[serde(default)]
@@ -614,10 +622,11 @@ pub fn tools() -> Vec<Tool> {
         tool::<RecommendPlayParams>(
             "recommend_play",
             "Recommend a play to the person for an incident (get_inbox: incidents, the items of one \
-             cause at one hub): ground_stop, or limits with the limits. Your recommendation leads \
-             the incident's card; only the person adopts a play, and you adopt none. An urgent \
-             parcel and an item of another cause stay outside any play. Logged. Only the run's \
-             watch officer may use it."
+             cause at one hub): ground_stop, or limits with the limits; or, for one alert's card \
+             (incident `alert:<id>`), one of the controls it offers (closure, stand_down, divert, \
+             with its body as `control`). Your recommendation leads the card; only the person \
+             adopts a play, and you adopt none. An urgent parcel and an item of another cause stay \
+             outside any play. Logged. Only the run's watch officer may use it."
                 .into(),
             false,
         ),
@@ -838,6 +847,9 @@ pub async fn call(
             let kind = match p.kind.as_str() {
                 "ground_stop" => Some(fleetmesh_decide::plays::PlayKind::GroundStop),
                 "limits" => Some(fleetmesh_decide::plays::PlayKind::Limits),
+                "closure" => Some(fleetmesh_decide::plays::PlayKind::Closure),
+                "stand_down" => Some(fleetmesh_decide::plays::PlayKind::StandDown),
+                "divert" => Some(fleetmesh_decide::plays::PlayKind::Divert),
                 _ => None,
             };
             let limits: Result<fleetmesh_decide::plays::PlayLimits, String> = match p.limits {
@@ -845,8 +857,8 @@ pub async fn call(
                 Some(v) => serde_json::from_value(v).map_err(|e| format!("limits: {e}")),
             };
             match (kind, limits) {
-                (Some(kind), Ok(limits)) => mcp.decision.recommend_play(agent, &p.incident, kind, limits, &p.why),
-                (None, _) => Err(refused(400, format!("kind {:?}: ground_stop or limits", p.kind))),
+                (Some(kind), Ok(limits)) => mcp.decision.recommend_control(agent, &p.incident, kind, limits, p.control.unwrap_or(Value::Null), &p.why),
+                (None, _) => Err(refused(400, format!("kind {:?}: ground_stop, limits, closure, stand_down or divert", p.kind))),
                 (_, Err(e)) => Err(refused(400, e)),
             }
         }

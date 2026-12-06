@@ -19,6 +19,14 @@ use crate::tasks::{OpSnapshot, OpState};
 /// asks the person whether the vehicle may be lost (they flag it for the Review, or wait). Silence
 /// alone never presumes a loss in the engine (rules 30): this only asks.
 pub const SILENT_ASK_S: f64 = 300.0;
+
+/// The alerts that put a decision to the person now (the console's `DECISION_ALERTS` names the
+/// same): a return that failed its tries, an order nothing confirmed that may be running, one of
+/// ours silent five minutes, a vessel whose own sensors contradict its position, and from rules 25
+/// a vehicle down, a hub out of power, an area published or closed ahead of a vehicle, a vehicle on
+/// the ground away from a hub, and the weather past a hard limit at a hub.
+pub const DECISION_KINDS: &[&str] =
+    &["return_failed", "may_be_running", "silent_long", "spoof_suspected", "vehicle_down", "hub_outage", "restriction_ahead", "landed_away", "hub_weather"];
 use crate::vehicle::{Uid, VehicleCell};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]

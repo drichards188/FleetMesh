@@ -8,7 +8,9 @@
 //! From rules 15 ([`crate::rules::SURFACE_ROUTE_SINCE`]) also a delivery's or a reroute's own legs
 //! (from the route points its proposer gave to the drop zone) and the return leg home of a vehicle
 //! that keeps to a surface: the way home the rules judge, which no order carries (the dispatcher's
-//! own return is a transit, planned as one; a firmware's lost-link RTL runs straight).
+//! own return is a transit, planned as one; a firmware's lost-link RTL runs straight). From rules
+//! 25 ([`crate::rules::FAULT_DECISIONS_SINCE`]) an aircraft's return leg too, round the no-go
+//! areas.
 //!
 //! How: a grid over the leg's box widened by [`MARGIN_M`], cells of [`CELL_M`] (coarser when the
 //! box would hold more than [`MAX_CELLS`]), each cell centre answered by the same land/water source
@@ -479,7 +481,9 @@ fn needing(spec: &IntentSpec, world: &WorldSnapshot, oracle: &dyn TerrainOracle,
         // rules 15: and a delivery's or a reroute's own legs, and a surface vehicle's way home
         let surface = cfg.at_least(crate::rules::SURFACE_ROUTE_SINCE);
         let own_legs = patrol || (surface && matches!(spec.task, Task::Deliver { .. } | Task::Reroute { .. }));
-        let way_home = surface && need.is_some();
+        // rules 25: and an aircraft's way home round the no-go areas (a restriction published
+        // ahead of it, a closure a person set), as its way out is
+        let way_home = surface && (need.is_some() || cfg.at_least(crate::rules::FAULT_DECISIONS_SINCE));
         for leg in route.legs() {
             let plannable = leg.name.starts_with(crate::route::LegKind::Transit.as_str())
                 || (own_legs && leg.name.starts_with(crate::route::LegKind::Task.as_str()))

@@ -1,0 +1,903 @@
+//! Rules 25 ([`fleetmesh_decide::FAULT_DECISIONS_SINCE`], docs/design/incidents.md section 7): the
+//! decisions the faults put to the person, and the controls those decisions need.
+//!
+//! Each control is a play (`POST /api/plays`, logged as `play.adopted`, lifted by a person) or an
+//! action on one vehicle or one alert (`POST /api/vehicles/{uid}/{deliver|hold|home}`,
+//! `POST /api/alerts/{id}/ack`, logged as `operator.action`). Every alert that puts a decision to
+//! the person carries the controls that fit it (`controls`: a label, why, and the request to make),
+//! so the console draws its buttons and the scripted operators take them from data, never from a
+//! scenario's name.
+//!
+//! - **A closure** (play `closure`): a keep-out round a place, in the area set the checks read
+//!   while it stands, so a route is planned round it; a vehicle whose way ahead enters it is held
+//!   short (the keep-out monitor, as for a restriction the authority publishes).
+//! - **A stand-down** (play `stand_down`): the vehicles of one platform and software release, or
+//!   of one pack batch, take no agent's pickup or delivery until a person lifts it (the engine,
+//!   `(stand down)`), and with `recall` those in the air come home with what they carry.
+//! - **A divert** (play `divert`): a hub's waiting parcels go to another hub (a van, ready there
+//!   after the drive) or to ground couriers (delivered from the hub by bike), and the vehicles
+//!   based there are based at the other hub while it stands.
+//! - **A vehicle that waits for the person** (`restriction_ahead`, `landed_away`): the dispatcher
+//!   sends it nothing until they choose: on to its drop (round the area), hold, or home.
+//!
+//! The bridge's own response, beside them: an order arriving at a hub that is not taking orders (a
+//! ground stop, the weather past a hard limit, a closure) is declined at intake; a hub whose power
+//! is out stays open on the packs it has; the weather past a hard limit at a hub is the person's to
+//! know (`hub_weather`); and every alert is logged as it is raised and cleared, with or without a
+//! watch officer.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use fleetmesh_decide::Clock as _;
+use fleetmesh_decide::geo::haversine_m;
+use fleetmesh_decide::plays::{Play, PlayKind};
+use fleetmesh_decide::{AgentId, LonLat, Time, Uid as DUid};
+use serde_json::{Value, json};
+
+use super::delivery_rt::{DISPATCHER, Issue, NAV_MONITOR, PState, ParcelSpec, Stage, TryEnd};
+use super::snapshot::{bridge_uid, duid};
+use super::{Actor, Decision, DecisionError};
+
+/// A closure the console offers round where a vehicle came down, m.
+pub const CLOSURE_OFFER_M: f64 = 300.0;
+/// A ground courier's speed through the city, m/s (a bike courier, about 16 km/h), and the time it
+/// takes to come to the hub and take a parcel, s: first-draft planning figures.
+pub const COURIER_MPS: f64 = 4.5;
+pub const COURIER_HANDOFF_S: f64 = 90.0;
+/// A van between two hubs: its speed, m/s, and the loading at both ends, s.
+pub const VAN_MPS: f64 = 6.0;
+pub const VAN_HANDLING_S: f64 = 180.0;
+/// How long the visibility at a hub must stay over its minimum before a ground stop that lifts by
+/// it lifts itself, s.
+pub const VIS_CLEAR_S: i64 = 120;
+
+/// What the controls keep between steps (in the delivery runtime).
+#[derive(Default)]
+pub struct ControlsState {
+    /// The alerts logged as raised, by id, with their kind (rules 25: with or without an officer).
+    pub alerts_logged: BTreeMap<String, &'static str>,
+    /// The closures in the area set, by play id: the area's id.
+    pub closures: BTreeMap<u64, String>,
+    /// Parcels handed to couriers: when each is delivered (ms).
+    pub couriers: BTreeMap<String, i64>,
+    /// Hubs whose power is out (open, on the packs they have).
+    pub power_out: BTreeSet<String>,
+    /// Hubs told of their weather past a hard limit.
+    pub weather_raised: BTreeSet<String>,
+    /// Vehicles on the ground away from a hub, waiting for the person.
+    pub landed: BTreeSet<DUid>,
+    /// Alerts a person acknowledged: by whom, and when (ms).
+    pub acked: BTreeMap<String, (String, i64)>,
+    /// Land-now cards the navigation monitor withdrew, the vehicle landing on its own.
+    pub moot: BTreeSet<DUid>,
+}
+
+/// What a vehicle that came down says of its cause, from its own words and its gauge: `motor` (a
+/// thrust loss or a parachute: a motor or a propeller), `disarmed_aloft` (its motors stopped in the
+/// air with no loss of thrust: its software believed it had landed), `impact` (its crash check:
+/// it struck something or fell), or `unknown`.
+pub fn down_cause(how: Option<&str>) -> &'static str {
+    match how {
+        Some(h) if h.contains("thrust") || h.contains("parachute") => "motor",
+        Some(h) if h.contains("motors stopped") => "disarmed_aloft",
+        Some(h) if h.contains("crash") => "impact",
+        _ => "unknown",
+    }
+}
+
+impl Decision {
+    /// Rules 25.
+    pub(super) fn r25(&self) -> bool {
+        self.rules.at_least(fleetmesh_decide::FAULT_DECISIONS_SINCE)
+    }
+
+    /// A hub's name for a sentence (its id when it has none).
+    pub(super) fn hub_name(&self, hub: &str) -> String {
+        self.places.hubs.get(hub).map(|h| h.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| hub.to_string())
+    }
+
+    /// A vehicle's callsign for a sentence (its uid when it has none).
+    pub(super) fn callsign_of(&self, uid: &DUid) -> String {
+        bridge_uid(uid)
+            .and_then(|b| self.world.vehicles().into_iter().find(|c| c.uid == b))
+            .and_then(|c| super::alerts::callsign(&c))
+            .unwrap_or_else(|| format!("vehicle {uid}"))
+    }
+
+    /// A vehicle's platform, software release and pack batch, from the fleet file (the last two
+    /// only where it names them).
+    pub(super) fn roster_of(&self, uid: &DUid) -> (Option<String>, Option<String>, Option<String>) {
+        let Some(b) = bridge_uid(uid) else { return (None, None, None) };
+        let m = self.world.manifest();
+        let id = m.identities.get(&b);
+        let extra = m.extras.get(&b);
+        (
+            id.and_then(|i| i.str("platform")).map(str::to_string),
+            extra.and_then(|e| e.release.clone()),
+            extra.and_then(|e| e.batch.clone()),
+        )
+    }
+
+    /// The vehicles of one platform with one release or batch (either left out: any).
+    pub(super) fn roster_match(&self, platform: Option<&str>, release: Option<&str>, batch: Option<&str>) -> Vec<DUid> {
+        let m = self.world.manifest();
+        let mut out: Vec<DUid> = m
+            .identities
+            .iter()
+            .filter(|(u, i)| {
+                let e = m.extras.get(*u);
+                platform.is_none_or(|p| i.str("platform") == Some(p))
+                    && release.is_none_or(|r| e.and_then(|e| e.release.as_deref()) == Some(r))
+                    && batch.is_none_or(|b| e.and_then(|e| e.batch.as_deref()) == Some(b))
+            })
+            .map(|(u, _)| duid(*u))
+            .collect();
+        out.sort();
+        out
+    }
+
+    // ---- each second ----------------------------------------------------------------------
+
+    /// Rules 25: each second, after the disruptions: closures into and out of the area set, diverts
+    /// that ended, deliveries by courier, the weather at each hub against its hard limits, land-now
+    /// cards a vehicle's own landing made moot, and vehicles held short that may go on.
+    pub(super) async fn controls_step(&self, now: Time) {
+        if !self.r25() {
+            return;
+        }
+        self.sync_closures(now);
+        self.end_diverts();
+        self.sweep_diverts(now);
+        self.step_couriers(now);
+        self.watch_hub_weather(now);
+        self.moot_landings();
+        self.release_held_short(now);
+    }
+
+    /// The closures in force in the area set, and no other.
+    fn sync_closures(&self, now: Time) {
+        let plays: BTreeMap<u64, Play> = self.plays_in_force().into_iter().filter(|p| p.kind == PlayKind::Closure).map(|p| (p.id, p)).collect();
+        let have: Vec<(u64, String)> = self.rt().controls.closures.iter().map(|(k, v)| (*k, v.clone())).collect();
+        for (id, aid) in have.iter().filter(|(id, _)| !plays.contains_key(id)) {
+            {
+                let mut set = self.areas.write().unwrap_or_else(|e| e.into_inner());
+                set.areas.retain(|a| &a.id != aid);
+            }
+            let mut rt = self.rt();
+            rt.restrictions.retain(|(x, _, _)| x != aid);
+            rt.keepout_held.retain(|(x, _)| x != aid);
+            let prefix = format!("keepout:{aid}:");
+            rt.issues.retain(|k, _| !k.starts_with(&prefix));
+            rt.controls.closures.remove(id);
+            drop(rt);
+            self.log_delivery("closure", None, None, &format!("closure {aid} lifted: routes may cross it again"), json!({ "play": id, "area": aid, "phase": "end" }));
+        }
+        for (id, p) in plays.iter().filter(|(id, _)| !have.iter().any(|(h, _)| h == *id)) {
+            let Some(a) = &p.area else { continue };
+            let aid = format!("closure-{id}");
+            let name = a.name.clone().unwrap_or_else(|| format!("a closure by {}", p.by));
+            let ring = super::disruptions::ring_of(a.lat, a.lon, a.radius_m);
+            match super::disruptions::restriction_area(&aid, &name, "no_go", &ring, now, None) {
+                Ok(area) => {
+                    {
+                        let mut set = self.areas.write().unwrap_or_else(|e| e.into_inner());
+                        set.areas.retain(|x| x.id != aid);
+                        set.areas.push(area.clone());
+                    }
+                    let mut rt = self.rt();
+                    rt.restrictions.push((aid.clone(), name.clone(), area));
+                    rt.controls.closures.insert(*id, aid.clone());
+                    drop(rt);
+                    self.log_delivery(
+                        "closure",
+                        None,
+                        None,
+                        &format!("{name}: closed {:.0} m round {:.5},{:.5} by {}: routes are planned round it", a.radius_m, a.lat, a.lon, p.by),
+                        json!({ "play": id, "area": aid, "phase": "start", "circle": { "lat": a.lat, "lon": a.lon, "radius_m": a.radius_m } }),
+                    );
+                }
+                Err(e) => eprintln!("controls: closure {id}: {e}"),
+            }
+        }
+    }
+
+    /// The vehicles a stand-down in force names.
+    pub(super) fn stood_down(&self) -> BTreeSet<DUid> {
+        if !self.r25() {
+            return BTreeSet::new();
+        }
+        self.plays_in_force().into_iter().filter(|p| p.kind == PlayKind::StandDown).flat_map(|p| p.uids).collect()
+    }
+
+    /// A play of rules 25 adopted: it acts at once.
+    pub(super) fn apply_control(&self, play: &Play) {
+        let now = self.clock.now();
+        match play.kind {
+            PlayKind::Closure => self.sync_closures(now),
+            PlayKind::StandDown => {
+                // the dispatcher withdraws its own held orders for the vehicles it names (not a try)
+                let jobs: Vec<(DUid, fleetmesh_decide::IntentId, Option<String>)> = self
+                    .rt()
+                    .jobs
+                    .iter()
+                    .filter(|(u, j)| play.uids.contains(u) && matches!(j.stage, Stage::Pickup | Stage::Deliver))
+                    .filter_map(|(u, j)| j.intent.map(|i| (u.clone(), i, j.parcel.clone())))
+                    .collect();
+                let reason = format!("play {} by {}: {} stood down until inspected", play.id, play.by, play.scope.as_deref().unwrap_or("the vehicle"));
+                for (uid, id, parcel) in jobs {
+                    if self.agent_withdraw(&AgentId::new(DISPATCHER), id.0, &reason, Some("pending_approval")).is_ok() {
+                        if let Some(j) = self.rt().jobs.get_mut(&uid) {
+                            j.by_play = true;
+                        }
+                        self.log_delivery("withdrawn", Some(&uid), parcel.as_deref(), &format!("{id} withdrawn: {reason}"), json!({ "intent": id.0, "play": play.id }));
+                    }
+                }
+            }
+            PlayKind::Divert => {
+                let Some(to) = play.to.clone() else { return };
+                self.diverts.lock().unwrap_or_else(|e| e.into_inner()).insert(play.id, (play.hub.clone(), to.clone()));
+                self.divert_parcels(&play.hub, &to, play, None, now);
+            }
+            _ => {}
+        }
+    }
+
+    /// Diverts no longer in force: the vehicles go back to their own base.
+    fn end_diverts(&self) {
+        let live: BTreeSet<u64> = self.plays_in_force().into_iter().filter(|p| p.kind == PlayKind::Divert).map(|p| p.id).collect();
+        self.diverts.lock().unwrap_or_else(|e| e.into_inner()).retain(|k, _| live.contains(k));
+    }
+
+    /// The hub a divert in force sends `hub`'s parcels and vehicles to.
+    pub(super) fn diverted_to(&self, hub: &str) -> Option<(u64, String)> {
+        self.diverts.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(_, (from, _))| from == hub).map(|(id, (_, to))| (*id, to.clone()))
+    }
+
+    /// Rules 25: the base a divert gives a vehicle based at its hub, while it stands.
+    pub(super) fn rebased(&self, home: Option<String>) -> Option<String> {
+        let h = home?;
+        match self.diverted_to(&h) {
+            Some((_, to)) if to != "courier" && self.places.hubs.contains_key(&to) => Some(to),
+            _ => Some(h),
+        }
+    }
+
+    /// The waiting parcels at `hub` (those named, or all) go `to` another hub by van or to couriers.
+    fn divert_parcels(&self, hub: &str, to: &str, play: &Play, only: Option<&[String]>, now: Time) {
+        let moving: Vec<ParcelSpec> = {
+            let rt = self.rt();
+            rt.parcels
+                .values()
+                .filter(|p| p.spec.from == hub && p.state == PState::Ready && p.vehicle.is_none())
+                .filter(|p| only.is_none_or(|o| o.contains(&p.spec.id)))
+                .map(|p| p.spec.clone())
+                .collect()
+        };
+        let from_at = self.places.hubs.get(hub).map(|h| h.at());
+        for spec in moving {
+            if to == "courier" {
+                let zone = self.places.drop_zones.get(&spec.to).map(|z| z.at());
+                let d = match (from_at, zone) {
+                    (Some(a), Some(b)) => haversine_m(a, b),
+                    _ => 2_000.0,
+                };
+                let eta_s = COURIER_HANDOFF_S + d / COURIER_MPS;
+                {
+                    let mut rt = self.rt();
+                    if let Some(r) = rt.parcels.get_mut(&spec.id) {
+                        r.state = PState::Assigned;
+                        r.assigned_ms = Some(now.0);
+                    }
+                    rt.controls.couriers.insert(spec.id.clone(), now.0 + (eta_s * 1000.0) as i64);
+                }
+                self.log_delivery(
+                    "parcel",
+                    None,
+                    Some(&spec.id),
+                    &format!("parcel {} handed to a ground courier at {} by play {}: delivered in about {:.0} min", spec.id, self.hub_name(hub), play.id, eta_s / 60.0),
+                    json!({ "state": "courier", "play": play.id, "eta_s": eta_s.round(), "from": hub }),
+                );
+            } else {
+                let d = match (from_at, self.places.hubs.get(to).map(|h| h.at())) {
+                    (Some(a), Some(b)) => haversine_m(a, b),
+                    _ => 2_000.0,
+                };
+                let drive_s = VAN_HANDLING_S + d / VAN_MPS;
+                {
+                    let mut rt = self.rt();
+                    if let Some(r) = rt.parcels.get_mut(&spec.id) {
+                        r.spec.from = to.to_string();
+                        r.not_before_ms = now.0 + (drive_s * 1000.0) as i64;
+                    }
+                }
+                self.log_delivery(
+                    "parcel",
+                    None,
+                    Some(&spec.id),
+                    &format!("parcel {} moved by van from {} to {} by play {}: ready there in about {:.0} min", spec.id, self.hub_name(hub), self.hub_name(to), play.id, drive_s / 60.0),
+                    json!({ "state": "diverted", "play": play.id, "from": hub, "to": to, "ready_in_s": drive_s.round() }),
+                );
+            }
+        }
+    }
+
+    /// Parcels waiting at a hub a divert empties (one a recall brought back, one whose try ended
+    /// there) go where it sends them.
+    fn sweep_diverts(&self, now: Time) {
+        let diverts: Vec<(u64, String, String)> = self.diverts.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|(id, (f, t))| (*id, f.clone(), t.clone())).collect();
+        if diverts.is_empty() {
+            return;
+        }
+        let plays = self.plays_in_force();
+        for (id, from, to) in diverts {
+            let Some(play) = plays.iter().find(|p| p.id == id) else { continue };
+            self.divert_parcels(&from, &to, play, None, now);
+        }
+    }
+
+    /// Parcels that became ready at a hub a divert empties go where it sends them.
+    pub(super) fn divert_arrivals(&self, released: &[String], now: Time) {
+        let diverts: Vec<(u64, String, String)> = self.diverts.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|(id, (f, t))| (*id, f.clone(), t.clone())).collect();
+        if diverts.is_empty() {
+            return;
+        }
+        let plays = self.plays_in_force();
+        for (id, from, to) in diverts {
+            let Some(play) = plays.iter().find(|p| p.id == id) else { continue };
+            self.divert_parcels(&from, &to, play, Some(released), now);
+        }
+    }
+
+    /// Deliveries by courier that are done.
+    fn step_couriers(&self, now: Time) {
+        let done: Vec<String> = self.rt().controls.couriers.iter().filter(|(_, t)| **t <= now.0).map(|(p, _)| p.clone()).collect();
+        for p in done {
+            {
+                let mut rt = self.rt();
+                rt.controls.couriers.remove(&p);
+                if let Some(r) = rt.parcels.get_mut(&p) {
+                    r.state = PState::Delivered;
+                    r.delivered_ms = Some(now.0);
+                }
+                rt.delivered += 1;
+            }
+            self.log_delivery("parcel", None, Some(&p), &format!("parcel {p} delivered by a ground courier"), json!({ "state": "delivered", "by": "courier" }));
+        }
+    }
+
+    // ---- intake ---------------------------------------------------------------------------
+
+    /// Why an order arriving now for `spec` is declined at intake, if it is: (`ground_stop`,
+    /// `weather` or `closure`, in words).
+    pub(super) fn intake_refusal(&self, spec: &ParcelSpec) -> Option<(&'static str, String)> {
+        let hub = self.hub_name(&spec.from);
+        // a hub whose work a divert moves takes orders: they go where the divert sends them
+        if self.diverted_to(&spec.from).is_some() {
+            return None;
+        }
+        for p in self.plays_in_force() {
+            if p.kind == PlayKind::GroundStop && p.hub == spec.from && !p.except_priority.is_some_and(|m| spec.priority >= m) {
+                return Some(("ground_stop", format!("{hub} is under a ground stop: it takes no new orders")));
+            }
+        }
+        if let Some(why) = self.hub_hard_weather(&spec.from) {
+            return Some(("weather", format!("{hub} is closed to new orders: {why}")));
+        }
+        let at = |p: LonLat| self.rt().restrictions.iter().any(|(id, _, a)| id.starts_with("closure-") && a.contains(p));
+        if let Some(h) = self.places.hubs.get(&spec.from)
+            && at(h.at())
+        {
+            return Some(("closure", format!("{hub} is inside a closure")));
+        }
+        if let Some(z) = self.places.drop_zones.get(&spec.to)
+            && at(z.at())
+        {
+            return Some(("closure", format!("its drop point {} is inside a closure", spec.to)));
+        }
+        None
+    }
+
+    /// An order declined at intake: a lost sale, logged with its reason, with no commitment (no job).
+    pub(super) fn decline_at_intake(&self, spec: &ParcelSpec, why: &'static str, words: &str, now: Time) {
+        let would = {
+            let rt = self.rt();
+            rt.scenario.as_ref().and_then(|s| s.prices.as_ref()).and_then(|pr| self.job_event(pr, spec)).map(|(_, d)| d)
+        };
+        let at_s = self.scenario_s(now);
+        {
+            let mut rt = self.rt();
+            if let Some(r) = rt.parcels.get_mut(&spec.id) {
+                r.fail(TryEnd { stage: "intake", ended: "declined", codes: Vec::new(), detail: words.to_string(), vehicle: None, intent: None, at_s: (at_s * 10.0).round() / 10.0 });
+            }
+        }
+        self.log_delivery(
+            "parcel",
+            None,
+            Some(&spec.id),
+            &format!("order {} declined at intake: {words}", spec.id),
+            json!({ "state": "declined", "reason": why, "why": words, "from": spec.from, "to": spec.to, "priority": spec.priority, "would_be": would }),
+        );
+    }
+
+    // ---- the weather at a hub against its hard limits -------------------------------------
+
+    /// The strictest hard limits of the platforms based at `hub` (the visibility's highest
+    /// minimum, the lowest wind, gust and rain).
+    fn hub_hard_limits(&self, hub: &str) -> Option<fleetmesh_decide::delivery::WxLimits> {
+        let rules = self.rules.delivery_rules();
+        let mut seen = BTreeSet::new();
+        let mut out: Option<fleetmesh_decide::delivery::WxLimits> = None;
+        for c in self.world.vehicles() {
+            if self.home_hub(&duid(c.uid), None).as_deref() != Some(hub) {
+                continue;
+            }
+            let Some(p) = c.read(|v| v.identity.as_ref().and_then(|i| i.str("platform")).map(str::to_string)) else { continue };
+            if !seen.insert(p.clone()) {
+                continue;
+            }
+            let Some(facts) = self.catalog.get(&p) else { continue };
+            let Some(ap) = facts.autopilot else { continue };
+            let l = fleetmesh_decide::delivery_rules::weather_limits(&rules, facts, ap);
+            let o = out.get_or_insert_with(Default::default);
+            let min = |a: Option<f64>, b: Option<f64>| match (a, b) {
+                (Some(x), Some(y)) => Some(x.min(y)),
+                (x, y) => x.or(y),
+            };
+            let max = |a: Option<f64>, b: Option<f64>| match (a, b) {
+                (Some(x), Some(y)) => Some(x.max(y)),
+                (x, y) => x.or(y),
+            };
+            o.vis_hard_m = max(o.vis_hard_m, l.vis_hard_m);
+            o.gust_hard_mps = min(o.gust_hard_mps, l.gust_hard_mps);
+            o.wind_hard_mps = min(o.wind_hard_mps, l.wind_hard_mps);
+            o.precip_hard_mmh = min(o.precip_hard_mmh, l.precip_hard_mmh);
+        }
+        out
+    }
+
+    /// The weather at `hub` past a hard limit of the platforms based there, in words, if it is.
+    pub(super) fn hub_hard_weather(&self, hub: &str) -> Option<String> {
+        let h = self.places.hubs.get(hub)?;
+        let l = self.hub_hard_limits(hub)?;
+        let w = self.weather_point_json(h.lat, h.lon)?;
+        let mut why = Vec::new();
+        if let (Some(v), Some(min)) = (w["visibility_m"].as_f64(), l.vis_hard_m)
+            && v < min
+        {
+            why.push(format!("visibility {v:.0} m, under the {min:.0} m minimum"));
+        }
+        if let (Some(g), Some(max)) = (w["gust_mps"].as_f64(), l.gust_hard_mps)
+            && g > max
+        {
+            why.push(format!("gusts {g:.1} m/s, over the {max:.0} m/s limit"));
+        }
+        let wind = w["wind_east_mps"].as_f64().zip(w["wind_north_mps"].as_f64()).map(|(e, n)| e.hypot(n));
+        if let (Some(x), Some(max)) = (wind, l.wind_hard_mps)
+            && x > max
+        {
+            why.push(format!("wind {x:.1} m/s, over the {max:.0} m/s limit"));
+        }
+        if let (Some(r), Some(max)) = (w["precipitation_mm"].as_f64(), l.precip_hard_mmh)
+            && r > max
+        {
+            why.push(format!("rain {r:.1} mm/h, over the {max:.0} mm/h limit"));
+        }
+        (!why.is_empty()).then(|| why.join("; "))
+    }
+
+    /// The person is told once while the weather at a hub is past a hard limit of its platforms:
+    /// departures stop on their own (the weather rule refuses them), but those already out fly in
+    /// it, and what is waiting cannot go by air.
+    fn watch_hub_weather(&self, now: Time) {
+        let hubs: Vec<String> = self.places.hubs.keys().cloned().collect();
+        for hub in hubs {
+            let id = format!("weather:{hub}");
+            match self.hub_hard_weather(&hub) {
+                Some(why) => {
+                    if !self.rt().controls.weather_raised.insert(hub.clone()) {
+                        continue;
+                    }
+                    let name = self.hub_name(&hub);
+                    let (out, waiting, urgent) = {
+                        let rt = self.rt();
+                        let out = rt.jobs.iter().filter(|(_, j)| j.stage == Stage::Deliver).filter(|(_, j)| j.parcel.as_ref().and_then(|p| rt.parcels.get(p)).is_some_and(|r| r.spec.from == hub)).count();
+                        let waiting: Vec<&super::delivery_rt::ParcelRec> = rt.parcels.values().filter(|p| p.spec.from == hub && p.state == PState::Ready && p.vehicle.is_none()).collect();
+                        let urgent = waiting.iter().filter(|p| p.spec.priority >= 3 || p.job.as_ref().is_some_and(|j| j.cut_off)).count();
+                        (out, waiting.len(), urgent)
+                    };
+                    self.raise(
+                        id,
+                        Issue {
+                            kind: "hub_weather",
+                            uid: None,
+                            problem: format!("{why} at {name}: no drone may take off there"),
+                            did: format!("departures from {name} stop on their own and new orders there are declined; {out} drone(s) on deliveries from it are still out in it; {waiting} parcel(s) wait there, {urgent} with a commitment"),
+                            recommend: "bring the drones in the air home (a ground stop that lifts itself when it clears), and hand the parcels that cannot wait to ground couriers".into(),
+                            at_wall_s: crate::clock::wall(),
+                            until_ms: None,
+                            intent: None,
+                            track_ids: Vec::new(),
+                        },
+                    );
+                }
+                None => {
+                    if self.rt().controls.weather_raised.remove(&hub) {
+                        self.rt().issues.remove(&id);
+                        self.log_delivery("hub", None, None, &format!("the weather at {} is back within its limits", self.hub_name(&hub)), json!({ "hub": hub, "weather": "within limits" }));
+                    }
+                }
+            }
+        }
+        let _ = now;
+    }
+
+    // ---- vehicles that wait for the person ----------------------------------------------
+
+    /// Whether a vehicle is held short of an area published or closed ahead of it, now.
+    pub(super) fn held_short(&self, uid: &DUid) -> bool {
+        let rt = self.rt();
+        rt.keepout_held.iter().any(|(aid, u)| u == uid && rt.restrictions.iter().any(|(x, _, _)| x == aid))
+    }
+
+    /// Vehicles held short whose area is gone go on (the person may have chosen to wait).
+    fn release_held_short(&self, now: Time) {
+        let waiting: Vec<DUid> = self
+            .rt()
+            .jobs
+            .iter()
+            .filter(|(_, j)| matches!(j.waits_person, Some("restriction_ahead" | "restriction_wait")))
+            .map(|(u, _)| u.clone())
+            .collect();
+        for uid in waiting {
+            if self.held_short(&uid) {
+                continue;
+            }
+            if let Some(j) = self.rt().jobs.get_mut(&uid) {
+                j.waits_person = None;
+                j.not_before_ms = now.0;
+            }
+            self.log_delivery("wait", Some(&uid), None, &format!("{} goes on: the area ahead of it is gone", self.callsign_of(&uid)), json!({ "waits": "none", "why": "area gone" }));
+        }
+    }
+
+    /// Whether `uid` is on the ground away from every hub with a job of the dispatcher's: then it
+    /// waits for the person (`landed_away`, raised once), and nothing sends it off again without
+    /// them. True when it does.
+    pub(super) fn landed_away_now(&self, uid: &DUid, parcel: Option<&str>, now: Time) -> bool {
+        if self.rt().controls.landed.contains(uid) {
+            return true;
+        }
+        let Some(b) = bridge_uid(uid) else { return false };
+        let Some(cell) = self.world.vehicles().into_iter().find(|c| c.uid == b) else { return false };
+        // on the ground: its height above home known and under the airborne mark (armed or not: a
+        // failsafe landing may leave its motors armed a while)
+        let (pos, known, airborne, flying, landing) = cell.read(|v| {
+            (v.pos, v.alt_rel.is_some(), v.airborne(), v.kind.is_some_and(|k| k.flying()), v.mode.as_deref().is_some_and(|m| m.eq_ignore_ascii_case("LAND")))
+        });
+        let Some((lat, lon)) = pos else { return false };
+        // (a parcel still aboard, or its own landing mode: not one that set down at a drop zone to
+        // release a parcel, which goes home as ever)
+        if !flying || !known || airborne || (parcel.is_none() && !landing) {
+            return false;
+        }
+        let at = LonLat::new(lon, lat);
+        // away from a hub: outside its landing zone (with the margin a swap allows), wherever the
+        // hub's wider catchment reaches
+        if self.places.hubs.values().any(|h| haversine_m(at, h.at()) <= h.radius_m * 1.5 + 30.0) {
+            return false;
+        }
+        {
+            let mut rt = self.rt();
+            rt.controls.landed.insert(uid.clone());
+            if let Some(j) = rt.jobs.get_mut(uid) {
+                j.waits_person = Some("landed_away");
+                j.intent = None;
+            }
+        }
+        let name = self.callsign_of(uid);
+        let near = self.places.nearest_hub(at).map(|(h, d)| format!("{:.1} km from {}", d / 1000.0, self.hub_name(&h.id))).unwrap_or_default();
+        let what = parcel.map_or(String::new(), |p| {
+            let class = self.rt().parcels.get(p).and_then(|r| r.job.as_ref().map(|j| j.class.replace('_', " "))).unwrap_or_else(|| "parcel".into());
+            format!(" with a {class} parcel aboard")
+        });
+        let nav = self.rt().nav.get(uid).map(|n| n.state.as_str()).unwrap_or("unknown");
+        self.raise(
+            format!("landed:{uid}"),
+            Issue {
+                kind: "landed_away",
+                uid: Some(uid.clone()),
+                problem: format!("{name} is on the ground away from any hub, {near}{what}: it landed on its own (its failsafe); its navigation is {nav}"),
+                did: "it stays where it is: nothing sends it off again without you".into(),
+                recommend: "fly it on to its drop or home once its navigation is trusted, or keep it there for the recovery crew".into(),
+                at_wall_s: crate::clock::wall(),
+                until_ms: None,
+                intent: None,
+                track_ids: Vec::new(),
+            },
+        );
+        self.log_delivery("wait", Some(uid), parcel, &format!("{name} landed away from any hub: it waits for the person"), json!({ "waits": "person", "why": "landed_away", "at": [lon, lat] }));
+        let _ = now;
+        true
+    }
+
+    /// A land-now card the navigation monitor proposed for a vehicle now landing on its own (its
+    /// failsafe) is withdrawn: there is nothing left for the person to approve.
+    fn moot_landings(&self) {
+        let proposed: Vec<(DUid, fleetmesh_decide::IntentId)> =
+            self.rt().nav_proposed.iter().filter(|(_, a)| a.task == "land_now").map(|(u, a)| (u.clone(), a.intent)).collect();
+        for (uid, id) in proposed {
+            if self.rt().controls.moot.contains(&uid) {
+                continue;
+            }
+            let Some(b) = bridge_uid(&uid) else { continue };
+            let Some(cell) = self.world.vehicles().into_iter().find(|c| c.uid == b) else { continue };
+            let (mode, airborne) = cell.read(|v| (v.mode.clone(), v.airborne()));
+            let landing = mode.as_deref().is_some_and(|m| m.eq_ignore_ascii_case("LAND")) || !airborne;
+            if !landing {
+                continue;
+            }
+            let pending = self.intent_state(id).is_some_and(|(s, _)| s == fleetmesh_decide::State::PendingApproval);
+            self.rt().controls.moot.insert(uid.clone());
+            if pending && self.agent_withdraw(&AgentId::new(NAV_MONITOR), id.0, "it is landing on its own (its failsafe): nothing to approve", Some("pending_approval")).is_ok() {
+                self.log_delivery("withdrawn", Some(&uid), None, &format!("the land-now card for {} withdrawn: it is landing on its own", self.callsign_of(&uid)), json!({ "intent": id.0, "moot": true }));
+            }
+        }
+    }
+
+    /// `POST /api/vehicles/{uid}/{act}`: the person's choice for a vehicle that waits for them
+    /// (`deliver`: on to its drop, round any area ahead; `hold`: it stays (held short until the
+    /// area is gone, or on the ground for the recovery crew); `home`: back to its base with what it
+    /// carries, not a try). Logged as `operator.action` `vehicle.<act>`.
+    pub async fn vehicle_action(&self, by: &Actor, uid: crate::vehicle::Uid, act: &str, note: Option<&str>) -> Result<Value, DecisionError> {
+        if !self.r25() {
+            return Err(DecisionError::new(409, format!("these decision rules take no vehicle action (rules {})", fleetmesh_decide::FAULT_DECISIONS_SINCE)));
+        }
+        if !matches!(act, "deliver" | "hold" | "home") {
+            return Err(DecisionError::new(404, format!("{act}: a vehicle action is deliver, hold or home")));
+        }
+        let u = duid(uid);
+        let (job, landed) = {
+            let rt = self.rt();
+            (rt.jobs.get(&u).cloned(), rt.controls.landed.contains(&u))
+        };
+        let waits = job.as_ref().and_then(|j| j.waits_person);
+        if waits.is_none() && !landed {
+            return Err(DecisionError::new(409, format!("{}: nothing waits for you on it", self.callsign_of(&u))));
+        }
+        let detail = json!({ "uid": u.as_str(), "callsign": self.callsign_of(&u), "waited": waits.unwrap_or("landed_away"), "note": note }).to_string();
+        self.record_action(by, &format!("vehicle.{act}"), &detail)?;
+        let now = self.clock.now();
+        let parcel = job.as_ref().and_then(|j| j.parcel.clone());
+        {
+            let mut rt = self.rt();
+            let prefix = format!(":{u}");
+            let keys: Vec<String> = rt.issues.keys().filter(|k| (k.starts_with("keepout:") && k.ends_with(&prefix)) || **k == format!("landed:{u}")).cloned().collect();
+            for k in keys {
+                rt.issues.remove(&k);
+            }
+        }
+        match act {
+            "deliver" => {
+                let mut rt = self.rt();
+                rt.controls.landed.remove(&u);
+                if let Some(j) = rt.jobs.get_mut(&u) {
+                    j.waits_person = None;
+                    j.not_before_ms = now.0;
+                }
+            }
+            "hold" => {
+                let mut rt = self.rt();
+                if let Some(j) = rt.jobs.get_mut(&u) {
+                    // held short: until the area is gone; on the ground: for the recovery crew
+                    j.waits_person = Some(if landed { "recovery" } else { "restriction_wait" });
+                }
+            }
+            _ => {
+                {
+                    let mut rt = self.rt();
+                    rt.controls.landed.remove(&u);
+                    rt.jobs.remove(&u);
+                    if let Some(p) = &parcel {
+                        // back at its base it is offered again at once: not a try
+                        rt.energy_home.insert(p.clone());
+                    }
+                }
+                self.propose_return(&u, now, parcel.as_deref()).await;
+            }
+        }
+        self.log_delivery("vehicle", Some(&u), parcel.as_deref(), &format!("{} by {}: {act}", self.callsign_of(&u), by.operator()), json!({ "action": act, "by": by.operator().as_str() }));
+        self.publish();
+        Ok(json!({ "uid": u.as_str(), "action": act }))
+    }
+
+    /// `POST /api/alerts/{id}/ack`: the person has seen an alert and acts no further on it. Logged
+    /// as `operator.action` `alert.ack`; the alert moves from what needs them to what is for
+    /// information.
+    pub fn ack_alert(&self, by: &Actor, id: &str, note: Option<&str>) -> Result<Value, DecisionError> {
+        let alerts = self.current_alerts();
+        let Some(a) = alerts.iter().find(|a| a.id == id) else {
+            return Err(DecisionError::new(404, format!("no alert {id} now")));
+        };
+        let detail = json!({ "alert": id, "kind": a.kind, "uid": a.uid, "note": note }).to_string();
+        self.record_action(by, "alert.ack", &detail)?;
+        self.rt().controls.acked.insert(id.to_string(), (by.operator().to_string(), self.clock.now().0));
+        self.publish();
+        Ok(json!({ "alert": id, "acked": true }))
+    }
+
+    // ---- what each alert offers ------------------------------------------------------------
+
+    /// The controls that fit an alert: each a label in plain words, why, and the request that
+    /// takes it (`method`, `path`, `body`).
+    pub(super) fn controls_for(&self, a: &super::alerts::Alert) -> Vec<Value> {
+        if !self.r25() {
+            return Vec::new();
+        }
+        let play = |id: &str, label: String, why: String, body: Value| json!({ "id": id, "label": label, "why": why, "method": "POST", "path": "/api/plays", "body": body });
+        let vehicle = |act: &str, label: &str, why: &str| json!({ "id": act, "label": label, "why": why, "method": "POST", "path": format!("/api/vehicles/{}/{act}", a.uid), "body": {} });
+        let mut out = Vec::new();
+        let u = duid(a.uid);
+        match a.kind {
+            "vehicle_down" => {
+                let hub = self.home_hub(&u, None).unwrap_or_default();
+                let name = self.callsign_of(&u);
+                let damage = bridge_uid(&u).and_then(|b| self.world.vehicles().into_iter().find(|c| c.uid == b)).and_then(|c| c.read(|v| v.damage));
+                let at = damage.and_then(|d| d.at);
+                let (platform, release, batch) = self.roster_of(&u);
+                let pname = platform.clone().unwrap_or_else(|| "vehicle".into()).replace('_', " ");
+                if let Some((lat, lon)) = at {
+                    out.push(play(
+                        "closure",
+                        format!("Close {CLOSURE_OFFER_M:.0} m round where {name} came down"),
+                        "routes are planned round it until you lift it; what flies into it is held short".into(),
+                        json!({ "kind": "closure", "hub": hub, "area": { "lat": lat, "lon": lon, "radius_m": CLOSURE_OFFER_M, "name": format!("round where {name} came down") } }),
+                    ));
+                }
+                if let Some(r) = &release {
+                    let n = self.roster_match(platform.as_deref(), Some(r), None).len();
+                    out.push(play(
+                        "stand_down_release",
+                        format!("Stand down the {pname}s on release {r} ({n})"),
+                        "they take no new trips until you lift it; those out come home with what they carry".into(),
+                        json!({ "kind": "stand_down", "hub": hub, "scope": { "platform": platform, "release": r }, "recall": true }),
+                    ));
+                }
+                if let Some(bt) = &batch {
+                    let n = self.roster_match(platform.as_deref(), None, Some(bt)).len();
+                    out.push(play(
+                        "stand_down_batch",
+                        format!("Stand down batch {bt} ({n}) until inspected"),
+                        "they take no new trips until you lift it; those out come home with what they carry".into(),
+                        json!({ "kind": "stand_down", "hub": hub, "scope": { "platform": platform, "batch": bt }, "recall": true }),
+                    ));
+                }
+                if !hub.is_empty() {
+                    out.push(play(
+                        "ground_stop",
+                        format!("Stop departures from {}", self.hub_name(&hub)),
+                        "nothing leaves the hub without you until you lift it".into(),
+                        json!({ "kind": "ground_stop", "hub": hub, "recall": false }),
+                    ));
+                }
+            }
+            "hub_outage" | "hub_weather" => {
+                let hub = a.id.split_once(':').map(|(_, h)| h.to_string()).unwrap_or_default();
+                let name = self.hub_name(&hub);
+                if a.kind == "hub_weather" {
+                    out.push(play(
+                        "ground_stop",
+                        format!("Bring {name}'s drones home; resume when it clears"),
+                        "a ground stop that brings those out home and lifts itself once the weather is back within limits".into(),
+                        json!({ "kind": "ground_stop", "hub": hub, "recall": true, "lift": "conditions" }),
+                    ));
+                }
+                if let Some(h) = self.places.hubs.get(&hub) {
+                    let other = self
+                        .places_now()
+                        .hubs
+                        .values()
+                        .filter(|x| x.id != hub && x.open)
+                        .map(|x| (x.id.clone(), haversine_m(h.at(), x.at())))
+                        .min_by(|a, b| a.1.total_cmp(&b.1));
+                    if let Some((to, d)) = other
+                        && a.kind == "hub_outage"
+                    {
+                        out.push(play(
+                            "divert_hub",
+                            format!("Move {name}'s parcels and drones to {} ({:.1} km)", self.hub_name(&to), d / 1000.0),
+                            "its waiting parcels go by van, its drones are based there until you lift it".into(),
+                            json!({ "kind": "divert", "hub": hub, "to": to }),
+                        ));
+                    }
+                }
+                out.push(play(
+                    "divert_courier",
+                    format!("Hand {name}'s waiting parcels to ground couriers"),
+                    "each goes by bike from the hub; new orders there go the same way while it stands".into(),
+                    if a.kind == "hub_weather" { json!({ "kind": "divert", "hub": hub, "to": "courier", "lift": "conditions" }) } else { json!({ "kind": "divert", "hub": hub, "to": "courier" }) },
+                ));
+            }
+            "restriction_ahead" => {
+                out.push(vehicle("deliver", "Send it round", "on to its drop by a way planned round the area"));
+                out.push(vehicle("hold", "Hold it there", "it waits where it is until the area is gone"));
+                out.push(vehicle("home", "Bring it home", "back to its base with what it carries (not a try)"));
+            }
+            "landed_away" => {
+                out.push(vehicle("deliver", "Fly it on to its drop", "it takes off again with what it carries, once its checks pass"));
+                out.push(vehicle("home", "Fly it home", "back to its base with what it carries (not a try)"));
+                out.push(vehicle("hold", "Keep it for the recovery crew", "it stays where it is; what it carries waits with it"));
+            }
+            "lost_link" | "silent_long" => {
+                if let Some(hub) = self.home_hub(&u, None) {
+                    out.push(play(
+                        "ground_stop",
+                        format!("Stop departures from {} until the links are back", self.hub_name(&hub)),
+                        "nothing leaves the hub without you until you lift it".into(),
+                        json!({ "kind": "ground_stop", "hub": hub, "recall": false }),
+                    ));
+                }
+            }
+            _ => {}
+        }
+        // a play already in force that does what a control would is not offered again
+        let plays = self.plays_in_force();
+        out.retain(|c| {
+            let b = &c["body"];
+            let hub = b["hub"].as_str().unwrap_or_default();
+            match b["kind"].as_str() {
+                Some("ground_stop") => !plays.iter().any(|p| p.kind == PlayKind::GroundStop && p.hub == hub),
+                Some("divert") => !plays.iter().any(|p| p.kind == PlayKind::Divert && p.hub == hub),
+                Some("stand_down") => !plays.iter().any(|p| p.kind == PlayKind::StandDown && p.uids.contains(&u)),
+                Some("closure") => {
+                    let at = LonLat::new(b["area"]["lon"].as_f64().unwrap_or(0.0), b["area"]["lat"].as_f64().unwrap_or(0.0));
+                    !plays.iter().any(|p| p.kind == PlayKind::Closure && p.area.as_ref().is_some_and(|x| haversine_m(at, LonLat::new(x.lon, x.lat)) <= x.radius_m))
+                }
+                _ => true,
+            }
+        });
+        if super::alerts::DECISION_KINDS.contains(&a.kind) {
+            out.push(json!({ "id": "ack", "label": "Seen: no action", "why": "you have read it and act no further", "method": "POST", "path": format!("/api/alerts/{}/ack", a.id), "body": {} }));
+        }
+        out
+    }
+
+    // ---- every alert, logged ----------------------------------------------------------------
+
+    /// Rules 25: each alert is logged when it is raised and when it clears (a `delivery.event` of
+    /// kind `alert`), whether or not a watch officer is on watch, so a run with the person alone
+    /// can be scored on what reached them. No rule reads it.
+    pub(super) fn log_alerts(&self, alerts: &[super::alerts::Alert]) {
+        if !self.r25() {
+            return;
+        }
+        let now: BTreeMap<String, &super::alerts::Alert> = alerts.iter().map(|a| (a.id.clone(), a)).collect();
+        let (raised, cleared): (Vec<super::alerts::Alert>, Vec<(String, &'static str)>) = {
+            let mut rt = self.rt();
+            let logged = &mut rt.controls.alerts_logged;
+            let cleared: Vec<(String, &'static str)> = logged.iter().filter(|(k, _)| !now.contains_key(*k)).map(|(k, v)| (k.clone(), *v)).collect();
+            for (k, _) in &cleared {
+                logged.remove(k);
+            }
+            let raised: Vec<super::alerts::Alert> = now.values().filter(|a| !logged.contains_key(&a.id)).map(|a| (*a).clone()).collect();
+            for a in &raised {
+                logged.insert(a.id.clone(), a.kind);
+            }
+            (raised, cleared)
+        };
+        let el = (self.scenario_s(self.clock.now()) * 10.0).round() / 10.0;
+        for a in raised {
+            let uid = (a.uid != 0).then(|| duid(a.uid));
+            let detail = format!("alert {} raised: {}", a.kind, a.issue.as_ref().map_or(a.detail.as_str(), |i| i.problem.as_str()));
+            self.log_delivery(
+                "alert",
+                uid.as_ref(),
+                None,
+                &detail,
+                json!({ "phase": "raised", "id": a.id, "kind": a.kind, "severity": a.severity, "callsign": a.callsign, "t_s": el, "decision": super::alerts::DECISION_KINDS.contains(&a.kind), "issue": a.issue }),
+            );
+        }
+        for (id, kind) in cleared {
+            self.log_delivery("alert", None, None, &format!("alert {kind} cleared"), json!({ "phase": "cleared", "id": id, "kind": kind, "t_s": el }));
+        }
+    }
+}

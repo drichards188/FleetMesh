@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use fleetmesh_decide::Clock as _;
-use fleetmesh_decide::plays::{PlayKind, PlayLimits, PlayRequest};
+use fleetmesh_decide::plays::{PlayArea, PlayKind, PlayLimits, PlayRequest};
 
 use super::delivery_rt::{PLAY_CLEAR_S, PlayLift};
 use super::{Actor, Decision, DecisionError, engine_err};
@@ -34,9 +34,47 @@ pub struct PlayAsk {
     /// platforms based there for five minutes
     #[serde(default)]
     pub lift: Option<String>,
-    /// Rules 9: a ground stop that brings the hub's drones in the air home as well
+    /// Rules 9: a ground stop that brings the hub's drones in the air home as well; rules 25: a
+    /// stand-down that brings its vehicles home
     #[serde(default)]
     pub recall: bool,
+    /// Rules 25: a closure's area
+    #[serde(default)]
+    pub area: Option<PlayArea>,
+    /// Rules 25: a stand-down's scope (the bridge names its vehicles from the fleet file)
+    #[serde(default)]
+    pub scope: Option<StandDownScope>,
+    /// Rules 25: a divert's destination: another hub, or `courier`
+    #[serde(default)]
+    pub to: Option<String>,
+}
+
+/// Rules 25: what a stand-down is of: a platform, with its software release or its pack batch.
+#[derive(Clone, Debug, Default, Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct StandDownScope {
+    #[serde(default)]
+    pub platform: Option<String>,
+    #[serde(default)]
+    pub release: Option<String>,
+    #[serde(default)]
+    pub batch: Option<String>,
+    /// or the vehicles themselves, by uid
+    #[serde(default)]
+    pub uids: Vec<String>,
+}
+
+impl StandDownScope {
+    /// In words: "delivery drone release 4.2.1", "pack batch B-0611", "DRONE 1".
+    fn words(&self) -> String {
+        let p = self.platform.as_deref().unwrap_or("vehicles").replace('_', " ");
+        match (&self.release, &self.batch) {
+            (Some(r), Some(b)) => format!("{p} release {r}, batch {b}"),
+            (Some(r), None) => format!("{p} release {r}"),
+            (None, Some(b)) => format!("{p} batch {b}"),
+            (None, None) => format!("{p} {}", self.uids.join(", ")),
+        }
+    }
 }
 
 fn urgent() -> Option<u8> {
@@ -51,10 +89,29 @@ impl Decision {
             None => None,
             Some("wind") => {
                 let soft = self.hub_gust_limit(&ask.hub).ok_or_else(|| DecisionError::new(422, format!("{}: no gust limit to lift by (no wind sample, or no platform based there has one)", ask.hub)))?;
-                Some(PlayLift { hub: ask.hub.clone(), below_mps: soft, since_ms: None })
+                Some(PlayLift { hub: ask.hub.clone(), below_mps: soft, since_ms: None, conditions: false })
             }
-            Some(other) => return Err(DecisionError::new(422, format!("lift {other:?}: the one end condition is \"wind\""))),
+            // rules 25: once the weather at the hub is back within its platforms' hard limits
+            // (visibility, wind, gusts, rain) for a while
+            Some("conditions" | "visibility") if self.rules.at_least(fleetmesh_decide::FAULT_DECISIONS_SINCE) => {
+                Some(PlayLift { hub: ask.hub.clone(), below_mps: 0.0, since_ms: None, conditions: true })
+            }
+            Some(other) => return Err(DecisionError::new(422, format!("lift {other:?}: the end conditions are \"wind\" and, from rules 25, \"conditions\""))),
         };
+        // rules 25: a stand-down's vehicles, named from the fleet file by its scope
+        let mut uids: Vec<fleetmesh_decide::Uid> = Vec::new();
+        let mut scope_words = None;
+        if let Some(s) = &ask.scope {
+            uids = if s.uids.is_empty() {
+                self.roster_match(s.platform.as_deref(), s.release.as_deref(), s.batch.as_deref())
+            } else {
+                s.uids.iter().map(fleetmesh_decide::Uid::new).collect()
+            };
+            if uids.is_empty() {
+                return Err(DecisionError::new(422, format!("no vehicle of the fleet is {}", s.words())));
+            }
+            scope_words = Some(s.words());
+        }
         if !self.places.hubs.contains_key(&ask.hub) {
             return Err(DecisionError::new(404, format!("no hub {}", ask.hub)));
         }
@@ -69,8 +126,18 @@ impl Decision {
                 limits: ask.limits,
                 except_priority: ask.except_priority,
                 for_s: ask.for_s.unwrap_or(max_s),
-                lifts: lift.as_ref().map(|l| format!("gusts at the hub under {:.1} m/s for {} min", l.below_mps, PLAY_CLEAR_S / 60)),
+                lifts: lift.as_ref().map(|l| {
+                    if l.conditions {
+                        format!("the weather at the hub back within its limits for {} min", super::controls::VIS_CLEAR_S / 60)
+                    } else {
+                        format!("gusts at the hub under {:.1} m/s for {} min", l.below_mps, PLAY_CLEAR_S / 60)
+                    }
+                }),
                 recall: ask.recall,
+                area: ask.area,
+                uids,
+                scope: scope_words,
+                to: ask.to,
             };
             let session = Self::session(&mut core.engine, &mut core.sessions, &core.logins, by, &self.consequential_operators, self.auth)?;
             core.engine.adopt_play(session.authority(), req).map_err(engine_err)?
@@ -113,7 +180,11 @@ impl Decision {
                 }
                 if let Some(l) = rt.play_lifts.get(&p.id) {
                     let clear_s = l.since_ms.map_or(0, |s| (now.0 - s).max(0) / 1000);
-                    v["lift"] = json!({ "below_mps": l.below_mps, "clear_s": clear_s, "needs_s": PLAY_CLEAR_S });
+                    v["lift"] = if l.conditions {
+                        json!({ "conditions": true, "clear_s": clear_s, "needs_s": super::controls::VIS_CLEAR_S })
+                    } else {
+                        json!({ "below_mps": l.below_mps, "clear_s": clear_s, "needs_s": PLAY_CLEAR_S })
+                    };
                 }
                 v["left_s"] = json!(((p.until_t.0 - now.0).max(0)) / 1000);
                 v
@@ -140,6 +211,23 @@ impl Decision {
         let now = self.clock.now();
         for (id, l) in lifts {
             let Some(h) = self.places.hubs.get(&l.hub) else { continue };
+            // rules 25: a lift by the conditions at the hub (visibility, wind, gusts, rain)
+            if l.conditions {
+                let clear = self.hub_hard_weather(&l.hub).is_none();
+                let since = clear.then(|| l.since_ms.unwrap_or(now.0));
+                if since.is_some_and(|s| now.0 - s >= super::controls::VIS_CLEAR_S * 1000) {
+                    let why = format!("the weather at {} back within its limits for {} min", self.hub_name(&l.hub), super::controls::VIS_CLEAR_S / 60);
+                    match self.lock().engine.end_play(id, &why, None) {
+                        Ok(()) => {
+                            self.rt().play_lifts.remove(&id);
+                        }
+                        Err(e) => eprintln!("decision: play {id}: {e}"),
+                    }
+                } else if let Some(x) = self.rt().play_lifts.get_mut(&id) {
+                    x.since_ms = since;
+                }
+                continue;
+            }
             let gust = self.weather_point_json(h.lat, h.lon).and_then(|w| w["gust_mps"].as_f64());
             let since = match gust {
                 Some(g) if g < l.below_mps => Some(l.since_ms.unwrap_or(now.0)),
@@ -162,7 +250,14 @@ impl Decision {
     /// The watch officer recommends a play for an incident it sees (rules 8): kept for the
     /// incident's card, where the person adopts it or not, and logged as the officer's action.
     /// Only the run's watch officer, and only for an incident in its view.
+    #[cfg(test)]
     pub fn recommend_play(&self, by: &fleetmesh_decide::AgentId, incident: &str, kind: PlayKind, limits: PlayLimits, why: &str) -> Result<Value, DecisionError> {
+        self.recommend_control(by, incident, kind, limits, Value::Null, why)
+    }
+
+    /// [`Self::recommend_play`] with what a rules 25 play names (`extra`: its `area`, `scope`, `to`,
+    /// `recall`), for an incident or, from rules 25, one alert's card (`alert:<id>`).
+    pub fn recommend_control(&self, by: &fleetmesh_decide::AgentId, incident: &str, kind: PlayKind, limits: PlayLimits, extra: Value, why: &str) -> Result<Value, DecisionError> {
         let officer = self.lock().engine.policy().officer.as_ref().map(|o| o.agent.clone());
         if officer.as_deref() != Some(by.as_str()) {
             return Err(DecisionError::new(403, "only the run's watch officer recommends a play".to_string()));
@@ -170,14 +265,34 @@ impl Decision {
         if why.trim().is_empty() {
             return Err(DecisionError::new(400, "a recommendation says why".to_string()));
         }
+        if kind.since_rules_25() && !self.rules.at_least(fleetmesh_decide::FAULT_DECISIONS_SINCE) {
+            return Err(DecisionError::new(422, format!("these decision rules take no {} (rules {})", kind.as_str(), fleetmesh_decide::FAULT_DECISIONS_SINCE)));
+        }
         let view = self.inbox_json_for_agents();
-        let Some(inc) = view["incidents"].as_array().and_then(|l| l.iter().find(|i| i["id"] == incident)).cloned() else {
-            return Err(DecisionError::new(404, format!("no incident {incident} in your view (get_inbox: incidents)")));
+        // rules 25: a control for one alert's card (a single vehicle down, a hub out)
+        let hub = if let Some(aid) = incident.strip_prefix("alert:").filter(|_| self.rules.at_least(fleetmesh_decide::FAULT_DECISIONS_SINCE)) {
+            let Some(a) = view["alerts"].as_array().and_then(|l| l.iter().find(|a| a["id"] == aid)).cloned() else {
+                return Err(DecisionError::new(404, format!("no alert {aid} in your view (get_inbox: alerts)")));
+            };
+            let offered = a["controls"].as_array().and_then(|c| c.iter().find(|c| c["body"]["kind"] == kind.as_str()).cloned());
+            offered.map_or(Value::Null, |c| c["body"]["hub"].clone())
+        } else {
+            let Some(inc) = view["incidents"].as_array().and_then(|l| l.iter().find(|i| i["id"] == incident)).cloned() else {
+                return Err(DecisionError::new(404, format!("no incident {incident} in your view (get_inbox: incidents)")));
+            };
+            inc["hub"].clone()
         };
         if kind == PlayKind::Limits && limits.is_empty() {
             return Err(DecisionError::new(400, "a limits play names its limits".to_string()));
         }
-        let rec = json!({ "incident": incident, "hub": inc["hub"], "kind": kind, "limits": limits, "why": why, "by": by.as_str(), "t": self.clock.now().0 as f64 / 1000.0 });
+        let mut rec = json!({ "incident": incident, "hub": hub, "kind": kind, "limits": limits, "why": why, "by": by.as_str(), "t": self.clock.now().0 as f64 / 1000.0 });
+        if let Value::Object(x) = extra {
+            for k in ["area", "scope", "to", "recall", "lift"] {
+                if let Some(v) = x.get(k) {
+                    rec[k] = v.clone();
+                }
+            }
+        }
         self.agent_action(by, "play.recommended", &rec.to_string())?;
         self.rt().play_recs.insert(incident.to_string(), rec.clone());
         self.publish();
@@ -185,9 +300,9 @@ impl Decision {
     }
 
     /// The officer's recommendations for the incidents now open (one per incident, its latest).
-    pub(super) fn play_recs_for(&self, incidents: &[super::incidents::Incident]) -> Vec<Value> {
+    pub(super) fn play_recs_for(&self, incidents: &[super::incidents::Incident], alerts: &[super::alerts::Alert]) -> Vec<Value> {
         let mut rt = self.rt();
-        rt.play_recs.retain(|k, _| incidents.iter().any(|i| &i.id == k));
+        rt.play_recs.retain(|k, _| incidents.iter().any(|i| &i.id == k) || k.strip_prefix("alert:").is_some_and(|a| alerts.iter().any(|x| x.id == a)));
         rt.play_recs.values().cloned().collect()
     }
 

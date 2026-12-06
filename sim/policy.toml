@@ -63,6 +63,16 @@
 codes = ["WX_GUST_LIMIT_MARGINAL", "WX_WIND_LIMIT_MARGINAL", "DZ_GUST_AT_ZONE"]
 max_s = 3600
 
+# Rules 25 (policy schema 10): what the console shows, and how long a scripted operator takes per
+# item (evaluation arms only, eval/headless/arms.py; a person's own time is theirs). The stake
+# line on a hold for the weather alone (the cost of a late or failed parcel against a weather
+# refusal) is a switch a study varies: on, the person sees what is at stake on a weather hold;
+# off, they see the weather only. Handling times are first-draft figures, s: reading an order's
+# card, an alert, a pattern of several, and taking a control (a closure, a stand-down, a divert).
+[console]
+stake_on_weather_holds = true
+script_handling_s = { order = 10.0, alert = 20.0, pattern = 30.0, control = 15.0 }
+
 # Rules 12 (docs/design/risk-matrix.md section 4): who is at risk sets how an order near its
 # vehicle's limit waits. Each order has a class (rules 11): cargo_only, people_near (crew aboard, a
 # street, a populated area on the route, dangerous goods) or passengers. An order held for one of
@@ -227,6 +237,18 @@ max_age_s = 120.0
 lookahead_s = 0                             # current conditions only: the archive is not a forecast
 # Per platform, over the kind's defaults: [rules.delivery.weather.platform.delivery_drone]
 # gust_soft_mps = 11.0
+
+# The small aircraft fly under 14 CFR 107.51(c): flight visibility from the control station at
+# least 3 statute miles (4,828 m), the hard limit. The soft limit at 5 statute miles (8,047 m) is a
+# first-draft margin where a person weighs the visibility. Under it, the visibility rule refuses
+# (charged to conditions) and a hub whose visibility is under it takes no new orders (rules 25).
+[rules.delivery.weather.platform.delivery_drone]
+vis_soft_m = 8047.0
+vis_hard_m = 4828.0
+
+[rules.delivery.weather.platform.delivery_plane]
+vis_soft_m = 8047.0
+vis_hard_m = 4828.0
 
 # The other modes' own limits, over their kind's defaults (docs/design/modes.md; risk-matrix.md
 # section 4 measures threat as a share of these). First-draft values; a source where one was found.

@@ -289,7 +289,7 @@ pub enum UnknownEndurance {
 /// with the rules it was produced under. `run.started` records it. FleetMesh starts at 1;
 /// new behaviour is gated on a named `*_SINCE` constant set to the version that adds it
 /// (never a literal), and replay is taught the same gate in the same change.
-pub const RULES_VERSION: u32 = FAULT_RESPONSE_SINCE;
+pub const RULES_VERSION: u32 = FAULT_DECISIONS_SINCE;
 
 /// Rules 2: delivery points are approved ahead of time and a person is asked only about an
 /// exception (docs/DECISIONS.md, 2026-11-25, "Routine deliveries need no person"). A drop zone
@@ -676,6 +676,32 @@ pub const TURN_DOWN_SPACING_SINCE: u32 = 23;
 /// - A vehicle that came down is raised once (`vehicle_down`) and its other alerts fold into it.
 pub const FAULT_RESPONSE_SINCE: u32 = 24;
 
+/// Rules 25: the faults put a decision to the person, and the person has the controls the good
+/// decisions need (docs/design/disruptions.md, docs/design/incidents.md section 3, bd
+/// fleetmesh-8ab.21). One version for one change: every fault scenario reached the person as a
+/// notice, and whatever the person did the run came out the same.
+///
+/// - **New plays** ([`crate::plays::PlayKind`]), each a person's, logged as `play.adopted` and
+///   lifted by a person (`play.ended`): a **closure** (a keep-out the person publishes round a
+///   place: the bridge adds it to the area set the checks read, so routes are planned round it or
+///   held short), a **stand-down** (no agent's pickup or delivery for the vehicles it names, a
+///   platform's release or a pack batch, until a person lifts it: `(stand down)`, routed to a
+///   person by [`crate::plays::route_stand_down`]) and a **divert** (a hub's waiting parcels and
+///   the vehicles based there go to another hub or to ground couriers: the bridge's dispatcher).
+///   A ground stop may lift itself when the visibility at its hub is back over the platforms'
+///   minimum (the bridge), as it does when the wind drops.
+/// - **The bridge's own response** (no field of a decision's inputs changes shape): a hub whose
+///   power is out stays open (its chargers stop, its charged packs are what it has); a vehicle
+///   the keep-out monitor holds short is not a delivery try, and its parcel is not offered through
+///   the area while the person's `restriction_ahead` stands; a vehicle that landed away from a hub
+///   is not moved again without a person (`landed_away`); a vehicle already landing gets no
+///   `land_now` card; orders at a hub under a ground stop, a weather hard limit or a closure are
+///   declined at intake (logged, no commitment); the alerts the bridge derives are logged whether
+///   or not an officer is on watch.
+/// - The policy grows `[console]` (schema 10): whether a weather hold's card shows the parcel's
+///   stake, and the scripted operators' handling time per item kind.
+pub const FAULT_DECISIONS_SINCE: u32 = 25;
+
 /// The fields each rules version added to what a log carries: (the version that added it, where
 /// it is). Replay flags a log whose `run.started` claims an older version but that carries one of
 /// them (an event that could not have existed then: a newer log given an older header).
@@ -715,6 +741,8 @@ pub const RULES_MARKERS: &[(u32, &str)] = &[
     (COMMITMENTS_SINCE, "dispatch.plan.input.parcels.cutoff"),
     (COMMITMENTS_SINCE, "dispatch.plan.input.parcels.stake_usd"),
     (FAULT_RESPONSE_SINCE, "check.result.inputs.vehicles.damage"),
+    (FAULT_DECISIONS_SINCE, "policy.console"),
+    (FAULT_DECISIONS_SINCE, "play.adopted.play.kind closure, stand_down or divert"),
 ];
 
 /// The newest decision rules this build can decide under and replay: [`RULES_VERSION`] itself,
@@ -737,7 +765,10 @@ pub const PREPARED_SPACE_MAX_AGE_MS: i64 = 5_000;
 /// keys it does not log). Schema 2 (rules 2, [`STANDING_APPROVALS_SINCE`]) adds
 /// `[rules.delivery.dropzone] standing_approvals`; schema 3 (rules 3,
 /// [`TRAFFIC_SEPARATION_SINCE`]) adds `[rules.delivery.separation.traffic]`.
-pub const POLICY_SCHEMA: u32 = VESSEL_WATCH_SCHEMA;
+pub const POLICY_SCHEMA: u32 = FAULT_DECISIONS_SCHEMA;
+
+/// The policy schema rules 25 logs: `[console]` ([`FAULT_DECISIONS_SINCE`]).
+pub const FAULT_DECISIONS_SCHEMA: u32 = 10;
 
 /// The policy schema rules 19 logs: `[rules.delivery.nav.cross_check]` and
 /// `[rules.delivery.separation.traffic] surface_sigma_mps`, `moored_sigma_m`
@@ -850,7 +881,9 @@ impl RulesConfig {
     /// (`[risk]`), 5 from rules 8 (`[plays]`), 4 from rules 7 (`[officer]`), 3 from rules 3 (the
     /// traffic figures), 2 from rules 2 (`standing_approvals`), 1 before.
     pub fn policy_schema(&self) -> u32 {
-        if self.at_least(VESSEL_WATCH_SINCE) {
+        if self.at_least(FAULT_DECISIONS_SINCE) {
+            FAULT_DECISIONS_SCHEMA
+        } else if self.at_least(VESSEL_WATCH_SINCE) {
             VESSEL_WATCH_SCHEMA
         } else if self.at_least(ENERGY_PRIORITY_SINCE) {
             ENERGY_PRIORITY_SCHEMA

@@ -8,6 +8,12 @@
 //! - **within limits**: an order held only for the codes the play names, whose trip, parcel and
 //!   battery are within its limits, goes as the person decided.
 //!
+//! - from rules 25 ([`crate::rules::FAULT_DECISIONS_SINCE`]): a **closure** (a keep-out round a
+//!   place the person publishes, which the bridge adds to the area set the checks read), a
+//!   **stand-down** (no agent's pickup or delivery for the vehicles it names: a platform's software
+//!   release or a pack batch, until inspected) and a **divert** (a hub's waiting parcels and the
+//!   vehicles based there go to another hub or to ground couriers, by the bridge's dispatcher).
+//!
 //! A parcel at or above the play's `except_priority` is outside it: its order is decided as if there
 //! were no play, so an urgent parcel still asks the person. Only a person adopts a play
 //! (`play.adopted`, with their session); it ends when the bridge's end condition clears, when a
@@ -18,7 +24,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::geo::{LonLat, haversine_m};
-use crate::ids::OperatorId;
+use crate::ids::{OperatorId, Uid};
 use crate::intent::{IntentSpec, Task, TaskKind};
 use crate::policy::{PolicyDecision, Tier};
 use crate::rules::{CheckResult, Outcome};
@@ -33,6 +39,15 @@ pub enum PlayKind {
     GroundStop,
     /// An order held only for the play's codes, within its limits, goes as the person decided.
     Limits,
+    /// Rules 25: a keep-out round a place (its `area`), published by the person: the bridge adds
+    /// it to the area set, so routes are planned round it, and one already flying into it is held.
+    Closure,
+    /// Rules 25: the vehicles it names (`uids`: a platform's release or a pack batch, `scope` in
+    /// words) take no agent's pickup or delivery without a person until it is lifted.
+    StandDown,
+    /// Rules 25: the hub's waiting parcels and the vehicles based there go `to` another hub, or
+    /// to ground couriers (`to = "courier"`).
+    Divert,
 }
 
 impl PlayKind {
@@ -40,8 +55,27 @@ impl PlayKind {
         match self {
             PlayKind::GroundStop => "ground_stop",
             PlayKind::Limits => "limits",
+            PlayKind::Closure => "closure",
+            PlayKind::StandDown => "stand_down",
+            PlayKind::Divert => "divert",
         }
     }
+
+    /// Whether only rules 25 or newer take it.
+    pub fn since_rules_25(self) -> bool {
+        matches!(self, PlayKind::Closure | PlayKind::StandDown | PlayKind::Divert)
+    }
+}
+
+/// Rules 25: a closure's area: a circle round a place, and its name in words.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlayArea {
+    pub lat: f64,
+    pub lon: f64,
+    pub radius_m: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 /// A limits play's bounds; one left out does not bound.
@@ -87,8 +121,27 @@ pub struct Play {
     /// departures only, as under rules 8).
     #[serde(default, skip_serializing_if = "is_false")]
     pub recall: bool,
+    /// Rules 25: a closure's area.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub area: Option<PlayArea>,
+    /// Rules 25: a stand-down's vehicles.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub uids: Vec<Uid>,
+    /// Rules 25: what a stand-down is of, in words ("delivery_drone release 4.2.1").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
+    /// Rules 25: where a divert sends the hub's parcels and vehicles: another hub, or `courier`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
     /// The person who adopted it.
     pub by: OperatorId,
+}
+
+impl Play {
+    /// Whether it carries anything only rules 25 or newer log (rules markers).
+    pub fn rules_25(&self) -> bool {
+        self.kind.since_rules_25() || self.area.is_some() || !self.uids.is_empty() || self.scope.is_some() || self.to.is_some()
+    }
 }
 
 fn is_false(b: &bool) -> bool {
@@ -114,7 +167,22 @@ pub struct PlayRequest {
     /// Rules 9: a ground stop that brings the hub's vehicles in the air home as well.
     #[serde(default)]
     pub recall: bool,
+    /// Rules 25: a closure's area.
+    #[serde(default)]
+    pub area: Option<PlayArea>,
+    /// Rules 25: a stand-down's vehicles.
+    #[serde(default)]
+    pub uids: Vec<Uid>,
+    /// Rules 25: what a stand-down is of, in words.
+    #[serde(default)]
+    pub scope: Option<String>,
+    /// Rules 25: a divert's destination: another hub, or `courier`.
+    #[serde(default)]
+    pub to: Option<String>,
 }
+
+/// The farthest a closure reaches round its place, m.
+pub const CLOSURE_MAX_M: f64 = 5_000.0;
 
 /// `[plays]` in the policy file (rules 8, policy schema 5). Absent: no play may be adopted.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -136,15 +204,49 @@ impl PlaysPolicy {
         if r.for_s == 0 || r.for_s > self.max_s {
             return Some(format!("a play lasts 1 to {} s ([plays] max_s), not {}", self.max_s, r.for_s));
         }
+        let extras = r.area.is_some() || !r.uids.is_empty() || r.scope.is_some() || r.to.is_some();
+        if !matches!(r.kind, PlayKind::GroundStop | PlayKind::StandDown) && r.recall {
+            return Some("only a ground stop or a stand-down brings vehicles home (recall)".into());
+        }
         match r.kind {
             PlayKind::GroundStop => {
-                if !r.codes.is_empty() || !r.limits.is_empty() {
-                    return Some("a ground stop takes no codes and no limits".into());
+                if !r.codes.is_empty() || !r.limits.is_empty() || extras {
+                    return Some("a ground stop takes no codes, limits, area, vehicles or destination".into());
+                }
+            }
+            PlayKind::Closure => {
+                if !r.codes.is_empty() || !r.limits.is_empty() || !r.uids.is_empty() || r.to.is_some() {
+                    return Some("a closure takes an area and nothing else".into());
+                }
+                let Some(a) = &r.area else { return Some("a closure names its area (a circle: lat, lon, radius_m)".into()) };
+                if !(a.lat.is_finite() && a.lon.is_finite() && (-90.0..=90.0).contains(&a.lat) && (-180.0..=180.0).contains(&a.lon)) {
+                    return Some("a closure's centre is a latitude and a longitude".into());
+                }
+                if !(a.radius_m.is_finite() && a.radius_m > 0.0 && a.radius_m <= CLOSURE_MAX_M) {
+                    return Some(format!("a closure's radius is above 0 and at most {CLOSURE_MAX_M} m"));
+                }
+            }
+            PlayKind::StandDown => {
+                if !r.codes.is_empty() || !r.limits.is_empty() || r.area.is_some() || r.to.is_some() {
+                    return Some("a stand-down takes its vehicles and nothing else".into());
+                }
+                if r.uids.is_empty() {
+                    return Some("a stand-down names its vehicles".into());
+                }
+            }
+            PlayKind::Divert => {
+                if !r.codes.is_empty() || !r.limits.is_empty() || r.area.is_some() || !r.uids.is_empty() {
+                    return Some("a divert takes where to and nothing else".into());
+                }
+                match r.to.as_deref().map(str::trim) {
+                    None | Some("") => return Some("a divert names where to: another hub, or courier".into()),
+                    Some(t) if t == r.hub => return Some("a divert goes to another hub than its own".into()),
+                    _ => {}
                 }
             }
             PlayKind::Limits => {
-                if r.recall {
-                    return Some("only a ground stop brings vehicles home (recall)".into());
+                if extras {
+                    return Some("a limits play takes no area, vehicles or destination".into());
                 }
                 if r.codes.is_empty() {
                     return Some("a limits play names the held codes it answers".into());
@@ -277,6 +379,26 @@ pub fn route_limits(spec: &IntentSpec, world: &WorldSnapshot, checks: &[CheckRes
     }
 }
 
+/// Rules 25: a stand-down's word on an order the policy routed as `d`: an agent's pickup or
+/// delivery for a vehicle a stand-down names goes to a person (`(stand down)`), whatever `d`
+/// said. A parcel the play excepts changes nothing: the vehicle is what is stood down.
+pub fn route_stand_down(spec: &IntentSpec, world: &WorldSnapshot, d: &mut PolicyDecision) {
+    if world.plays.is_empty() || !spec.source.is_agent() || !matches!(spec.kind(), TaskKind::Pickup | TaskKind::Deliver) {
+        return;
+    }
+    if let Some(p) = world.plays.iter().find(|p| p.kind == PlayKind::StandDown && spec.uids.iter().any(|u| p.uids.contains(u))) {
+        d.tier = Tier::Human;
+        d.rule = "(stand down)".into();
+        d.reason = format!(
+            "play {} by {}: {} stood down until inspected: no agent's pickup or delivery for it without a person",
+            p.id,
+            p.by,
+            p.scope.as_deref().unwrap_or("the vehicle")
+        );
+        d.submitter_authorizes = false;
+    }
+}
+
 /// A ground stop's word on an order the policy routed as `d`: an agent's pickup or delivery
 /// leaving a hub under a ground stop goes to a person (`(ground stop)`), whatever `d` said; one
 /// for a parcel the play excepts is left as `d` said.
@@ -301,7 +423,25 @@ mod tests {
     }
 
     fn req(kind: PlayKind) -> PlayRequest {
-        PlayRequest { kind, hub: "hub-crissy".into(), codes: vec![], limits: PlayLimits::default(), except_priority: Some(3), for_s: 1800, lifts: None, recall: false }
+        PlayRequest { kind, hub: "hub-crissy".into(), codes: vec![], limits: PlayLimits::default(), except_priority: Some(3), for_s: 1800, lifts: None, recall: false, area: None, uids: vec![], scope: None, to: None }
+    }
+
+    #[test]
+    fn the_rules_25_plays_take_what_they_need_and_nothing_else() {
+        let p = policy();
+        let area = Some(PlayArea { lat: 37.8088, lon: -122.4615, radius_m: 300.0, name: Some("round DRONE 1".into()) });
+        assert_eq!(p.refuse(&PlayRequest { area: area.clone(), ..req(PlayKind::Closure) }), None);
+        assert!(p.refuse(&req(PlayKind::Closure)).is_some(), "a closure names its area");
+        assert!(p.refuse(&PlayRequest { area: Some(PlayArea { radius_m: 9000.0, ..area.clone().expect("an area") }), ..req(PlayKind::Closure) }).is_some(), "too wide");
+        assert!(p.refuse(&PlayRequest { area: area.clone(), ..req(PlayKind::GroundStop) }).is_some(), "a ground stop takes no area");
+        let uids = vec![Uid::new("1"), Uid::new("3")];
+        assert_eq!(p.refuse(&PlayRequest { uids: uids.clone(), scope: Some("delivery_drone release 4.2.1".into()), recall: true, ..req(PlayKind::StandDown) }), None);
+        assert!(p.refuse(&req(PlayKind::StandDown)).is_some(), "a stand-down names its vehicles");
+        assert_eq!(p.refuse(&PlayRequest { to: Some("hub-marina".into()), ..req(PlayKind::Divert) }), None);
+        assert_eq!(p.refuse(&PlayRequest { to: Some("courier".into()), ..req(PlayKind::Divert) }), None);
+        assert!(p.refuse(&PlayRequest { to: Some("hub-crissy".into()), ..req(PlayKind::Divert) }).is_some(), "not to itself");
+        assert!(p.refuse(&PlayRequest { to: Some("hub-marina".into()), recall: true, ..req(PlayKind::Divert) }).is_some(), "a divert recalls nothing");
+        assert!(PlayKind::Closure.since_rules_25() && !PlayKind::GroundStop.since_rules_25());
     }
 
     #[test]

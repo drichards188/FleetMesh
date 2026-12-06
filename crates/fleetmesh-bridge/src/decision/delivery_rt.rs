@@ -1042,7 +1042,7 @@ pub struct TryEnd {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Stage {
+pub(super) enum Stage {
     Pickup,
     Deliver,
     Return,
@@ -1050,15 +1050,15 @@ enum Stage {
 }
 
 #[derive(Clone, Debug)]
-struct Job {
-    parcel: Option<String>,
-    stage: Stage,
-    intent: Option<IntentId>,
+pub(super) struct Job {
+    pub(super) parcel: Option<String>,
+    pub(super) stage: Stage,
+    pub(super) intent: Option<IntentId>,
     /// A `confirm_drop_zone` proposed for this job's held deliver.
     confirm: Option<IntentId>,
     proposed_ms: i64,
     /// Not before this time (a pause after a failure).
-    not_before_ms: i64,
+    pub(super) not_before_ms: i64,
     /// Since when automation has been waiting out this job's holds (none: not waiting), ms, and
     /// the codes it waits on.
     waiting_since_ms: Option<i64>,
@@ -1079,12 +1079,16 @@ struct Job {
     turned_down: bool,
     /// Rules 8: a person's play holds this job's order back (it was withdrawn for the play): not a
     /// try, and its next proposal waits for the play to end.
-    by_play: bool,
+    pub(super) by_play: bool,
     /// Rules 14: where a return waiting for the hub's sequencing waits to fly (its stand).
     wants: Vec<LonLat>,
     /// bd fleetmesh-7ad: when the energy margin of its delivery held for a person was last looked
     /// at, its vehicle waiting in the air (ms).
     margin_looked_ms: i64,
+    /// Rules 25 ([`fleetmesh_decide::FAULT_DECISIONS_SINCE`]): the person decides what this job's
+    /// vehicle does next (`restriction_ahead`: held short of an area; `landed_away`: on the ground
+    /// away from a hub): the dispatcher proposes nothing for it until they do.
+    pub(super) waits_person: Option<&'static str>,
 }
 
 /// Rules 17 ([`fleetmesh_decide::PAD_COLUMN_SINCE`]): an aircraft in the air waiting for its hub
@@ -1139,7 +1143,7 @@ const ORBIT_CLEAR_M: f64 = 200.0;
 const DESCENT_MPS: f64 = 1.5;
 
 impl Job {
-    fn new(parcel: Option<String>, stage: Stage, intent: Option<IntentId>, now_ms: i64) -> Job {
+    pub(super) fn new(parcel: Option<String>, stage: Stage, intent: Option<IntentId>, now_ms: i64) -> Job {
         Job {
             parcel,
             stage,
@@ -1157,6 +1161,7 @@ impl Job {
             by_play: false,
             wants: Vec::new(),
             margin_looked_ms: 0,
+            waits_person: None,
         }
     }
 }
@@ -1169,6 +1174,9 @@ pub struct PlayLift {
     pub below_mps: f64,
     /// since when (the decision clock, ms) the gust has stayed under it
     pub since_ms: Option<i64>,
+    /// Rules 25: it lifts by the conditions at the hub (back within its platforms' hard limits),
+    /// not by the gust
+    pub conditions: bool,
 }
 
 /// Rules 8: how long the wind must stay under a play's limit before the play lifts itself, s.
@@ -1220,7 +1228,7 @@ pub struct Runtime {
     pub scenario: Option<Scenario>,
     pub parcels: BTreeMap<String, ParcelRec>,
     t0: Option<Time>,
-    jobs: BTreeMap<DUid, Job>,
+    pub(super) jobs: BTreeMap<DUid, Job>,
     last_plan_ms: i64,
     last_feed_ms: i64,
     last_obs: BTreeMap<String, ObservedState>,
@@ -1229,11 +1237,11 @@ pub struct Runtime {
     proposals: Vec<i64>,
     /// The swaps whose pack was taken (by intent), and the packs coming back: (ready ms, hub).
     swaps_taken: BTreeSet<IntentId>,
-    charging: Vec<(i64, String)>,
+    pub(super) charging: Vec<(i64, String)>,
     /// Each vehicle's navigation trust as last seen, and since when it has been better.
     pub nav: BTreeMap<DUid, NavSeen>,
     /// What the navigation monitor did for a vehicle that fell to untrusted (an alert while it stays so).
-    nav_proposed: BTreeMap<DUid, NavAction>,
+    pub(super) nav_proposed: BTreeMap<DUid, NavAction>,
     /// When the navigation monitor last put a boat left drifting in HOLD back on station (ms).
     station_asked: BTreeMap<DUid, i64>,
     /// Rules 19: each of our vessels' dead reckoning against its reported track.
@@ -1254,7 +1262,9 @@ pub struct Runtime {
     pub restrictions: Vec<(String, String, fleetmesh_decide::areas::Area)>,
     pub keepout_held: BTreeSet<(String, DUid)>,
     /// A vehicle whose pickup was refused or failed waits before it is offered another parcel.
-    cooldown: BTreeMap<DUid, i64>,
+    pub(super) cooldown: BTreeMap<DUid, i64>,
+    /// Rules 25: the controls' state (super::controls).
+    pub controls: super::controls::ControlsState,
     /// Rules 2: the zones a person was asked to approve as delivery points, once each.
     zone_asks: BTreeMap<String, ZoneAsk>,
     /// The issues automation raised for the person, by id.
@@ -1295,7 +1305,7 @@ pub struct Runtime {
     zone_wait_said: BTreeSet<String>,
     /// Parcels a vehicle is bringing home for a fresh pack, its battery no longer covering their
     /// delivery with margin (bd fleetmesh-7ad): not a try; offered again once it is home.
-    energy_home: BTreeSet<String>,
+    pub(super) energy_home: BTreeSet<String>,
     /// Vehicles to give a fresh pack at their hub whatever their battery: one that came home or
     /// unloaded because its battery no longer covered a delivery, or one too low for a parcel left
     /// waiting.
@@ -1410,7 +1420,7 @@ impl Decision {
     }
 
     /// Seconds into the run, once it has begun.
-    fn elapsed(&self, rt: &Runtime, now: Time) -> f64 {
+    pub(super) fn elapsed(&self, rt: &Runtime, now: Time) -> f64 {
         rt.t0.map_or(0.0, |t0| now.ms_since(t0) as f64 / 1000.0)
     }
 
@@ -1454,6 +1464,8 @@ impl Decision {
         self.release_parcels(now);
         // the disruptions of the world the bridge models, as they start and end
         self.disruption_step(now);
+        // rules 25: the person's controls and the decisions the faults put to them
+        self.controls_step(now).await;
         // rules 18: a hub whose ground stop ended brings its returns in first
         self.watch_releases(now);
         self.refresh_routes();
@@ -1559,6 +1571,21 @@ impl Decision {
     }
 
     fn release_parcels(&self, now: Time) {
+        // rules 25: an order arriving at a hub that is not taking orders now (a ground stop, the
+        // weather past a hard limit, a closure over the hub or the drop zone) is declined at
+        // intake, as an on-demand service closes ordering; one a divert moves goes on from there
+        if self.rules.at_least(fleetmesh_decide::FAULT_DECISIONS_SINCE) {
+            let arriving: Vec<ParcelSpec> = {
+                let rt = self.rt();
+                let el = self.elapsed(&rt, now);
+                rt.parcels.values().filter(|p| p.state == PState::Waiting && p.spec.ready_s <= el).map(|p| p.spec.clone()).collect()
+            };
+            for spec in arriving {
+                if let Some((why, words)) = self.intake_refusal(&spec) {
+                    self.decline_at_intake(&spec, why, &words, now);
+                }
+            }
+        }
         let mut events = Vec::new();
         {
             let mut guard = self.rt();
@@ -1575,11 +1602,16 @@ impl Decision {
                 }
             }
         }
+        let released: Vec<String> = events.iter().map(|(id, _, _)| id.clone()).collect();
         for (id, d, job) in events {
             if let Some((detail, data)) = job {
                 self.log_delivery("job", None, Some(&id), &detail, data);
             }
             self.log_delivery("parcel", None, Some(&id), &d, json!({ "state": "ready" }));
+        }
+        // rules 25: a parcel ready at a hub a divert empties goes where the divert sends it
+        if self.rules.at_least(fleetmesh_decide::FAULT_DECISIONS_SINCE) && !released.is_empty() {
+            self.divert_arrivals(&released, now);
         }
     }
 
@@ -1602,7 +1634,7 @@ impl Decision {
 
     /// A parcel's `job` delivery event ([`Prices::job`]), its distance the great circle from its
     /// hub to its drop zone.
-    fn job_event(&self, prices: &Prices, p: &ParcelSpec) -> Option<(String, Value)> {
+    pub(super) fn job_event(&self, prices: &Prices, p: &ParcelSpec) -> Option<(String, Value)> {
         let km = match (self.places.hubs.get(&p.from), self.places.drop_zones.get(&p.to)) {
             (Some(h), Some(z)) => Some(fleetmesh_decide::geo::haversine_m(h.at(), z.at()) / 1000.0),
             _ => None,
@@ -1948,6 +1980,7 @@ impl Decision {
     /// Each vehicle that is idle at a hub, with its battery and what it is.
     fn free_vehicles(&self, world: &fleetmesh_decide::WorldSnapshot, busy: &BTreeSet<DUid>, threshold_pct: f64) -> Vec<Candidate> {
         let mut out = Vec::new();
+        let stood = self.stood_down();
         for (uid, v) in &world.vehicles {
             if busy.contains(uid) {
                 continue;
@@ -1965,6 +1998,10 @@ impl Decision {
             }
             // rules 24: one that came down (it reported its propulsion lost) is offered nothing
             if self.rules.at_least(fleetmesh_decide::FAULT_RESPONSE_SINCE) && v.damage.as_ref().is_some_and(|d| d.value.mobility) {
+                continue;
+            }
+            // rules 25: nor one a person's stand-down names, nor one waiting for the person
+            if self.rules.at_least(fleetmesh_decide::FAULT_DECISIONS_SINCE) && (stood.contains(uid) || self.rt().controls.landed.contains(uid)) {
                 continue;
             }
             // an aircraft just down on its stand and still armed disarms in a moment: an order
@@ -2000,7 +2037,7 @@ impl Decision {
     }
 
     /// An intent's state and the reason codes of its checks that did not pass.
-    fn intent_state(&self, id: IntentId) -> Option<(State, Vec<String>)> {
+    pub(super) fn intent_state(&self, id: IntentId) -> Option<(State, Vec<String>)> {
         let core = self.lock();
         core.engine.intent(id).map(|i| {
             (i.state(), i.checks().iter().filter(|c| c.outcome != fleetmesh_decide::Outcome::Pass).flat_map(|c| c.codes.clone()).collect())
@@ -2016,7 +2053,7 @@ impl Decision {
             .unwrap_or_default()
     }
 
-    fn vehicle_payload(&self, uid: &DUid) -> Option<&'static str> {
+    pub(super) fn vehicle_payload(&self, uid: &DUid) -> Option<&'static str> {
         let b = bridge_uid(uid)?;
         self.world.vehicles().into_iter().find(|c| c.uid == b).and_then(|c| c.read(|v| v.payload()))
     }
@@ -2138,6 +2175,9 @@ impl Decision {
             }
             match p.kind {
                 PlayKind::GroundStop => return Some(p.id),
+                // rules 25: a divert empties its hub: nothing leaves it while it stands
+                PlayKind::Divert => return Some(p.id),
+                PlayKind::Closure | PlayKind::StandDown => {}
                 PlayKind::Limits => {
                     let trip = match (self.places.hubs.get(hub), self.places.drop_zones.get(zone)) {
                         (Some(h), Some(z)) => Some(fleetmesh_decide::geo::haversine_m(h.at(), z.at())),
@@ -2156,6 +2196,11 @@ impl Decision {
     /// Rules 8: a play was adopted: the dispatcher withdraws its own orders waiting for a person
     /// that the play holds back (not a try: each is offered again once the play lets it go).
     pub(super) fn apply_play(&self, play: &fleetmesh_decide::plays::Play) {
+        // rules 25: the new plays act through the controls (super::controls)
+        if play.kind.since_rules_25() {
+            self.apply_control(play);
+            return;
+        }
         let jobs: Vec<(DUid, IntentId, Option<String>)> = self
             .rt()
             .jobs
@@ -2190,8 +2235,11 @@ impl Decision {
         if !self.rules.at_least(fleetmesh_decide::GROUND_STOP_RECALL_SINCE) {
             return;
         }
-        let plays: Vec<fleetmesh_decide::plays::Play> =
-            self.plays_in_force().into_iter().filter(|p| p.kind == fleetmesh_decide::plays::PlayKind::GroundStop && p.recall).collect();
+        let plays: Vec<fleetmesh_decide::plays::Play> = self
+            .plays_in_force()
+            .into_iter()
+            .filter(|p| p.recall && matches!(p.kind, fleetmesh_decide::plays::PlayKind::GroundStop | fleetmesh_decide::plays::PlayKind::StandDown))
+            .collect();
         if plays.is_empty() {
             return;
         }
@@ -2204,18 +2252,29 @@ impl Decision {
                 .collect()
         };
         for (uid, job, spec) in jobs {
-            let Some(play) = plays.iter().find(|p| p.hub == spec.from && !p.except_priority.is_some_and(|m| spec.priority >= m)) else { continue };
+            let Some(play) = plays.iter().find(|p| match p.kind {
+                // rules 25: a stand-down brings its own vehicles home, whatever they carry
+                fleetmesh_decide::plays::PlayKind::StandDown => p.uids.contains(&uid),
+                _ => p.hub == spec.from && !p.except_priority.is_some_and(|m| spec.priority >= m),
+            }) else {
+                continue;
+            };
             if self.vehicle_payload(&uid) == Some("released") {
                 continue;
             }
             let state = job.intent.and_then(|id| self.intent_state(id)).map(|(s, _)| s);
             let going = matches!(state, Some(State::Dispatched | State::Approved | State::AutoApproved | State::Queued));
             // on the hub's ground and not set off: the stop holds it there (propose_deliver)
-            if self.vehicle_hub(&uid).as_deref() == Some(play.hub.as_str()) && !going {
+            let stand_down = play.kind == fleetmesh_decide::plays::PlayKind::StandDown;
+            if (self.vehicle_hub(&uid).as_deref() == Some(play.hub.as_str()) || (stand_down && self.vehicle_hub(&uid).is_some())) && !going {
                 continue;
             }
             let p = spec.id.clone();
-            let reason = format!("play {} by {}: a ground stop at {} brings its drones home", play.id, play.by, play.hub);
+            let reason = if stand_down {
+                format!("play {} by {}: {} stood down: it comes home", play.id, play.by, play.scope.as_deref().unwrap_or("the vehicle"))
+            } else {
+                format!("play {} by {}: a ground stop at {} brings its drones home", play.id, play.by, play.hub)
+            };
             if let Some(id) = job.intent
                 && state == Some(State::PendingApproval)
                 && self.agent_withdraw(&AgentId::new(DISPATCHER), id.0, &reason, Some("pending_approval")).is_err()
@@ -2493,6 +2552,28 @@ impl Decision {
                     self.home_for_pack(uid, &p, vec!["ENERGY_INSUFFICIENT".into()], &why, now).await;
                     return;
                 }
+                // rules 25: held short of an area published or closed ahead of it (the keep-out
+                // monitor's hold superseded the delivery): not a try, and nothing is sent through
+                // the area while the person's restriction_ahead stands: they choose round, wait or
+                // home
+                if self.rules.at_least(fleetmesh_decide::FAULT_DECISIONS_SINCE) && self.held_short(uid) {
+                    let end = self.order_end("deliver", uid, id, state, now);
+                    if let Some(r) = self.rt().parcels.get_mut(&p) {
+                        r.ended(end);
+                    }
+                    if let Some(j) = self.rt().jobs.get_mut(uid) {
+                        j.intent = None;
+                        j.waits_person = Some("restriction_ahead");
+                    }
+                    self.log_delivery(
+                        "wait",
+                        Some(uid),
+                        Some(&p),
+                        &format!("{uid} is held short of an area ahead with {p} aboard: not a try; it waits for the person (round it, wait, or home)"),
+                        json!({ "waits": "person", "why": "restriction_ahead" }),
+                    );
+                    return;
+                }
                 // not released: try again twice, then bring it home. A refusal is final, except
                 // one for a predicted conflict with moving traffic, whose fix is a short delay
                 // (delivery-rules.md section 8: the dispatcher re-proposes with the fix)
@@ -2605,7 +2686,7 @@ impl Decision {
                         Issue {
                             kind: "return_failed",
                             uid: Some(uid.clone()),
-                            problem: format!("{uid} could not be sent home: its return failed {RETURN_TRIES} times ({why})"),
+                            problem: format!("{} could not be sent home: its return failed {RETURN_TRIES} times ({})", self.callsign_of(uid), plain_causes(&why)),
                             did: "automation proposed the return again after each failure and has stopped trying; the vehicle holds where it is, and its own lost-link failsafe brings it home if its link drops".into(),
                             recommend: "look at its link and its position; order a return to a hub or a landing yourself".into(),
                             at_wall_s: crate::clock::wall(),
@@ -2657,7 +2738,7 @@ impl Decision {
 
     /// A parcel that was not delivered and is at a hub again (brought back, or never set off):
     /// open for a later try after `retry_after_s`, or failed after `max_tries`.
-    fn parcel_back(&self, p: &str, hub: Option<&str>, now: Time, how: &str) {
+    pub(super) fn parcel_back(&self, p: &str, hub: Option<&str>, now: Time, how: &str) {
         let a = self.auto();
         // rules 9: one a ground stop brought home is not a try: it waits at the hub for the play
         let recalled = self.rt().recalled.remove(p);
@@ -2738,7 +2819,7 @@ impl Decision {
     /// `lost_link` alert reads it). One not heard is left to its own lost-link failsafe: the
     /// dispatcher proposes it nothing until it is heard again (each order would be decided on
     /// stale facts, and voided when the bridge calls it lost).
-    fn heard(&self, uid: &DUid) -> bool {
+    pub(super) fn heard(&self, uid: &DUid) -> bool {
         let Some(b) = bridge_uid(uid) else { return true };
         let Some(cell) = self.world.vehicles().into_iter().find(|c| c.uid == b) else { return true };
         let link = cell.link_snapshot(crate::clock::mono());
@@ -2929,7 +3010,7 @@ impl Decision {
     }
 
     /// The hub a vehicle is at, if it is at one.
-    fn vehicle_hub(&self, uid: &DUid) -> Option<String> {
+    pub(super) fn vehicle_hub(&self, uid: &DUid) -> Option<String> {
         let b = bridge_uid(uid)?;
         let pos = self.world.vehicles().into_iter().find(|c| c.uid == b).and_then(|c| c.read(|v| v.pos))?;
         let (hub, d) = self.places.nearest_hub(LonLat::new(pos.1, pos.0))?;
@@ -3884,12 +3965,22 @@ impl Decision {
             .rt()
             .jobs
             .iter()
-            .filter(|(_, j)| j.stage == Stage::Deliver && j.intent.is_none() && now.0 >= j.not_before_ms)
+            .filter(|(_, j)| j.stage == Stage::Deliver && j.intent.is_none() && now.0 >= j.not_before_ms && j.waits_person.is_none())
             .filter_map(|(u, j)| j.parcel.clone().map(|p| (u.clone(), p)))
             .collect();
         // one not heard is left to its own failsafe until it is heard again, and one that has not
         // reported yet (a drone in the air at the start) waits until it has
         let mut retry: Vec<(DUid, String)> = retry.into_iter().filter(|(u, _)| self.heard(u) && self.reported(u)).collect();
+        // rules 25: a vehicle on the ground away from a hub is not sent on again without a person
+        if self.rules.at_least(fleetmesh_decide::FAULT_DECISIONS_SINCE) {
+            let mut kept = Vec::new();
+            for (u, p) in retry {
+                if !self.landed_away_now(&u, Some(&p), now) {
+                    kept.push((u, p));
+                }
+            }
+            retry = kept;
+        }
         // rules 22: the hub's next departure goes to the parcel nearest its cut-off (then a medical
         // one, then by vehicle as before)
         if self.rules.at_least(fleetmesh_decide::COMMITMENTS_SINCE) {
@@ -3913,10 +4004,19 @@ impl Decision {
             .rt()
             .jobs
             .iter()
-            .filter(|(_, j)| j.stage == Stage::Return && j.intent.is_none() && now.0 >= j.not_before_ms)
+            .filter(|(_, j)| j.stage == Stage::Return && j.intent.is_none() && now.0 >= j.not_before_ms && j.waits_person.is_none())
             .map(|(u, j)| (u.clone(), j.parcel.clone()))
             .collect();
-        let homes: Vec<(DUid, Option<String>)> = homes.into_iter().filter(|(u, _)| self.heard(u)).collect();
+        let mut homes: Vec<(DUid, Option<String>)> = homes.into_iter().filter(|(u, _)| self.heard(u)).collect();
+        if self.rules.at_least(fleetmesh_decide::FAULT_DECISIONS_SINCE) {
+            let mut kept = Vec::new();
+            for (u, p) in homes {
+                if !self.landed_away_now(&u, p.as_deref(), now) {
+                    kept.push((u, p));
+                }
+            }
+            homes = kept;
+        }
         for (u, p) in homes {
             self.propose_return(&u, now, p.as_deref()).await;
         }
@@ -4286,7 +4386,7 @@ impl Decision {
             .collect()
     }
 
-    fn t0_ms(&self, rt: &Runtime) -> i64 {
+    pub(super) fn t0_ms(&self, rt: &Runtime) -> i64 {
         rt.t0.map_or(0, |t| t.0)
     }
 
@@ -4397,7 +4497,7 @@ impl Decision {
         }
     }
 
-    async fn propose_deliver(&self, uid: &DUid, parcel: &str, now: Time) {
+    pub(super) async fn propose_deliver(&self, uid: &DUid, parcel: &str, now: Time) {
         if bridge_uid(uid).is_none() {
             return;
         }
@@ -4922,7 +5022,7 @@ impl Decision {
     /// them the nearest; with `parcel`, one it is bringing back undelivered. Returns the hub. A
     /// hold automation waits out holds it where it is (a safety order is never delayed for long:
     /// after hold_retry_max_s it goes as it is).
-    async fn propose_return(&self, uid: &DUid, now: Time, parcel: Option<&str>) -> Option<String> {
+    pub(super) async fn propose_return(&self, uid: &DUid, now: Time, parcel: Option<&str>) -> Option<String> {
         let b = bridge_uid(uid)?;
         // rules 24: one that came down goes nowhere by an order (`ORDER_VEHICLE_DOWN`): its
         // recovery is the person's, and the dispatcher lets its job go
@@ -6482,12 +6582,15 @@ impl Decision {
                     None => id
                         .strip_prefix("zone:")
                         .or_else(|| id.strip_prefix("hub:"))
+                        .or_else(|| id.strip_prefix("weather:"))
                         .or_else(|| id.strip_prefix("traffic_disagree:"))
                         .map(str::to_string)
                         .or_else(|| (id == "traffic_picture").then(|| "traffic picture".to_string())),
                 };
                 let severity = match i.kind {
-                    "traffic_conflict" | "traffic_noncooperative_near" | "traffic_broadcast_disagrees" | "spoof_suspected" | "hub_outage" | "vehicle_down" | "restriction_ahead" => super::alerts::Severity::High,
+                    "traffic_conflict" | "traffic_noncooperative_near" | "traffic_broadcast_disagrees" | "spoof_suspected" | "hub_outage" | "vehicle_down" | "restriction_ahead" | "landed_away" | "hub_weather" => {
+                        super::alerts::Severity::High
+                    }
                     _ => super::alerts::Severity::Medium,
                 };
                 super::alerts::Alert {
@@ -6543,14 +6646,26 @@ pub fn nav_alert(uid: crate::vehicle::Uid, callsign: Option<String>, a: &NavActi
         since_t: a.at_wall_s,
         op_id: None,
         intent_id: Some(a.intent.0),
+        // the sentences in plain words; the codes stay in the details line above
         issue: Some(super::alerts::IssueText {
-            problem: format!("its position fix is untrusted ({}) while an order runs", a.why),
-            did: format!("the navigation monitor proposed {} {did} (i{}); a {} over people or away from a hub waits for you in the inbox", a.task.replace('_', " "), a.intent.0, a.task.replace('_', " ")),
+            problem: format!("its position fix is untrusted ({}) while an order runs", plain_causes(&a.why)),
+            did: format!("the navigation monitor proposed {} {did}; a {} over people or away from a hub waits for you in the inbox", a.task.replace('_', " "), a.task.replace('_', " ")),
             recommend: "approve the safe order if it waits for you (or order a hold or land elsewhere); watch the vehicle until its navigation recovers".into(),
         }),
         track_id: None,
         track_ids: Vec::new(),
     }
+}
+
+/// Causes as `CODE: words; CODE: words`, in words alone (`no fix; ...`).
+pub(super) fn plain_causes(why: &str) -> String {
+    why.split("; ")
+        .map(|c| match c.split_once(": ") {
+            Some((code, words)) if code.chars().all(|ch| ch.is_ascii_uppercase() || ch == '_' || ch.is_ascii_digit()) => words,
+            _ => c,
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 /// A vehicle whose navigation fell to a worse state, with its causes.
@@ -6701,6 +6816,8 @@ mod nav_alert_tests {
         // an issue: what happened, what automation did, what the person might do
         let i = al.issue.as_ref().expect("issue text");
         assert!(i.problem.contains("untrusted") && i.did.contains("land now") && i.recommend.contains("approve the safe order"), "{i:?}");
+        // plain words in the sentences: no code, no intent id
+        assert!(!i.problem.contains("NAV_NO_FIX") && i.problem.contains("no fix") && !i.did.contains("(i41)"), "{i:?}");
     }
 }
 

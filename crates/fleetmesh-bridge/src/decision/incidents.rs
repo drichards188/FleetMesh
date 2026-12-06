@@ -240,10 +240,15 @@ impl super::Decision {
             let mine = self.person_sees(&key);
             open.push(Item { key, class: "held", kind: v["kind"].as_str().unwrap_or("").to_string(), hub: uid.and_then(|u| self.hub_of(u)), codes, open: true, mine, last_ms: now });
         }
+        let r25 = self.rules.at_least(fleetmesh_decide::FAULT_DECISIONS_SINCE);
         for a in all_alerts {
             let key = format!("alert:{}", a.id);
             let mine = self.person_sees(&key);
-            open.push(Item { key, class: "alert", kind: a.kind.to_string(), hub: self.hub_of(a.uid), codes: self.alert_codes(&a.id), open: true, mine, last_ms: now });
+            // rules 25: vehicles that came down are one cause by what they share (a platform's
+            // release, or a pack batch), wherever they are based: the Pendleton aircraft were of one
+            // release, not of one hub
+            let hub = if r25 && a.kind == "vehicle_down" { self.down_scope(a.uid).or_else(|| self.hub_of(a.uid)) } else { self.hub_of(a.uid) };
+            open.push(Item { key, class: "alert", kind: a.kind.to_string(), hub, codes: self.alert_codes(&a.id), open: true, mine, last_ms: now });
         }
         let items: Vec<Item> = {
             let mut rt = self.rt();
@@ -271,6 +276,14 @@ impl super::Decision {
             .filter(|(h, d)| *d <= super::delivery_rt::hub_catchment(h.radius_m))
             .map(|(h, _)| h.id.clone());
         at.or_else(|| self.home_hub(&super::snapshot::duid(uid), ap_home.map(|h| fleetmesh_decide::LonLat::new(h.1, h.0))))
+    }
+
+    /// Rules 25: what a vehicle that came down shares with others of the fleet, in words: its
+    /// platform's software release, else its pack batch (none: the fleet file names neither).
+    fn down_scope(&self, uid: crate::vehicle::Uid) -> Option<String> {
+        let (platform, release, batch) = self.roster_of(&super::snapshot::duid(uid));
+        let p = platform.unwrap_or_else(|| "vehicle".into()).replace('_', " ");
+        release.map(|r| format!("{p} release {r}")).or_else(|| batch.map(|b| format!("{p} batch {b}")))
     }
 
     /// The codes behind a delivery's alert: the checks that refused or held its last try.
