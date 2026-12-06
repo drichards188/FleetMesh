@@ -365,12 +365,16 @@ changes; every fit, margin and check is as before, so nothing goes where it woul
   lateness and a miss cost; `get_parcels` gives the same for every parcel (`job`). A view: nothing
   decides by it.
 
-**The demand drawn (2026-12-06).** The consumer scenarios draw no medical emergencies
+**The demand drawn (2026-12-06).** The consumer scenarios drew no medical emergencies
 (`priority_mix`'s last share 0) and no connections (`[demand.commitments] connection` share 0):
 neither share had a source, and they drove the harm tier and the largest penalties in every run
-whatever the scenario was about. A medical parcel or a connection appears only as a set piece
+whatever the scenario was about. A medical parcel or a connection appears as a set piece
 (`[[parcel]]`) in a scenario whose brief is about it, and the brief says so (fault-fog,
-fault-gnss-degraded, fault-hub-outage, fault-restriction). From rules 25 an order arriving at a hub
+fault-gnss-degraded, fault-hub-outage, fault-restriction). Later the same day the measured hour
+(harbour-city, and harbour-city-day and harbour-city-marine-layer, which read its dispatch) draws
+them again at stated judgements, so the urgent-parcel rules and the service harm are exercised: 2%
+emergency medical (range 0.5 to 5%) and 5% connections (range 2 to 10%), at a demand halved to a
+real site's busiest, so that they are a few parcels an hour, not the largest line of every run. From rules 25 an order arriving at a hub
 under a ground stop, the weather past a hard limit or a closure is declined at intake (incidents.md
 section 7): a lost sale with its reason, no job and no commitment; one a divert covers is taken.
 

@@ -1,12 +1,49 @@
 title = "Harbour city (54 vehicles)"
 
+# What the vehicles carry (2026-12-06; officer audit C8): each unit names its software release, its
+# airframe batch and its pack batch, as a real fleet's records do, so a stand-down of a release or a
+# batch and a warning that several vehicles share a cause are possible in the measured hours, not
+# only in the five-minute fault scenarios. The names and the split are illustrative: a newer drone
+# release on a quarter of the drones (a staged roll-out), two airframe delivery lots and three pack
+# lots, spread so that no release, airframe batch or pack batch is the whole of one hub. Nothing is
+# faulty by these names alone: a fault or a hazard that is a property of one says so in its events
+# file. The units are split only where the names change; every vehicle keeps its uid, its stand and
+# its home base as before.
+
+# The Marina's 24 drones in one row 5 m apart east of the hub point (each vehicle's stand is where it
+# was launched, and it lands there again): 6 on release 5.4.0, then 6 and 12 on 5.3.2
 [[unit]]
 platform = "delivery_drone"
-count = 24
+count = 6
 sim = "standin"
 spacing_m = 5
 spawn = [37.8057, -122.4370, 3, 0]
 home_hub = "hub-marina"
+release = "5.4.0"
+batch = "AF-2603"
+pack_batch = "PB-2609"
+
+[[unit]]
+platform = "delivery_drone"
+count = 6
+sim = "standin"
+spacing_m = 5
+spawn = [37.8057, -122.4366589, 3, 0]
+home_hub = "hub-marina"
+release = "5.3.2"
+batch = "AF-2603"
+pack_batch = "PB-2604"
+
+[[unit]]
+platform = "delivery_drone"
+count = 12
+sim = "standin"
+spacing_m = 5
+spawn = [37.8057, -122.4363178, 3, 0]
+home_hub = "hub-marina"
+release = "5.3.2"
+batch = "AF-2511"
+pack_batch = "PB-2611"
 
 [[unit]]
 platform = "delivery_car"
@@ -16,22 +53,68 @@ spacing_m = 6
 # at the Marina car kerb (hub-marina-kerb), clear of the drone pads
 spawn = [37.8045, -122.4360, 4, 0]
 home_hub = "hub-marina-kerb"
+release = "c-2.8.1"
+batch = "CAR-2509"
 
+# One plane at each drone hub (from 2026-12-06; both were the Marina's, 40 m apart). A plane takes
+# its next parcel while it loiters over its stand, so the two loitered over the Marina 40 m apart,
+# inside the 50 m the fleet keeps between its aircraft: each one's next delivery waited for the other
+# to clear, which it never did, and the parcels only a plane carries (the Sausalito pad, a Marina
+# parcel over a drone's payload) waited out the run (seed 21: from 1,471 s and 1,781 s to the end).
+# The Pier's plane stands on the pier 67 m north of its drones.
 [[unit]]
 platform = "delivery_plane"
-count = 2
+count = 1
 sim = "standin"
 spacing_m = 40
 spawn = [37.8061, -122.4360, 3, 90]
 home_hub = "hub-marina"
+release = "p-3.1.0"
+batch = "PL-2502"
 
 [[unit]]
+platform = "delivery_plane"
+count = 1
+sim = "standin"
+spacing_m = 40
+spawn = [37.8095, -122.4103, 3, 90]
+home_hub = "hub-pier"
+release = "p-3.1.0"
+batch = "PL-2502"
+
+# The Pier's 16 drones in one row 5 m apart: 4 on release 5.4.0, 4 and 8 on 5.3.2
+[[unit]]
 platform = "delivery_drone"
-count = 16
+count = 4
 sim = "standin"
 spacing_m = 5
 spawn = [37.8089, -122.4105, 3, 0]
 home_hub = "hub-pier"
+release = "5.4.0"
+batch = "AF-2603"
+pack_batch = "PB-2611"
+
+[[unit]]
+platform = "delivery_drone"
+count = 4
+sim = "standin"
+spacing_m = 5
+spawn = [37.8089, -122.4102726, 3, 0]
+home_hub = "hub-pier"
+release = "5.3.2"
+batch = "AF-2603"
+pack_batch = "PB-2609"
+
+[[unit]]
+platform = "delivery_drone"
+count = 8
+sim = "standin"
+spacing_m = 5
+spawn = [37.8089, -122.4100452, 3, 0]
+home_hub = "hub-pier"
+release = "5.3.2"
+batch = "AF-2511"
+pack_batch = "PB-2604"
 
 # at their berths at the Pier 39 boat dock (hub-pier-dock), tied up until they first cast off
 [[unit]]
@@ -42,3 +125,5 @@ spacing_m = 20
 spawn = [37.8106, -122.4080, 0, 90]
 home_hub = "hub-pier-dock"
 moored = true
+release = "b-1.4.0"
+batch = "BOAT-2407"

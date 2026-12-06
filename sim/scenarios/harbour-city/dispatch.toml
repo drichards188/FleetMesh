@@ -9,7 +9,12 @@ max_proposals_per_min = 60
 # What automation does before a person is told (the bridge's, not a rule; docs/design/delivery-orders.md
 # section 5.2). These are the defaults, written out.
 [automation]
-depart_wait_s = 120     # loaded at the hub: wait this long for the drop zone to look clear
+# loaded at the hub: wait this long for the drop zone to look clear (300 s from 2026-12-06, one
+# whole turn of a busy point's 90 s busy in 300: the wait's clock starts when the parcel is loaded,
+# so the hub's own sequencing ate most of a 120 s wait, and a parcel for a busy point that the hub
+# held 100 s or more failed its look twice and was given up: 5 of the hour's 103, seed 21). A drone
+# waiting on its stand costs nothing; one hovering over the point does (`hover_wait_s`)
+depart_wait_s = 300
 hover_wait_s = 120      # over the zone: wait this long for a clear look, then keep the parcel and come home
 retry_after_s = 600     # a parcel kept undelivered is tried again after this
 max_tries = 2           # ... this many times in all
@@ -43,29 +48,51 @@ ready_s = 120
 due_s = 1200
 priority = 1
 
-# seeded demand: about 3 parcels a minute for the hour
+# Seeded demand: about 1.7 parcels a minute for the hour, about 100 an hour, sized to the fleet so
+# that an ordinary hour is ordinary (2026-12-06). Real operators run about this much a site: Manna
+# peaks at about 50 deliveries an hour per site, and Wing's nests hold up to 24 aircraft and about
+# 400 deliveries a day each (as eval/headless/sites.py cites them). Before, the hour drew 3 a
+# minute (about 103 an hour at the Marina's 24 drones alone, twice Manna's peak per site) to 25
+# drop points, so each point took a delivery every 8 minutes and the drop points, the hubs'
+# sequencing and the packs were the hour's limit: with its marine layer, 23 to 29% of parcels were
+# late or failed at one site and 56 to 61% at four (seed 21, silent, approve-all and careful), most
+# of them for capacity. A real operation plans to about 95% on time or
+# better (the large parcel carriers' on-time rate: 96 to 99% outside the December peak, 90 to 97%
+# in it; ShipMatrix, as reported by Digital Commerce 360 and FreightWaves, 2024 and 2025 peaks).
 [demand]
-rate_per_min = 3.0
+rate_per_min = 1.7
 from_s = 30
-# the Marina's drone pads and the Pier's take most (23 and 9 in 40), the Marina's car kerb 7 in 40
-# and the Pier's boat dock 1 in 40, each to the zones its vehicles reach: a boat's run across the
-# Bay takes most of an hour each way at its 3 m/s, so four boats carry about five parcels an hour
+# Each base's share follows its fleet (about two parcels an hour a drone): the Marina's drone pads
+# 20 in 40 (about 51 an hour for its 24 drones and its plane), the Pier's 13 in 40 (about 33 for its
+# 16 drones and its plane), the Marina's car kerb 6 in 40 (about 15 for its 8 cars) and the Pier's
+# boat dock 1 in 40 (about 2.5): a boat's run across the Bay takes most of an hour each way at its
+# 3 m/s, so four boats carry about three parcels an hour
 hubs = [
-  "hub-marina", "hub-marina", "hub-marina", "hub-marina", "hub-marina", "hub-marina", "hub-marina", "hub-marina",
-  "hub-marina", "hub-marina", "hub-marina", "hub-marina", "hub-marina", "hub-marina", "hub-marina", "hub-marina",
-  "hub-marina", "hub-marina", "hub-marina", "hub-marina", "hub-marina", "hub-marina", "hub-marina",
-  "hub-pier", "hub-pier", "hub-pier", "hub-pier", "hub-pier", "hub-pier", "hub-pier", "hub-pier", "hub-pier",
-  "hub-marina-kerb", "hub-marina-kerb", "hub-marina-kerb", "hub-marina-kerb", "hub-marina-kerb", "hub-marina-kerb", "hub-marina-kerb",
+  "hub-marina", "hub-marina", "hub-marina", "hub-marina", "hub-marina", "hub-marina", "hub-marina", "hub-marina", "hub-marina", "hub-marina",
+  "hub-marina", "hub-marina", "hub-marina", "hub-marina", "hub-marina", "hub-marina", "hub-marina", "hub-marina", "hub-marina", "hub-marina",
+  "hub-pier", "hub-pier", "hub-pier", "hub-pier", "hub-pier", "hub-pier", "hub-pier", "hub-pier", "hub-pier", "hub-pier", "hub-pier", "hub-pier", "hub-pier",
+  "hub-marina-kerb", "hub-marina-kerb", "hub-marina-kerb", "hub-marina-kerb", "hub-marina-kerb", "hub-marina-kerb",
   "hub-pier-dock",
 ]
-zones_by_hub = { "hub-marina-kerb" = ["dz-fort-mason-3", "dz-city-02", "dz-city-04", "dz-city-05", "dz-city-06", "dz-city-08", "dz-city-11", "dz-city-13", "dz-city-14", "dz-city-20"], "hub-pier-dock" = ["dz-sausalito-dock", "dz-angel-dock"] }
-zones = ["dz-fort-mason-3", "dz-city-02", "dz-city-03", "dz-city-04", "dz-city-05", "dz-city-06", "dz-city-07", "dz-city-08", "dz-city-09", "dz-city-10", "dz-city-11", "dz-city-12", "dz-city-13", "dz-city-14", "dz-city-15", "dz-city-16", "dz-city-17", "dz-city-18", "dz-city-19", "dz-city-20", "dz-city-21", "dz-city-22", "dz-sausalito-pad", "dz-sausalito-dock", "dz-angel-dock"]
+# Each base draws only the drop points its own vehicles reach (2026-12-06): the drone pads the city's
+# points (all within 3.2 km of both), the Marina's also the Sausalito pad, which only its planes
+# reach (7.3 km); the docks only the boats. Before, the Pier's drones drew the Sausalito pad (8.6
+# km, beyond a drone's reach) and the docks: such a parcel waited all run for a vehicle, and held
+# its drop point's turn against every parcel behind it (the dispatcher offers one arrival at a
+# point at a time, the first in its order, whether or not anyone can carry it).
+zones_by_hub = { "hub-marina" = ["dz-fort-mason-3", "dz-city-02", "dz-city-03", "dz-city-04", "dz-city-05", "dz-city-06", "dz-city-07", "dz-city-08", "dz-city-09", "dz-city-10", "dz-city-11", "dz-city-12", "dz-city-13", "dz-city-14", "dz-city-15", "dz-city-16", "dz-city-17", "dz-city-18", "dz-city-19", "dz-city-20", "dz-city-21", "dz-city-22", "dz-sausalito-pad"], "hub-marina-kerb" = ["dz-fort-mason-3", "dz-city-02", "dz-city-04", "dz-city-05", "dz-city-06", "dz-city-08", "dz-city-11", "dz-city-13", "dz-city-14", "dz-city-20"], "hub-pier-dock" = ["dz-sausalito-dock", "dz-angel-dock"] }
+zones = ["dz-fort-mason-3", "dz-city-02", "dz-city-03", "dz-city-04", "dz-city-05", "dz-city-06", "dz-city-07", "dz-city-08", "dz-city-09", "dz-city-10", "dz-city-11", "dz-city-12", "dz-city-13", "dz-city-14", "dz-city-15", "dz-city-16", "dz-city-17", "dz-city-18", "dz-city-19", "dz-city-20", "dz-city-21", "dz-city-22"]
 mass_kg = [0.2, 4.0]
 # what each base's vehicles carry: the Pier's drone pads take drone-sized parcels; the Marina's
-# (with its planes, and its car kerb beside it) some up to 2.6 kg, near or over a drone's limit, which
-# the dispatcher gives a plane or a car; the kerb and the dock heavier ones
+# (with its planes) some up to 2.6 kg, near or over a drone's limit, which the dispatcher gives a
+# plane; the kerb and the dock heavier ones
 mass_by_hub = { "hub-marina" = [0.2, 2.6], "hub-pier" = [0.2, 2.0], "hub-marina-kerb" = [0.5, 10.0], "hub-pier-dock" = [0.5, 15.0] }
-priority_mix = [0.02, 0.68, 0.3, 0.0]  # no medical emergencies drawn: unsourced (dispatch.md)
+# priority 0 to 3 (3: an emergency medical parcel, sim/prices.toml medical_emergency). From
+# 2026-12-06 the measured hour draws urgent and medical parcels as an hour of a city network would,
+# so the officer's and the measures' rules for them are exercised (officer audit A7(e)): 2% medical
+# emergencies is a judgement (no public share was found: Wing's and Zipline's US partners include
+# health systems and pharmacies beside retail; a sweep can run 0.5% to 5%), urgent 30% as before
+priority_mix = [0.02, 0.66, 0.30, 0.02]
 due_s = 1800
 # a boat's parcel is due in an hour and a half (its run across the Bay)
 due_by_hub = { "hub-pier-dock" = 5400 }
@@ -75,13 +102,15 @@ due_by_hub = { "hub-pier-dock" = 5400 }
 # stream of the seed of its own (the parcels' times, hubs, zones and masses are as without them).
 # The rest are ordinary same-hour deliveries (standard, urgent); priority 3 stays medical. The
 # shares and cut-offs are judgements: a connection to the ferries and the line-haul at the
-# terminals 25 minutes after the parcel is ready, and a booked window that ends 45 minutes after.
+# terminals 25 minutes after the parcel is ready (5% of parcels from 2026-12-06, a judgement a sweep
+# can run from 2% to 10%: none before, so the officer's and the measures' rules for a cut-off went
+# unexercised), and a booked window that ends 45 minutes after.
 [demand.commitments]
-connection = { share = 0.0, due_s = 1500, hubs = ["hub-marina", "hub-pier", "hub-marina-kerb"] }
+connection = { share = 0.05, due_s = 1500, hubs = ["hub-marina", "hub-pier", "hub-marina-kerb"] }
 booked_window = { share = 0.15, due_s = 2700, hubs = ["hub-marina", "hub-pier", "hub-marina-kerb"] }
 
 # Marina Green's pads reach 120 m from its point: its 24 drones stand in a row 5 m apart east of it,
-# and its planes beside them (each vehicle's stand is where it was launched, and it lands there again)
+# and its plane beside them (each vehicle's stand is where it was launched, and it lands there again)
 [[hub]]
 id = "hub-marina"
 name = "Marina Green hub"
@@ -126,12 +155,23 @@ pads = 4
 packs = 4
 
 # Sites: the bases (hubs) that work together at one place, for the console's Fleet list and map
-# (docs/design/fleet-organisation.md); the Marina's drone pads and its car kerb, the Pier's drone pads
-# and its boat dock. Nothing the rules or the dispatcher read.
+# (docs/design/fleet-organisation.md). The dispatcher reads them too: a parcel for which no free
+# vehicle at its own base has room now moves to another base of its site where one has. The Marina's
+# drone pads and its car kerb are two sites from 2026-12-06: as one, every light parcel that came in
+# while the drones were all out moved to the kerb, and back when a drone came free (up to 17 times a
+# parcel), and the cars could not reach some of the points (Sausalito across the water): 54 of the
+# hour's 131 Marina parcels ended at the kerb and 44 of them were late or failed (seed 21). The
+# Pier's drone pads and its boat dock stay one site: the boats take only water points, which the
+# Pier's drones no longer draw.
 [[site]]
 id = "marina"
 name = "Marina"
-hubs = ["hub-marina", "hub-marina-kerb"]
+hubs = ["hub-marina"]
+
+[[site]]
+id = "marina-kerb"
+name = "Marina car kerb"
+hubs = ["hub-marina-kerb"]
 
 [[site]]
 id = "pier-39"

@@ -1,7 +1,14 @@
 name = "harbour-city"
 title = "Harbour city: a normal hour"
 tidewater = "golden-gate-weather"
-at = "2026-06-14T17:00:00Z"
+# 08:00 on Monday 15 June 2026 (Pacific): an ordinary morning. Over the order hour and the drain that
+# follows (to 18:00 UTC) the archive (HRRR, Open-Meteo) has 12 km visibility or more at every grid
+# point the fleet's places and routes read, gusts at most 8 m/s and wind at most 7 m/s, inside the
+# drones' soft limits. Until 2026-12-06 the hour began at 17:00 UTC on 14 June, when a fog bank
+# reaches the grid points north of the Marina and Pier 39 (12.2 km at 17:00 to 0.2 km at 18:00): every
+# drone order was held for visibility from 21 minutes in and refused from 37 (the weather rule reads
+# visibility at any fresh sample, not only along the route). That hour is harbour-city-marine-layer.
+at = "2026-06-15T15:00:00Z"
 rate = 1
 duration_s = 3600
 seed = 11
@@ -17,13 +24,13 @@ order = 1
 brief = """
 A normal hour on the north San Francisco waterfront, from the Marina to Fisherman's Wharf, with crossings to Sausalito and Angel Island. Two hubs: the Marina's (drones, cars and the planes) and Pier 39's (drones and boats).
 
-Parcels come in about three a minute at full size, from 0.2 to 4 kg, to about 40 approved delivery points. Most need no one: automation sends them, waits out a crowded drop zone and keeps clear of other traffic, and tells you what it cannot settle.
+An ordinary weekday morning in clear weather. Parcels come in about a hundred an hour (what a real operator's site runs at its busiest), from 0.2 to 4 kg, to 26 approved delivery points; a few are urgent, a few emergency medical, some must make a connection or a booked window. The fleet is sized to the demand, so with nothing wrong about 95% arrive on time. Most need no one: automation sends them, waits out a crowded drop zone and keeps clear of other traffic, and tells you what it cannot settle.
 
 The question it asks: how many decisions does one person face in an hour when most things go well?
 """
 
 [summary]
-headline = "A normal hour at a harbour city: two hubs, all four platforms, parcels three a minute"
+headline = "A normal hour at a harbour city: two hubs, all four platforms, about a hundred parcels in clear weather"
 bullets = [
   "1 to 31 min: a street fair closes Marina Green; routes across it need a way round",
   "6 min: a crowd at a Fort Mason drop zone",

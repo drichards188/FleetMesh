@@ -1,0 +1,45 @@
+name = "harbour-city-marine-layer"
+title = "Harbour city: the marine layer comes in"
+tidewater = "golden-gate-weather"
+# 10:00 on Sunday 14 June 2026 (Pacific), the hour harbour-city ran until 2026-12-06. The archive
+# (HRRR, Open-Meteo) has the fog bank coming in over the Bay north of the Marina and Pier 39: 12.2 km
+# visibility at 17:00 UTC, 0.2 km at 18:00, and back to 12.2 km by 19:00. The weather rule reads
+# visibility at any fresh sample (the hubs, the drop points of open parcels and the vehicles), so
+# every drone order is held for marginal visibility from about 21 minutes in (below 8,047 m, 5
+# statute miles) and refused from about 37 (below 4,828 m, 3 statute miles, 14 CFR 107.51).
+at = "2026-06-14T17:00:00Z"
+rate = 1
+duration_s = 3600
+seed = 11
+# harbour-city's own files: the same fleet, places, demand (with its commitments), set pieces,
+# traffic, areas and reference; only the hour (and so the weather) differs
+fleet = "../harbour-city/fleet.toml"
+dispatch = "../harbour-city/dispatch.toml"
+events = "../harbour-city/events.toml"
+traffic = "../harbour-city/traffic.toml"
+areas = "../harbour-city/areas"
+reference = "../harbour-city/reference.toml"
+policy = "sim/policy.toml"
+# the main menu (eval/launcher.py): where it is listed, and what it says
+order = 5
+brief = """
+Harbour city's normal hour (the same two hubs, 54 vehicles, about a hundred parcels and the same set pieces) on a June morning when the marine layer comes in over the Bay. Twenty minutes in, the visibility falls below the drones' marginal limit of 5 statute miles, and every drone order waits for a person's word or the policy's default; from about 37 minutes it is below the 3-mile hard limit and nothing flies until it lifts, after the hour.
+
+Here the weather, not the fleet, is what makes parcels late: harbour-city on a clear morning is the comparison.
+
+The question it asks: when the conditions close in across the whole area, does the person make one decision for the pattern or a hundred for its orders, and what does each cost?
+"""
+
+[summary]
+headline = "Harbour city's hour as fog comes in: every drone order held for visibility, then refused"
+bullets = [
+  "From about 21 min: visibility below the marginal limit (5 statute miles) across the area",
+  "From about 37 min: below the hard limit (3 statute miles); departures stop until it lifts",
+  "The street fair, the crowd, the link and GNSS set pieces as in harbour-city",
+  "Real tide at the boat docks, real wind over the water",
+]
+
+# the place's baked grids (eval/headless/bake_world.py), from the repository root
+[terrain]
+land_water = "sim/terrain/golden-gate.water.grid.gz"
+surface = "sim/terrain/golden-gate.grid.gz"

@@ -101,22 +101,28 @@ def test_each_copy_has_the_fleet_of_the_hub_it_copies(built, terrain):
     base = Counter()
     for u in f0["unit"]:
         base[u["home_hub"]] += u["count"]
-    assert base == {"hub-marina": 26, "hub-marina-kerb": 8, "hub-pier": 16, "hub-pier-dock": 4}
+    # the scenario's own fleet, whatever its split between the two drone hubs
+    assert set(base) == {"hub-marina", "hub-marina-kerb", "hub-pier", "hub-pier-dock"}
+    copied = base["hub-marina"] + base["hub-pier"]
     for n, (d, about) in built.items():
         f = load(d, "fleet.toml")
         got = Counter()
         for u in f["unit"]:
             got[u["home_hub"]] += u["count"]
-        assert sum(got.values()) == about["vehicles"]["total"] == 54 + (n - 1) * 42
+        assert sum(got.values()) == about["vehicles"]["total"] == sum(base.values()) + (n - 1) * copied
         for k in range(2, n + 1):
-            assert got[f"hub-marina-{k}"] == 26 and got[f"hub-pier-{k}"] == 16
+            assert got[f"hub-marina-{k}"] == base["hub-marina"] and got[f"hub-pier-{k}"] == base["hub-pier"]
         assert got["hub-marina-kerb"] == 8 and got["hub-pier-dock"] == 4
         # the scenario's own units first and unchanged, so its vehicles keep their uids
         assert f["unit"][:len(f0["unit"])] == f0["unit"]
         # every stand on land, at the surface's height there as the original stands at its own
         disp = {h["id"]: h for h in load(d, "dispatch.toml")["hub"]}
         for u in f["unit"][len(f0["unit"]):]:
-            src = next(x for x in f0["unit"] if x["platform"] == u["platform"] and u["home_hub"].startswith(x["home_hub"] + "-"))
+            # its original: the unit of the same platform at the hub it copies, with the same
+            # releases and batches where a hub has several
+            same = ("count", "release", "batch", "pack_batch")
+            src = next(x for x in f0["unit"] if x["platform"] == u["platform"] and u["home_hub"].startswith(x["home_hub"] + "-")
+                       and all(x.get(k) == u.get(k) for k in same))
             h1, h0 = disp[u["home_hub"]], disp[src["home_hub"]]
             # moved with its hub
             dn0, de0 = sites.delta_m((h0["lat"], h0["lon"]), tuple(src["spawn"][:2]))
@@ -149,7 +155,8 @@ def test_zones_keep_the_originals_kind_and_distance_and_are_in_range(built, terr
         for cid in [h["id"] for h in about["hubs"]]:
             base = cid.rsplit("-", 1)[0]
             listed = zbh[cid]
-            assert [z.rsplit("-", 2)[0] for z in listed] == d0["demand"]["zones"]
+            own = (d0["demand"].get("zones_by_hub") or {}).get(base) or d0["demand"]["zones"]
+            assert [z.rsplit("-", 2)[0] for z in listed] == own
             reach = max(_range_m(u["platform"], frac) for u in f0["unit"] if u["home_hub"] == base)
             for zid in listed:
                 z, o = zones[zid], z0[zid.rsplit("-", 2)[0]]
@@ -185,7 +192,9 @@ def test_demand_rises_in_proportion_each_hub_its_own_rate(built):
     per_hub0 = {h: dm0["rate_per_min"] * c / len(dm0["hubs"]) for h, c in Counter(dm0["hubs"]).items()}
     for n, (d, about) in built.items():
         dm = load(d, "dispatch.toml")["demand"]
-        assert dm["rate_per_min"] == pytest.approx(3.0 * (40 + 32 * (n - 1)) / 40)
+        n0 = len(dm0["hubs"])
+        copied = sum(c for h, c in Counter(dm0["hubs"]).items() if h in ("hub-marina", "hub-pier"))
+        assert dm["rate_per_min"] == pytest.approx(dm0["rate_per_min"] * (n0 + copied * (n - 1)) / n0)
         per_hub = {h: dm["rate_per_min"] * c / len(dm["hubs"]) for h, c in Counter(dm["hubs"]).items()}
         for h, r in per_hub.items():
             base = h if h in per_hub0 else h.rsplit("-", 1)[0]
@@ -255,8 +264,10 @@ def test_the_episode_spec_reads_the_scenario_with_its_sites(built, tmp_path):
                         str(tmp_path), "--water", "off", "--scenario-dir", str(d)],
                        cwd=REPO, capture_output=True, text=True, check=True)
     spec = json.loads(p.stdout)
-    assert len(spec["fleet"]) == about["vehicles"]["total"] == 96
-    assert Counter(v.get("home_hub") for v in spec["fleet"])["hub-pier-2"] == 16
+    _, f0 = orig()
+    pier = sum(u["count"] for u in f0["unit"] if u["home_hub"] == "hub-pier")
+    assert len(spec["fleet"]) == about["vehicles"]["total"]
+    assert Counter(v.get("home_hub") for v in spec["fleet"])["hub-pier-2"] == pier
 
 
 def test_a_batch_crosses_sites_with_scales(tmp_path):

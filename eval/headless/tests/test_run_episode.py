@@ -4,7 +4,7 @@ completely, and the arm's actions in the audit log under its own operator id.
 
 They need the headless binary ($FLEETMESH_HEADLESS_BIN, else target/release/fleetmesh-headless)
 and the repository's .venv (sim/swarm.py plans the fleet); without either they are skipped.
-Harbour city at half scale to 900 s takes a few seconds; the four run side by side."""
+The wind event to 900 s takes a few seconds; the four run side by side."""
 
 from __future__ import annotations
 
@@ -37,10 +37,10 @@ def runs(tmp_path_factory) -> dict[str, tuple[Path, dict]]:
         i, arm = i_arm
         out = base / arm
         # without the fetched weather archive and water, so the episode is the same whether
-        # tidewater/data/cache holds them or not; seed 13 at full scale holds its first order for a
-        # person 291 s in under rules 16 (seed 11, used before, holds its first at 845 s; half scale
-        # or the scenario's own seed holds none in time)
-        cfg = RunConfig(scenario="harbour-city", arm=arm, out=out, scale=1.0, seed=13, end_s=900.0, drain_s=0.0, port_slot=i,
+        # tidewater/data/cache holds them or not; the wind event at seed 13 holds its first order
+        # for a person 240 s in (2026-12-06: harbour-city, used before, is an ordinary hour sized to
+        # its demand and holds none in 900 s)
+        cfg = RunConfig(scenario="wind-event", arm=arm, out=out, scale=1.0, seed=13, end_s=900.0, drain_s=0.0, port_slot=i,
                         measure=False, backend="fake", quiet=True, water="off", env=NO_ARCHIVE)
         return arm, (out, run_episode(cfg))
 
@@ -82,7 +82,7 @@ def test_silent_never_answers(runs):
 def test_a_script_arm_answers_as_op_script(runs, arm, verb, event):
     out, info = runs[arm]
     recs = lines(out / "decisions.jsonl")
-    assert recs, "harbour-city held nothing for a person in 900 s: the test needs a held order"
+    assert recs, "the wind event held nothing for a person in 900 s: the test needs a held order"
     for r in recs:
         assert r["operator"] == "op-script" and r["action"] == verb
         assert r["item"].startswith("intent:") and r["card"]["id"] == int(r["item"].split(":")[1])

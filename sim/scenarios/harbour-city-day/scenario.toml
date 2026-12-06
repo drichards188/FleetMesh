@@ -1,7 +1,8 @@
 name = "harbour-city-day"
 title = "Harbour city: an hour of drawn trouble"
 tidewater = "golden-gate-weather"
-at = "2026-06-14T17:00:00Z"
+# harbour-city's clear morning (from 2026-12-06): the trouble is what the seed draws, not the weather
+at = "2026-06-15T15:00:00Z"
 rate = 1
 duration_s = 3600
 # each seed is a different day: the draws (events.toml) come from it, and the same seed draws the
@@ -19,7 +20,7 @@ policy = "sim/policy.toml"
 # the main menu (eval/launcher.py): where it is listed, and what it says
 order = 4
 brief = """
-Harbour city's normal hour (the same two hubs, 54 vehicles and parcels about three a minute), with nothing scripted: what goes wrong is drawn from rates, so each seed is a different day, and the same seed the same day again.
+Harbour city's normal hour (the same two hubs, 54 vehicles and about a hundred parcels, on the same clear morning), with nothing scripted: what goes wrong is drawn from rates, so each seed is a different day, and the same seed the same day again.
 
 Routine trouble comes at its real rate: an aircraft's command link lost for 10 to 40 s on 8.5% of flights, its GNSS degraded on 1.7%, and 5% of first delivery attempts failing at the drop point. Two rare faults are compressed so that an hour shows them at all, and every report says so: a drone's motor loss (with its parachute) drawn at 600 times the real rate, and a pack weaker than its gauge at 130 times an assumed rate. With compression, trouble is commoner than in life: the run says how the person copes with it, not how often it happens.
 

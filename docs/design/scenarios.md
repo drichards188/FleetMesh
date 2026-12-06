@@ -25,7 +25,9 @@ spring tides 13 to 16 June 2026, SFBOFS currents, HRRR wind; 37.77 to 37.88 N, 1
 122.38 W) and `bay-region-2026-06` (Bodega Bay to Monterey Bay, 90 m terrain, 36.55 to 38.35 N,
 123.60 to 121.75 W). Real coordinates in San Francisco are used throughout; they are rough and must
 be confirmed with `tidewater probe` (boats in water, cars on land, drop zones where a vehicle can
-actually be). The default scenario clock is `FLEETMESH_AT=2026-06-14T17:00:00Z` (10:00 local), at 1x.
+actually be). The default scenario clock is `FLEETMESH_AT=2026-06-14T17:00:00Z` (10:00 local), at 1x;
+harbour-city and harbour-city-day run on 15 June at 15:00 UTC (a clear morning), the marine layer's
+hour on 14 June is harbour-city-marine-layer.
 
 The existing example files `sim/areas/golden-gate.geojson` (an approved area and two no-go areas)
 and `sim/fleets/delivery-demo.toml` (8 vehicles) are starting points. Scenario files go in
@@ -60,22 +62,33 @@ crossings to Sausalito and Angel Island. Two hubs.
 
 | hub | position (lat, lon) | vehicles |
 | --- | --- | --- |
-| `hub-marina` (Marina Green side) | 37.8057, -122.4370 | 24 drones, 8 cars, 2 planes |
-| `hub-pier` (Pier 39 side) | 37.8087, -122.4100 | 16 drones, 4 boats |
+| `hub-marina` (Marina Green side) | 37.8057, -122.4370 | 24 drones, 8 cars, 1 plane |
+| `hub-pier` (Pier 39 side) | 37.8087, -122.4100 | 16 drones, 4 boats, 1 plane |
 
 Total 54 vehicles. Towers (cellular ground stations) at Crissy Field (37.8068, -122.4460), Fort
 Mason (37.8060, -122.4290) and Pier 39 (37.8100, -122.4110). The plane serves Sausalito (37.859,
 -122.485), about 7 km across the Gate; the boats serve a dock at Sausalito and one at Angel Island
 (37.870, -122.430); drones and cars serve the waterfront and the Marina streets.
 
-**Demand.** A seeded generator: 3 parcels a minute on average for 60 minutes (about 180), mass
-from 0.2 to 4 kg (above 2.5 kg only cars, boats and the plane can carry it), 60% normal priority,
-30% high, 8% urgent, 2% low. About 40 drop zones, each an approved delivery point (surveyed, or
+**Demand.** A seeded generator: 1.7 parcels a minute on average for 60 minutes (about a hundred),
+mass from 0.2 to 4 kg (above 2.5 kg only cars, boats and the plane can carry it), 66% normal
+priority, 30% high, 2% low and 2% emergency medical (a judgement, range 0.5 to 5%); 5% must make a
+connection (a judgement, range 2 to 10%) and 15% keep a booked window. The rate is a real site's
+busiest (Manna's Dublin sites about 50 an hour each; a Wing nest of 24 aircraft about 400 a day),
+and the fleet is sized to it, so with nothing wrong about 95% arrive on time (ShipMatrix's
+carriers' on-time share: 96 to 99% outside the peak, 90 to 97% in it). Until 2026-12-06 it was 3 a
+minute, twice that, with no medical parcel and no connection. About 40 drop zones, each an approved delivery point (surveyed, or
 chosen by its customer; rules 2). Under the strict comparison procedure (`sim/policy-strict.toml`)
 the doorsteps and kerbs start unconfirmed.
 
 **Policy.** The defaults in [delivery-orders.md](delivery-orders.md), section 9. The weather rule
 bands at their defaults.
+
+**Clock.** 15 June 2026, 15:00 UTC (08:00 local): a clear morning (visibility over 12 km, gusts
+to 8 m/s). Until 2026-12-06 it was 14 June at 17:00 UTC, the marine layer's hour, whose visibility
+fell under the soft limit 21 minutes in and under the hard limit 37 minutes in: that hour is now
+its own scenario, **harbour-city-marine-layer** (the same fleet, places and demand), so the
+ordinary hour is ordinary and the lateness that trouble causes is measured where trouble is.
 
 **Scripted events** (`at_s` from the start; the first a minute in, so a run starts on something):
 
@@ -413,7 +426,7 @@ the menu after the three above (`order` 11 to 22) and run headless with no code 
 | fault-tower-outage | 60 s: an area power cut, every link within 1.5 km for 90 s | each failsafe brings its drone home | a `lost_link` for each drone, notices | the officer's |
 
 **harbour-city-day** is harbour-city's hour (its fleet, places, demand and areas, read from
-`../harbour-city/`) with nothing scripted: its `events.toml` draws link losses (8.5% of flights),
+`../harbour-city/`, on the same clear morning) with nothing scripted: its `events.toml` draws link losses (8.5% of flights),
 GNSS degraded (1.7%) and failed first attempts (5%) at their real rates, and a motor loss (600
 times its real rate) and a pack weaker than its gauge (130 times an assumed rate) compressed, each
 stated in the file and in every report. Each seed is a different day; the batch runs seeds 11, 12
