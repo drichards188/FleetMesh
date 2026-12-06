@@ -414,8 +414,8 @@ the menu after the three above (`order` 11 to 22) and run headless with no code 
 
 **harbour-city-day** is harbour-city's hour (its fleet, places, demand and areas, read from
 `../harbour-city/`) with nothing scripted: its `events.toml` draws link losses (8.5% of flights),
-GNSS degraded (1.7%) and failed first attempts (5%) at their real rates, and a motor loss (100
-times its real rate) and a pack weaker than its gauge (50 times an assumed rate) compressed, each
+GNSS degraded (1.7%) and failed first attempts (5%) at their real rates, and a motor loss (600
+times its real rate) and a pack weaker than its gauge (130 times an assumed rate) compressed, each
 stated in the file and in every report. Each seed is a different day; the batch runs seeds 11, 12
 and 13.
 
