@@ -999,7 +999,7 @@ def write(scenario: str | Path, sites: int, out: Path, overrides: dict[str, Any]
     `scenario` is a name under sim/scenarios or a directory; `overrides` are spec settings
     (`hub.spacing_m`: 1500). Raises SitesError on a bad spec, a scenario with no grids, or an
     outcome short with `strict`."""
-    from .run import dumps_toml
+    from .run import apply_overrides, dumps_toml
     sdir = scenario_dir(scenario)
     spec = load_spec(sdir, overrides, sites=int(sites), strict=strict)
     if spec["outcomes"]["sites"] < 2:
@@ -1028,16 +1028,30 @@ def write(scenario: str | Path, sites: int, out: Path, overrides: dict[str, Any]
     head = (f"# eval/headless/sites.py: {about['scenario']} fitted to {fit['asked']} sites, {fit['placed']} placed "
             f"(sites.json says what was placed and why)\n")
     sc = src.scenario
-    dispatch_name = sc.get("dispatch") or "dispatch.toml"
-    (out / "scenario.toml").write_text(head + (sdir / "scenario.toml").read_text())
-    (out / dispatch_name).write_text(head + dumps_toml(d))
-    (out / (sc.get("fleet") or "fleet.toml")).write_text(head + dumps_toml(f))
-    for key, default in (("events", "events.toml"), ("traffic", "traffic.toml"), ("reference", "reference.toml")):
+    # the copy stands alone: a file the scenario names in another directory ("../x/fleet.toml") is
+    # written here under its own name, and the copy's scenario.toml names it there
+    sets: dict[str, Any] = {}
+
+    def local(key: str, default: str) -> tuple[str, str]:
         name = sc.get(key) or default
+        here = Path(name).name
+        if here != name:
+            sets[key] = here
+        return name, here
+
+    _, dispatch_name = local("dispatch", "dispatch.toml")
+    (out / dispatch_name).write_text(head + dumps_toml(d))
+    (out / local("fleet", "fleet.toml")[1]).write_text(head + dumps_toml(f))
+    for key, default in (("events", "events.toml"), ("traffic", "traffic.toml"), ("reference", "reference.toml")):
+        name, here = local(key, default)
         if (sdir / name).exists():
-            shutil.copyfile(sdir / name, out / name)
+            shutil.copyfile(sdir / name, out / here)
     if areas_dir.is_dir():
-        shutil.copytree(areas_dir, out / (sc.get("areas") or "areas"))
+        shutil.copytree(areas_dir, out / local("areas", "areas")[1])
+    text = (sdir / "scenario.toml").read_text()
+    if sets:
+        text, _, _ = apply_overrides(text, sets, allow_new=True)
+    (out / "scenario.toml").write_text(head + text)
     # the derived files read back as written
     if tomllib.loads((out / dispatch_name).read_text()) != d:
         raise SitesError("the derived dispatch file does not read back as written")

@@ -1102,6 +1102,8 @@ def run_episode(cfg: RunConfig) -> dict:
             info["sites_placed"] = [{k: h[k] for k in ("id", "copy_of", "lat", "lon")} for h in about["hubs"]]
             info["sites_demand"] = about["demand"]
             land_water = Path(about["grids"]["land_water"])
+            # the copy holds its areas under their own name (sites.py write)
+            areas_dir = scenario_dir / Path(sc["areas"]).name
             _write_json(run_dir / "run.json", info)
         else:
             scenario_dir = sc["dir"]
