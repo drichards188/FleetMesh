@@ -79,6 +79,7 @@ import math
 import os
 import shutil
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -91,7 +92,7 @@ from typing import Any
 from . import REPO
 from .arms import (ARMS, Action, Arm, hold_codes, intent_id, make_arm, matrix_cell, parcel_of, request_of,
                    risk_class, view_body)
-from .officer import OFFICERS, WINDOW_S, Budgets, OfficerConfig, base_kind, label, make_officer
+from .officer import OFFICERS, WINDOW_S, Budgets, OfficerConfig, base_kind, label, make_officer, wakes_per_hour
 from .sim import BINARY, Sim
 
 TRUTH_EVERY_S = 10.0
@@ -103,6 +104,18 @@ LAND_WATER_GRID = REPO / "sim" / "terrain" / "golden-gate.water.grid.gz"
 # listener; three episodes run at once on one block gave identical logs (2026-12-04). So a batch
 # may run more episodes at once than there are blocks: they share the labels.
 PORT_SLOTS = 9
+
+
+class Stopped(BaseException):
+    """The run was stopped from outside (SIGTERM: the batch's Ctrl-C, `kill`). A BaseException, so
+    no `except Exception` on the way swallows it; `run_episode` writes it down as the run's error,
+    stops the episode and the officer, and keeps the partial log (2026-12-05: an eight-site run
+    killed with a plain SIGTERM left run.json at "running", which the batch reported as its
+    failure, and left nothing to say it had been stopped)."""
+
+
+def _stop_on_term(signum: int, _frame: Any) -> None:
+    raise Stopped(f"stopped by {signal.Signals(signum).name}")
 
 
 # ---- policy overrides -------------------------------------------------------------------------
@@ -576,17 +589,9 @@ class RunConfig:
 
 
 def officer_wakes_per_hour(sites: int, triage_batch_s: float) -> int:
-    """The officer's hourly wake budget for a run of `sites` (2026-12-05). At one site the live
-    driver's (agents/watch/wake.py `Budgets`, 90: the busiest one-site hour took 65 batched wakes).
-    With more sites more items arrive than one wake per 40 s can take in time, and a budget spent
-    early leaves the rest of the hour's items to reach the person untriaged; but batching never
-    wakes the officer more often than once per held order's batch wait, 3600 / `triage_batch_s` an
-    hour (180 at 20 s), which is the budget from two sites up. With no budget the scripted officer
-    took 82 wakes in a four-site harbour-city hour and 117 in an eight-site one (docs/design/
-    watch-officer.md section 9)."""
-    if sites <= 1:
-        return Budgets.max_wakes_per_hour
-    return max(Budgets.max_wakes_per_hour, int(3600.0 / max(1.0, triage_batch_s)))
+    """The officer's hourly wake budget for a run of `sites`: the live driver's own rule
+    (agents/watch/wake.py `wakes_per_hour`), so both drivers wake alike at one site."""
+    return wakes_per_hour(sites, triage_batch_s)
 
 
 # the officer's token budget for a one-site run (the CLI's count, cache reads included)
@@ -1063,6 +1068,8 @@ def run_episode(cfg: RunConfig) -> dict:
     except KeyboardInterrupt:
         info["error"] = "interrupted"
         raise
+    except Stopped as e:
+        info["error"] = str(e)
     except BaseException as e:  # noqa: BLE001 (every failure is written down)
         fix = getattr(e, "fix", None)
         info["error"] = f"{type(e).__name__}: {e}" + (f" ({fix})" if fix else "")
@@ -1252,6 +1259,8 @@ def main(argv: list[str] | None = None) -> int:
                     officer_triage_batch_alert_s=a.officer_triage_batch_alert_s,
                     officer_triage_lead_s=a.officer_triage_lead_s, officer_repeat_window_s=a.officer_repeat_window_s,
                     officer_heartbeat_s=a.officer_heartbeat_s)
+    # a SIGTERM stops the run the way an error does: written down, the episode and officer stopped
+    signal.signal(signal.SIGTERM, _stop_on_term)
     info = run_episode(cfg)
     return 0 if info.get("ok") else 1
 

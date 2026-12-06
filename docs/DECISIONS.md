@@ -1332,3 +1332,53 @@ What it does not do, and what got worse:
   being missed; the penalties are mostly misses.
 - **Not measured here:** more seeds, more sites, the officer arms, coastal-boat and wind-event
   before and after; the commitment horizon (900 s) and every penalty figure are first drafts.
+
+## 2026-12-05: The officer with sites, pattern grouping by a whole cause and turn-downs beside our spacing, merged and reviewed (rules 20)
+
+The branch that ran the AI watch officer on fleets grown by sites (seven commits on e345788, before
+rules 18 and 19; its agent was stopped before it reported) is on main, its fixups squashed, as
+three changes and a fourth with what review found:
+
+- **A pattern of several causes** (incidents.md section 2): an item whose codes span families has
+  the whole set as its cause ("traffic and weather") and three of one set at a hub are a pattern of
+  their own, so harbour-city's dock boats, held together for the current and a ship's closest
+  approach, are one card a time. A view; nothing logged.
+- **The officer may turn down a route into an active restriction** (`GEOFENCE_RESTRICTED` in
+  `[officer.handle.turn_down] codes`), and **from rules 20 (`TURN_DOWN_SPACING_SINCE`) an order
+  held for such a code with our own spacing beside it** (`SEP_HUB_ZONE`, `SEP_MARGINAL`,
+  `SEP_ROUTE_CONFLICT`); spacing alone never, other traffic never. One check,
+  `TurnDown::allows_codes`, for the bridge under the run's rules and replay under the log's; the
+  important-call measure follows it. Rules 20 logs no new field (rules-versioning.md).
+- **The officer with sites** (watch-officer.md section 9): an hourly wake budget of 90 at one site
+  and 3600 / `triage_batch_s` (180) from two (agents/watch/wake.py `wakes_per_hour`, shared with
+  the live driver), 40 million tokens a site, the model officer at chosen sizes and seeds only
+  (`[officer] sites`, `seeds`) and a bound on the sites running at once (`parallel_sites`);
+  `expert-demo.toml`; `python -m eval.measure expert`, the one page for experts; measure-8 (held
+  items the person never looked at before their deadline; compare's flood and spend tables by
+  size). The prompt names the items due within 45 s first and has them given verdicts before any
+  reading.
+
+**Why the model officer's eight-site run "failed" after 17 minutes.** It did not fail: it was
+stopped by hand, because its flat 40 million token budget would have run out early (both four-site
+AI runs had, at 3,317 s and 3,547 s, after which every item reached the person untriaged), and
+the branch then gave 40 million a site. A plain SIGTERM ended the runner before its `finally`, so
+run.json still said "running" and the batch printed `FAILED ...: running`; nothing closed the
+episode or the officer's CLI and the partial log was not kept. The runner now turns SIGTERM into a
+recorded stop ("stopped by SIGTERM"), closes both and keeps the partial log; checked by stopping a
+short careful+fake-officer harbour-city run. No eight-site AI run has completed yet; at 40 million
+tokens a site its cap is 320 million, and the batch's `max_usd = 40` would stop it first past
+about 200 million (the four-site runs used 40 million for about 8 dollars).
+
+Review also found and fixed: compare and the expert page wrote measures.json into the batch they
+read (`--measures-dir` now keeps them elsewhere); the page averaged an unfinished run into its
+group (now left out and listed) and described harm without vessels aground; `make expert-demo`
+built no replay binary; a test of compare's spend table still used the key from before sizes. No
+code names a scenario (comments cite them as evidence, as elsewhere); the live and headless
+officers share the prompt, the update (`render_waiting`, `due_first`) and now the wake budget.
+Checked against the decide and bridge crate tests and clippy, the agents, headless and measure
+tests and the console's plays check; first on rules 19, then rebased on the commitments (rules
+22): rules 20 keeps its constant and `RULES_VERSION` is 22, so a build now decides under 20, 22
+and the turn-down together. A log made at rules 22 by the build before this merge claims a version
+that includes rules 20 without having had it; it can only have been stricter (the bridge refused
+those turn-downs), so it replays clean, but the important-call measure reads its spacing-beside
+items as the officer's when that build kept them for the person. The branch took measure-8.

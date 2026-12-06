@@ -5,6 +5,7 @@ from before there were sites has 1."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from collections import defaultdict
@@ -162,10 +163,21 @@ def find_runs(paths: list[Path | str]) -> list[Path]:
     return uniq
 
 
-def load_measures(run_dir: Path, recompute: bool = False) -> dict[str, Any]:
-    """A run's measures: its measures.json when its cache key (the package version and the sha256
-    of every input, METRICS.md section 6) matches, else computed afresh and written."""
-    f = Path(run_dir) / "measures.json"
+def measures_file(run_dir: Path, measures_dir: Path | None = None) -> Path:
+    """Where a run's measures.json is kept: in the run directory, or with `measures_dir` under it,
+    one file per run named by its resolved path (to measure runs one may not write to)."""
+    if measures_dir is None:
+        return Path(run_dir) / "measures.json"
+    r = Path(run_dir).resolve()
+    tag = hashlib.sha256(str(r).encode()).hexdigest()[:12]
+    return Path(measures_dir) / f"{r.parent.name}-{r.name}-{tag}.measures.json"
+
+
+def load_measures(run_dir: Path, recompute: bool = False, measures_dir: Path | None = None) -> dict[str, Any]:
+    """A run's measures: its measures.json (`measures_file`) when its cache key (the package version
+    and the sha256 of every input, METRICS.md section 6) matches, else computed afresh and written
+    there."""
+    f = measures_file(run_dir, measures_dir)
     if not recompute and f.exists():
         try:
             m = json.loads(f.read_text())
@@ -173,7 +185,12 @@ def load_measures(run_dir: Path, recompute: bool = False) -> dict[str, Any]:
                 return m
         except json.JSONDecodeError:
             pass
-    return compute(run_dir, write=True)
+    if measures_dir is None:
+        return compute(run_dir, write=True)
+    m = compute(run_dir, write=False)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps(m, indent=1, default=str) + "\n")
+    return m
 
 
 def _key_group(m: dict[str, Any]) -> str:
@@ -198,9 +215,10 @@ def size_label(scale: Any, sites: int) -> str:
     return f"x{scale}" + (f" {sites} sites" if sites != 1 else "")
 
 
-def compare(run_dirs: list[Path | str], baseline: str | None = None, recompute: bool = False) -> dict[str, Any]:
+def compare(run_dirs: list[Path | str], baseline: str | None = None, recompute: bool = False,
+            measures_dir: Path | None = None) -> dict[str, Any]:
     runs = find_runs(run_dirs)
-    ms: list[tuple[Path, dict[str, Any]]] = [(p, load_measures(p, recompute)) for p in runs]
+    ms: list[tuple[Path, dict[str, Any]]] = [(p, load_measures(p, recompute, measures_dir)) for p in runs]
     groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for p, m in ms:
         m["_dir"] = str(p)

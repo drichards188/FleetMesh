@@ -115,6 +115,10 @@ def test_the_codes_an_order_may_be_turned_down_for_follow_the_logs_rules():
     from eval import policy_file
     from eval.measure import flood
     assert flood.TURN_DOWN_SPACING_SINCE == policy_file._rules_const("TURN_DOWN_SPACING_SINCE")
+    import re
+    rust = (policy_file.RULES_RS.parent / "officer.rs").read_text()
+    spacing = re.search(r"pub const SPACING_CODES: \[&str; \d+\] = \[([^\]]*)\]", rust)
+    assert spacing and tuple(re.findall(r'"([A-Z_]+)"', spacing.group(1))) == flood.SPACING_CODES, "the decide crate's"
     listed, both = ["GEOFENCE_RESTRICTED"], ["GEOFENCE_RESTRICTED", "SEP_HUB_ZONE"]
     assert flood.turn_down_codes(both, listed, 20) and not flood.turn_down_codes(both, listed, 17)
     assert not flood.turn_down_codes(["SEP_HUB_ZONE"], listed, 20), "spacing alone is the person's"

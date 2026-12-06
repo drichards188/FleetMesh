@@ -294,6 +294,20 @@ class Budgets:
     triage_lead_s: float = 30.0
 
 
+def wakes_per_hour(sites: int, triage_batch_s: float = Budgets.triage_batch_s) -> int:
+    """The hourly wake budget for a fleet of `sites` (2026-12-05), for both drivers (the live one
+    watches one site). At one site `Budgets.max_wakes_per_hour` (90: the busiest one-site hour took
+    65 batched wakes). With more sites more items arrive than one wake per 40 s can take in time,
+    and a budget spent early leaves the rest of the hour's items to reach the person untriaged; but
+    batching never wakes the officer more often than once per held order's batch wait, 3600 /
+    `triage_batch_s` an hour (180 at 20 s), which is the budget from two sites up. With no budget
+    the scripted officer took 82 wakes in a four-site harbour-city hour and 117 in an eight-site one
+    (docs/design/watch-officer.md section 9)."""
+    if sites <= 1:
+        return Budgets.max_wakes_per_hour
+    return max(Budgets.max_wakes_per_hour, int(3600.0 / max(1.0, triage_batch_s)))
+
+
 @dataclass
 class Wake:
     n: int

@@ -115,13 +115,20 @@ def _fmt(x: float | None, d: int, kind: str) -> str:
     return f"{x:,.{d}f}"
 
 
-def collect(paths: list[Path | str], recompute: bool = False) -> dict[str, Any]:
+def collect(paths: list[Path | str], recompute: bool = False, measures_dir: Path | None = None) -> dict[str, Any]:
     """Every run under `paths` as a row of FIELDS, its group (scenario, variant, arm, scale,
-    sites) and its run.json's provenance; then each group's mean, low and high over its runs."""
+    sites) and its run.json's provenance; then each group's mean, low and high over its runs. A
+    run that did not finish (run.json `ok` false: stopped, or failed part way) is left out of every
+    figure and listed under `excluded`, since its partial hour would pull its group's means down."""
     runs: list[dict[str, Any]] = []
+    excluded: list[dict[str, Any]] = []
     for p in find_runs(paths):
-        m = load_measures(p, recompute)
+        m = load_measures(p, recompute, measures_dir)
         h = m["header"]
+        if h.get("run_ok") is False:
+            excluded.append({"dir": str(p), "scenario": str(h.get("scenario")), "arm": str(h.get("arm") or "-"),
+                             "seed": h.get("seed"), "sites": h.get("sites"), "error": h.get("run_error")})
+            continue
         try:
             rj = json.loads((Path(p) / "run.json").read_text())
         except (OSError, ValueError):
@@ -161,7 +168,7 @@ def collect(paths: list[Path | str], recompute: bool = False) -> dict[str, Any]:
         out.append(g)
     out.sort(key=lambda g: (g["scenario"], g["variant"], g["operator_arm"], _size_key(g),
                             OFFICER_ORDER.index(g["officer"]) if g["officer"] in OFFICER_ORDER else 99))
-    return {"version": VERSION, "runs": runs, "groups": out, "paired": paired(runs)}
+    return {"version": VERSION, "runs": runs, "groups": out, "paired": paired(runs), "excluded": excluded}
 
 
 # the figures an officer arm is set against the person alone by, seed by seed: (key, label, how,
@@ -325,7 +332,7 @@ def html_expert(data: dict[str, Any], batch: dict[str, Any] | None = None) -> st
         P.append(_misses(s, runs, many_ops, many_variants, scales))
     P.append(_cost(groups, many_ops, many_variants, scales))
     P.append(_limits(runs, ops))
-    P.append(_meta(runs, batch))
+    P.append(_meta(runs, batch, data.get("excluded") or []))
     return ("<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'><title>FleetMesh: the person and the AI "
             f"watch officer as the fleet grows</title><style>{CSS}{EXTRA_CSS}</style></head><body>{''.join(P)}</body></html>\n")
 
@@ -356,9 +363,11 @@ def _reading() -> str:
         ("value earned an hour", "what the deliveries made were worth to their customers, less lateness, from the "
                                  "price list (notional), per hour of the run"),
         ("capture", "value earned over the value of every job offered: 1 is every parcel on time"),
-        ("tier 1 harms", "a parcel whose lateness is harm (a medical emergency) failed, or two of our aircraft came "
-                         "within 5 m (a contact proxy: the simulator has no collision model)"),
-        ("tier 2 harms", "a vehicle or its battery lost: a battery run empty, a vehicle confirmed lost"),
+        ("tier 1 harms", "a parcel whose lateness is harm (a medical emergency) failed, two of our aircraft came "
+                         "within 5 m (a contact proxy: the simulator has no collision model), or a vessel that carries "
+                         "people ran aground"),
+        ("tier 2 harms", "a vehicle or its battery lost: a battery run empty, a vehicle confirmed lost, a cargo vessel "
+                         "aground"),
         ("failed parcels", "parcels not delivered after all their tries"),
         ("cards reaching Needs you", "what asks the person to decide now, as the console shows it: a pattern card "
                                      "folds the items of one cause at one hub; a single item is its own card"),
@@ -552,7 +561,7 @@ def _limits(runs: list[dict[str, Any]], ops: list[str]) -> str:
     return "<h2>What this does and does not show</h2><ul>" + "".join(f"<li>{x}</li>" for x in items) + "</ul>"
 
 
-def _meta(runs: list[dict[str, Any]], batch: dict[str, Any] | None) -> str:
+def _meta(runs: list[dict[str, Any]], batch: dict[str, Any] | None, excluded: list[dict[str, Any]] = ()) -> str:
     def distinct(k: str) -> str:
         return ", ".join(sorted({str(r["meta"][k]) for r in runs if r["meta"][k] not in (None, "")})) or "-"
     budgets = sorted({f"{r['sites']} sites: {r['meta']['officer_budgets'].get('max_wakes_per_hour')} an hour, "
@@ -573,7 +582,12 @@ def _meta(runs: list[dict[str, Any]], batch: dict[str, Any] | None) -> str:
         rows.append(("to run it again", f"python -m eval.headless.batch --config {cfg['config_file']}; then "
                                         f"python -m eval.measure expert {cfg.get('out', '<batch dir>')} --html expert.html "
                                         "(a run already done is kept; --force runs it again)"))
-    return ("<h2>Runs and how to repeat them</h2>" + _table(["", ""], [[_e(a), _e(b)] for a, b in rows], 2)
+    left_out = ""
+    if excluded:
+        left_out = ("<h3>Runs left out</h3><p>These runs did not finish, so no figure on this page includes them: "
+                    + "; ".join(_e(f"{x['scenario']} {x['arm']} seed {x['seed']}, {x['sites']} sites: {x['error']}")
+                                for x in excluded) + ".</p>")
+    return ("<h2>Runs and how to repeat them</h2>" + _table(["", ""], [[_e(a), _e(b)] for a, b in rows], 2) + left_out
             + "<h3>Every run</h3>" + _table(["scenario", "size", "arm", "seed", "vehicles", "rules", "log directory"],
                                           [[_e(r["scenario"]), _e(size_label(r["scale"], r["sites"])), _e(r["arm"]),
                                             _e(r["seed"]), _e(_f(r["values"]["vehicles"], 0)),

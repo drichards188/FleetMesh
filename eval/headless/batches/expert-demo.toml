@@ -3,7 +3,7 @@
 # command runs it and writes its one-page report (logs/headless/batches/expert-demo/expert.html):
 #   make expert-demo
 # which is
-#   cargo build --release -p fleetmesh-headless
+#   cargo build --release -p fleetmesh-headless -p fleetmesh-decide
 #   .venv/bin/python -m eval.headless.batch --config eval/headless/batches/expert-demo.toml
 #   .venv/bin/python -m eval.measure expert logs/headless/batches/expert-demo --html logs/headless/batches/expert-demo/expert.html
 # Two scenarios: harbour-city (a mixed hour of drones, planes, boats and cars on the north San

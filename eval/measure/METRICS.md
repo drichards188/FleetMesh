@@ -536,7 +536,7 @@ would not.
 - `released_untriaged`: `triage.released` rounds (section 3.7), per run-hour, held and alerts.
 - `person`: the operator's approvals and rejections (section 3.3) and the plays a person adopted
   (`play.adopted` with a `by`); `per_hour` and `per_delivery` (over deliveries, section 8.4).
-  `unread_at_deadline` (measure-6, 2026-12-05): of the held items that reached the person and
+  `unread_at_deadline` (measure-8, 2026-12-05): of the held items that reached the person and
   stayed to their deadline (approved, rejected, expired or gone on by policy), those the person
   never looked at: no record of the arm's (decisions.jsonl, keyed to the item's round) finishing a
   look, a decision or a "leave", from its reaching them to its end; `items`, `of` and `share`. A

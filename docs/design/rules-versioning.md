@@ -162,6 +162,10 @@ Rules 19 marks a vessel's cross-check against its own sensors
 `policy.rules.delivery.separation.traffic.surface_sigma_mps` and `moored_sigma_m`, policy schema 9;
 `check.result.inputs.delivery.nav.dr_offset_m`, `dr_span_s`, `sounded_depth_m`, `chart_depth_m`:
 `VESSEL_WATCH_SINCE`), flagged in a log that claims rules 18 or older.
+Rules 20 adds no field, as rules 6 did not: the watch officer may turn down an order held for a
+code `[officer.handle.turn_down]` lists with our own spacing beside it (`TURN_DOWN_SPACING_SINCE`,
+docs/design/watch-officer.md section 9), and replay checks each turn-down under the log's rules, so
+such a turn-down in a log that claims rules 19 is found as one outside the policy.
 Replay
 flags a log whose version is older than a
 marker it contains (an event that

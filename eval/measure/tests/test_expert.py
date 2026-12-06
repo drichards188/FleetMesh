@@ -46,6 +46,19 @@ def test_the_page_groups_by_size_and_officer_and_says_what_it_shows(tmp_path):
     assert "careful+fake-officer" in text_expert(data)
 
 
+def test_a_run_that_did_not_finish_is_left_out_and_nothing_is_written_beside_the_runs(tmp_path):
+    import json
+
+    officer_run(tmp_path / "a")
+    stopped = officer_run(tmp_path / "b")
+    rj = json.loads((stopped / "run.json").read_text())
+    (stopped / "run.json").write_text(json.dumps({**rj, "ok": False, "error": "stopped by SIGTERM", "seed": 99}))
+    data = collect([tmp_path / "a", tmp_path / "b"], measures_dir=tmp_path / "m")
+    assert data["groups"][0]["runs"] == 1 and [x["error"] for x in data["excluded"]] == ["stopped by SIGTERM"]
+    assert "Runs left out" in html_expert(data) and "stopped by SIGTERM" in html_expert(data)
+    assert not list(tmp_path.glob("[ab]/**/measures.json")) and len(list((tmp_path / "m").iterdir())) == 2
+
+
 def test_a_chart_is_titled_with_its_finding_on_the_same_seeds():
     lines = {"the person alone": [(54.0, 36.0), (348.0, 250.0)], "with the AI officer": [(54.0, 35.0), (180.0, 100.0)]}
     t = finding("Cards an hour", "num", 0, lines, [("with the AI officer", 180.0, 200.0, 80.0, [11, 12])])

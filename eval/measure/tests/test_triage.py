@@ -231,5 +231,5 @@ def test_compare_triage_table(tmp_path):
     assert tr["base/ai+officer x1.0"]["settled_per_hour"] == pytest.approx(2.0)
     assert tr["base/ai+officer x1.0"]["officer_on_run"] == 1.0 and tr["base/ai x1.0"]["officer_on_run"] == 0.0
     assert tr["base/ai x1.0"]["settled_per_hour"] is None and tr["base/ai x1.0"]["reached_per_hour"] == pytest.approx(1.0)
-    assert c["spend"]["harbour-city"]["base/ai+officer"]["officer"]["usd"] == pytest.approx(0.25)
+    assert c["spend"]["harbour-city"]["base/ai+officer x1.0"]["officer"]["usd"] == pytest.approx(0.25)
     assert "TRIAGE, harbour-city" in text_compare(c)

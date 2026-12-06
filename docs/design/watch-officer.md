@@ -256,12 +256,19 @@ aircraft lingering at the Marina, each escalated with "Look at the silent aircra
 
 **With more sites** (2026-12-05) the headless officer's hourly wake budget is the live driver's 90
 at one site and, from two sites, the most its batching can use: one wake per held order's batch
-wait, 180 an hour at 20 s (eval/headless/run.py `officer_wakes_per_hour`). A budget spent before
+wait, 180 an hour at 20 s (agents/watch/wake.py `wakes_per_hour`). A budget spent before
 the hour is out leaves the rest of the hour's items to reach the person untriaged; a larger one is
 never used, since an item waits its batch before it wakes the officer. With no budget the scripted
 officer took 82 wakes in a four-site harbour-city hour (18 in its busiest ten minutes) and 117 in an
 eight-site one (25), so 90 would have run out at four sites in a busy hour and at eight within the
-hour. The update lists up to 60 waiting items; the busiest wake of those runs had 35.
+hour. The update lists up to 60 waiting items; the busiest wake of those runs had 35. Its token
+budget is 40 million a site (eval/headless/run.py `officer_max_tokens`): each wake reads an update
+that grows with the sites, and both four-site AI runs of the expert demo ran out of a flat 40
+million at 3,317 s and 3,547 s, after which every item reached the person untriaged. The first
+eight-site AI run was stopped by hand after 17 minutes of wall time, when that was seen, since it
+would have run out sooner; the batch reported it as failed with the error "running", because a
+SIGTERM ended the runner before it wrote anything down. The runner now writes a stop down as the
+run's error ("stopped by SIGTERM") and closes the episode and the officer.
 
 ## 10. Measurement (phase 8)
 

@@ -26,6 +26,8 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--html", help="write one self-contained HTML file here")
     c.add_argument("--json", help="write the comparison's JSON here")
     c.add_argument("--recompute", action="store_true", help="recompute every run's measures.json")
+    c.add_argument("--measures-dir", help="keep each run's measures.json here, not in its run directory (to "
+                                          "measure runs you may not write to)")
     e = sub.add_parser("expert", help="one page for people who have not seen the project: throughput, risk and the "
                                       "person's load as the fleet grows, the person alone beside each officer")
     e.add_argument("paths", nargs="+", help="a batch directory (its batch.json, when there, says how to run it again) "
@@ -33,11 +35,13 @@ def main(argv: list[str] | None = None) -> int:
     e.add_argument("--html", help="write the self-contained page here")
     e.add_argument("--json", help="write its data here")
     e.add_argument("--recompute", action="store_true", help="recompute every run's measures.json")
+    e.add_argument("--measures-dir", help="keep each run's measures.json here, not in its run directory")
     a = ap.parse_args(argv)
     if a.cmd == "expert":
         from .expert import collect, html_expert, text_expert
 
-        data = collect([Path(p) for p in a.paths], recompute=a.recompute)
+        data = collect([Path(p) for p in a.paths], recompute=a.recompute,
+                       measures_dir=Path(a.measures_dir) if a.measures_dir else None)
         batch = None
         bj = Path(a.paths[0]) / "batch.json"
         if bj.exists():
@@ -66,7 +70,8 @@ def main(argv: list[str] | None = None) -> int:
                 out.write_text(html_run(m))
                 print(f"wrote {out}")
         return 0
-    out = compare([Path(p) for p in a.paths], baseline=a.baseline, recompute=a.recompute)
+    out = compare([Path(p) for p in a.paths], baseline=a.baseline, recompute=a.recompute,
+                  measures_dir=Path(a.measures_dir) if a.measures_dir else None)
     print(text_compare(out))
     if a.html:
         Path(a.html).write_text(html_compare(out))

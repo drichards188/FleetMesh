@@ -101,7 +101,7 @@ if str(REPO / "agents") not in sys.path:
 from watch.backend import BackendCrashed, LimitReached, LockdownBreach, PreflightError, excerpt  # noqa: E402
 from watch.picture import Poller, compose, render_mine, render_waiting, waiting_of  # noqa: E402
 from watch.repeats import WINDOW_S, Rulings  # noqa: E402
-from watch.wake import Budgets, Wake, Waker  # noqa: E402
+from watch.wake import Budgets, Wake, Waker, wakes_per_hour  # noqa: E402
 
 # `-items`: the same officer triaging item by item (no incidents in its update, no plays: the
 # headless arm that pattern-first triage is compared with, 2026-12-05)
@@ -974,4 +974,4 @@ def make_officer(cfg: OfficerConfig, clock: str = "charged", keep_prompts: bool 
 
 __all__ = ["OFFICERS", "OfficerConfig", "HeadlessOfficer", "Intervals", "own_time", "label", "parse_label",
            "make_officer", "waiting_items", "fake_verdict", "policy_officer", "PreflightError", "BackendCrashed",
-           "base_kind", "patterns_of", "Budgets", "WINDOW_S"]
+           "base_kind", "patterns_of", "Budgets", "WINDOW_S", "wakes_per_hour"]

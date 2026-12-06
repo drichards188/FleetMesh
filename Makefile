@@ -61,7 +61,7 @@ headless: ## headless batch (eval/headless/batch.py): CONFIG=<toml>, SCENARIOS=h
 
 EXPERT_OUT := logs/headless/batches/expert-demo
 expert-demo: ## the expert demo (eval/headless/batches/expert-demo.toml): harbour-city and wind-event at 1 to 8 sites, the careful person alone and with the scripted and the AI watch officer (the AI on your own claude login), then its one-page report, $(EXPERT_OUT)/expert.html; a run already done is kept
-	$(CARGO) build --release -p fleetmesh-headless
+	$(CARGO) build --release -p fleetmesh-headless -p fleetmesh-decide
 	$(PY) -m eval.headless.batch --config eval/headless/batches/expert-demo.toml
 	$(PY) -m eval.measure expert $(EXPERT_OUT) --html $(EXPERT_OUT)/expert.html --json $(EXPERT_OUT)/expert.json
 
