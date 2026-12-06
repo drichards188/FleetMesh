@@ -802,3 +802,16 @@ of kind is a new alert, triaged and shown afresh. An item whose severity changes
 closes its round (`triage.closed`, why `changed: ...`) and is routed again, and every change of
 kind or severity on a subject is recorded (an `alert` record, phase `changed`, with `from_kind`
 and `from_severity`).
+
+**What the record keeps** (the audit's logging asks; the record only, deciding nothing). The fleet
+identity beside the audit log (`<log>.fleet.json`) carries `release`, `airframe_batch` and
+`pack_batch` for every vehicle in the fleet file (null where the file names none: a scenario
+whose fleet names no batches, as harbour-city-day's generated fleet, has nulls until its fleet
+names them). Every `down` record says `over_people` true or false. A control taken from a card
+names it: an alert control is `operator.action` `alert.<control>` with the alert; a play or a
+vehicle's action taken from an alert's card carries `alert` and `control` in its request, so its
+record names the alert (`alert.<control>` beside the play's own record; `vehicle.<act>` with the
+alert in its detail), and a pattern's control names the pattern (`incident.<control>`). An
+`alert` record of phase `cleared` says why (`why`): what withdrew it, when that said so (the
+person's control, automation's clearing of a parcel no longer at risk, a recall), else what its
+kind implies.

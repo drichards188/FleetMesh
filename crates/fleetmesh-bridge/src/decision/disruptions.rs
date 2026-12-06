@@ -552,10 +552,7 @@ impl super::Decision {
             let place = at.map_or("where it was last seen".to_string(), |(lat, lon, _)| format!("at {lat:.5},{lon:.5}{near}"));
             // where people are, from what the bridge knows: within 60 m of a hub's landing zone or of
             // a drop point (a road or a crowd it does not know: unknown, never "no")
-            let near_people = at.and_then(|(_, _, p)| {
-                let hub = self.places.hubs.values().find(|h| fleetmesh_decide::geo::haversine_m(p, h.at()) <= h.radius_m + 60.0).map(|h| h.id.clone());
-                hub.or_else(|| self.places.drop_zones.values().find(|z| fleetmesh_decide::geo::haversine_m(p, z.at()) <= z.radius_m + 60.0).map(|z| z.id.clone()))
-            });
+            let near_people = at.and_then(|(_, _, p)| self.people_near(p));
             // rules 28: why, from the pack and the weather before its words, fixed now; and the
             // flag of people near said either way (false: not near a place the bridge knows people
             // at; a road or a crowd it does not know is not in it)
@@ -631,6 +628,13 @@ impl super::Decision {
                 },
             );
         }
+    }
+
+    /// Where people are near a point, from what the bridge knows: the hub or drop point within
+    /// 60 m of its landing zone or drop (a road or a crowd it does not know: not in it).
+    pub(super) fn people_near(&self, p: fleetmesh_decide::LonLat) -> Option<String> {
+        let hub = self.places.hubs.values().find(|h| fleetmesh_decide::geo::haversine_m(p, h.at()) <= h.radius_m + 60.0).map(|h| h.id.clone());
+        hub.or_else(|| self.places.drop_zones.values().find(|z| fleetmesh_decide::geo::haversine_m(p, z.at()) <= z.radius_m + 60.0).map(|z| z.id.clone()))
     }
 
     /// Each second: the placed faults and the scenario's set pieces that start or end now, acted

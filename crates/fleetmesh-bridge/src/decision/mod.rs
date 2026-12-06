@@ -74,6 +74,25 @@ pub mod incidents;
 pub mod plays;
 pub mod signals;
 pub mod responses;
+
+/// Rules 28: the card a play or a vehicle's action was taken from (an alert's `alert`, a
+/// pattern's `incident`) and the control, which the request's body carries beside the play and
+/// the person's record names.
+#[derive(Clone, Debug, Default)]
+pub struct CardOf {
+    pub alert: Option<String>,
+    pub incident: Option<String>,
+    pub control: Option<String>,
+}
+
+impl CardOf {
+    /// The card's keys, taken out of a request's body.
+    pub fn take(v: &mut Value) -> CardOf {
+        let Some(o) = v.as_object_mut() else { return CardOf::default() };
+        let s = |x: Option<Value>| x.and_then(|v| v.as_str().map(str::to_string));
+        CardOf { alert: s(o.remove("alert")), incident: s(o.remove("incident")), control: s(o.remove("control")) }
+    }
+}
 pub(crate) mod terrain;
 pub mod traffic;
 pub mod triage;
@@ -2461,6 +2480,26 @@ impl Decision {
         }
     }
 
+    /// Rules 28: a play taken from an alert's or a pattern's card: an `operator.action`
+    /// `alert.<control>` (or `incident.<control>`) naming it, beside the play's own record.
+    pub fn card_action(&self, by: &Actor, card: &CardOf, what: Value) {
+        if !self.rules.alert_controls() {
+            return;
+        }
+        let control = card.control.as_deref().unwrap_or("play");
+        let (action, detail) = match (&card.alert, &card.incident) {
+            (Some(a), _) => {
+                let kind = self.current_alerts().into_iter().find(|x| &x.id == a).map(|x| x.kind);
+                (format!("alert.{control}"), json!({ "alert": a, "kind": kind, "control": control, "did": what }))
+            }
+            (None, Some(i)) => (format!("incident.{control}"), json!({ "incident": i, "control": control, "did": what })),
+            _ => return,
+        };
+        if let Err(e) = self.record_action(by, &action, &detail.to_string()) {
+            eprintln!("decision: {action}: {}", e.detail);
+        }
+    }
+
     /// Rules 28: the watch officer acted (an MCP call other than its change feed's poll): what
     /// keeps it on watch while it holds an item ([`fleetmesh_decide::OFFICER_ADVISES_SINCE`]).
     pub fn agent_acted(&self, agent: &fleetmesh_decide::AgentId) {
@@ -2745,7 +2784,7 @@ impl Decision {
                     v["controls"] = json!([{
                         "id": "ground_stop", "label": format!("Stop departures from {} until the links are back", self.hub_name(&i.hub)),
                         "why": "the vehicles there are losing their links together (a shared cause: a tower, a backhaul); nothing leaves the hub without you until you lift it, and those out come home on their own failsafes",
-                        "method": "POST", "path": "/api/plays", "body": { "kind": "ground_stop", "hub": i.hub, "recall": false },
+                        "method": "POST", "path": "/api/plays", "body": { "kind": "ground_stop", "hub": i.hub, "recall": false, "incident": i.id, "control": "ground_stop" },
                     }]);
                 }
                 // rules 28: a pattern of parcels at risk at a hub offers one courier for each of

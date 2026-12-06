@@ -75,6 +75,7 @@ impl Decision {
         for k in done {
             rt.controls.expired_plays.remove(&k);
             rt.issues.remove(&k);
+            rt.controls.clear_why.insert(k, "a play of its kind is in force again".into());
         }
     }
 
@@ -241,6 +242,7 @@ impl Decision {
             .collect();
         for k in moot {
             rt.issues.remove(&k);
+            rt.controls.clear_why.insert(k, "its vehicle no longer waits on the area (recalled, stood down, or its job over)".into());
         }
     }
 

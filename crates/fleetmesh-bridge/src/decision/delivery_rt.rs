@@ -5232,7 +5232,15 @@ impl Decision {
             && self.world.vehicles().into_iter().find(|c| c.uid == b).is_some_and(|c| c.read(|v| v.damage.is_some_and(|d| d.mobility)))
         {
             if self.rt().jobs.remove(uid).is_some() {
-                self.log_delivery("down", Some(uid), parcel, &format!("{uid} came down: no return is proposed; its recovery is the person's"), json!({ "parcel": parcel }));
+                // rules 28: every `down` record says whether people were near, either way
+                let mut data = json!({ "parcel": parcel });
+                if self.rules.down_evidence() {
+                    let at = self.world.vehicles().into_iter().find(|c| c.uid == b).and_then(|c| c.read(|v| v.damage.and_then(|d| d.at).or(v.pos)));
+                    let near = at.and_then(|(lat, lon)| self.people_near(LonLat::new(lon, lat)));
+                    data["over_people"] = json!(near.is_some());
+                    data["near_people"] = json!(near);
+                }
+                self.log_delivery("down", Some(uid), parcel, &format!("{uid} came down: no return is proposed; its recovery is the person's"), data);
             }
             return None;
         }

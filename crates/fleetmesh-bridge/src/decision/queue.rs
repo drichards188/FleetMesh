@@ -102,6 +102,15 @@ pub struct VehicleIdentity {
     /// always did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start: Option<Task>,
+    /// 2026-12-06: its software release, airframe batch and pack batch as the fleet file names
+    /// them (null where it names none): what a stand-down's scope matches, kept for every vehicle
+    /// so a run's record says which vehicles shared what. The record only: no check reads them.
+    #[serde(default)]
+    pub release: Option<String>,
+    #[serde(default)]
+    pub airframe_batch: Option<String>,
+    #[serde(default)]
+    pub pack_batch: Option<String>,
 }
 
 /// The fleet a run had, by uid.
@@ -547,6 +556,16 @@ impl Decision {
             e.callsign = e.callsign.clone().or(now.callsign);
             e.home = e.home.or(now.home);
         }
+        // the release and batches the world read from the fleet file, for every vehicle in it
+        let m = self.world.manifest();
+        for (uid, e) in out.iter_mut() {
+            if let Some(x) = m.extras.get(uid) {
+                e.release = e.release.clone().or_else(|| x.release.clone());
+                e.airframe_batch = e.airframe_batch.clone().or_else(|| x.batch.clone());
+                e.pack_batch = e.pack_batch.clone().or_else(|| x.pack_batch.clone());
+            }
+        }
+        drop(m);
         out
     }
 
@@ -773,6 +792,9 @@ fn identity_of(i: &crate::vehicle::Identity, reported: Option<(f64, f64)>) -> Ve
         home: spawn.or(reported.map(|(la, lo)| [la, lo])),
         // a connected vehicle's own identity has none: the manifest's entry gives it
         start: None,
+        release: i.str("release").map(str::to_string),
+        airframe_batch: i.str("batch").map(str::to_string),
+        pack_batch: i.str("pack_batch").map(str::to_string),
     }
 }
 
@@ -806,6 +828,9 @@ pub fn manifest_identities(data: &Value) -> FleetIdentity {
                 callsign: v.get("callsign").and_then(Value::as_str).map(str::to_string),
                 home,
                 start: v.get("start").and_then(|s| start_task(s).ok()),
+                release: v.get("release").and_then(Value::as_str).map(str::to_string),
+                airframe_batch: v.get("batch").and_then(Value::as_str).map(str::to_string),
+                pack_batch: v.get("pack_batch").and_then(Value::as_str).map(str::to_string),
             },
         );
     }
@@ -890,6 +915,9 @@ fn identity_of_opt(
             callsign: None,
             home: reported.map(|(la, lo)| [la, lo]),
             start: None,
+            release: None,
+            airframe_batch: None,
+            pack_batch: None,
         },
     }
 }

@@ -68,6 +68,10 @@ pub struct ControlsState {
     /// Rules 28: each alert subject's latest kind and severity (`alerts::subject`), for the record
     /// of a change.
     pub alert_kinds: BTreeMap<String, (&'static str, Severity)>,
+    /// Rules 28: why an alert was withdrawn, by its subject, when what withdrew it said so (a
+    /// control the person took, automation's own clearing); and the alerts raised as issues.
+    pub clear_why: BTreeMap<String, String>,
+    pub logged_issue: BTreeSet<String>,
     /// The closures in the area set, by play id: the area's id.
     pub closures: BTreeMap<u64, String>,
     /// Parcels handed to couriers: when each is delivered (ms).
@@ -147,6 +151,17 @@ pub struct ControlBody {
 /// An alert id as one segment of a request's path: `#` (a revised outage's `hub:<hub>#<n>`, a
 /// round), `%`, `/`, `?` and spaces escaped, so the id reaches the bridge whole (under rules 27 the
 /// `#` cut the path and an ack of a revised outage answered 404).
+/// Rules 28: why an alert cleared when nothing that withdrew it said so: as its kind says.
+fn cleared_by_kind(kind: &str, issue: bool) -> &'static str {
+    match kind {
+        "lost_link" | "silent_long" => "the vehicle is heard again, or its loss is confirmed",
+        "may_be_running" | "ack_timeout" | "task_failed" | "left_task" | "not_moving" => "its order moved on (done, replaced or ended)",
+        "damaged" => "the vehicle no longer reports damage",
+        _ if issue => "automation withdrew it: its cause ended, or its time to show passed",
+        _ => "its condition ended",
+    }
+}
+
 /// Rules 28: a control an alert offers that acts on what it is about
 /// (`POST /api/alerts/{id}/{control}`).
 fn alert_control(alert: &str, control: &str, label: String, why: &str) -> Value {
@@ -212,6 +227,13 @@ impl Decision {
             return "weather";
         }
         down_cause(d.how)
+    }
+
+    /// Rules 28: why an alert about `id`'s subject is withdrawn, for its `cleared` record.
+    pub(super) fn note_cleared(&self, id: &str, why: String) {
+        if self.rules.alert_controls() {
+            self.rt().controls.clear_why.insert(super::alerts::subject(id).to_string(), why);
+        }
     }
 
     /// Rules 25.
@@ -1073,8 +1095,15 @@ impl Decision {
     /// `POST /api/vehicles/{uid}/{act}`: the person's choice for a vehicle that waits for them
     /// (`deliver`: on to its drop, round any area ahead; `hold`: it stays (held short until the
     /// area is gone, or on the ground for the recovery crew); `home`: back to its base with what it
-    /// carries, not a try). Logged as `operator.action` `vehicle.<act>`.
+    /// carries, not a try). Logged as `operator.action` `vehicle.<act>`. The tests' (no card).
+    #[cfg(test)]
     pub async fn vehicle_action(&self, by: &Actor, uid: crate::vehicle::Uid, act: &str, note: Option<&str>) -> Result<Value, DecisionError> {
+        self.vehicle_action_from(by, uid, act, note, &super::CardOf::default()).await
+    }
+
+    /// The person's choice for a vehicle that waits for them, perhaps taken from an alert's card
+    /// (rules 28: its record then names the alert).
+    pub async fn vehicle_action_from(&self, by: &Actor, uid: crate::vehicle::Uid, act: &str, note: Option<&str>, card: &super::CardOf) -> Result<Value, DecisionError> {
         if !self.r25() {
             return Err(DecisionError::new(409, format!("these decision rules take no vehicle action (rules {})", fleetmesh_decide::FAULT_DECISIONS_SINCE)));
         }
@@ -1090,8 +1119,14 @@ impl Decision {
         if waits.is_none() && !landed {
             return Err(DecisionError::new(409, format!("{}: nothing waits for you on it", self.callsign_of(&u))));
         }
-        let detail = json!({ "uid": u.as_str(), "callsign": self.callsign_of(&u), "waited": waits.unwrap_or("landed_away"), "note": note }).to_string();
+        let mut detail = json!({ "uid": u.as_str(), "callsign": self.callsign_of(&u), "waited": waits.unwrap_or("landed_away"), "note": note });
+        if self.rules.alert_controls() && card.alert.is_some() {
+            detail["alert"] = json!(card.alert);
+            detail["control"] = json!(card.control.as_deref().unwrap_or(act));
+        }
+        let detail = detail.to_string();
         self.record_action(by, &format!("vehicle.{act}"), &detail)?;
+
         let now = self.clock.now();
         let parcel = job.as_ref().and_then(|j| j.parcel.clone());
         {
@@ -1100,6 +1135,10 @@ impl Decision {
             let keys: Vec<String> = rt.issues.keys().filter(|k| (k.starts_with("keepout:") && k.ends_with(&prefix)) || **k == format!("landed:{u}")).cloned().collect();
             for k in keys {
                 rt.issues.remove(&k);
+                // rules 28: why its card goes, for the record
+                if self.rules.alert_controls() {
+                    rt.controls.clear_why.insert(k, format!("{} chose {act}", by.operator()));
+                }
             }
         }
         match act {
@@ -1178,6 +1217,9 @@ impl Decision {
         let now = self.clock.now();
         let u = duid(a.uid);
         let r28 = self.rules.alert_controls();
+        if r28 {
+            self.note_cleared(id, format!("{} took {control}", by.operator()));
+        }
         match (a.kind, control) {
             // rules 28: the loops that did not close (`responses.rs`)
             ("delivery_failed", "order_again") if r28 => {
@@ -1454,6 +1496,19 @@ impl Decision {
                 _ => true,
             }
         });
+        // rules 28: a control taken from the card names it in the person's record
+        if self.rules.alert_controls() {
+            for c in out.iter_mut() {
+                let path = c["path"].as_str().unwrap_or_default();
+                if path == "/api/plays" || path.starts_with("/api/vehicles/") {
+                    let cid = c["id"].clone();
+                    if let Some(b) = c["body"].as_object_mut() {
+                        b.insert("alert".into(), json!(a.id));
+                        b.insert("control".into(), cid);
+                    }
+                }
+            }
+        }
         // rules 28: a parcel at risk a courier can save is a decision too, as is every alert that
         // offers a control (ALERT_CONTROLS_SINCE)
         if super::alerts::DECISION_KINDS.contains(&a.kind) || (a.kind == super::signals::AT_RISK && !out.is_empty()) || (self.rules.alert_controls() && !out.is_empty()) {
@@ -1518,6 +1573,12 @@ impl Decision {
                 );
             }
         }
+        if self.rules.alert_controls() {
+            let mut rt = self.rt();
+            for a in raised.iter().filter(|a| a.issue.is_some()) {
+                rt.controls.logged_issue.insert(a.id.clone());
+            }
+        }
         for a in raised {
             let uid = (a.uid != 0).then(|| duid(a.uid));
             let detail = format!("alert {} raised: {}", a.kind, a.issue.as_ref().map_or(a.detail.as_str(), |i| i.problem.as_str()));
@@ -1530,6 +1591,17 @@ impl Decision {
             );
         }
         for (id, kind) in cleared {
+            // rules 28: why, as what withdrew it said, else as its kind says
+            if self.rules.alert_controls() {
+                let why = {
+                    let mut rt = self.rt();
+                    let subject = super::alerts::subject(&id).to_string();
+                    let issue = rt.controls.logged_issue.remove(&id);
+                    rt.controls.clear_why.remove(&subject).unwrap_or_else(|| cleared_by_kind(kind, issue).to_string())
+                };
+                self.log_delivery("alert", None, None, &format!("alert {kind} cleared: {why}"), json!({ "phase": "cleared", "id": id, "kind": kind, "t_s": el, "why": why }));
+                continue;
+            }
             self.log_delivery("alert", None, None, &format!("alert {kind} cleared"), json!({ "phase": "cleared", "id": id, "kind": kind, "t_s": el }));
         }
     }

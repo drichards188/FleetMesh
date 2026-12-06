@@ -259,6 +259,9 @@ impl Decision {
             let had = rt.controls.at_risk.remove(parcel).is_some();
             rt.issues.remove(&at_risk_id(parcel));
             rt.controls.severity.remove(&at_risk_id(parcel));
+            if self.rules.alert_controls() {
+                rt.controls.clear_why.insert(at_risk_id(parcel), format!("no longer at risk: {why}"));
+            }
             had
         };
         if had {

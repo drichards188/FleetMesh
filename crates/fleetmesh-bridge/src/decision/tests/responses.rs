@@ -100,3 +100,39 @@ async fn a_play_whose_time_ran_out_is_raised_again_and_adopted_again_from_its_ca
     assert!(left > 3600, "{left}");
     r.replays();
 }
+
+/// Rules 28: the record names the card a control was taken from, says why an alert cleared, and
+/// keeps every vehicle's release and batches (null where the fleet file names none).
+#[tokio::test(start_paused = true)]
+async fn the_record_names_the_card_says_why_an_alert_cleared_and_keeps_each_vehicles_batches() {
+    let r = rig();
+    r.vehicle(9, Firmware::Copter, "delivery_drone", (LAT, LON));
+    sleep(Duration::from_millis(500)).await;
+    r.d.raise("return:9".into(), issue("return_failed", "9"));
+    let land = {
+        let inbox = r.d.inbox_json();
+        inbox["alerts"].as_array().expect("alerts").iter().find(|a| a["id"] == "return:9").expect("card")["controls"][0].clone()
+    };
+    assert_eq!((land["id"].as_str(), land["method"].as_str()), (Some("land"), Some("POST")));
+    r.d.log_alerts(&r.d.current_alerts());
+    r.d.alert_control(&op1(), "return:9", "home", ControlBody::default()).await.expect("home");
+    r.d.log_alerts(&r.d.current_alerts());
+    let cleared: Vec<serde_json::Value> = r
+        .log
+        .text()
+        .lines()
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .filter(|e| e["kind"] == "alert" && e["data"]["phase"] == "cleared")
+        .collect();
+    assert!(cleared.iter().any(|e| e["data"]["id"] == "return:9" && e["data"]["why"] == "op-1 took home"), "{cleared:?}");
+    // a play taken from a card names it
+    let ask = PlayAsk { kind: PlayKind::GroundStop, hub: "hub-presidio".into(), codes: vec![], limits: PlayLimits::default(), except_priority: Some(3), for_s: Some(60), lift: None, recall: false, area: None, scope: None, to: None };
+    let play = r.d.adopt_play(&op1(), ask).expect("adopted");
+    let card = crate::decision::CardOf { alert: None, incident: Some("link@hub-presidio".into()), control: Some("ground_stop".into()) };
+    r.d.card_action(&op1(), &card, serde_json::json!({ "play": play["id"] }));
+    assert_eq!(actions(&r, "incident.ground_stop"), 1);
+    let fleet = serde_json::to_value(r.d.fleet_identity()).expect("json");
+    let nine = &fleet["9"];
+    assert!(["release", "airframe_batch", "pack_batch"].iter().all(|k| nine.get(*k).is_some()), "{nine}");
+    r.replays();
+}

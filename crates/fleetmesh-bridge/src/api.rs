@@ -516,7 +516,14 @@ async fn plays_list(State(app): State<App>) -> Response {
 /// "min_battery_pct"}, "except_priority": 3, "for_s": s, "lift": "wind"}`. A person's act: the
 /// operator's own session, as an approval.
 async fn plays_adopt(State(app): State<App>, headers: HeaderMap, body: Bytes) -> Response {
-    let ask = match serde_json::from_slice::<crate::decision::plays::PlayAsk>(&body) {
+    let mut v = match serde_json::from_slice::<Value>(&body) {
+        Ok(v) => v,
+        Err(e) => return error(StatusCode::UNPROCESSABLE_ENTITY, format!("a play: {e}")),
+    };
+    // rules 28: the card it was taken from (an alert's or a pattern's control), named in the
+    // person's record
+    let card = crate::decision::CardOf::take(&mut v);
+    let ask = match serde_json::from_value::<crate::decision::plays::PlayAsk>(v) {
         Ok(a) => a,
         Err(e) => return error(StatusCode::UNPROCESSABLE_ENTITY, format!("a play: {e}")),
     };
@@ -525,7 +532,10 @@ async fn plays_adopt(State(app): State<App>, headers: HeaderMap, body: Bytes) ->
         Err(e) => return decision_error(e),
     };
     match app.decision.adopt_play(&op, ask) {
-        Ok(v) => Json(v).into_response(),
+        Ok(v) => {
+            app.decision.card_action(&op, &card, json!({ "play": v["id"] }));
+            Json(v).into_response()
+        }
         Err(e) => decision_error(e),
     }
 }
@@ -548,6 +558,11 @@ async fn plays_lift(State(app): State<App>, Path(id): Path<u64>, headers: Header
 struct ActionNote {
     #[serde(default)]
     note: Option<String>,
+    /// Rules 28: the alert whose card it was taken from, and the control
+    #[serde(default)]
+    alert: Option<String>,
+    #[serde(default)]
+    control: Option<String>,
 }
 
 /// `POST /api/vehicles/{uid}/{deliver|hold|home}` (rules 25): a person's choice for a vehicle that
@@ -566,7 +581,8 @@ async fn vehicle_action(State(app): State<App>, Path((uid, action)): Path<(crate
         Ok(op) => op,
         Err(e) => return decision_error(e),
     };
-    match app.decision.vehicle_action(&op, uid, &action, note.note.as_deref()).await {
+    let card = crate::decision::CardOf { alert: note.alert.clone(), incident: None, control: note.control.clone() };
+    match app.decision.vehicle_action_from(&op, uid, &action, note.note.as_deref(), &card).await {
         Ok(v) => Json(v).into_response(),
         Err(e) => decision_error(e),
     }
