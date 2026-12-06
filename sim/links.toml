@@ -74,8 +74,17 @@
 # for Plane, 2-120 s for Copter, Rover and Blimp, not enforced). PX4 ships 10 s
 # (COM_DL_LOSS_T).
 #
+# A delivery aircraft carries its whole mission and the link only supervises it, so a short loss
+# does not abort a delivery: it flies on, and takes its contingency (here RTL) only after a longer
+# one, 30 to 60 s. ArduPilot does that with the timer: FS_OPTIONS stays 0 (sim/params/copter.parm;
+# bit 1, continue in AUTO, alone would never act, and a drone holding over a drop point would wait
+# there for a release the bridge cannot send until its battery failsafe), and the timer is 30 s for
+# the delivery fleet's links (cellular, los; judgement, the low end of that range). The draws of
+# link losses in harbour-city-day (10 to 40 s) then mostly ride through.
+#
 #   profile         lost_link_s  basis
-#   los             5            ArduPilot default; a LOS radio that goes quiet is out of range
+#   cellular        30           the delivery fleet's main link (judgement, above)
+#   los             30           the delivery plane's main link, the drone's backup (judgement, above)
 #   mesh            10           GUESS: a relay mesh reroutes in seconds; PX4's default
 #   tether          5            ArduSub default (FS_GCS_TIMEOUT); a cable doesn't fade
 #   satcom (GEO)    120          GUESS: rain fade, beam switches and the antenna masked in a
@@ -205,7 +214,7 @@ antenna_m = 0
 # Crissy Field: tens of metres) still blocks.
 terrain = "ramp"
 terrain_ramp_m = 20
-lost_link_s = 5            # ArduPilot's default (table above)
+lost_link_s = 30           # judgement: fly on through a short loss (table above)
 failover_loss = 0.5        # first draft (same as cellular)
 failover_window_s = 3      # first draft
 failover_hold_s = 10       # first draft
@@ -243,7 +252,7 @@ gs_antenna_m = 30          # first draft: a tower or rooftop site
 antenna_m = 1.5
 terrain = "ramp"           # first draft, as for los
 terrain_ramp_m = 20
-lost_link_s = 10           # first draft
+lost_link_s = 30           # judgement: fly on through a short loss (table above)
 # Failover to the vehicle's backup_link (sim/platforms.toml), automatic and on the vehicle's
 # side. These are the first-draft defaults, shown here so they can be overridden per link
 # class: move to the backup when this link is unavailable (out of coverage, above its height

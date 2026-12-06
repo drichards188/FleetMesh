@@ -390,6 +390,37 @@ gap_hold_s = 30.0
 release_wait_s = 30.0
 car_hold_s = 60.0                           # for the fleet-side hold-then-RTL timer (not built yet)
 
+# The plan expected of the delivery fleet on its cellular link (sim/links.toml `lost_link_s` 30:
+# a short loss does not abort a delivery; RTL only after 30 s). A rover's timer adds FS_TIMEOUT's
+# 1.5 s. A boat's (31.5) and a plane's on its LOS radio (30) are in their kinds' defaults already.
+[rules.delivery.lost_link.platform.delivery_drone]
+action = "rtl"
+timer_s = [30.0]
+
+[rules.delivery.lost_link.platform.delivery_car]
+action = "rtl"
+timer_s = [31.5]
+
+[rules.delivery.lost_link.platform.robotaxi]
+action = "rtl"
+timer_s = [31.5]
+
+[rules.delivery.lost_link.platform.semi]
+action = "rtl"
+timer_s = [31.5]
+
+[rules.delivery.lost_link.platform.drayage_truck]
+action = "rtl"
+timer_s = [31.5]
+
+[rules.delivery.lost_link.platform.autonomous_truck]
+action = "rtl"
+timer_s = [31.5]
+
+[rules.delivery.lost_link.platform.bus]
+action = "rtl"
+timer_s = [31.5]
+
 [rules.delivery.reroute]
 auto_added_pct = 25.0
 join_m = 150.0
