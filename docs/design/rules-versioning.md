@@ -322,6 +322,15 @@ between two hubs: a parcel put on a trip while it loads (half `[couriers] van_ha
 and the next trip opens no sooner than `[couriers] van_gather_s` (900 s) after the last; the
 bridge's, its key logged from rules 30 (`policy.couriers.van_gather_s`, policy schema 13).
 
+Rules 31 (2026-12-07, disruptions.md section 8.12), one named constant for each part.
+`OFFICER_KEEPS_DECISIONS_SINCE`: a decision for the person (the decision alerts of
+eval/measure/important.toml, each from its severity: `officer::PERSON_DECISIONS`) is never the
+watch officer's to settle: a policy whose `[officer.handle] alerts` names a kind that is always one,
+or whose turn-down codes name a code of `[risk] codes`, does not load, and replay flags a log of
+rules 31 that carries one (`Policy::officer_keeps_decisions`, asked under the log's version); an
+alert of a kind settled below a severity goes to the person at once at or above it, the officer's
+advice after (`officer::can_settle`, so `route_under`); the engine's.
+
 Replay
 flags a log whose version is older than a
 marker it contains (an event that

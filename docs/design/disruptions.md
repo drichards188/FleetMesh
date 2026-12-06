@@ -1169,3 +1169,20 @@ van's handling (the other half is at the far end); a parcel put on it while it l
 ready with its first; one after waits for the next trip, which opens no sooner than `van_gather_s`
 (900 s, a judgement: a shuttle between depots runs every 15 to 30 minutes, and this van's round
 trip is about 25) after the last. On that seed the second parcel rides the first van: one trip.
+
+### 8.12 Rules 31: from what happened to a response that helps (2026-12-07)
+
+The second audit of the officer chain (2026-12-06, logs/audits/audit2-report.md) followed each
+happening to the control that answers it and found the chain broken in ten places. Each part below
+closes one, by a named constant of rules 31.
+
+**A decision for the person is never the officer's** (`OFFICER_KEEPS_DECISIONS_SINCE`). The
+policy's `[officer.handle] alerts` listed what the officer may settle and nothing bounded it: a
+variant that listed `vehicle_down`, `pack_suspect`, `landed_away` and `hub_weather` had the officer
+settle every one, and replay reproduced it. Now the decision alerts of eval/measure/important.toml,
+each from its severity (`officer::PERSON_DECISIONS`, checked against that file by a test), are the
+person's whatever a policy says: a policy that names a kind that is always one, or a turn-down code
+of the risk matrix's marginal band, does not load, and replay flags a rules 31 log that carries one.
+A kind raised below its severity as a notice (a parcel at risk no courier can save, an order
+nothing confirmed whose vehicle is only silent) may still be the officer's there; at or above it,
+it goes to the person at once with the officer's advice after.

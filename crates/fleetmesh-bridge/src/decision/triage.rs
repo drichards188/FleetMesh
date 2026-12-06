@@ -413,6 +413,10 @@ impl Triage {
                 if r.input.class != ItemClass::Alert || !p.handle.alerts.contains(&r.input.kind) {
                     return Err(format!("the policy does not let the officer handle a {} ([officer.handle] alerts: {:?}); escalate it", r.input.kind, p.handle.alerts));
                 }
+                // rules 31: a decision for the person is never the officer's, whatever the policy says
+                if rules.officer_keeps_decisions() && fleetmesh_decide::officer::is_person_decision(&r.input.kind, r.input.severity.as_deref()) {
+                    return Err(format!("a {} {} alert is a decision for the person: escalate it with your advice", r.input.severity.as_deref().unwrap_or(""), r.input.kind));
+                }
             }
             Verdict::TurnedDown => {
                 let t = &p.handle.turn_down;

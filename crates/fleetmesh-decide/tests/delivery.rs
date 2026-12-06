@@ -3006,6 +3006,28 @@ mod plays {
         assert!(!RulesConfig { rules_version: fleetmesh_decide::RETURN_EXPIRED_AGAIN_SINCE - 1, ..RulesConfig::default() }.return_expired_again());
     }
 
+    /// Rules 31 (OFFICER_KEEPS_DECISIONS_SINCE): a logged policy that lets the officer settle a
+    /// decision for the person is flagged under rules 31, and not under rules 30, which allowed it;
+    /// such a file does not load.
+    #[test]
+    fn rules_31_refuses_a_policy_that_gives_the_officer_the_persons_decisions() {
+        let r = Rig::new();
+        r.replays();
+        let settle = |text: &str| text.replacen("\"handle\":{\"alerts\":[", "\"handle\":{\"alerts\":[\"vehicle_down\",", 1);
+        let text = settle(&r.log.text());
+        assert_ne!(text, r.log.text(), "the logged policy names what the officer handles");
+        let flagged = |t: &str| super::replay_any(t).mismatches.iter().any(|m| m.what.contains("settle a decision for the person"));
+        assert!(flagged(&text), "rules 31 flags it");
+        let old = text.replacen(
+            &format!("\"rules_version\":{}", fleetmesh_decide::RULES_VERSION),
+            &format!("\"rules_version\":{}", fleetmesh_decide::OFFICER_KEEPS_DECISIONS_SINCE - 1),
+            1,
+        );
+        assert!(!flagged(&old), "rules 30 allowed it");
+        let file = std::fs::read_to_string(root().join("sim/policy.toml")).expect("policy").replacen("alerts = [\"drop_not_clear\"", "alerts = [\"hub_weather\", \"drop_not_clear\"", 1);
+        assert!(Policy::from_toml(&file).expect_err("refused").to_string().contains("decision for the person"));
+    }
+
     /// Rules 28 (SILENT_SIGNALS_SINCE): the bridge's signals for what went silent; the policy logs
     /// its `[alerts]` figures (the standing ones where the file has none) from rules 28 only, a log
     /// under it replays clean, and the same log given a rules 27 header is found by its marker.

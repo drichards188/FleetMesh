@@ -161,7 +161,63 @@ pub const DISPATCHER: &str = "dispatcher";
 /// Order kinds the officer may never turn down: withdrawing one can raise a vehicle's exposure.
 pub const SAFETY_KINDS: [&str; 5] = ["land_now", "abort", "return_to_hub", "hold", "rtl"];
 
+/// Rules 31 ([`crate::rules::OFFICER_KEEPS_DECISIONS_SINCE`]): the alerts that are a decision for
+/// the person, as eval/measure/important.toml's `[class.decision_alert]` names them (version 2):
+/// (its kind, the severity from which it is one, whether the kind is also raised below that
+/// severity, as a notice). The officer may advise on each, never settle one; a kind raised below
+/// its severity (a parcel at risk no courier can save, an order nothing confirmed whose vehicle is
+/// only silent) is a notice there, and may be the officer's.
+pub const PERSON_DECISIONS: [(&str, &str, bool); 12] = [
+    ("vehicle_down", "high", false),
+    ("hub_outage", "high", false),
+    ("restriction_ahead", "high", false),
+    ("landed_away", "high", false),
+    ("hub_weather", "high", false),
+    ("pack_suspect", "high", false),
+    ("return_failed", "medium", false),
+    ("may_be_running", "high", true),
+    ("silent_long", "high", false),
+    ("spoof_suspected", "high", false),
+    ("parcel_at_risk", "high", true),
+    ("play_expired", "medium", false),
+];
+
+/// A severity's rank (high above medium above info); an unknown one ranks lowest.
+fn severity_rank(s: &str) -> u8 {
+    match s {
+        "high" => 3,
+        "medium" => 2,
+        "info" => 1,
+        _ => 0,
+    }
+}
+
+/// Rules 31: whether an alert of `kind` at `severity` (none: its kind's lowest) is a decision for
+/// the person ([`PERSON_DECISIONS`]).
+pub fn is_person_decision(kind: &str, severity: Option<&str>) -> bool {
+    PERSON_DECISIONS.iter().any(|(k, floor, below)| *k == kind && (!below || severity.is_some_and(|s| severity_rank(s) >= severity_rank(floor))))
+}
+
 impl OfficerPolicy {
+    /// Rules 31 ([`crate::rules::OFFICER_KEEPS_DECISIONS_SINCE`]): a policy may not give the officer
+    /// a decision that is the person's: an alert kind that is always one ([`PERSON_DECISIONS`]) in
+    /// `[officer.handle] alerts`, or a turn-down code of the risk matrix's marginal band (`risk_codes`,
+    /// the policy's `[risk] codes`: an order held only there is the policy's default answer, or a
+    /// person's stop). Checked under the rules a run decides by, and by replay under the log's.
+    pub fn keeps_decisions(&self, risk_codes: &[String]) -> Result<(), String> {
+        if let Some((k, floor, _)) = PERSON_DECISIONS.iter().find(|(k, _, below)| !below && self.handle.alerts.iter().any(|a| a == k)) {
+            return Err(format!(
+                "officer.handle.alerts: {k} is a decision for the person from {floor} (eval/measure/important.toml): the officer may advise on it, never settle it"
+            ));
+        }
+        if let Some(c) = self.handle.turn_down.codes.iter().find(|c| risk_codes.contains(c)) {
+            return Err(format!(
+                "officer.handle.turn_down.codes: {c} is a marginal-band code of the risk matrix: an order held there is the policy's default answer or a person's stop, never the officer's to turn down"
+            ));
+        }
+        Ok(())
+    }
+
     /// The bounds a policy file must meet ([`crate::Policy::validate`]).
     pub fn validate(&self) -> Result<(), String> {
         if self.agent.trim().is_empty() {
@@ -243,7 +299,8 @@ fn is_false(b: &bool) -> bool {
 /// dispatcher withdraw an order it may turn down), rather than only pass it on.
 pub fn can_settle(p: &OfficerPolicy, item: &TriageInput, rules: &crate::rules::RulesConfig) -> bool {
     match item.class {
-        ItemClass::Alert => p.handle.alerts.contains(&item.kind),
+        // rules 31: never a decision for the person, whatever the policy lists
+        ItemClass::Alert => p.handle.alerts.contains(&item.kind) && !(rules.officer_keeps_decisions() && is_person_decision(&item.kind, item.severity.as_deref())),
         ItemClass::Held => {
             let t = &p.handle.turn_down;
             item.agent.as_deref() == Some(DISPATCHER) && t.kinds.contains(&item.kind) && !SAFETY_KINDS.contains(&item.kind.as_str()) && t.allows_codes(&item.codes, rules)
@@ -380,6 +437,49 @@ mod tests {
         let logged = serde_json::to_value(route_under(&p, &failed, now, &r28)).expect("json");
         assert_eq!(logged["advise"], true);
         assert!(serde_json::to_value(route(&p, &failed, now)).expect("json").get("advise").is_none(), "older logs unchanged");
+    }
+
+    /// Rules 31 (OFFICER_KEEPS_DECISIONS_SINCE): a policy that lets the officer settle a decision
+    /// for the person fails; one of a kind settled below its severity is the person's at it.
+    #[test]
+    fn the_officer_never_settles_a_decision_for_the_person_from_rules_31() {
+        let mut p = policy();
+        p.validate().expect("the drafts' own");
+        p.keeps_decisions(&[]).expect("no decision listed");
+        p.handle.alerts.extend(["vehicle_down".to_string(), "parcel_at_risk".to_string()]);
+        assert!(p.keeps_decisions(&[]).expect_err("vehicle_down").contains("decision for the person"));
+        p.handle.alerts.retain(|k| k != "vehicle_down");
+        p.keeps_decisions(&[]).expect("a parcel at risk is a notice below high");
+        let marginal = vec!["WX_GUST_LIMIT_MARGINAL".to_string()];
+        let mut q = p.clone();
+        q.handle.turn_down.codes.push("WX_GUST_LIMIT_MARGINAL".into());
+        assert!(q.keeps_decisions(&marginal).expect_err("a marginal code").contains("risk matrix"));
+        let now = Time::from_secs(1000);
+        let r31 = crate::rules::RulesConfig::default();
+        let r30 = crate::rules::RulesConfig { rules_version: crate::rules::OFFICER_KEEPS_DECISIONS_SINCE - 1, ..r31.clone() };
+        let high = alert("parcel_at_risk", "high");
+        assert!(matches!(route_under(&p, &high, now, &r31), Route::Person { advise: true, .. }), "a harm parcel at risk is the person's");
+        assert!(matches!(route_under(&p, &high, now, &r30), Route::Officer { .. }), "rules 30 let the officer settle it");
+        assert!(matches!(route_under(&p, &alert("parcel_at_risk", "medium"), now, &r31), Route::Officer { .. }), "below high, a notice");
+        assert!(is_person_decision("return_failed", Some("medium")) && !is_person_decision("may_be_running", Some("medium")));
+    }
+
+    /// The table is eval/measure/important.toml's, which the measures freeze: the decision alerts
+    /// and their severities, and the safety orders.
+    #[test]
+    fn the_person_decisions_are_the_measures_important_calls() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../eval/measure/important.toml");
+        let text = std::fs::read_to_string(path).expect("important.toml");
+        let t: toml::Table = toml::from_str(&text).expect("toml");
+        let alerts = t["class"]["decision_alert"]["alerts"].as_table().expect("alerts");
+        let mut want: Vec<(String, String)> = alerts.iter().map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_string())).collect();
+        let mut have: Vec<(String, String)> = PERSON_DECISIONS.iter().map(|(k, f, _)| (k.to_string(), f.to_string())).collect();
+        want.sort();
+        have.sort();
+        assert_eq!(have, want, "PERSON_DECISIONS against important.toml [class.decision_alert]");
+        for k in t["class"]["safety_order"]["kinds"].as_array().expect("kinds") {
+            assert!(SAFETY_KINDS.contains(&k.as_str().unwrap_or_default()), "{k} a safety order the officer may turn down");
+        }
     }
 
     #[test]

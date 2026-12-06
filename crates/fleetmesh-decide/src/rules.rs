@@ -289,7 +289,7 @@ pub enum UnknownEndurance {
 /// with the rules it was produced under. `run.started` records it. FleetMesh starts at 1;
 /// new behaviour is gated on a named `*_SINCE` constant set to the version that adds it
 /// (never a literal), and replay is taught the same gate in the same change.
-pub const RULES_VERSION: u32 = TOUCHDOWN_SINCE;
+pub const RULES_VERSION: u32 = OFFICER_KEEPS_DECISIONS_SINCE;
 
 /// Rules 2: delivery points are approved ahead of time and a person is asked only about an
 /// exception (docs/DECISIONS.md, 2026-11-25, "Routine deliveries need no person"). A drop zone
@@ -1153,6 +1153,20 @@ pub const RETURN_EXPIRED_AGAIN_SINCE: u32 = 30;
 /// from rules 30 (policy schema 13).
 pub const VAN_GATHER_SINCE: u32 = 30;
 
+/// Rules 31: a policy cannot give the watch officer a decision that is the person's. `[officer.handle]
+/// alerts` listed what the officer may settle and nothing bounded it: a policy that listed
+/// `vehicle_down`, `pack_suspect`, `landed_away` and `hub_weather` there had every one settled by
+/// the officer, and replay reproduced it (the officer-chain audit of 2026-12-06, finding 15). From
+/// rules 31 the decisions for the person (the decision alerts of eval/measure/important.toml, each
+/// from its severity: [`crate::officer::PERSON_DECISIONS`]) are never the officer's to settle: a
+/// policy whose `[officer.handle] alerts` names a kind that is always one, or whose turn-down codes
+/// name a code of the risk matrix's marginal band (an order there is the policy's default or a
+/// person's stop), fails validation and so does not load, and replay flags a log of rules 31 that
+/// carries one; an alert of a kind the officer may settle below a severity (a parcel at risk, an
+/// order nothing confirmed) goes to the person at once at or above it, the officer's advice after.
+/// The engine's (`officer::route_under`, replayed).
+pub const OFFICER_KEEPS_DECISIONS_SINCE: u32 = 31;
+
 /// Rules 28: how far from the order's points a visibility sample still counts, m: the weather
 /// grid's spacing (sim/scenarios' `[terrain]`, about a kilometre), so the cell an order crosses is
 /// read and no other.
@@ -1602,6 +1616,12 @@ impl RulesConfig {
     /// ([`RETURN_EXPIRED_AGAIN_SINCE`]).
     pub fn return_expired_again(&self) -> bool {
         self.at_least(RETURN_EXPIRED_AGAIN_SINCE)
+    }
+
+    /// Rules 31: whether a decision for the person is never the officer's to settle
+    /// ([`OFFICER_KEEPS_DECISIONS_SINCE`]).
+    pub fn officer_keeps_decisions(&self) -> bool {
+        self.at_least(OFFICER_KEEPS_DECISIONS_SINCE)
     }
 }
 

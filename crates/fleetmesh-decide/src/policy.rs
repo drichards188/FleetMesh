@@ -530,7 +530,18 @@ impl Policy {
         // written out so a run logs what it decided under
         p.rules.silent.get_or_insert_with(crate::silent::SilentRules::default);
         p.validate()?;
+        p.officer_keeps_decisions()?;
         Ok(p)
+    }
+
+    /// Rules 31 ([`crate::rules::OFFICER_KEEPS_DECISIONS_SINCE`]): under its own rules version, the
+    /// policy gives the watch officer no decision that is the person's
+    /// ([`crate::officer::OfficerPolicy::keeps_decisions`]). Apart from [`Policy::validate`] because
+    /// replay asks it under the log's version, not this build's.
+    pub fn officer_keeps_decisions(&self) -> Result<(), PolicyError> {
+        let (Some(o), true) = (&self.officer, self.rules.officer_keeps_decisions()) else { return Ok(()) };
+        let risk = self.risk.as_ref().map(|r| r.codes.clone()).unwrap_or_default();
+        o.keeps_decisions(&risk).map_err(PolicyError::Invalid)
     }
 
     /// The policy as a run deciding under its own rules version logs it in `run.started` and

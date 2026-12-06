@@ -1276,6 +1276,18 @@ fn replay_inner<S: AsRef<str>>(
                 // recompute with the rules the log was produced under
                 let mut p = p.clone();
                 p.rules.rules_version = version;
+                // rules 31: a policy that gives the officer a decision for the person is refused
+                // under the rules the log was produced under (no run of them could have loaded it)
+                if let Err(why) = p.officer_keeps_decisions() {
+                    bad(
+                        &mut r,
+                        e,
+                        None,
+                        "logged policy lets the watch officer settle a decision for the person",
+                        why.to_string(),
+                        format!("refused from rules {}", crate::rules::OFFICER_KEEPS_DECISIONS_SINCE),
+                    );
+                }
                 // rules 2: a key its version did not have (a newer log given an older header)
                 if !p.rules.at_least(crate::rules::STANDING_APPROVALS_SINCE)
                     && p.rules.delivery.as_ref().is_some_and(|d| d.dropzone.standing_approvals.is_some())
