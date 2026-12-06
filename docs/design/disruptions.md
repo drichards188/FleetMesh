@@ -901,6 +901,15 @@ harbour-city-day seed 21 at one site twelve parcels (97.5 $ of the 143 $ lost) e
 dispatcher now waits `hold_retry_s` and proposes it again, as after a refusal for the vehicle's
 navigation.
 
+**A closure round a downed vehicle keeps the hubs' departures clear** (`CLOSURE_CLEARS_HUBS_SINCE`).
+Rules 26 sized the offered closure to keep every hub's landing zone out, but the geofence rule keeps
+a route its buffer (30 m for an aircraft, plus the fix's accuracy) from a no-go, so a closure
+reaching within that of a hub refused the hub's departures and returns whose first or last leg
+passed it, each a final refusal: on harbour-city-day seed 21 the careful person's closures round a
+downed drone by hub-marina failed 16 parcels. The offer now leaves the aircraft buffer and 20 m
+(`CLOSURE_HUB_MARGIN_M`, a judgement) clear of every hub's landing zone, and is not offered if that
+leaves less than 50 m.
+
 **Our own drone in a link gap is not traffic** (`OWN_IN_GAPS_SINCE`; the audit's B1, the "ghost"
 non-cooperative tracks). The cause was the bridge's: the tracker drops sensors' detections of our
 own vehicles against where the bridge knows them, if that is under five seconds old, and in a

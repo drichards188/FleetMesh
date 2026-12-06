@@ -44,6 +44,9 @@ pub const CLOSURE_OFFER_M: f64 = 300.0;
 /// Rules 26: the narrowest closure offered (one that would have to be narrower to keep a hub out is
 /// not offered: the vehicle came down at the hub).
 pub const CLOSURE_MIN_M: f64 = 50.0;
+/// Rules 28 ([`fleetmesh_decide::CLOSURE_CLEARS_HUBS_SINCE`]): what an offered closure leaves clear
+/// of a hub's landing zone beyond the geofence's aircraft buffer, m (the fix's accuracy, a judgement).
+pub const CLOSURE_HUB_MARGIN_M: f64 = 20.0;
 /// A ground courier's speed through the city, m/s (a bike courier, about 16 km/h), and the time it
 /// takes to come to the hub and take a parcel, s: first-draft planning figures.
 pub const COURIER_MPS: f64 = 4.5;
@@ -1363,7 +1366,14 @@ impl Decision {
                         return CLOSURE_OFFER_M;
                     }
                     let p = LonLat::new(lon, lat);
-                    self.places.hubs.values().map(|h| haversine_m(p, h.at()) - h.radius_m).fold(CLOSURE_OFFER_M, f64::min)
+                    // rules 28: and the hubs' departures and returns, which keep the geofence's
+                    // buffer from a no-go
+                    let clear = if self.rules.closure_clears_hubs() {
+                        self.rules.delivery_rules().geofence.buffer_m.get(fleetmesh_decide::Domain::Air) + CLOSURE_HUB_MARGIN_M
+                    } else {
+                        0.0
+                    };
+                    self.places.hubs.values().map(|h| haversine_m(p, h.at()) - h.radius_m - clear).fold(CLOSURE_OFFER_M, f64::min)
                 });
                 if let (Some((lat, lon)), Some(r)) = (at, radius)
                     && r >= CLOSURE_MIN_M

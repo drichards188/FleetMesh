@@ -2910,6 +2910,9 @@ mod plays {
         // STALE_FACTS_WAIT_SINCE is the bridge's: a refusal only for facts too old to judge is waited out
         assert!(RulesConfig::default().stale_facts_wait());
         assert!(!RulesConfig { rules_version: fleetmesh_decide::STALE_FACTS_WAIT_SINCE - 1, ..RulesConfig::default() }.stale_facts_wait());
+        // CLOSURE_CLEARS_HUBS_SINCE is the bridge's: an offered closure keeps hubs' departures clear
+        assert!(RulesConfig::default().closure_clears_hubs());
+        assert!(!RulesConfig { rules_version: fleetmesh_decide::CLOSURE_CLEARS_HUBS_SINCE - 1, ..RulesConfig::default() }.closure_clears_hubs());
         // ZONE_TURN_YIELD_SINCE is the bridge's: a parcel a plan could not place yields its zone's turn
         assert!(RulesConfig::default().at_least(fleetmesh_decide::ZONE_TURN_YIELD_SINCE));
         // LANDED_STATE_SINCE is the bridge's: an aircraft's own land detector decides landed_away

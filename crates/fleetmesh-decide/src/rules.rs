@@ -939,6 +939,16 @@ pub const QUEUE_BEHIND_SINCE: u32 = 28;
 /// again, as it does after a refusal for the vehicle's navigation. The bridge's.
 pub const STALE_FACTS_WAIT_SINCE: u32 = 28;
 
+/// Rules 28: the closure offered round where a vehicle came down keeps every hub's departures
+/// clear, not only its landing zone. Rules 26 sized it to keep each hub's landing zone out; the
+/// geofence rule keeps a route its buffer (30 m for an aircraft, plus the fix's accuracy) from a
+/// no-go, so a closure reaching to within that of a hub refused that hub's departures and returns
+/// whose first or last leg passed it, each a final refusal: on harbour-city-day seed 21 the careful
+/// person's closures round a downed drone by hub-marina (179 m and 300 m) failed 16 parcels. From rules 28 the
+/// offer also leaves the aircraft buffer and `CLOSURE_HUB_MARGIN_M` (20 m) clear of every hub's
+/// landing zone. The bridge's (what a card offers).
+pub const CLOSURE_CLEARS_HUBS_SINCE: u32 = 28;
+
 /// Rules 28: how far from the order's points a visibility sample still counts, m: the weather
 /// grid's spacing (sim/scenarios' `[terrain]`, about a kilometre), so the cell an order crosses is
 /// read and no other.
@@ -1286,6 +1296,12 @@ impl RulesConfig {
     /// ([`STALE_FACTS_WAIT_SINCE`]).
     pub fn stale_facts_wait(&self) -> bool {
         self.at_least(STALE_FACTS_WAIT_SINCE)
+    }
+
+    /// Rules 28: whether a closure offered round a downed vehicle keeps hubs' departures clear
+    /// ([`CLOSURE_CLEARS_HUBS_SINCE`]).
+    pub fn closure_clears_hubs(&self) -> bool {
+        self.at_least(CLOSURE_CLEARS_HUBS_SINCE)
     }
 }
 

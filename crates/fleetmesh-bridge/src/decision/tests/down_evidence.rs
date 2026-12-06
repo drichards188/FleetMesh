@@ -138,3 +138,32 @@ async fn a_stand_down_ends_by_inspection_and_widens_only_on_a_second_down() {
     assert!(second["body"].get("for_s").is_none());
     r.replays();
 }
+
+/// Rules 28 (`CLOSURE_CLEARS_HUBS_SINCE`): the closure offered round a downed vehicle leaves the
+/// geofence's aircraft buffer and a margin clear of every hub's landing zone, so the hub's own
+/// departures are not refused for it; one that cannot is not offered.
+#[tokio::test(start_paused = true)]
+async fn a_closure_round_a_downed_drone_keeps_the_hubs_departures_clear() {
+    let r = rig();
+    let h = r.d.places.hubs["hub-presidio"].clone();
+    let clear = r.d.rules.delivery_rules().geofence.buffer_m.get(fleetmesh_decide::Domain::Air) + crate::decision::controls::CLOSURE_HUB_MARGIN_M;
+    let near = fleetmesh_decide::geo::offset(h.at(), 0.0, h.radius_m + 90.0);
+    let far = fleetmesh_decide::geo::offset(h.at(), 0.0, h.radius_m + 290.0);
+    for (u, at) in [(7, near), (8, far)] {
+        r.vehicle(u, Firmware::Copter, "delivery_drone", (h.lat, h.lon));
+        sleep(Duration::from_millis(200)).await;
+        let cell = r.world.vehicles().into_iter().find(|c| c.uid == u).expect("vehicle");
+        cell.write(|v| v.damage = Some(crate::vehicle::DamageReport { mobility: true, since: 1.0, last: 1.0, how: Some(crate::vehicle::DISARMED_ALOFT_HOW), at: Some((at.lat, at.lon)), ..Default::default() }));
+    }
+    r.d.disruption_step(fleetmesh_decide::Clock::now(&r.clock));
+    let inbox = r.d.inbox_json();
+    let closure = |id: &str| {
+        let card = inbox["alerts"].as_array().expect("alerts").iter().find(|a| a["id"] == id).cloned().unwrap_or_else(|| panic!("{id}: {inbox}"));
+        card["controls"].as_array().into_iter().flatten().find(|c| c["id"] == "closure").map(|c| c["body"]["area"]["radius_m"].as_f64().expect("radius"))
+    };
+    // 90 m outside the landing zone: under rules 26 a 90 m closure, now under the 50 m least
+    assert!(90.0 - clear < crate::decision::controls::CLOSURE_MIN_M);
+    assert_eq!(closure("down:7"), None, "not offered: it would reach the hub's departures");
+    let r8 = closure("down:8").expect("offered");
+    assert!(r8 <= 290.0 - clear + 1.0, "{r8}");
+}
