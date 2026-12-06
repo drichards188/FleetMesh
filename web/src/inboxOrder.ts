@@ -66,6 +66,11 @@ export const DECISION_ALERTS: Record<string, 'high' | 'medium'> = {
   hub_weather: 'high',
   // rules 26: a pack whose voltage disagrees with its gauge (pull its pack batch)
   pack_suspect: 'high',
+  // rules 28: an urgent or medical parcel about to be late (raised high only when its lateness
+  // is a harm: tell whoever waits, or order it another way), and a protective play that ran out
+  // of time with no one lifting it (eval/measure/important.toml version 2)
+  parcel_at_risk: 'high',
+  play_expired: 'medium',
 }
 
 /** An alert as the Inbox weighs it: its kind and severity, and whether its vehicle is on the

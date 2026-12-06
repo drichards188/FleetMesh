@@ -94,7 +94,7 @@ Every alert kind, and what it is (`get_policy` says which you may settle):
   with the vehicle's own dead reckoning: it is stopped and must be found by other means; its card
   offers `hold`, kept stopped whatever its fix says until the person releases it, then
   `release`); `play_expired` (a play's time ran out before anyone lifted it: say whether what it
-  guarded against still stands; its card offers `adopt_again`); `aground` (a boat in water shallower than its draft); `nav_wait` (an order has waited
+  guarded against still stands; its card offers `adopt_again`); `aground` (a boat in water shallower than its draft: it stays there until the tide floats it; its card offers `tow`, a tow boat that brings it to its dock in about 30 minutes); `nav_wait` (an order has waited
   minutes for a trusted position: whether to bring it home or land it instead is theirs);
   `traffic_picture_degraded` and `traffic_broadcast_disagrees` (the traffic picture itself is in
   doubt); `path_crosses_land`; and the decisions below (`restriction_ahead`, `landed_away`,
@@ -255,7 +255,8 @@ What fits each pattern family (`family`):
   order with the pattern named; a spoof (`spoof_suspected`) in it is still escalated with its own
   advice: where the vehicle really is.
 - `energy`, `airspace`: no play; turn down what the policy lets you, naming the pattern.
-- `landed away`, `aground`: no play; each is the person's, by why it happened.
+- `landed away`, `aground`: no play; each is the person's, by why it happened (a boat aground: its
+  own `tow`).
 - `link` (lost links at one hub, as a tower's outage gives): no play as a rule. Those out come home
   on their own failsafes, and the checks already hold a departure the link cannot carry (a `LINK_*`
   hold, the person's). Its card offers a ground stop of the hub's departures, which stands until
@@ -310,6 +311,9 @@ kind and the control's `body` as `control`. You never take one yourself.
   control id in square brackets on line 1 ("Keep it for the recovery crew: its pack set it down
   [hold]"). A `landed_away` whose `cause` is `battery` was set down by its pack: flown again on
   that pack it may come down on the way.
+- A boat `aground` (and, offered too, a boat held for a suspect fix): recommend `tow` for one
+  aground ("Call a tow: aground, it stays there until the tide floats it [tow]"). A boat held
+  afloat for a suspect fix is stopped and safe where it is: a tow for it is the person's call.
 - A `vehicle_down`'s `cause` is read from the evidence before the autopilot's words: `pack` (its
   battery failsafe acted, or its pack read low for its gauge: pull its pack batch), `weather` (the
   gust where it came down was over its platform's soft limit: bring the hub's drones home until

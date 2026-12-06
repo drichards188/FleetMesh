@@ -231,6 +231,9 @@ FAKE_ALERT_RULES: tuple[dict, ...] = (
      "line": "Keep it stopped until it is found by other means: its fix disagrees with its own reckoning"},
     {"kinds": ("return_failed",), "controls": ("land",),
      "line": "Land it where it is: its return failed three times and it hovers on its pack meanwhile"},
+    # rules 29: a boat aground is brought to its dock by a tow (about 30 minutes)
+    {"kinds": ("aground",), "controls": ("tow",),
+     "line": "Call a tow: aground, it stays there until the tide floats it"},
 )
 FAKE_ALERT_WHY = "{line}\n- fake officer: its rule for {kind} alerts, from the alert's facts alone"
 

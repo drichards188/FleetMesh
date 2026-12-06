@@ -126,6 +126,13 @@ ack = true
 reason = "its position cannot be trusted: keep it stopped"
 
 [[alert]]
+name = "aground"
+kinds = ["aground"]
+controls = ["tow"]
+ack = true
+reason = "a boat aground: call a tow to bring it to its dock"
+
+[[alert]]
 name = "return-failed"
 kinds = ["return_failed"]
 controls = ["land"]

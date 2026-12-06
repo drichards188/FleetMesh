@@ -237,6 +237,18 @@ controls = ["hold"]
 ack = true
 reason = "its position cannot be trusted: keep it stopped until it is found by other means"
 
+# A boat aground (rules 29's `tow`): it stays on the shoal until the tide floats it, and floated it
+# drifts with nobody sure where; a tow boat brings it, and what it carries, to its dock in about
+# 30 minutes. The tow is priced with the grounding (sim/costs.toml [aground]), so calling it adds
+# nothing the grounding has not already cost. Not called for a boat held for a suspect fix: that
+# one is afloat and stopped, and a tow called for it would arrive after the run.
+[[alert]]
+name = "aground"
+kinds = ["aground"]
+controls = ["tow"]
+ack = true
+reason = "a boat aground stays there until the tide floats it: call a tow to bring it to its dock"
+
 # A return automation stopped trying after three failures (rules 28's `land` and `home`): it
 # hovers where it is on its pack meanwhile, and the same return tried again would likely fail for
 # the same reason. Land it under this person's own order and send a crew.
