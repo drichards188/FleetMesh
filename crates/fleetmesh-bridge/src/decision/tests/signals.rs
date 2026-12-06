@@ -130,3 +130,28 @@ async fn from_rules_29_a_pack_charged_in_place_is_told_its_charger_is_on() {
         assert!(report.ok(), "rules {version}: replay mismatches: {:?}", report.mismatches);
     }
 }
+
+/// Rules 30 (`OWN_FAILSAFE_LEFT_SINCE`): a vehicle its own battery failsafe flies to a home at a hub,
+/// or lands where it is, is one the watch on vehicles waiting in the air leaves to it; one whose
+/// mission the bridge runs, or whose home is at no hub, is not.
+#[tokio::test(start_paused = true)]
+async fn a_vehicle_flying_its_battery_failsafe_to_a_hub_is_left_to_it() {
+    let r = rig();
+    r.vehicle(8, Firmware::Copter, "delivery_drone", HUB);
+    sleep(Duration::from_millis(500)).await;
+    let uid = fleetmesh_decide::Uid::new("8");
+    let cell = r.world.vehicles().into_iter().find(|c| c.uid == 8).expect("8");
+    cell.write(|v| {
+        v.mode = Some("RTL".into());
+        v.home = Some(HUB);
+    });
+    assert!(!r.d.own_failsafe_has(&uid), "no failsafe has acted: not its own");
+    cell.write(|v| v.battery_failsafe = Some(1.0));
+    assert!(r.d.own_failsafe_has(&uid), "RTL to a home at a hub");
+    cell.write(|v| v.home = Some((37.70, -122.30)));
+    assert!(!r.d.own_failsafe_has(&uid), "RTL to a home at no hub");
+    cell.write(|v| v.mode = Some("LAND".into()));
+    assert!(r.d.own_failsafe_has(&uid), "landing where it is");
+    cell.write(|v| v.mode = Some("AUTO".into()));
+    assert!(!r.d.own_failsafe_has(&uid), "the bridge's mission");
+}

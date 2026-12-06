@@ -1062,3 +1062,12 @@ judgement). ArduPilot takes the command armed and in the air, and its RTL, batte
 failsafes go to home; the stand-ins take it the same way. Rally points at the hubs were the other
 way (ArduPilot's RTL goes to the nearest of them or home); the stand-ins' RTL does not read them,
 and a rally point nearest the vehicle is not always the hub it was sent to, so home it is.
+
+**A vehicle on its own failsafe is left to it** (`OWN_FAILSAFE_LEFT_SINCE`). The bridge's watch
+on vehicles waiting in the air (rules 28) brought home any one short of energy, including one its
+battery failsafe already flew: DRONE 11, in RTL over Pier 39, was ordered home to Marina Green and
+its RTL broken off for the bridge's mission. Now a vehicle whose battery failsafe has acted and
+that flies it to a home within a hub's catchment (RTL and its kin), or lands where it is (LAND and
+its kin), is not ordered anywhere by that watch; its return job ends once it is on the ground at a
+hub, as rules 28 says. One whose mission the bridge runs, or whose home is at no hub, is watched as
+before.

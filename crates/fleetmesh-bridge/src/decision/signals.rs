@@ -423,6 +423,26 @@ impl Decision {
 
     // ---- vehicles waiting in the air -------------------------------------------------------
 
+    /// Rules 30 ([`fleetmesh_decide::OWN_FAILSAFE_LEFT_SINCE`]): whether `uid`'s own battery
+    /// failsafe has acted and flies it somewhere sensible: its return (RTL, SMART_RTL, QRTL,
+    /// AUTO_RTL) to a home within a hub's catchment (a return moves its home to its hub from rules
+    /// 30), or its landing where it is (LAND, QLAND, AUTOLAND).
+    pub(super) fn own_failsafe_has(&self, uid: &DUid) -> bool {
+        if !self.battery_failsafe(uid) {
+            return false;
+        }
+        let Some(b) = bridge_uid(uid) else { return false };
+        let Some((mode, home)) = self.world.vehicles().into_iter().find(|c| c.uid == b).map(|c| c.read(|v| (v.mode.clone(), v.home))) else {
+            return false;
+        };
+        let at_hub = |(lat, lon): (f64, f64)| self.places.nearest_hub(LonLat::new(lon, lat)).is_some_and(|(h, d)| d <= super::delivery_rt::hub_catchment(h.radius_m));
+        match mode.as_deref() {
+            Some("LAND" | "QLAND" | "AUTOLAND") => true,
+            Some("RTL" | "SMART_RTL" | "QRTL" | "AUTO_RTL") => home.is_some_and(at_hub),
+            _ => false,
+        }
+    }
+
     /// Rules 28: every vehicle of ours waiting in the air (its job waits, for the person or for
     /// what automation waits out, and it is not one of the hub's arrival holds, which look after
     /// their own energy) is checked against its energy: one whose spare above its reserve and its
@@ -449,6 +469,11 @@ impl Decision {
             let Some(b) = bridge_uid(&uid) else { continue };
             let airborne = self.world.vehicles().into_iter().find(|c| c.uid == b).is_some_and(|c| c.read(|v| v.airborne() && v.damage.is_none()));
             if !airborne || self.rt().controls.air_short.contains(&uid) {
+                continue;
+            }
+            // rules 30: one its own battery failsafe takes to a hub, or lands where it is, is left
+            // to it (ordered home, its RTL was broken off for a hub farther than the one it was over)
+            if self.rules.own_failsafe_left() && self.own_failsafe_has(&uid) {
                 continue;
             }
             let Some(home) = self.home_hub(&uid, None) else { continue };

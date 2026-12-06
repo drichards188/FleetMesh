@@ -2967,6 +2967,9 @@ mod plays {
         // HOME_AT_HUB_SINCE is the bridge's: a return to a hub moves the vehicle's home there
         assert!(RulesConfig::default().home_at_hub());
         assert!(!RulesConfig { rules_version: fleetmesh_decide::HOME_AT_HUB_SINCE - 1, ..RulesConfig::default() }.home_at_hub());
+        // OWN_FAILSAFE_LEFT_SINCE is the bridge's: a vehicle flying its battery failsafe home is left to it
+        assert!(RulesConfig::default().own_failsafe_left());
+        assert!(!RulesConfig { rules_version: fleetmesh_decide::OWN_FAILSAFE_LEFT_SINCE - 1, ..RulesConfig::default() }.own_failsafe_left());
     }
 
     /// Rules 28 (SILENT_SIGNALS_SINCE): the bridge's signals for what went silent; the policy logs

@@ -1050,6 +1050,17 @@ pub const TOUCHDOWN_SINCE: u32 = 30;
 /// way (rally points, the other way, the stand-ins' RTL does not read). The bridge's.
 pub const HOME_AT_HUB_SINCE: u32 = 30;
 
+/// Rules 30: a vehicle its own battery failsafe takes to a hub, or lands where it is, is left to it.
+/// The bridge's watch on vehicles waiting in the air (rules 28) brought home any one short of
+/// energy, including one already flying its failsafe: on harbour-city seed 21 (careful) DRONE 11,
+/// in RTL on its battery failsafe over Pier 39 at 3,912 s, was ordered home to Marina Green
+/// 1.7 km away ("short of energy while waiting in the air"), its RTL broken off for the bridge's
+/// mission, and came down short at 4,121 s. From rules 30 a vehicle whose battery failsafe has
+/// acted and that flies it (RTL, SMART_RTL, QRTL or AUTO_RTL to a home within a hub's catchment,
+/// or LAND, QLAND or AUTOLAND) is not ordered anywhere by that watch; its return job ends as
+/// rules 28 says once it is on the ground at a hub. The bridge's.
+pub const OWN_FAILSAFE_LEFT_SINCE: u32 = 30;
+
 /// Rules 28: how far from the order's points a visibility sample still counts, m: the weather
 /// grid's spacing (sim/scenarios' `[terrain]`, about a kilometre), so the cell an order crosses is
 /// read and no other.
@@ -1457,6 +1468,12 @@ impl RulesConfig {
     /// Rules 30: whether a return to a hub moves the vehicle's home there ([`HOME_AT_HUB_SINCE`]).
     pub fn home_at_hub(&self) -> bool {
         self.at_least(HOME_AT_HUB_SINCE)
+    }
+
+    /// Rules 30: whether a vehicle its own battery failsafe takes somewhere sensible is left to it
+    /// ([`OWN_FAILSAFE_LEFT_SINCE`]).
+    pub fn own_failsafe_left(&self) -> bool {
+        self.at_least(OWN_FAILSAFE_LEFT_SINCE)
     }
 }
 
