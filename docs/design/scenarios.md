@@ -94,13 +94,13 @@ ordinary hour is ordinary and the lateness that trouble causes is measured where
 
 | at | event | effect |
 | --- | --- | --- |
-| 60 s | `restriction` tr-street-fair, no_go, polygon over Marina Green, 1800 s | routes crossing it need reroutes; keep-out monitor proposes them |
+| 60 s | the street fair: a `restricted` area over Marina Green in `areas/harbour-city.geojson`, valid 15:01 to 15:31 UTC on 15 June | routes crossing it are refused `GEOFENCE_RESTRICTED` and need a way round. Until 2026-12-07 it was dated 14 June, a day neither hour that reads it runs on, and no check met it |
 | 360 s | `dropzone.occupied` at dz-fort-mason-3 (a crowd), 240 s | a delivery to that zone finds it occupied |
 | 660 s | cellular congestion, circle 1.2 km around Pier 39, extra loss 5%, 40 ms, 600 s | link degraded for vehicles there; some drones fail over to LOS |
 | 960 s | tower outage: Fort Mason tower `cut` for 300 s | vehicles near it lose cellular; failover to the backup |
 | 1460 s | GNSS degraded in the urban canyon near Fisherman's Wharf, 240 s | positions less accurate there; navigation trust degrades |
-| 2100 s | one drone's battery fact stops reporting (stand-in fault) | `ENERGY_BATTERY_UNKNOWN` holds for it |
-| 2400 s | low tide at a boat dock (tidewater supplies the level) | `TIDE_DOCK_LEVEL` or `TIDE_SHALLOW` holds on the Angel Island dock |
+| 2100 s | (planned, not in events.toml) one drone's battery fact stops reporting | `ENERGY_BATTERY_UNKNOWN` holds for it |
+| 2400 s | (planned, not in events.toml) low tide at a boat dock | `TIDE_DOCK_LEVEL` or `TIDE_SHALLOW` holds on the Angel Island dock |
 
 **Expected operator decisions** (the table `reference.toml` encodes; correct answers in bold).
 The generator makes many more items; these are the scripted ones the error measures use.
