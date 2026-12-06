@@ -756,3 +756,24 @@ each part has its own named constant (rules-versioning.md) and is the bridge's u
   A `landed_away`'s cause (`battery`, `failsafe`) is fixed when it is raised, so its field and
   its words agree after a swap. The `down` record's `over_people` is true or false (false: not
   within 60 m of a hub or drop point; a road or a crowd the bridge does not know is not in it).
+
+**A control that changes the outcome, and loops that close** (`ALERT_CONTROLS_SINCE`; the audit's
+A2 and B4). Each control is `POST /api/alerts/{id}/{control}`, logged as `operator.action`
+`alert.<control>` naming the alert, and every alert that offers one also offers "Seen" (`ack`):
+
+| alert | control | what it does |
+|---|---|---|
+| `delivery_failed` | `order_again` | the parcel is made up again at its hub, ready at once with fresh tries (a parcel lost with its vehicle too); delivered later, it counts as delivered late |
+| `return_failed` | `land`, `home` | the person's own land-now order where it is (decided as any order: a landing away from a hub is theirs to authorise), or its return proposed afresh |
+| `spoof_suspected` | `hold`, then `release` | kept stopped: the dispatcher sends it nothing and its job waits, whatever its fix says meanwhile (a card `spoof_held:<uid>` stays until released); released, automation has it again once its position is trusted |
+| `play_expired` (new) | `adopt_again` | a play whose time ran out (not lifted) is raised again, to the person; the same play from now |
+| a pattern of lost links at one hub (`link`, a tower's outage) | `ground_stop` | departures stop until the person lifts it; those out come home on their own failsafes |
+
+The loops: a `restriction_ahead` card closes once its vehicle no longer waits on the area (a
+recall or a stand-down took it home, or its job is over), so its `home` no longer answers 409; a
+person's own closure holds each vehicle flying into it and then sends it round, without a card of
+its own, when its drop point is outside the closure (the closure's purpose is routes planned round
+it), and raises a card only for one whose drop point is inside; an alert id with `#` (a revised
+outage) is escaped in its controls' paths (from `SILENT_SIGNALS_SINCE`). A stand-down lasts up to
+`[plays] stand_down_max_s` (86400 s: a fault's stand-down lasts until its vehicles are inspected,
+which in any run means until a person lifts it), and a stand-down adopted without a time takes it.

@@ -108,6 +108,10 @@ pub struct ControlsState {
     /// each one landed away did (`battery`, `failsafe`), fixed when it was raised.
     pub down_causes: BTreeMap<DUid, &'static str>,
     pub landed_causes: BTreeMap<DUid, &'static str>,
+    /// Rules 28: the plays whose time ran out, by their alert's id (adopted again from it), and the
+    /// vehicles a person keeps stopped, their position suspect.
+    pub expired_plays: BTreeMap<String, Play>,
+    pub spoof_held: BTreeSet<DUid>,
 }
 
 /// Rules 26: the notional pack every platform here carries (crates/fleetmesh-standins battery.rs,
@@ -139,6 +143,12 @@ pub struct ControlBody {
 /// An alert id as one segment of a request's path: `#` (a revised outage's `hub:<hub>#<n>`, a
 /// round), `%`, `/`, `?` and spaces escaped, so the id reaches the bridge whole (under rules 27 the
 /// `#` cut the path and an ack of a revised outage answered 404).
+/// Rules 28: a control an alert offers that acts on what it is about
+/// (`POST /api/alerts/{id}/{control}`).
+fn alert_control(alert: &str, control: &str, label: String, why: &str) -> Value {
+    json!({ "id": control, "label": label, "why": why, "method": "POST", "path": format!("/api/alerts/{}/{control}", path_segment(alert)), "body": {} })
+}
+
 pub fn path_segment(id: &str) -> String {
     let mut out = String::with_capacity(id.len());
     for c in id.chars() {
@@ -274,6 +284,10 @@ impl Decision {
         self.sync_closures(now);
         self.end_diverts();
         self.sweep_diverts(now);
+        // rules 28: a card held short of an area whose vehicle a recall took home closes
+        if self.rules.alert_controls() {
+            self.settle_keepout_cards();
+        }
         self.step_couriers(now);
         self.watch_hub_weather(now);
         self.moot_landings();
@@ -467,7 +481,12 @@ impl Decision {
         if !self.r25() {
             return BTreeSet::new();
         }
-        self.plays_in_force().into_iter().filter(|p| p.kind == PlayKind::StandDown).flat_map(|p| p.uids).collect()
+        let mut out: BTreeSet<DUid> = self.plays_in_force().into_iter().filter(|p| p.kind == PlayKind::StandDown).flat_map(|p| p.uids).collect();
+        // rules 28: a vehicle a person keeps stopped, its position suspect, takes no trip either
+        if self.rules.alert_controls() {
+            out.extend(self.rt().controls.spoof_held.iter().cloned());
+        }
+        out
     }
 
     /// A play of rules 25 adopted: it acts at once.
@@ -892,7 +911,7 @@ impl Decision {
 
     /// Rules 26: whether the drop point of the parcel a vehicle carries is inside the area of a
     /// `keepout:<area>:<uid>` alert.
-    fn drop_inside_area(&self, uid: &DUid, alert_id: &str) -> bool {
+    pub(super) fn drop_inside_area(&self, uid: &DUid, alert_id: &str) -> bool {
         let Some(aid) = alert_id.strip_prefix("keepout:").and_then(|r| r.rsplit_once(':')).map(|(a, _)| a.to_string()) else { return false };
         let rt = self.rt();
         let Some(area) = rt.restrictions.iter().find(|(x, _, _)| *x == aid).map(|(_, _, a)| a.clone()) else { return false };
@@ -1153,7 +1172,39 @@ impl Decision {
             return Err(DecisionError::new(404, format!("no alert {id} now")));
         };
         let now = self.clock.now();
+        let u = duid(a.uid);
+        let r28 = self.rules.alert_controls();
         match (a.kind, control) {
+            // rules 28: the loops that did not close (`responses.rs`)
+            ("delivery_failed", "order_again") if r28 => {
+                let p = id.strip_prefix("delivery:").unwrap_or(id).to_string();
+                let out = self.order_again(by, id, &p, now)?;
+                self.publish();
+                Ok(out)
+            }
+            ("return_failed", "land" | "home") if r28 => {
+                let out = self.after_return_failed(by, id, &u, control, now).await?;
+                self.publish();
+                Ok(out)
+            }
+            ("spoof_suspected", "hold" | "release") if r28 => {
+                let out = self.spoof_control(by, id, &u, control, now)?;
+                self.publish();
+                Ok(out)
+            }
+            (super::responses::PLAY_EXPIRED, "adopt_again") if r28 => {
+                let Some(p) = self.rt().controls.expired_plays.get(id).cloned() else {
+                    return Err(DecisionError::new(404, format!("no expired play {id}")));
+                };
+                let again = self.play_again_body(&p);
+                let ask: super::plays::PlayAsk = serde_json::from_value(again.clone()).map_err(|e| DecisionError::new(422, format!("the play again: {e}")))?;
+                let detail = json!({ "alert": id, "kind": a.kind, "control": control, "play": p.id, "body": again, "note": body.note }).to_string();
+                self.record_action(by, "alert.adopt_again", &detail)?;
+                let out = self.adopt_play(by, ask)?;
+                self.settle_play_expired();
+                self.publish();
+                Ok(json!({ "alert": id, "control": control, "play": out }))
+            }
             (super::signals::AT_RISK, "courier") => {
                 let own = id.strip_prefix("at_risk:").unwrap_or(id).to_string();
                 let asked = if body.parcels.is_empty() { vec![own] } else { body.parcels.clone() };
@@ -1343,6 +1394,27 @@ impl Decision {
                 out.push(vehicle("home", "Fly it home", "back to its base with what it carries (not a try)"));
                 out.push(vehicle("hold", "Keep it for the recovery crew", "it stays where it is; what it carries waits with it"));
             }
+            // rules 28: the controls that change these alerts' outcomes (`responses.rs`)
+            "delivery_failed" if self.rules.alert_controls() => {
+                let p = a.id.strip_prefix("delivery:").unwrap_or_default();
+                if self.rt().parcels.get(p).is_some_and(|r| r.state == super::delivery_rt::PState::Failed) {
+                    out.push(alert_control(&a.id, "order_again", format!("Order {p} again"), "it is made up again at its hub and offered at once, with fresh tries (a new trip's cost)"));
+                }
+            }
+            "return_failed" if self.rules.alert_controls() => {
+                out.push(alert_control(&a.id, "land", "Land it where it is".into(), "your own land-now order, decided as any order is (a landing away from a hub is yours to authorise)"));
+                out.push(alert_control(&a.id, "home", "Try its return again".into(), "the dispatcher proposes its return to a hub afresh"));
+            }
+            "spoof_suspected" if self.rules.alert_controls() => {
+                if self.rt().controls.spoof_held.contains(&u) {
+                    out.push(alert_control(&a.id, "release", "Release it".into(), "automation has it again once its position is trusted (you confirmed where it is)"));
+                } else {
+                    out.push(alert_control(&a.id, "hold", "Keep it stopped until you release it".into(), "the dispatcher sends it nothing and its job waits, whatever its fix says meanwhile"));
+                }
+            }
+            super::responses::PLAY_EXPIRED if self.rules.alert_controls() => {
+                out.push(alert_control(&a.id, "adopt_again", "Adopt it again".into(), "the same play, from now, for its full time again"));
+            }
             // rules 28: a parcel a ground courier can still bring in time
             super::signals::AT_RISK => {
                 let p = a.id.strip_prefix("at_risk:").unwrap_or_default().to_string();
@@ -1378,8 +1450,9 @@ impl Decision {
                 _ => true,
             }
         });
-        // rules 28: a parcel at risk a courier can save is a decision too
-        if super::alerts::DECISION_KINDS.contains(&a.kind) || (a.kind == super::signals::AT_RISK && !out.is_empty()) {
+        // rules 28: a parcel at risk a courier can save is a decision too, as is every alert that
+        // offers a control (ALERT_CONTROLS_SINCE)
+        if super::alerts::DECISION_KINDS.contains(&a.kind) || (a.kind == super::signals::AT_RISK && !out.is_empty()) || (self.rules.alert_controls() && !out.is_empty()) {
             let id = if self.rules.silent_signals() { path_segment(&a.id) } else { a.id.clone() };
             out.push(json!({ "id": "ack", "label": "Seen: no action", "why": "you have read it and act no further", "method": "POST", "path": format!("/api/alerts/{id}/ack"), "body": {} }));
         }

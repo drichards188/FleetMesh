@@ -486,6 +486,13 @@ impl Policy {
         {
             p.visibility_as_group = None;
         }
+        // rules 28: a stand-down's own longest life, a key older rules never had (theirs lasted
+        // `max_s`, as every play)
+        if !self.rules.at_least(crate::rules::ALERT_CONTROLS_SINCE)
+            && let Some(p) = self.plays.as_mut()
+        {
+            p.stand_down_max_s = None;
+        }
         // rules 25: the console's settings, which older rules never had
         if !self.rules.at_least(crate::rules::FAULT_DECISIONS_SINCE) {
             self.console = None;

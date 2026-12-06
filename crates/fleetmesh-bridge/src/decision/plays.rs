@@ -144,7 +144,9 @@ impl Decision {
         let play = {
             let mut guard = self.lock();
             let core = &mut *guard;
-            let max_s = core.engine.policy().plays.as_ref().map_or(3600, |p| p.max_s);
+            // rules 28: a stand-down lasts up to its own limit (until its vehicles are inspected)
+            let stand_down = ask.kind == PlayKind::StandDown && self.rules.alert_controls();
+            let max_s = core.engine.policy().plays.as_ref().map_or(3600, |p| if stand_down { p.stand_down_max_s.unwrap_or(p.max_s) } else { p.max_s });
             let req = PlayRequest {
                 kind: ask.kind,
                 hub: ask.hub.clone(),
@@ -229,8 +231,20 @@ impl Decision {
         if !self.rules.at_least(fleetmesh_decide::PLAYS_SINCE) {
             return;
         }
-        if let Err(e) = self.lock().engine.expire_plays() {
-            eprintln!("decision: plays: {e}");
+        let before = if self.rules.alert_controls() { self.lock().engine.plays_not_ended() } else { Vec::new() };
+        // (the decision lock let go before an expired play is raised: raising logs under it)
+        let expired = self.lock().engine.expire_plays();
+        match expired {
+            Ok(ended) => {
+                // rules 28: a play whose time ran out is raised again: what it held may need it still
+                for p in before.into_iter().filter(|p| ended.contains(&p.id)) {
+                    self.raise_play_expired(p);
+                }
+            }
+            Err(e) => eprintln!("decision: plays: {e}"),
+        }
+        if self.rules.alert_controls() {
+            self.settle_play_expired();
         }
         let in_force: Vec<u64> = self.plays_in_force().iter().map(|p| p.id).collect();
         let lifts: Vec<(u64, PlayLift)> = {

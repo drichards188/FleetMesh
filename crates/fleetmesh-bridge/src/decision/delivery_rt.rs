@@ -1328,7 +1328,7 @@ pub struct Runtime {
     /// Rules 18: the hubs a ground stop held at the last step.
     stopped: BTreeSet<String>,
     /// Returns to a hub that ended short of it in a row, by vehicle (a failed upload is tried again).
-    return_failures: BTreeMap<DUid, u32>,
+    pub(super) return_failures: BTreeMap<DUid, u32>,
     /// Rules 3: the vehicles automation is keeping clear of other traffic (on the ground, or held
     /// under way), and what for.
     pub traffic_waits: BTreeMap<DUid, TrafficWait>,
@@ -2692,6 +2692,22 @@ impl Decision {
                     let end = self.order_end("deliver", uid, id, state, now);
                     if let Some(r) = self.rt().parcels.get_mut(&p) {
                         r.ended(end);
+                    }
+                    // rules 28: held short only of the person's own closures, its drop outside
+                    // them: it goes round, as their closure planned (no card, not a try)
+                    if self.round_own_closures(uid) {
+                        if let Some(j) = self.rt().jobs.get_mut(uid) {
+                            j.intent = None;
+                            j.not_before_ms = now.0;
+                        }
+                        self.log_delivery(
+                            "wait",
+                            Some(uid),
+                            Some(&p),
+                            &format!("{uid} goes round the person's closure ahead with {p} aboard: not a try"),
+                            json!({ "waits": "none", "why": "own_closure", "round": true }),
+                        );
+                        return;
                     }
                     if let Some(j) = self.rt().jobs.get_mut(uid) {
                         j.intent = None;
@@ -5962,7 +5978,7 @@ impl Decision {
 
     /// An issue that lasts while its cause does: raised (and logged) the first time, kept quietly
     /// after, shown until `tail_ms` after the last time it was kept.
-    fn keep_issue(&self, id: String, mut issue: Issue, tail_ms: i64, now: Time) {
+    pub(super) fn keep_issue(&self, id: String, mut issue: Issue, tail_ms: i64, now: Time) {
         issue.until_ms = Some(now.0 + tail_ms);
         let first = self.rt().issues.get(&id).map(|i| i.at_wall_s);
         match first {

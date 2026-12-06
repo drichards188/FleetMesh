@@ -233,7 +233,13 @@ policy grows `[alerts]` (schema 12), dropped under older rules and found by its 
 `DOWN_EVIDENCE_SINCE`: a disarm across a link gap is read from the altitude after the gap, a
 heartbeat's emergency is a vehicle down and never landed away, and a down's cause (`pack`,
 `weather`, else its words) is fixed when raised with the remedy that fits; the bridge's, logged by
-value (the `down` record's `cause` and `over_people`).
+value (the `down` record's `cause` and `over_people`). `ALERT_CONTROLS_SINCE`: every alert offers
+a control that changes its outcome (a failed parcel ordered again, a failed return landed or
+retried, a suspect vehicle held and released, an expired play raised again and adopted again, a
+lost-link pattern's ground stop), a card held short of an area closes once a recall took its
+vehicle home, a person's own closure sends round it vehicles whose drop is outside it, and a
+stand-down lasts up to `[plays] stand_down_max_s`, a policy key dropped under older rules and
+found by its marker (`policy.plays.stand_down_max_s`).
 Replay
 flags a log whose version is older than a
 marker it contains (an event that

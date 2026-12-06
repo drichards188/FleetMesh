@@ -78,10 +78,13 @@ Every alert kind, and what it is (`get_policy` says which you may settle):
   `parcel_at_risk` when its card offers no control (nothing can bring the parcel in time any
   more: say so; the customer may be told).
 - The person's, passed on with your advice: `return_failed` (automation has stopped bringing the
-  vehicle home: where it goes is theirs); `may_be_running` (an order the vehicle never confirmed
-  may still be running: what it is doing is unknown); `spoof_suspected` (a healthy-looking fix
-  that disagrees with the vehicle's own dead reckoning: it is stopped and must be found by other
-  means); `aground` (a boat in water shallower than its draft); `nav_wait` (an order has waited
+  vehicle home: where it goes is theirs; its card offers `land`, where it is, and `home`, its
+  return tried again); `may_be_running` (an order the vehicle never confirmed may still be
+  running: what it is doing is unknown); `spoof_suspected` (a healthy-looking fix that disagrees
+  with the vehicle's own dead reckoning: it is stopped and must be found by other means; its card
+  offers `hold`, kept stopped whatever its fix says until the person releases it, then
+  `release`); `play_expired` (a play's time ran out before anyone lifted it: say whether what it
+  guarded against still stands; its card offers `adopt_again`); `aground` (a boat in water shallower than its draft); `nav_wait` (an order has waited
   minutes for a trusted position: whether to bring it home or land it instead is theirs);
   `traffic_picture_degraded` and `traffic_broadcast_disagrees` (the traffic picture itself is in
   doubt); `path_crosses_land`; and the decisions below (`restriction_ahead`, `landed_away`,
@@ -113,7 +116,8 @@ or will miss its due time, for a parcel whose lateness is harm (`get_parcels`: i
 or a `class` such as a medical emergency), is a harm to someone outside the fleet, and whether to
 order it again another way is the person's: escalate it, line 1 naming the parcel and the way it
 could still go ("Order again: the medical parcel, by drone; the car's route to it is cut"). Look up the
-parcel before you settle any `delivery_failed`.
+parcel before you settle any `delivery_failed`. Its card offers `order_again` (made up again at its
+hub with fresh tries): name it in square brackets on line 1 when you recommend it ("[order_again]").
 
 **What waiting costs.** A held order about a priced parcel carries its `stake` (`get_inbox`; your
 update shows its line after "at stake:", and `get_parcels` gives each parcel's `job` the same
@@ -237,6 +241,8 @@ What fits each pattern family (`family`):
   advice: where the vehicle really is.
 - `energy`, `airspace`: no play; turn down what the policy lets you, naming the pattern.
 - `landed away`, `aground`: no play; each is the person's, by why it happened.
+- `link` (lost links at one hub, as a tower's outage gives): its card's ground stop of the hub's
+  departures until the links are back; those out come home on their own failsafes.
 - `commitments` (parcels at risk at one hub): no play; its card's courier control, when the stakes
   are worth it (above); otherwise settle the notices and say the pattern once in your summary.
 

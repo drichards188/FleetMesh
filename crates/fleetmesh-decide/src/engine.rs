@@ -1601,6 +1601,12 @@ impl Engine {
         Ok(due)
     }
 
+    /// Rules 28: the plays adopted and not yet ended, whether or not their time has run out (the
+    /// bridge raises again a play whose time ran out).
+    pub fn plays_not_ended(&self) -> Vec<crate::plays::Play> {
+        self.plays.values().cloned().collect()
+    }
+
     /// Rules 8: the plays in force.
     pub fn plays(&self) -> Vec<crate::plays::Play> {
         crate::plays::in_force(&self.plays.values().cloned().collect::<Vec<_>>(), self.now())

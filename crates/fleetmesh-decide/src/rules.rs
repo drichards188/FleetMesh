@@ -792,6 +792,24 @@ pub const SILENT_SIGNALS_SINCE: u32 = 28;
 ///   is raised, so its field and its words agree.
 pub const DOWN_EVIDENCE_SINCE: u32 = 28;
 
+/// Rules 28: every alert offers a control that changes its outcome, and the loops close (the
+/// audit's A2, B4):
+///
+/// - a failed parcel may be ordered again (`order_again`: back at its hub with fresh tries); a
+///   vehicle whose return failed may be landed or sent home by the person (`land`, `home`: their
+///   own orders, decided as any is); a vehicle whose position is suspect may be kept stopped until
+///   the person releases it (`hold`, `release`); a pattern of lost links at one hub (a tower's
+///   outage) offers a ground stop;
+/// - a card held short of an area closes once its vehicle no longer waits on it (a recall took
+///   it home); a person's own closure sends round it, without a card each, every vehicle whose drop
+///   is outside it;
+/// - a stand-down lasts up to the policy's `[plays] stand_down_max_s` (a fault's stand-down lasts
+///   until its vehicles are inspected, not the hour a ground stop does), refused past it under
+///   older rules' `max_s`; a play whose time runs out is raised again (`play_expired`), with the
+///   control to adopt it again. The policy key is dropped from the logged policy under older rules
+///   and found by its marker (`policy.plays.stand_down_max_s`) under an older header.
+pub const ALERT_CONTROLS_SINCE: u32 = 28;
+
 
 /// The fields each rules version added to what a log carries: (the version that added it, where
 /// it is). Replay flags a log whose `run.started` claims an older version but that carries one of
@@ -836,6 +854,7 @@ pub const RULES_MARKERS: &[(u32, &str)] = &[
     (FAULT_DECISIONS_SINCE, "play.adopted.play.kind closure, stand_down or divert"),
     (PATTERN_LIMITS_SINCE, "policy.plays.visibility_as_group"),
     (SILENT_SIGNALS_SINCE, "policy.alerts"),
+    (ALERT_CONTROLS_SINCE, "policy.plays.stand_down_max_s"),
 ];
 
 /// The newest decision rules this build can decide under and replay: [`RULES_VERSION`] itself,
@@ -1052,6 +1071,12 @@ impl RulesConfig {
     /// classified by the pack and the weather ([`DOWN_EVIDENCE_SINCE`]).
     pub fn down_evidence(&self) -> bool {
         self.at_least(DOWN_EVIDENCE_SINCE)
+    }
+
+    /// Rules 28: whether every alert offers a control that changes its outcome and the loops close
+    /// ([`ALERT_CONTROLS_SINCE`]).
+    pub fn alert_controls(&self) -> bool {
+        self.at_least(ALERT_CONTROLS_SINCE)
     }
 }
 

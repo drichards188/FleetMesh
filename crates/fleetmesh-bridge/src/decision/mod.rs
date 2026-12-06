@@ -73,6 +73,7 @@ pub mod fleet;
 pub mod incidents;
 pub mod plays;
 pub mod signals;
+pub mod responses;
 pub(crate) mod terrain;
 pub mod traffic;
 pub mod triage;
@@ -2721,6 +2722,15 @@ impl Decision {
                     if !c.is_empty() {
                         v["controls"] = json!(c);
                     }
+                }
+                // rules 28: a pattern of lost links at one hub (a tower's outage) offers a ground
+                // stop of its departures until the links are back
+                if i.family == "link" && self.rules.alert_controls() && !i.hub.is_empty() && !self.plays_in_force().iter().any(|p| p.kind == fleetmesh_decide::plays::PlayKind::GroundStop && p.hub == i.hub) {
+                    v["controls"] = json!([{
+                        "id": "ground_stop", "label": format!("Stop departures from {} until the links are back", self.hub_name(&i.hub)),
+                        "why": "the vehicles there are losing their links together (a shared cause: a tower, a backhaul); nothing leaves the hub without you until you lift it, and those out come home on their own failsafes",
+                        "method": "POST", "path": "/api/plays", "body": { "kind": "ground_stop", "hub": i.hub, "recall": false },
+                    }]);
                 }
                 // rules 28: a pattern of parcels at risk at a hub offers one courier for each of
                 // them a courier can still bring in time

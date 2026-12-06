@@ -819,3 +819,6 @@ mod signals;
 
 /// Rules 28: a vehicle down read from its evidence (`tests/down_evidence.rs`).
 mod down_evidence;
+
+/// Rules 28: the controls that change an alert's outcome (`tests/responses.rs`).
+mod responses;

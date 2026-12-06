@@ -2756,6 +2756,30 @@ mod plays {
         assert!(RulesConfig::default().pattern_limits());
     }
 
+    /// Rules 28 (ALERT_CONTROLS_SINCE): a stand-down may last the policy's `stand_down_max_s` (a
+    /// day here), past the hour every play had; rules 27 refuses it, drops the key from its logged
+    /// policy, and a rules 28 log under a rules 27 header is found by its marker.
+    #[test]
+    fn rules_28_lets_a_stand_down_last_until_inspected_and_logs_its_limit() {
+        let mut r = Rig::new();
+        adopt(&mut r, PlayRequest { for_s: 7200, ..stand_down() }).expect("a stand-down of two hours");
+        assert!(adopt(&mut r, PlayRequest { for_s: 7200, ..ground_stop() }).is_err(), "a ground stop still lasts an hour at most");
+        r.replays();
+        let text = r.log.text().replacen(
+            &format!("\"rules_version\":{}", fleetmesh_decide::RULES_VERSION),
+            &format!("\"rules_version\":{}", fleetmesh_decide::ALERT_CONTROLS_SINCE - 1),
+            1,
+        );
+        let rep = super::replay_any(&text);
+        assert!(rep.mismatches.iter().any(|m| m.logged == "policy.plays.stand_down_max_s"), "{:?}", rep.mismatches);
+        let mut p = Policy::load(&root().join("sim/policy.toml")).expect("policy");
+        p.rules.rules_version = fleetmesh_decide::ALERT_CONTROLS_SINCE - 1;
+        let mut old = Rig::with_policy(p);
+        assert!(!old.log.text().contains("stand_down_max_s"));
+        assert!(adopt(&mut old, PlayRequest { for_s: 7200, ..stand_down() }).is_err(), "rules 27: an hour");
+        assert!(RulesConfig::default().alert_controls());
+    }
+
     /// Rules 28 (DOWN_EVIDENCE_SINCE) is the bridge's, logged by value (a `down` event's `cause`
     /// and `over_people`): the engine's own decisions do not change, so a log under it replays clean;
     /// the default rules read the evidence, rules 27 did not.

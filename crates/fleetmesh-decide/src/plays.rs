@@ -200,6 +200,11 @@ pub struct PlaysPolicy {
     /// section 8), kept as a named value a study can turn off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub visibility_as_group: Option<bool>,
+    /// Rules 28 ([`crate::rules::ALERT_CONTROLS_SINCE`]): a stand-down's longest life, s (absent:
+    /// `max_s`, as every play's). A stand-down for a fault lasts until its vehicles are inspected,
+    /// which a ground stop's hour does not cover.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stand_down_max_s: Option<u32>,
 }
 
 /// The hold for visibility in the marginal band (over the hard limit, under the soft one).
@@ -211,8 +216,12 @@ impl PlaysPolicy {
         if r.hub.trim().is_empty() {
             return Some("a play names its hub".into());
         }
-        if r.for_s == 0 || r.for_s > self.max_s {
-            return Some(format!("a play lasts 1 to {} s ([plays] max_s), not {}", self.max_s, r.for_s));
+        let (max, key) = match (r.kind, self.stand_down_max_s) {
+            (PlayKind::StandDown, Some(m)) => (m, "stand_down_max_s"),
+            _ => (self.max_s, "max_s"),
+        };
+        if r.for_s == 0 || r.for_s > max {
+            return Some(format!("a play lasts 1 to {max} s ([plays] {key}), not {}", r.for_s));
         }
         let extras = r.area.is_some() || !r.uids.is_empty() || r.scope.is_some() || r.to.is_some();
         if !matches!(r.kind, PlayKind::GroundStop | PlayKind::StandDown) && r.recall {
@@ -452,7 +461,7 @@ mod tests {
     use super::*;
 
     fn policy() -> PlaysPolicy {
-        PlaysPolicy { codes: vec!["WX_GUST_LIMIT_MARGINAL".into(), VISIBILITY_MARGINAL.into()], max_s: 3600, visibility_as_group: None }
+        PlaysPolicy { codes: vec!["WX_GUST_LIMIT_MARGINAL".into(), VISIBILITY_MARGINAL.into()], max_s: 3600, visibility_as_group: None, stand_down_max_s: None }
     }
 
     #[test]

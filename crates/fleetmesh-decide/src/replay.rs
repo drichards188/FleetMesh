@@ -1323,6 +1323,17 @@ fn replay_inner<S: AsRef<str>>(
                         format!("absent before rules {}", crate::rules::PATTERN_LIMITS_SINCE),
                     );
                 }
+                // rules 28: a stand-down's own longest life, a key rules 27 did not have
+                if !p.rules.at_least(crate::rules::ALERT_CONTROLS_SINCE) && p.plays.as_ref().is_some_and(|x| x.stand_down_max_s.is_some()) {
+                    bad(
+                        &mut r,
+                        e,
+                        None,
+                        "a field newer than the log's rules version (rules markers)",
+                        "policy.plays.stand_down_max_s".into(),
+                        format!("absent before rules {}", crate::rules::ALERT_CONTROLS_SINCE),
+                    );
+                }
                 // rules 28: the bridge's alert figures, a section rules 27 did not have
                 if !p.rules.at_least(crate::rules::SILENT_SIGNALS_SINCE) && p.alerts.is_some() {
                     bad(

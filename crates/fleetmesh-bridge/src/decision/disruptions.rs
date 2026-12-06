@@ -825,7 +825,19 @@ impl super::Decision {
                     .find(|c| c.uid == b)
                     .and_then(|c| c.read(|v| v.identity.as_ref().and_then(|i| i.str("callsign")).map(str::to_string)))
                     .unwrap_or_else(|| uid.to_string());
-                self.log_delivery("keepout", Some(uid), None, &format!("{callsign}'s way ahead enters {name}: {}", if inside { "it is inside already" } else { "held where it is" }), json!({ "area": aid, "inside": inside }));
+                // rules 28: the person's own closure, its drop point outside it: held, then sent
+                // round it (the closure planned routes round it), with no card of its own
+                let own = self.rules.alert_controls() && aid.starts_with("closure-") && !inside && !self.drop_inside_area(uid, &format!("keepout:{aid}:{uid}"));
+                self.log_delivery(
+                    "keepout",
+                    Some(uid),
+                    None,
+                    &format!("{callsign}'s way ahead enters {name}: {}", if inside { "it is inside already" } else if own { "held, then sent round it (the person's own closure)" } else { "held where it is" }),
+                    json!({ "area": aid, "inside": inside, "own_closure": own }),
+                );
+                if own {
+                    continue;
+                }
                 self.raise(
                     format!("keepout:{aid}:{uid}"),
                     super::delivery_rt::Issue {
