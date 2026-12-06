@@ -179,10 +179,32 @@ FIELDS: list[tuple[str, str, Callable[[dict[str, Any]], Any], int, str]] = [
     ("net_value_per_hour_usd", "net value an hour (earned less penalties)",
      lambda m: _sens(m, "central", "net_usd_per_hour"), 0, "usd"),
     ("net_value_usd", "net value in the run (earned less penalties)", lambda m: _sens(m, "central", "net_usd"), 0, "usd"),
-    ("lost_to_decisions_per_hour_usd", "lost to rejections and waiting for a person an hour (value and penalties)",
-     lambda m: _ph(_g(m, "value", "lost_to_decisions", "total_usd"), m), 1, "usd"),
-    ("lost_to_decisions_usd", "lost to rejections and waiting for a person in the run (value and penalties)",
-     lambda m: _g(m, "value", "lost_to_decisions", "total_usd"), 1, "usd"),
+    # measure-12: the one decision-cost figure (the shortfall's), with its range
+    ("lost_to_decisions_per_hour_usd", "lost to decisions an hour (a person, a decision, a stop, a stand-down)",
+     lambda m: _ph(_g(m, "shortfall", "decision_cost", "usd"), m), 1, "usd"),
+    ("lost_to_decisions_usd", "lost to decisions in the run (a person, a decision, a stop, a stand-down)",
+     lambda m: _g(m, "shortfall", "decision_cost", "usd"), 1, "usd"),
+    ("declined_share", "declined at intake, share of the value due (in the schedule; no penalty)",
+     lambda m: _g(m, "shortfall", "declined_at_intake", "in_schedule", "share_of_schedule"), 3, "share"),
+    # measure-12: risk priced and the bottom line (METRICS.md 8.6)
+    ("bottom_line_usd", "bottom line in the run (net value less operating cost, priced losses and expected harm)",
+     lambda m: _g(m, "risk", "bottom_line", "usd"), 0, "usd"),
+    ("bottom_line_per_hour_usd", "bottom line an hour of orders",
+     lambda m: _g(m, "risk", "bottom_line", "usd_per_order_hour"), 0, "usd"),
+    ("bottom_line_low_usd", "bottom line, penalties and judged harm halved",
+     lambda m: _g(m, "risk", "bottom_line", "sensitivity", "low", "usd"), 0, "usd"),
+    ("bottom_line_high_usd", "bottom line, penalties and judged harm doubled",
+     lambda m: _g(m, "risk", "bottom_line", "sensitivity", "high", "usd"), 0, "usd"),
+    ("third_party_usd", "harm to people, expected", lambda m: _g(m, "risk", "third_party", "usd"), 0, "usd"),
+    ("pause_usd", "pause after a tier 1 event, expected", lambda m: _g(m, "risk", "pause", "usd"), 0, "usd"),
+    ("risk_airframe_usd", "airframe risk by exposure (expected, real rate)",
+     lambda m: _g(m, "risk", "exposure", "expected_airframe_usd"), 0, "usd"),
+    ("vehicles_down_real_usd", "vehicles down, not priced by exposure (real rate)",
+     lambda m: _g(m, "risk", "realised", "airframe_usd"), 0, "usd"),
+    ("other_losses_usd", "couriers, vans, aground, packs, goods, failed attempts",
+     lambda m: _g(m, "cost", "other_losses", "total_usd"), 0, "usd"),
+    ("false_downs", "false downs (grounded on a false reading)", lambda m: _g(m, "harm", "false_downs", "count"), 1,
+     "num"),
     ("commitments_logged", "runs whose jobs carried commitments",
      lambda m: None if _g(m, "value", "commitments_logged") is None else float(bool(_g(m, "value", "commitments_logged"))),
      2, "share"),
@@ -231,12 +253,17 @@ FIELDS: list[tuple[str, str, Callable[[dict[str, Any]], Any], int, str]] = [
      lambda m: _g(m, "flood", "person", "unread_at_deadline", "share"), 2, "share"),
     ("decisions_per_hour", "the person's decisions an hour", lambda m: _g(m, "flood", "person", "per_hour"), 1, "num"),
     ("decisions", "the person's decisions in the run", lambda m: _g(m, "flood", "person", "total"), 1, "num"),
-    ("important_calls", "important calls (the recall's denominator)", lambda m: _g(m, "important", "calls"), 1, "num"),
-    ("recall", "important calls that reached the person in time and were looked at",
-     lambda m: _g(m, "important", "recall"), 3, "share"),
-    ("recall_reserved", "of the calls the policy reserves", lambda m: _g(m, "important", "recall_reserved"), 3, "share"),
-    ("recall_harm", "of the harm events with a call before them", lambda m: _g(m, "important", "recall_harm"), 3,
+    ("important_calls", "important calls (all classes, a count)", lambda m: _g(m, "important", "calls"), 1, "num"),
+    # measure-12: recall by class, never pooled; `recall` is the decision alerts' (the class the
+    # officer's routing decides most), the others beside it
+    ("recall", "decision alerts reaching the person in time with a recorded look",
+     lambda m: _g(m, "important", "by_class", "decision_alert", "recall"), 3, "share"),
+    ("recall_safety", "safety orders", lambda m: _g(m, "important", "by_class", "safety_order", "recall"), 3, "share"),
+    ("recall_stop", "stops and overrides", lambda m: _g(m, "important", "by_class", "stop_or_override", "recall"), 3,
      "share"),
+    ("recall_harm", "harm calls (a warning about its cause before it)",
+     lambda m: _g(m, "important", "by_class", "harm", "recall"), 3, "share"),
+    ("no_warning", "harms no warning could precede", lambda m: _g(m, "important", "harms_with_no_warning"), 1, "num"),
     ("misses", "important calls missed", lambda m: _len(_g(m, "important", "misses")), 1, "num"),
     ("missed_with_officer", "missed while waiting with the officer", lambda m: _g(m, "important", "missed_with_officer"),
      1, "num"),
@@ -282,6 +309,13 @@ def collect(paths: list[Path | str], recompute: bool = False, measures_dir: Path
         m = load_measures(p, recompute, measures_dir)
         h = m["header"]
         off = h.get("officer_off_watch_before_end")
+        valid = h.get("run_valid") if isinstance(h.get("run_valid"), dict) else {}
+        if valid.get("valid") is False and h.get("run_ok") is not False:
+            # measure-12: logs that end before the stated end are no whole run
+            excluded.append({"dir": str(p), "scenario": str(h.get("scenario")), "arm": str(h.get("arm") or "-"),
+                             "seed": h.get("seed"), "sites": h.get("sites"),
+                             "error": "not a whole run: " + "; ".join(valid.get("why") or [])})
+            continue
         if h.get("run_ok") is False or isinstance(off, dict):
             # a run that did not finish, or whose officer went off watch before the end (its budget
             # spent: the rest of the run reached the person untriaged), is in no figure, and listed
@@ -387,7 +421,8 @@ PAIRED: list[tuple[str, str, str, int, str]] = [
     ("cards", "cards to Needs you in the run", "pct", 1, "num"),
     ("peak_5min", "most cards in 5 min", "pct", 1, "num"),
     ("unread", "never looked at", "diff", 2, "share"),
-    ("recall", "important-call recall", "own", 3, "share"),
+    ("recall", "decision-alert recall", "own", 3, "share"),
+    ("bottom_line_usd", "bottom line, $", "diff", 0, "usd"),
 ]
 # below this many seeds, each pair is shown and no change is summarised as a mean (compare.MIN_PAIRS)
 MIN_PAIRS = 5
@@ -933,17 +968,24 @@ MONEY: tuple[tuple[str, str], ...] = (
     ("tier_1_without_proxy", "tier 1 harms (no contact proxy)"), ("tier_1", "tier 1 harms"),
     ("tier_2", "tier 2 harms"), ("vehicles_lost", "vehicles written off"),
     ("vehicles_repaired", "down under a parachute, repaired"), ("landed_away", "landed away, intact"),
-    ("vehicles_lost_usd", "vehicles down, $"), ("net_after_losses_usd", "net value less vehicles down, $"),
+    ("vehicles_lost_usd", "vehicles down as realised, $"), ("false_downs", "false downs"),
     ("medical_late", "medical late"), ("medical_not_delivered", "medical not delivered"),
-    ("parcels_failed", "failed parcels"),
-    ("lost_to_decisions_per_hour_usd", "lost to rejections and waiting, an hour"))
+    ("parcels_failed", "failed parcels"), ("declined_share", "declined at intake (share)"),
+    ("lost_to_decisions_per_hour_usd", "lost to decisions, an hour"),
+    ("vehicles_down_real_usd", "vehicles down at the real rate, $"), ("risk_airframe_usd", "airframe risk by exposure, $"),
+    ("other_losses_usd", "couriers, vans, aground, packs, goods, attempts, $"),
+    ("third_party_usd", "harm to people, expected, $"), ("pause_usd", "pause, expected, $"),
+    ("bottom_line_low_usd", "bottom line, judged lines halved, $"), ("bottom_line_usd", "bottom line, $"),
+    ("bottom_line_high_usd", "bottom line, judged lines doubled, $"),
+    ("bottom_line_per_hour_usd", "bottom line an hour, $"))
 PENALTY_KINDS = ("penalties_missed_share", "penalties_late_share")
 
 
 def _money_html(gs: list[dict[str, Any]], many_ops: bool, many_variants: bool, scales: bool) -> str:
-    """The value due captured and the penalties apart, the net under three penalty lists, with the
-    harms straight after: harm is not priced, so money alone would rank sending everything first.
-    Rows keep the arms' order; nothing is sorted by money."""
+    """The value due captured and the penalties apart, the net under three penalty lists, the harms
+    straight after, then (measure-12) what each priced loss and expected harm took and the bottom
+    line with the judged lines halved and doubled. Rows keep the arms' order; nothing is sorted by
+    money, and no bottom line is read without its range."""
     if not any(g["net_share_central"]["mean"] is not None for g in gs):
         return ""
     short = any(g.get("short_run") for g in gs)
@@ -957,18 +999,24 @@ def _money_html(gs: list[dict[str, Any]], many_ops: bool, many_variants: bool, s
             "<p class='muted'>The penalties are what the parcels' commitments charged (missed, or late by the minute), "
             "a share of the same value due and never inside the schedule. Most are judgements (sim/prices.toml marks "
             "which), so the net of the value due is given with the penalty list halved, as set and doubled, from the "
-            "same logs. Harm is counted and never priced, so a column of money alone would put the arm that sends "
-            "everything first: the harms follow in each row, and every money figure is read against them. A vehicle "
-            "that fell is written off: tier 2 harm, also priced at replacement and retrieval; one that came down under "
-            "its parachute is tier 2 and priced at a repair and its retrieval; one whose own failsafe landed it intact "
-            "away from a hub is no loss: a crew's time to fetch it, unless the person flew it on (sim/costs.toml says "
-            "which figures are judgements). \"Net value less vehicles down\" sets what a stand-down costs in deliveries "
-            "beside what it saves in aircraft. An emergency medical parcel late or "
-            "not delivered is service harm and also charged its penalty: the same event in two columns, said here so "
-            "it is not added twice. \"Lost to rejections and waiting\" is the value and penalties the measures charge "
-            "to a person's rejections and to waiting for a person; what a rejection or a stop avoided cannot be seen in "
-            f"the run that made it (it needs the truth check, not built).{note} Means over seeds, the range under "
-            "each.</p>"
+            "same logs. An order declined at intake (its hub stopped, a closure, the weather) is in the schedule and "
+            "charged its price, never a penalty. A vehicle that fell is written off: tier 2 harm, also priced at "
+            "replacement and retrieval; one that came down under its parachute is tier 2 and priced at a repair and "
+            "its retrieval; one whose own failsafe landed it intact away from a hub is no loss: a crew's time to "
+            "fetch it, unless the person flew it on; one the bridge called down that the truth says never came down "
+            "is a false down, priced as an inspection. \"Vehicles down as realised\" counts a hazard drawn many times "
+            "its real rate at the drawn rate; the money lines carry it at the real rate. Risk is priced by exposure "
+            "too: the expected strikes at the real rate of each hazard that brings a vehicle down whatever anyone does "
+            "next, over the hours each arm flew in the conditions it bites in, with the airframe, the expected harm "
+            "to people where it was (DOT's value of a statistical life and its injury fractions, a stated exposure "
+            "model) and a pause of operations after a fall among people. The bottom line is net value less the "
+            "operating cost, every priced loss and that expected harm, with the penalties and the judged harm lines "
+            "halved and doubled: read it as that range, never as one figure (sim/costs.toml and sim/prices.toml mark "
+            "every judgement). An emergency medical parcel late or not delivered is service harm and also charged its "
+            "penalty: the same event in two columns, said here so it is not added twice. \"Lost to decisions\" is the "
+            "shortfall's one decision-cost figure (a person, a decision not to send, a ground stop, a stand-down); "
+            f"what a rejection or a stop avoided is priced only through the risk it did not take.{note} Means over "
+            "seeds, the range under each.</p>"
             + _table(["size", "arm", "runs", *(h for _, h in cols)], rows, 2))
 
 
@@ -1043,7 +1091,9 @@ def _misses(s: str, runs: list[dict[str, Any]], many_ops: bool, many_variants: b
                          + (f", {_fmt(r['values'].get('missed_with_officer'), 0, 'num')} of them while with the officer"
                             if r["values"].get("missed_with_officer") else ""))
         for x in r["misses"]:
-            why = x.get("reserved") or ", ".join(x.get("harm_followed") or []) or "-"
+            # measure-12: the class (important.toml) says why; a harm call names its harm
+            why = (", ".join(x.get("harm_followed") or []) if x.get("call") == "harm" else
+                   str(x.get("call") or x.get("reserved") or "-").replace("_", " "))
             items.append(f"{_who(g, many_ops, many_variants)}, {_size(g, scales)}, seed {r['seed']}: {x.get('item')} "
                          f"({x.get('kind')}{'; ' + ', '.join(x.get('codes') or []) if x.get('codes') else ''}) at "
                          f"{x.get('t_s')} s, "
@@ -1122,16 +1172,20 @@ def _limits(runs: list[dict[str, Any]], ops: list[str], groups: list[dict[str, A
         "finding. With fewer than five pairs no interval is given and each pair is shown.",
         "<b>Costs and prices are notional</b> (sim/prices.toml, sim/costs.toml), set to be plausible for last-mile "
         "drone delivery; they compare configurations and forecast no real operation.",
-        "<b>Harm is not priced, and the penalties are partly judgements.</b> A harm is counted (tier 1 and 2 beside "
-        "every money figure), never turned into dollars, so on net value alone the arm that approves everything would "
-        "lead: no arm here is ranked on money. The commitments' penalties, some rate figures and a lost vehicle's "
-        "replacement are set in sim/prices.toml and sim/costs.toml, which mark each figure no source gives as a "
-        "judgement; most of the penalties are, so the net is shown with the list halved, as set and doubled.",
+        "<b>Harm is priced with judgements, and the penalties are partly judgements.</b> From measure-12 harm to "
+        "people is priced as an expected cost: DOT's value of a statistical life ($14.2 million, 2025) and its injury "
+        "fractions are sourced; the people exposed, the area a falling aircraft strikes and the injuries it does are "
+        "judgements, and so are the pause after a fall among people and the chance a restriction's penalty is "
+        "enforced. The bottom line is shown with those lines and the penalties halved and doubled; no arm is ranked "
+        "on one dollar figure, and the counts of harm stay beside every money figure. What the world does not yet "
+        "produce (a fog strike's exposure, a population layer, a collision) is not priced, and the page lists it.",
         "<b>Rare faults are compressed.</b> A fault that is rare in service is drawn far more often here so a run of an "
         "hour meets it"
         + (": " + "; ".join(_e(c) for c in comp) + "." if comp else
            " (no run here names a compression factor; see each scenario's disruption regime).")
-        + " A rate of trouble here is not a rate in service.",
+        + " A rate of trouble here is not a rate in service. The counts show what struck; the money carries a "
+          "compressed hazard at its real rate (a realised loss divided by its compression, or the expected loss by "
+          "exposure), so one draw at 600 times its rate does not swamp the bottom line.",
         "<b>Weather's risk to the vehicles is an assumption.</b> The world's own hazards (sim/world-hazards.toml: "
         "control lost in a gust, a strike low down in a gust or fog) and some faults run at rates no published count "
         "gives for these aircraft"

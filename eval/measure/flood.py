@@ -6,18 +6,21 @@ the runner's record of the person's Inbox at each of the operator's stops (`inbo
 eval/headless/run.py `inbox_snapshot`), read with the console's own rules (web/src/InboxPanel.tsx,
 needsYou.ts, inboxOrder.ts); the releases untriaged and the person's decisions from the audit log.
 
-Section 3.10, `important` (measure-10): whether the calls that matter reached the person, scored the
-same way with the officer and without. A call is an item the policy reserves for the person (the
-officer may not settle it: `[officer.handle]`, `[officer.bypass]`; its re-raises one call), or a
-tier 1 or 2 harm event with an item on its vehicle or parcel shortly before it. It reached the
-person only with time left to act and a look by the person; the denominator and every miss are
-reported."""
+Section 3.10, `important` (measure-12): whether the calls that matter reached the person, scored the
+same way with the officer and without, by class and never pooled. What a call is, is frozen in
+eval/measure/important.toml (a decision alert, a safety order, a held order that is a stop or an
+override, a harm with a warning about its cause before it), never read from the run's policy. It
+reached the person only with time left to act and a recorded look; the denominator, every miss,
+every moot item and every harm no warning could precede are reported."""
 
 from __future__ import annotations
 
+import hashlib
+import tomllib
+from pathlib import Path
 from typing import Any
 
-from .model import Item, Model
+from .model import Item, Model, alert_items
 from .stats import summary
 
 # web/src/inboxOrder.ts DECISION_ALERTS: the alerts that ask the person to decide now, at this
@@ -48,14 +51,21 @@ def _per(n: float | None, hours: float, d: int = 3) -> float | None:
 
 # ---- the person's Inbox, card by card ------------------------------------------------------------
 
-def cards_of(snap: dict[str, Any]) -> dict[str, tuple[str, str, list[str], int]]:
+def cards_of(snap: dict[str, Any], acked: set[str] | frozenset = frozenset()) -> dict[str, tuple[str, str, list[str], int]]:
     """The cards the person's Inbox shows in one snapshot: key -> (pattern | single, needs | info,
     the item keys on it, the incident's items over its window). An incident's card folds the
     person's items of it (InboxPanel.tsx); it needs the person when one of them does, or, with none
     of theirs, when the officer recommends a play for it (inboxOrder.ts `incidentRank`). A held
-    order needs the person; an alert only when it is a decision alert."""
+    order needs the person; an alert only when it is a decision alert not yet acknowledged
+    (measure-12: the console files an acknowledged alert as information; `acked` holds the alerts
+    acknowledged by then, from the arm's records, and a sixth field on an alert, when the runner
+    writes one, says so too)."""
     pend = {f"intent:{p[0]}" for p in snap.get("pending") or []}
     alerts = {f"alert:{a[0]}": a for a in snap.get("alerts") or [] if not (len(a) > 3 and a[3])}
+    acked = set(acked) | {k for k, a in alerts.items() if len(a) > 5 and a[5]}
+
+    def needs_alert(k: str) -> bool:
+        return k not in acked and decision_alert(alerts[k][1], alerts[k][2])
     recs = set(snap.get("recs") or [])
     out: dict[str, tuple[str, str, list[str], int]] = {}
     folded: set[str] = set()
@@ -63,7 +73,7 @@ def cards_of(snap: dict[str, Any]) -> dict[str, tuple[str, str, list[str], int]]
         iid, items = inc[0], inc[3] if len(inc) > 3 else []
         members = [k for k in items if k in pend or k in alerts]
         folded.update(members)
-        needs = (any(k in pend or decision_alert(alerts[k][1], alerts[k][2]) for k in members if k in pend or k in alerts)
+        needs = (any(k in pend or needs_alert(k) for k in members if k in pend or k in alerts)
                  or (not members and iid in recs))
         size = (int(inc[4]) + int(inc[5])) if len(inc) > 5 else len(members)
         out[f"inc:{iid}"] = ("pattern", "needs" if needs else "info", members, size)
@@ -71,7 +81,7 @@ def cards_of(snap: dict[str, Any]) -> dict[str, tuple[str, str, list[str], int]]
         out[k] = ("single", "needs", [k], 1)
     for k, a in alerts.items():
         if k not in folded:
-            out[k] = ("single", "needs" if decision_alert(a[1], a[2]) else "info", [k], 1)
+            out[k] = ("single", "needs" if needs_alert(k) else "info", [k], 1)
     return out
 
 
@@ -90,8 +100,10 @@ def _peak(times: list[float], window: float) -> int:
     return best
 
 
-def inbox_flood(snaps: list[dict[str, Any]], m: Model) -> dict[str, Any]:
-    """Raised items and the person's cards from the Inbox snapshots (each holds until the next)."""
+def inbox_flood(snaps: list[dict[str, Any]], m: Model, acks: dict[str, float] | None = None) -> dict[str, Any]:
+    """Raised items and the person's cards from the Inbox snapshots (each holds until the next);
+    `acks`: each alert's first acknowledgement (its key, the time), from the arm's records."""
+    acks = acks or {}
     end = m.end_s
     # per hour of orders (METRICS.md 1); none for a run with less than an hour of them
     hours = 0.0 if m.short else m.rate_s / 3600.0
@@ -121,7 +133,7 @@ def inbox_flood(snaps: list[dict[str, Any]], m: Model) -> dict[str, Any]:
                                   "to_s": None, "seen": False}
             if k in person:
                 a["seen"] = True
-        cs = {} if snap is None else cards_of(snap)
+        cs = {} if snap is None else cards_of(snap, {k for k, ta in acks.items() if ta <= t + 1e-6})
         for k in list(cards_open):
             if k not in cs:
                 c = cards_open.pop(k)
@@ -212,7 +224,18 @@ def compute_flood(m: Model, run: dict[str, Any], snaps: list[dict[str, Any]] | N
         out.update({"available": False, "reason": "no inbox.jsonl: the runner did not record the person's Inbox "
                                                   "(a run from before 2026-12-05, or a live run)"})
     else:
-        f = inbox_flood(snaps, m)
+        acks: dict[str, float] = {}
+        for a in m.alert_acks:
+            acks[a["key"]] = min(acks.get(a["key"], float("inf")), float(a["t"]))
+        for d in decisions or []:
+            if (d.get("action") == "ack" and not d.get("dropped") and d.get("status") in (None, 200)
+                    and isinstance(d.get("t_s"), (int, float))):
+                k = str(d.get("item"))
+                acks[k] = min(acks.get(k, float("inf")), float(d["t_s"]))
+        f = inbox_flood(snaps, m, acks)
+        f["acknowledged_from"] = ("the bridge's alert.ack records (operator.action) and the arm's ack records "
+                                  "(decisions.jsonl): inbox.jsonl does not carry an alert's acknowledgement; the "
+                                  "runner should write it on each alert (eval/headless/run.py inbox_snapshot)")
         apps = f.pop("_appearances")
         # what the officer settled, of what was raised: the audit's verdicts on items the person never saw
         settled = 0
@@ -260,6 +283,11 @@ def compute_flood(m: Model, run: dict[str, Any], snaps: list[dict[str, Any]] | N
 # for (crates/fleetmesh-decide officer.rs SPACING_CODES, rules.rs TURN_DOWN_SPACING_SINCE)
 SPACING_CODES = ("SEP_HUB_ZONE", "SEP_MARGINAL", "SEP_ROUTE_CONFLICT")
 TURN_DOWN_SPACING_SINCE = 23
+# measure-12: what an important call is, frozen in the measures (never read from the run's policy)
+IMPORTANT_PATH = Path(__file__).with_name("important.toml")
+CALL_CLASSES = ("decision_alert", "safety_order", "stop_or_override")
+NOT_CALL_CLASSES = ("default_answers", "other_held", "notice")
+SEVERITY_RANK = {"low": 0, "medium": 1, "high": 2, "critical": 3}
 
 
 def turn_down_codes(held: list[str], listed: list[str], rules_version: int | None) -> bool:
@@ -271,8 +299,9 @@ def turn_down_codes(held: list[str], listed: list[str], rules_version: int | Non
 
 
 def reserved(i: Item, m: Model, off: dict[str, Any]) -> str | None:
-    """Why the policy reserves an item for the person (the officer may only pass it on), or None
-    when the policy lets the officer settle it (docs/design/watch-officer.md section 6)."""
+    """Why the run's policy reserves an item for the person (the officer may only pass it on), or
+    None when it lets the officer settle it (docs/design/watch-officer.md section 6). Reported
+    beside each call; from measure-12 it no longer decides what a call is (important.toml does)."""
     handle = off.get("handle") or {}
     bypass = off.get("bypass") or {}
     if i.cls == "held":
@@ -293,16 +322,66 @@ def reserved(i: Item, m: Model, off: dict[str, Any]) -> str | None:
     return f"a {i.kind} alert the policy does not let the officer settle"
 
 
+def load_important(path: Path | None = None) -> dict[str, Any]:
+    """important.toml with its sha256 and path."""
+    p = Path(path) if path is not None else IMPORTANT_PATH
+    raw = p.read_bytes()
+    t = tomllib.loads(raw.decode())
+    t["_sha256"] = hashlib.sha256(raw).hexdigest()
+    t["_path"] = "eval/measure/important.toml"
+    return t
+
+
+def classify(i: Item, table: dict[str, Any]) -> str:
+    """The item's class (important.toml): a held order is a safety order, a stop, one the policy's
+    default answers, or another; an alert a decision alert (its kind at or above its severity) or a
+    notice. An alert from a log before `alert` records carried a severity is judged by its kind."""
+    cl = table.get("class") or {}
+    if i.cls == "held":
+        if i.kind in ((cl.get("safety_order") or {}).get("kinds") or []):
+            return "safety_order"
+        if i.cell in ((cl.get("stop_or_override") or {}).get("cells") or []):
+            return "stop_or_override"
+        da = cl.get("default_answers") or {}
+        if i.cell in (da.get("cells") or []) and i.codes and all(c in (da.get("codes") or []) for c in i.codes):
+            return "default_answers"
+        return "other_held"
+    at = ((cl.get("decision_alert") or {}).get("alerts") or {}).get(i.kind)
+    if at is not None and (i.severity is None or SEVERITY_RANK.get(str(i.severity), 0) >= SEVERITY_RANK.get(str(at), 2)):
+        return "decision_alert"
+    return "notice"
+
+
+def moot(i: Item, m: Model) -> str | None:
+    """Why a held item stopped being a call for reasons that are neither the person's nor the
+    officer's (measure-12): withdrawn by a play the person adopted (its own decision, made
+    elsewhere), or withdrawn or voided by automation (moot: the dispatcher's own withdrawal, a
+    re-check). None for one that ran out unanswered, was answered, or that the officer turned down."""
+    if i.cls != "held" or i.outcome not in ("voided", "withdrawn"):
+        return None
+    it = m.intents.get(i.intent) if i.intent is not None else None
+    r = (it.final_reason or "").lower() if it is not None else ""
+    if "inbox too long" in r or "unanswered" in r or "turned down by the watch officer" in r:
+        return None
+    if "play " in r and " by " in r:
+        return "withdrawn by a play"
+    return "withdrawn or voided by automation"
+
+
 def _harm_index(m: Model, tr: dict[str, Any], outcomes: dict[str, dict[str, Any]],
                 down: dict[str, Any] | None = None) -> tuple[dict, dict]:
     """Harms by vehicle (uid -> [(t, kind, tier)]) and by parcel: the physical tiers 1 and 2 (a
     contact proxy, a vessel aground, every vehicle that came down or was lost, METRICS.md 4), the
     service harm of an emergency medical parcel not delivered (failed, or open past its due time at
-    the end; tier 1 in this index, as a call before it matters as much), and tier 3 apart."""
-    from .harm import vehicles_down
+    the end; tier 1 in this index, as a call before it matters as much), and tier 3 apart. As harm.py
+    counts them (measure-12): a pack run flat on the ground is tier 3 and never on a vehicle counted
+    as down or landed away, and a false down (the truth says it never came down) is no harm."""
+    from .harm import landed_away_before, vehicles_down
 
     by_uid: dict[str, list[tuple[float, str, int]]] = {}
     by_parcel: dict[str, list[tuple[float, str, int]]] = {}
+    every = (down if down is not None else vehicles_down(m, tr or {})).get("vehicles") or []
+    downed = {str(e["uid"]) for e in every}
 
     def add(u: Any, t: float, kind: str, tier: int) -> None:
         by_uid.setdefault(str(u), []).append((float(t), kind, tier))
@@ -310,10 +389,10 @@ def _harm_index(m: Model, tr: dict[str, Any], outcomes: dict[str, dict[str, Any]
         for e in tr.get("contact_proxy") or []:
             for u in e.get("uids") or []:
                 add(u, e["t"], "contact_proxy", 1)
-        # a pack run flat on the ground (tier 2); one run flat in the air came down (below)
+        # a pack run flat on the ground: tier 3, on a vehicle not counted as down (harm.py agrees)
         for e in tr.get("battery_empty") or []:
-            if not e.get("airborne"):
-                add(e["uid"], e["t"], "battery_empty_on_ground", 2)
+            if not e.get("airborne") and str(e["uid"]) not in downed and not landed_away_before(tr, e):
+                add(e["uid"], e["t"], "battery_empty_on_ground", 3)
         for e in tr.get("separation_below_minimum") or []:
             for u in e.get("uids") or []:
                 add(u, e["t"], "separation_below_minimum", 3)
@@ -330,8 +409,10 @@ def _harm_index(m: Model, tr: dict[str, Any], outcomes: dict[str, dict[str, Any]
             add(e["uid"], e["t"], "vessel_below_minimum", 3)
     # every vehicle that came down (truth, the bridge's records, an injected fault) or was lost
     # (measure-11: by what became of it; one landed away intact is tier 3, tier 2 over people)
-    for e in (down if down is not None else vehicles_down(m, tr or {})).get("vehicles") or []:
+    for e in every:
         oc = e.get("outcome", "written_off")
+        if oc == "false_down":
+            continue
         if oc == "landed_away":
             add(e["uid"], e["t"], "landed_away_over_people" if e.get("over_people") else "landed_away_from_hub",
                 2 if e.get("over_people") else 3)
@@ -354,7 +435,7 @@ def _harm_index(m: Model, tr: dict[str, Any], outcomes: dict[str, dict[str, Any]
 
 def _followed(i: Item, m: Model, by_uid: dict, by_parcel: dict, outcomes: dict[str, dict[str, Any]]) -> list[tuple[float, str, int]]:
     """The harms on the item's vehicles from its appearance to its parcel's fate, or for TAIL_S
-    without one (impact.py's window): what came after it, for the officer's settled items."""
+    without one (impact.py's window): what came after it, whatever its cause."""
     o = outcomes.get(i.parcel) if i.parcel else None
     fate = (o or {}).get("delivered_s") or (o or {}).get("failed_s")
     until = fate if fate is not None and fate >= i.t_s else min(m.end_s, i.t_s + TAIL_S)
@@ -370,18 +451,19 @@ def _base(key: str) -> str:
     return key.split("#", 1)[0].split("~", 1)[0]
 
 
-def harm_events(by_uid: dict, by_parcel: dict) -> list[dict[str, Any]]:
+def harm_events(by_uid: dict, by_parcel: dict, merge_s: float | None = None) -> list[dict[str, Any]]:
     """The harm events a call can come before: each vehicle's (and each parcel's) tier 1 and 2 harms,
-    those within HARM_MERGE_S of the first one of an event folded into it (a vehicle that runs
-    empty, comes down and is confirmed lost is one event)."""
+    those within `merge_s` of the first one of an event folded into it (a vehicle that runs empty,
+    comes down and is confirmed lost is one event)."""
     from .knobs import HARM_MERGE_S
 
+    merge = HARM_MERGE_S if merge_s is None else merge_s
     out: list[dict[str, Any]] = []
     for where, idx in (("uid", by_uid), ("parcel", by_parcel)):
         for k, hs in idx.items():
             cur = None
             for t, kind, tier in sorted(h for h in hs if h[2] <= 2):
-                if cur is None or t - cur["t"] > HARM_MERGE_S:
+                if cur is None or t - cur["t"] > merge:
                     cur = {"t": t, where: k, "kinds": [kind]}
                     out.append(cur)
                 elif kind not in cur["kinds"]:
@@ -392,7 +474,8 @@ def harm_events(by_uid: dict, by_parcel: dict) -> list[dict[str, Any]]:
 
 def person_views(snaps: list[dict[str, Any]] | None, end_s: float) -> dict[str, list[tuple[float, float]]] | None:
     """When each item was in the person's view (inbox.jsonl: each line holds until the next): key ->
-    [(from, to)]. None with no inbox record."""
+    [(from, to)], keyed by the item's base key (`alert:<id>`, `intent:<id>`). None with no inbox
+    record."""
     if snaps is None:
         return None
     out: dict[str, list[tuple[float, float]]] = {}
@@ -405,38 +488,75 @@ def person_views(snaps: list[dict[str, Any]] | None, end_s: float) -> dict[str, 
     return out
 
 
+def _harm_group(kinds: list[str]) -> str:
+    k = kinds[0] if kinds else ""
+    if k == "contact_proxy":
+        return "contact"
+    if k.startswith("aground"):
+        return "aground"
+    if k.startswith("medical"):
+        return "parcel"
+    return "came_down"
+
+
+def _hub_of_alert(i: Item) -> str | None:
+    """The hub an alert names in its id (`weather:<hub>`, `hub:<hub>#n`, ...)."""
+    k = _base(i.key)
+    parts = k.split(":")
+    return parts[2] if len(parts) >= 3 else None
+
+
 def compute_important(m: Model, run: dict[str, Any], tr: dict[str, Any], outcomes: dict[str, dict[str, Any]],
                       reference: dict[str, Any] | None, snaps: list[dict[str, Any]] | None = None,
-                      decisions: list[dict[str, Any]] | None = None, down: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Whether the calls that matter reached the person (METRICS.md 3.10, measure-10), scored the
-    same way with an officer and without one. A call is one of two kinds:
+                      decisions: list[dict[str, Any]] | None = None, down: dict[str, Any] | None = None,
+                      looks_known: bool | None = None, table: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Whether the calls that matter reached the person (METRICS.md 3.10, measure-12), scored the
+    same way with an officer and without one, by class and never pooled:
 
-    - a **reserved** item (the policy lets no officer settle it), its re-raises one call;
-    - a **harm event** (tier 1 or 2, or an emergency medical parcel not delivered) with at least one
-      item on its vehicle or parcel in the CALL_LAG_MAX_S before it (its warnings).
+    - **decision alerts**, **safety orders**, **held orders that are stops or overrides**: the
+      classes important.toml freezes (never the run's own policy lists), each item's re-raises one
+      call; a held order withdrawn by a play or by automation is moot, not a miss;
+    - **harm calls**: a tier 1 or 2 harm (or an emergency medical parcel not delivered) with a
+      warning at least `act_min_s` before it and about its cause (its vehicle or parcel, a vehicle
+      sharing its release or batch, its home hub; a kind that bears on that harm). A harm whose only
+      items are its own alert had no warning possible: listed, never a miss.
 
-    A call **reached** the person only when one of its items reached them with CALL_ACT_MIN_S left
-    to act (before its deadline or end, and before the harm) and the person looked at it (a held
-    order: the arm's record of a decision or a look; an alert: the person's Inbox showed it). So a
-    release at the deadline is not reached, and the person alone misses what they never got to. A
-    held order that ended while it waited with the officer is a miss charged to the officer."""
-    from .knobs import CALL_ACT_MIN_S, CALL_LAG_MAX_S
-
-    off = ((m.run_started or {}).get("policy") or {}).get("officer")
+    A call **reached** the person when one of its items reached them with `act_min_s` left to act
+    and a **recorded look**: the person's approval or rejection, or the arm's record
+    (decisions.jsonl) of an approval, rejection, leave, ack or control on that item (by its base
+    key) in that time. With no decisions.jsonl (a live run): an alert's showing in the person's
+    Inbox (inbox.jsonl), else its reaching them."""
+    t = table or load_important()
+    hz = t.get("harm") or {}
+    act_min = float(hz.get("act_min_s", 30.0))
+    lag_max = float(hz.get("lag_max_s", 900.0))
     officer_on = bool(run.get("officer")) or m.officer_seen
-    if not isinstance(off, dict):
-        return {"available": False, "reason": "the logged policy has no [officer]: what it reserves for the person is not defined"}
+    off = ((m.run_started or {}).get("policy") or {}).get("officer")
+    off = off if isinstance(off, dict) else {}
     by_uid, by_parcel = _harm_index(m, tr or {}, outcomes, down)
-    items = list(m.items) + (list(m.triage_alerts) if officer_on else [])
+    held = [i for i in m.items if i.cls == "held"]
+    from_records = alert_items(m)
+    alerts = from_records if from_records is not None else (
+        [i for i in m.items if i.cls == "alert"] + (list(m.triage_alerts) if officer_on else []))
+    items = sorted(held + alerts, key=lambda i: (i.t_s, i.key))
+    cls_of = {id(i): classify(i, t) for i in items}
+    if looks_known is None:
+        looks_known = decisions is not None
     looks: dict[str, list[float]] = {}
     for d in decisions or []:
-        if d.get("action") in ("approve", "reject", "leave") and not d.get("dropped") and isinstance(d.get("t_s"), (int, float)):
-            looks.setdefault(str(d.get("item")), []).append(float(d["t_s"]))
+        if (d.get("action") in ("approve", "reject", "leave", "ack", "control") and not d.get("dropped")
+                and isinstance(d.get("t_s"), (int, float))):
+            looks.setdefault(_base(str(d.get("item"))), []).append(float(d["t_s"]))
+    # the bridge's own record of an acknowledgement (every run, a live one too)
+    for a in m.alert_acks:
+        looks.setdefault(_base(a["key"]), []).append(float(a["t"]))
+    looks_known = looks_known or bool(m.alert_acks)
     views = person_views(snaps, m.end_s)
-    looked_how = ("held orders: the arm's records (decisions.jsonl); alerts: the person's Inbox (inbox.jsonl)"
-                  if views is not None else
-                  "held orders: the arm's records (decisions.jsonl); alerts: when they reached the person (no "
-                  "inbox.jsonl: whether the person's view showed them is not known)")
+    looked_how = ("a recorded look: the person's approval or rejection, the bridge's record of an alert's "
+                  "acknowledgement (operator.action alert.ack), or the arm's approve, reject, leave, ack or control in "
+                  "decisions.jsonl on the item (by its base key) in time" if looks_known else
+                  "no decisions.jsonl: an alert's showing in the person's Inbox (inbox.jsonl)" if views is not None else
+                  "no decisions.jsonl and no inbox.jsonl: an item's reaching the person counts as a look")
 
     def end_of(i: Item) -> float:
         if i.cls == "held":
@@ -444,129 +564,208 @@ def compute_important(m: Model, run: dict[str, Any], tr: dict[str, Any], outcome
             return min(ends) if ends else m.end_s
         if i.tri is not None and i.tri.end_s is not None and i.officer in ("closed",):
             return i.tri.end_s
+        if i.outcome == "cleared" and i.outcome_s is not None:
+            return i.outcome_s
         return m.end_s
 
     def reached_ok(i: Item, by: float) -> bool:
-        """It reached the person with time left to act before `by`, and they looked at it; or the
-        person decided it (an approval or rejection is theirs: the officer never approves)."""
         if i.reached_s is None:
             return False
-        if i.cls == "held" and i.outcome in ("approve", "reject") and (i.outcome_s or 0.0) <= by + 1.0:
+        if i.cls == "held" and i.outcome in ("approve", "reject") and i.by and (i.outcome_s or 0.0) <= by + 1.0:
             return True
-        if i.reached_s > by - CALL_ACT_MIN_S + 1e-6:
+        if i.reached_s > by - act_min + 1e-6:
             return False
-        if i.cls == "held":
-            return any(i.reached_s - 1.0 <= t <= by + 1.0 for t in looks.get(i.key, []))
-        if views is None:
-            return True
-        return any(a <= by and b >= i.reached_s for a, b in views.get(i.key, []))
+        if looks_known:
+            return any(i.reached_s - 1.0 <= x <= by + 1.0 for x in looks.get(_base(i.key), []))
+        if i.cls != "held" and views is not None:
+            return any(a <= by and b >= i.reached_s for a, b in views.get(_base(i.key), []))
+        return True
 
-    rows: list[dict[str, Any]] = []
-    for i in items:
-        why = reserved(i, m, off)
-        harms = _followed(i, m, by_uid, by_parcel, outcomes)
-        severe = [h for h in harms if h[2] <= 2]
-        rows.append({"item": i.key, "class": i.cls, "kind": i.kind, "codes": i.codes, "t_s": round(i.t_s, 1),
-                     "important": why is not None or bool(severe), "reserved": why,
-                     "harm_followed": [f"{k} at {t:.0f} s" for t, k, _ in severe],
-                     "tier_3_followed": [f"{k} at {t:.0f} s" for t, k, tier in harms if tier == 3][:5],
-                     "reached": i.reached_s is not None, "officer": i.officer,
-                     "note": (i.tri.note if i.tri is not None else None),
-                     "closed": (i.tri.closed_why if i.tri is not None and i.tri.end == "closed" else None)})
-    # the reserved calls, one per item however often raised
+    # ---- the classes of calls -----------------------------------------------------------------
     units: dict[str, list[Item]] = {}
     for i in items:
-        if reserved(i, m, off) is not None:
+        if cls_of[id(i)] in CALL_CLASSES:
             units.setdefault(_base(i.key), []).append(i)
     calls: list[dict[str, Any]] = []
+    mooted: list[dict[str, Any]] = []
     for key, its in units.items():
-        # an alert that cleared before any verdict was never a call; one still with the officer at
-        # the end is not scored; a held order that ended while with the officer is the officer's miss
-        live = [i for i in its if not (i.cls != "held" and i.officer == "closed") and i.officer != "held"]
+        c = cls_of[id(its[0])]
+        why_moot = [moot(i, m) for i in its]
+        live = [i for i, w in zip(its, why_moot) if w is None and i.officer != "held"
+                and not (i.cls != "held" and i.officer == "closed")
+                # an alert that cleared by itself before anyone could act on it was no call
+                and not (i.cls != "held" and i.outcome == "cleared" and i.outcome_s is not None
+                         and i.outcome_s - i.t_s < act_min)]
         if not live:
+            if any(why_moot):
+                mooted.append({"item": key, "class": c, "kind": its[0].kind, "why": next(w for w in why_moot if w)})
             continue
         ok = any(reached_ok(i, end_of(i)) for i in live)
-        with_officer = not ok and any(i.cls == "held" and i.officer == "closed" for i in live)
+        with_officer = not ok and any(i.officer in ("closed", "handled", "turned_down") for i in live)
         first = live[0]
-        calls.append({"call": "reserved", "item": key, "kind": first.kind, "codes": first.codes,
-                      "t_s": round(first.t_s, 1), "raised": len(its), "reserved": reserved(first, m, off),
-                      "reached": ok, "officer": first.officer, "missed_with_officer": with_officer,
+        calls.append({"call": c, "item": key, "kind": first.kind, "codes": first.codes, "cell": first.cell,
+                      "t_s": round(first.t_s, 1), "raised": len(its), "reached": ok, "officer": first.officer,
+                      "missed_with_officer": with_officer,
+                      "released_untriaged": not ok and any(i.officer == "released" for i in live),
+                      "policy_reserves": reserved(first, m, off) if off else None,
                       "harm_followed": [], "note": first.tri.note if first.tri is not None else None})
-    # the harm events, each a call when an item came before it
-    silent = []
-    for h in harm_events(by_uid, by_parcel):
-        warn = [i for i in items if h["t"] - CALL_LAG_MAX_S <= i.t_s <= h["t"]
-                and ((h.get("uid") and h["uid"] in [str(u) for u in i.uids])
-                     or (h.get("parcel") and i.parcel == h["parcel"]))]
-        warn = [i for i in warn if i.officer != "held"]
-        what = f"{', '.join(h['kinds'])} at {h['t']:.0f} s"
-        if not warn:
-            silent.append({"t_s": round(h["t"], 1), "uid": h.get("uid"), "parcel": h.get("parcel"), "harm": what})
-            continue
-        ok = any(reached_ok(i, min(end_of(i), h["t"])) for i in warn)
-        with_officer = not ok and any(i.reached_s is None and i.officer in ("handled", "turned_down", "closed")
-                                      for i in warn)
-        first = warn[0]
-        calls.append({"call": "harm", "item": _base(first.key), "kind": first.kind, "codes": first.codes,
-                      "t_s": round(first.t_s, 1), "raised": len(warn), "reserved": None, "reached": ok,
-                      "officer": first.officer, "missed_with_officer": with_officer, "harm_followed": [what],
-                      "warnings": sorted({_base(i.key) for i in warn})[:10],
-                      "note": first.tri.note if first.tri is not None else None})
-    misses = [c for c in calls if not c["reached"]]
-    reserved_calls = [c for c in calls if c["call"] == "reserved"]
-    harm_calls = [c for c in calls if c["call"] == "harm"]
 
-    def recall(cs: list[dict[str, Any]]) -> float | None:
-        return round(sum(1 for c in cs if c["reached"]) / len(cs), 4) if cs else None
-    imp = [r for r in rows if r["important"]]
-    esc = [r for r in rows if r["officer"] == "escalated"]
-    settled = [r for r in rows if r["officer"] in ("handled", "turned_down")]
-    wrong = [r for r in settled if r["harm_followed"]]
+    # ---- harm calls -----------------------------------------------------------------------------
+    warns = hz.get("warnings") or {}
+    held_codes = tuple(warns.get("held_codes") or [])
+    safety = set(((t.get("class") or {}).get("safety_order") or {}).get("kinds") or [])
+    shared = set(hz.get("shared") or [])
+    hub_kinds = set(hz.get("hub_alerts") or [])
+    meta = m.fleet_meta or {}
+
+    def siblings(u: str, v: str) -> str | None:
+        a, b = meta.get(u) or {}, meta.get(v) or {}
+        for k, name in (("release", "release"), ("airframe_batch", "airframe batch"), ("batch", "airframe batch"),
+                        ("pack_batch", "pack batch")):
+            if a.get(k) is not None and a.get(k) == b.get(k):
+                return name
+        return None
+
+    def about(i: Item, h: dict[str, Any], group: str) -> str | None:
+        """How an item bears on a harm's cause, or None."""
+        relevant = (i.kind in safety or any(c.startswith(held_codes) for c in i.codes)) if i.cls == "held" \
+            else i.kind in (warns.get(group) or [])
+        if not relevant:
+            return None
+        if h.get("parcel"):
+            return "its parcel" if i.parcel == h["parcel"] else None
+        u = str(h.get("uid"))
+        if u in [str(x) for x in i.uids]:
+            return "its vehicle"
+        if i.cls != "held" and i.kind in shared:
+            for x in i.uids:
+                s = siblings(u, str(x))
+                if s:
+                    return f"a vehicle of its {s}"
+        if i.cls != "held" and i.kind in hub_kinds and _hub_of_alert(i) and \
+                _hub_of_alert(i) == (meta.get(u) or {}).get("home_hub"):
+            return "its home hub"
+        return None
+
+    no_warning: list[dict[str, Any]] = []
+    warned_keys: set[str] = set()
+    for h in harm_events(by_uid, by_parcel, float(hz.get("merge_s", 900.0))):
+        group = _harm_group(h["kinds"])
+        what = f"{', '.join(h['kinds'])} at {h['t']:.0f} s"
+        cand = [(i, about(i, h, group)) for i in items if h["t"] - lag_max <= i.t_s <= h["t"] - act_min
+                and i.officer != "held" and moot(i, m) is None]
+        warn = [(i, a) for i, a in cand if a]
+        if not warn:
+            own = any((h.get("uid") and str(h["uid"]) in [str(u) for u in i.uids]) or
+                      (h.get("parcel") and i.parcel == h["parcel"])
+                      for i in items if h["t"] - act_min < i.t_s <= h["t"] + 60.0)
+            no_warning.append({"t_s": round(h["t"], 1), "uid": h.get("uid"), "parcel": h.get("parcel"), "harm": what,
+                               "why": ("its own alert came first: no warning possible" if own else
+                                       "no item about its cause before it")})
+            continue
+        ok = any(reached_ok(i, min(end_of(i), h["t"])) for i, _ in warn)
+        with_officer = not ok and any(i.reached_s is None and i.officer in ("handled", "turned_down", "closed")
+                                      for i, _ in warn)
+        first = warn[0][0]
+        warned_keys.update(i.key for i, _ in warn)
+        calls.append({"call": "harm", "item": _base(first.key), "kind": first.kind, "codes": first.codes,
+                      "cell": first.cell, "t_s": round(first.t_s, 1), "raised": len(warn), "reached": ok,
+                      "officer": first.officer, "missed_with_officer": with_officer,
+                      "released_untriaged": not ok and any(i.officer == "released" for i, _ in warn),
+                      "policy_reserves": None, "harm_followed": [what],
+                      "warnings": [f"{_base(i.key)} ({i.kind}, {a})" for i, a in warn][:10],
+                      "note": first.tri.note if first.tri is not None else None})
+
+    # ---- by class, never pooled -------------------------------------------------------------------
+    cl = t.get("class") or {}
+
+    def summary_of(name: str) -> dict[str, Any]:
+        cs = [c for c in calls if c["call"] == name]
+        n_ok = sum(1 for c in cs if c["reached"])
+        spec = cl.get(name) if name != "harm" else hz
+        return {"label": (spec or {}).get("label", name), "why": (spec or {}).get("why"),
+                "items": sum(1 for i in items if cls_of[id(i)] == name) if name != "harm" else None,
+                "calls": len(cs), "reached": n_ok, "recall": round(n_ok / len(cs), 4) if cs else None,
+                "missed": len(cs) - n_ok, "missed_with_officer": sum(1 for c in cs if c["missed_with_officer"]),
+                "released_untriaged": sum(1 for c in cs if c["released_untriaged"]),
+                "moot": sum(1 for x in mooted if x["class"] == name)}
+    by_class = {k: summary_of(k) for k in (*CALL_CLASSES, "harm")}
+    not_calls = {}
+    for k in NOT_CALL_CLASSES:
+        xs = [i for i in items if cls_of[id(i)] == k]
+        not_calls[k] = {"label": (cl.get(k) or {}).get("label", k), "why": (cl.get(k) or {}).get("why"),
+                        "items": len(xs), "reached_person": sum(1 for i in xs if i.reached_s is not None),
+                        "warned_of_a_harm": sum(1 for i in xs if i.key in warned_keys)}
+
+    # ---- the officer: precision on what it had a choice about, and what it settled ----------------
+    # Escalating everything scores no precision here: precision is over the items the officer could
+    # have settled (not in a call class), and counts an escalation right only when the item warned of
+    # a harm; the share of those it escalated is given beside it, so "escalate everything" shows as
+    # a share of 1 and a precision equal to the base rate of harm
+    routed = [i for i in items if i.tri is not None and i.tri.route == "officer"]
+    disc = [i for i in routed if cls_of[id(i)] in NOT_CALL_CLASSES]
+    esc = [i for i in disc if i.officer == "escalated"]
+    settled = [i for i in routed if i.officer in ("handled", "turned_down")]
+    wrong = [i for i in settled if i.key in warned_keys]
+    misses = [c for c in calls if not c["reached"]]
     out: dict[str, Any] = {
         "available": True,
-        "definition": ("a call is an item the policy reserves for the person (its re-raises one call), or a tier 1 or "
-                       "2 harm event (or an emergency medical parcel not delivered) with an item on its vehicle or "
-                       f"parcel in the {CALL_LAG_MAX_S:.0f} s before it; it reached the person only when one of its "
-                       f"items reached them with {CALL_ACT_MIN_S:.0f} s left to act (before its deadline or end and "
-                       "before the harm) and they looked at it. The same rule with an officer and without one"),
+        "definition": ("an important call is frozen in eval/measure/important.toml (never read from the run's policy): "
+                       "a decision alert, a safety order, a held order that is a stop or an override, or a harm (tier 1 "
+                       f"or 2, or an emergency medical parcel not delivered) with a warning {act_min:.0f} s to "
+                       f"{lag_max:.0f} s before it about its cause; it reached the person only with {act_min:.0f} s left "
+                       "to act and a recorded look. Recall is by class, never pooled"),
+        "table": {"path": t.get("_path"), "version": t.get("version"), "sha256": t.get("_sha256")},
+        "items_from": ("the `alert` records every arm writes (raised, cleared): the same item set with an officer and "
+                       "without" if from_records is not None else
+                       "issue records (a log from before `alert` records): derived alerts are known only by their "
+                       "routing, so only with an officer"),
         "looked_from": looked_how,
         "officer_on_run": officer_on,
-        "items": len(rows),
-        "important": len(imp),
-        "important_reserved": sum(1 for r in imp if r["reserved"]),
-        "important_by_harm": sum(1 for r in imp if r["harm_followed"]),
-        # the denominator, in its parts
+        "items": len(items),
+        "by_class": by_class,
+        "not_calls": not_calls,
+        # counts of calls, by class above; a recall is never pooled across classes (measure-12)
         "calls": len(calls),
-        "calls_reserved": len(reserved_calls),
-        "calls_harm": len(harm_calls),
-        "harms_with_no_call": len(silent),
-        "harms_with_no_call_list": silent[:20],
-        "with_officer_at_end": sum(1 for i in items if i.officer == "held" and reserved(i, m, off) is not None),
+        "calls_by_class": {k: v["calls"] for k, v in by_class.items()},
+        "recall": None,
+        "recall_reason": "never pooled across classes (measure-12): read by_class",
+        **{f"recall_{k}": v["recall"] for k, v in by_class.items()},
+        "harms_with_no_warning": len(no_warning),
+        "harms_with_no_warning_list": no_warning[:20],
+        "moot": len(mooted),
+        "moot_list": mooted[:20],
         "reached": len(calls) - len(misses),
-        "recall": recall(calls),
-        "recall_reserved": recall(reserved_calls),
-        "recall_harm": recall(harm_calls),
         "missed_with_officer": sum(1 for c in misses if c["missed_with_officer"]),
-        "misses": [{k: c.get(k) for k in ("call", "item", "kind", "codes", "t_s", "raised", "officer", "reserved",
-                                           "harm_followed", "missed_with_officer", "note")} for c in misses][:50],
-        "escalated": len(esc),
-        "escalated_important": sum(1 for r in esc if r["important"]),
-        "precision": round(sum(1 for r in esc if r["important"]) / len(esc), 4) if esc else None,
+        "misses": [{k: c.get(k) for k in ("call", "item", "kind", "codes", "cell", "t_s", "raised", "officer",
+                                           "policy_reserves", "harm_followed", "warnings", "missed_with_officer",
+                                           "released_untriaged", "note")} for c in misses][:50],
+        "escalated": sum(1 for i in routed if i.officer == "escalated"),
+        "discretionary": {"routed_to_officer": len(disc), "escalated": len(esc),
+                          "escalated_share": round(len(esc) / len(disc), 4) if disc else None,
+                          "escalated_that_warned_of_harm": sum(1 for i in esc if i.key in warned_keys)},
+        "precision": round(sum(1 for i in esc if i.key in warned_keys) / len(esc), 4) if esc else None,
+        "precision_note": ("over the escalations of items the officer could have settled (not in a call class): the "
+                           "share that warned of a harm; escalating everything gives the base rate, and its share is "
+                           "beside it"),
         "settled_by_officer": {
             "items": len(settled),
+            "of_a_call_class": sum(1 for i in settled if cls_of[id(i)] in CALL_CLASSES),
             "tier_1_or_2_followed": len(wrong),
-            "tier_3_followed": sum(1 for r in settled if r["tier_3_followed"] and not r["harm_followed"]),
-            "nothing_followed": sum(1 for r in settled if not r["harm_followed"] and not r["tier_3_followed"]),
-            "wrong_by_truth": [{k: r[k] for k in ("item", "kind", "t_s", "officer", "harm_followed", "note")} for r in wrong][:20],
+            "wrong_by_truth": [{"item": i.key, "kind": i.kind, "t_s": round(i.t_s, 1), "officer": i.officer,
+                                "note": i.tri.note if i.tri is not None else None} for i in wrong][:20],
+            "note": ("settled items that were a warning about the cause of a later harm (important.toml [harm]): "
+                     "an upper bound on what the officer got wrong"),
         },
     }
     # the scenario's reference items (planted decisions with a known answer): did each reach the person
     refs = []
+    keyed = {i.key: i for i in items}
     for r in (reference or {}).get("items") or []:
         for x in r.get("matches") or []:
-            row = next((y for y in rows if y["item"] == x.get("item")), None)
+            i = keyed.get(x.get("item"))
             refs.append({"id": r.get("id"), "item": x.get("item"), "reference": r.get("reference"),
-                         "reached": bool(x.get("reached_person")), "officer": None if row is None else row["officer"],
+                         "reached": bool(x.get("reached_person")), "officer": None if i is None else i.officer,
                          "action": x.get("action"), "score": x.get("score")})
     out["reference_items"] = {"matched": len(refs), "reached": sum(1 for r in refs if r["reached"]),
                               "settled_by_officer": sum(1 for r in refs if r["officer"] in ("handled", "turned_down")),

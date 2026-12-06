@@ -147,6 +147,16 @@ class Log:
             f["uid"] = uid
         self.add(t_s, "delivery.event", **f)
 
+    def alert(self, t_s: float, phase: str, id: str, kind: str, severity: str = "high", uid: str | None = None,
+              decision: bool = False):
+        """An `alert` record (controls.rs `log_alerts`): raised or cleared, in every arm."""
+        f: dict[str, Any] = {"kind": "alert", "detail": f"alert {kind} {phase}",
+                             "data": {"phase": phase, "id": id, "kind": kind, "severity": severity, "t_s": t_s,
+                                      "decision": decision}}
+        if uid is not None:
+            f["uid"] = uid
+        self.add(t_s, "delivery.event", **f)
+
     # ---- the console's view events and the watch officer's triage (rules 7) ----
 
     def view(self, t_s: float, iid: int, event: str, open_ms: int | None = None, action: str | None = None,

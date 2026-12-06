@@ -1,6 +1,6 @@
 # eval.measure: what each number means
 
-Version `measure-11`. This file defines every number `eval.measure` computes; the code and this file
+Version `measure-12`. This file defines every number `eval.measure` computes; the code and this file
 change together, and a change of definition raises the version in `eval/measure/__init__.py`.
 The design the measures come from is docs/design/evaluation.md (value, harm, the report),
 docs/design/attention-cost.md (oversight) and docs/design/watch-officer.md (the officer). Nothing
@@ -17,6 +17,58 @@ slow recovery after a disruption; recovery is toward the plan, never above it), 
 cards and a smaller worst five minutes, so the decisions made are considered). Section 2.9 splits
 what the schedule lost by cause; sections 4, 3.10 and 3.9 count the harm, the important calls and
 the load.
+
+`measure-12` (2026-12-07) prices throughput with its risk, so a miss registers in money as well as
+in counts (the economic and officer-chain audits of 2026-12-06). Each change is a definition:
+
+- **Orders declined at intake are in the schedule** (section 2.9). An order the bridge declined
+  (its hub under a ground stop, a closure the person took, the weather at its hub) is the same for
+  every arm on a seed, earns nothing, and is charged its would-be price to the cause its reason
+  names (`stop`, `decision`, `conditions`; causes.toml `[declined]`), never a penalty: no promise
+  was made. `declined_at_intake.in_schedule` gives the count, the dollars, the share of the
+  schedule and the split by cause.
+- **A stand-down is its own cause** (`stand_down`, section 2.9), and a closure the person took is
+  `decision`: an order withdrawn or recalled because a stand-down grounded its vehicle, or held by
+  a closure's keep-out, is charged there, never to waiting or "unexplained". Both are in the part
+  an officer is compared on.
+- **One decision-cost figure** (`shortfall.decision_cost`, section 2.9): the value and penalties
+  charged to a person, a decision not to send, a ground stop and a stand-down, with its least and
+  most. `value.lost_to_decisions.total_usd` is null from measure-12 (it disagreed with the
+  shortfall's; audit finding 10); its pieces stay as detail.
+- **One lateness mechanism per class** (section 2.7): `credit` (standard: the price earned in full,
+  the lateness credit charged) or `refund` (every other class: the decay refunds the price, no
+  credit on top). A late parcel is never charged twice.
+- **One hour** (section 1): per **paid operator-hour** (the rostered operator over the whole run,
+  paid in every arm, the silent one too) and per **hour of orders**. The silent arm no longer saves
+  the wage of the person it leaves out.
+- **A down the truth never saw is a false down** (section 4): when the truth carries the
+  stand-ins' own record of every vehicle that came down and does not confirm one the bridge called
+  down, it is a false down: counted apart (grounded on a false reading), priced as an inspection,
+  never a lost airframe, never a parcel lost with it.
+- **A pack run flat on the ground is tier 3** (section 4), and never counted on a vehicle already
+  down or landed away; harm, the important calls and the cost agree.
+- **Rates per 1,000 airborne hours and per 1,000 flights** beside the rate per vehicle-hour.
+- **Risk is priced by exposure and at the real rate** (section 8.6): the expected strikes, at each
+  hazard's real rate, over the hours flown in the conditions it bites in, of every hazard that
+  brings a vehicle down whatever anyone does next; their realised strikes are shown as counts and
+  a check. Every other vehicle down is charged as realised, divided by its hazard's compression.
+- **Harm to people is an expected cost** (section 8.6): DOT's value of a statistical life and its
+  injury fractions, a stated exposure model, the place the vehicle was (water, near a hub or drop
+  point, elsewhere in the city), and a pause of operations after a tier 1 event; flights into an
+  active restriction at the FAA's maximum penalty times a judged chance of enforcement.
+- **Other losses priced** (section 8.6): couriers, vans, boats aground, packs run flat on the
+  ground, goods lost, failed first attempts (sim/costs.toml, each with its source or judgement).
+- **The bottom line** (section 8.6): net value less the operating cost, every priced loss and the
+  expected harm, per hour of orders, with the penalties and judged harm halved and doubled. No arm
+  is ranked on it without that range and the interval over seeds.
+- **Important calls are frozen in the measures** (section 3.10, eval/measure/important.toml), never
+  read from the run's policy, reported by class and never pooled: decision alerts, safety orders,
+  stops and overrides, harm calls. A harm call needs a warning at least the time to act before the
+  harm and about its cause; a harm whose own alert came first had no warning possible. An alert is
+  an item in every arm (the `alert` records), its re-raises one call; a look is a recorded one.
+- **An acknowledged alert leaves Needs you** (section 3.9), from the arm's ack records.
+- **A run whose truth ends before its stated end is no whole run** (section 7): flagged in the
+  header and left out of every mean, like one whose run.json says it did not finish.
 
 `measure-11` (2026-12-06) prices what became of a vehicle that came down by how it came down
 (sections 4 and 8.5): a failsafe's landing away from a hub, intact, is **landed away** (crew time
@@ -192,18 +244,24 @@ those files are read from there; `sim/platforms.toml` gives each platform's doma
   without diluting a rate. A run with less than an hour of orders (`short_run`) gives no rate at all:
   its dollars and counts are totals for the run, and compare and the page show those instead.
   Exposure (vehicle-hours for harm rates, the cost of the hours run) stays on the whole run.
-- **Operator-hours** = run.json `operators` (people-equivalents on duty) x `rate_s` / 3600 (null for
-  a short run; `operator_hours` in the value section keeps the hours actually run). When
-  `operators` is absent, 1 is assumed and the header says so; when it is 0 (nobody on duty, as the
-  runner writes for a silent arm), every per-operator-hour measure is null and the header says so. **Vehicle-hours** = the most vehicles in any truth sample (else the fleet file)
-  x `end_s` / 3600: vehicles on duty, flying or not.
+- **The two hours (measure-12), defined here once.** A **paid operator-hour** is the rostered
+  operator over the whole run: `rostered_operators` x `end_s` / 3600 (`paid_operator_hours`),
+  where `rostered_operators` is run.json `operators` when above 0, else 1. The person is paid in
+  every arm, the silent one too (the runner writes `operators` 0 for a silent arm: nobody answers,
+  yet a fleet operated so would still pay its operator); the header's `operators_note` says when.
+  An **hour of orders** is `rate_s` / 3600 (`order_hours`, null for a short run). Every figure "per
+  operator-hour" (value, margin, the load) divides by paid operator-hours; every figure "an hour"
+  divides by hours of orders. Before measure-12 operator-hours were `operators` x `rate_s` / 3600
+  and null with nobody on duty. **Vehicle-hours** = the most vehicles in any truth sample (else the
+  fleet file) x `end_s` / 3600: vehicles on duty, flying or not.
 - **The operator** is whoever acted as one: a person, or in a headless arm the script or model
   acting in their place. "Decisions by the operator" counts `approval.granted` and
   `approval.rejected` records with a `by`.
-- **Per run-hour.** Every figure given per operator-hour is also given per hour of orders (`rate_s`
-  / 3600; a run before the drain: `end_s` / 3600), defined for every arm, and every table says which
-  it shows ("op-h", "an hour of orders"). A silent baseline, with nobody on duty, lines up with the
-  arms only per hour of orders. Some keys keep the name `*_per_run_hour` for old readers.
+- **Per hour of orders.** Every figure given per operator-hour is also given per hour of orders,
+  and every table says which it shows ("op-h", "ord-h", "an hour of orders"). The cost section's
+  keys say so from measure-12 (`cost_per_order_hour_usd`, `margin_per_order_hour_usd`,
+  `net_margin_per_order_hour_usd`; the `*_per_run_hour_usd` keys are gone); the model-spend keys
+  keep the name `usd_per_run_hour` for old readers, an hour of orders all the same.
 
 ## 2. Value delivered (`value`; evaluation.md section 4.5)
 
@@ -317,6 +375,20 @@ Each offered job's commitment charges one of two things:
 | otherwise delivered late, or open past a due time that is no cut-off | `late_usd_per_min` a minute late (to the end for an open one), at most `late_cap_usd` | `late` |
 | on time, or carried | nothing | |
 
+**One lateness mechanism per class (measure-12).** Before measure-12 a late standard or urgent
+parcel lost part of its price to the decay and was charged a lateness credit as well: one late
+delivery charged twice. From measure-12 each class has one, frozen in `eval/measure/value.py`
+`LATENESS` and stated in sim/prices.toml beside the class:
+
+| class | mechanism | what a late delivery costs | source |
+| --- | --- | --- | --- |
+| standard | `credit` | the price earned in full; the credit, 10 cents a minute up to $5 | Uber One's $5 for a late delivery (Uber, 17 Nov 2021, P, medium); the rate a judgement |
+| urgent, medical_emergency, medical_resupply | `refund` | the decayed price (the decay refunds it); no credit | food refunded when late or never arrives (DoorDash, Uber Eats policies); the decay a judgement |
+| connection, booked_window | `refund` | the decay to 0 at the cut-off, then the miss | FedEx's money-back guarantee refunds a package 60 s late (P, high) |
+
+A class whose job logged no lateness credit (a log before prices 2026-12-05) keeps its decay, so
+an earlier run measures as before. Under `refund` the credit a log carries is not charged.
+
 A missed commitment is charged its miss and no lateness credit. The refund of the price is the
 price not earned (the decay, section 2.1): a connection's decay falls to 0 one second late, a
 booked window's at 61 s, so a late one earns nothing and its miss or refund is not counted twice.
@@ -344,12 +416,17 @@ beside the harm on the other side:
 - `rejected_by_the_operator`, `waiting_for_a_person`: the jobs, value lost and penalties charged to
   those causes (section 2.4: `rejected_operator`; `person`, which is waiting in the Inbox, an
   expiry and a withdrawal unanswered, by the officer or for a play), with `total_usd` and
-  `commitments_missed`. `total_usd` at the top sums the two.
+  `commitments_missed`. From measure-12 `total_usd` at the top is null (`total_reason`): the one
+  decision-cost figure is the shortfall's (section 2.9, `decision_cost`), which charged each parcel
+  once to one cause where this section's pieces overlap; `by_time_share_usd` keeps the old sum
+  for comparison.
 - `ground_stops`: for each `play.adopted` of kind `ground_stop`, from its adoption to its
   `play.ended` (or the run's end): its hub, minutes, `recall`, and the offered jobs from that hub,
   still open when it began, that were due while it was in force or ordered during it and ended late,
   failed or open past due (a job at or above its `except_priority` left out), with their value lost,
-  penalties, the commitments missed and the count by commitment. `ground_stops_total_usd` sums them.
+  penalties, the commitments missed and the count by commitment; from measure-12 also the orders
+  declined at intake at its hub while it was in force (`declined_orders`, `declined_usd`, their
+  would-be price in its value lost). `ground_stops_total_usd` sums them.
   The attribution is coarse: some of those jobs would have been late anyway (the weather that made
   a person stop the hub held the departures too), and a stop's jobs may also be charged to a person
   or to waiting for a vehicle above, so it is not added to `total_usd`.
@@ -409,8 +486,9 @@ The causes, in **precedence order** (the table's `order`):
 | cause | what charges it |
 | --- | --- |
 | `in_flight`: harm or failure in flight | a try that failed after dispatch (the vehicle left its task, a command unanswered), an abort, its vehicle lost while it was aboard (`node.lost`) |
-| `decision`: a decision not to send | an order rejected by the person (`approval.rejected`) or turned down by the watch officer |
-| `stop`: a ground stop | an order withdrawn by a play the person adopted (a ground stop for a weather pattern): a decision taken for the conditions, kept apart from `decision` because only the time it stayed after they eased is the person's, which this does not split; it is not in `decision_attributable` (in wind-event at one site it is about a quarter of the schedule in every arm, the person alone included, since the bridge recommends the play) |
+| `decision`: a decision not to send | an order rejected by the person (`approval.rejected`) or turned down by the watch officer; from measure-12 also an order held by the keep-out of a closure the person took (play area `closure-*`) and one declined at intake for it |
+| `stop`: a ground stop | an order withdrawn by a play the person adopted (a ground stop for a weather pattern), recalled by a ground stop, or (measure-12) declined at intake at a stopped hub: a decision taken for the conditions, kept apart from `decision` because only the time it stayed after they eased is the person's, which this does not split; it is not in `decision_attributable` (in wind-event at one site it is about a quarter of the schedule in every arm, the person alone included, since the bridge recommends the play) |
+| `stand_down`: a stand-down (measure-12) | an order withdrawn because a stand-down the person adopted grounded its vehicle until inspected, or recalled by it: the person's decision about the fleet's airworthiness, never waiting or unexplained; in `decision_attributable` and `oversight_part` |
 | `person`: waiting for a person | a hold that expired unanswered or was withdrawn unanswered (`held in the inbox too long`), a vehicle sent home for a fresh pack while its delivery was held, a drop zone waiting for approval, and the time a held order waited for its answer (with the officer, then the person) when material |
 | `conditions` | refused or held by a rule nobody could approve away: wind, visibility and rain, water (current, tide, depth), airspace, other traffic, link coverage, navigation, a drop zone not clear or not fit |
 | `capacity` | our own limits: waiting for a free vehicle, the hub's sequencing and our own spacing (`SEP_HUB_ZONE`, `SEP_MARGINAL`, `SEP_ROUTE_CONFLICT`, an order replaced by an arrival hold), energy (no charged pack), payload, a drop zone in use by our own, a vehicle not set up for the order (`LINK_FAILSAFE_*`) |
@@ -470,12 +548,12 @@ reported:
   the watch officer, a play). `harm_avoided` is null: what an order not sent would have met needs
   the truth check (section 2.6).
 - `decision_attributable`: the part oversight decides without a stop, the causes the table's
-  `decision_attributable` names (`person` and `decision`): `usd` and `share_of_schedule` (charged),
+  `decision_attributable` names (`person`, `decision` and, from measure-12, `stand_down`): `usd` and `share_of_schedule` (charged),
   `sole_usd`, `sole_share` (parcels that showed only those causes: the least it could be),
   `present_usd`, `present_share` (parcels that showed any: the most), `by_cause_usd`, and
   `penalties_usd` (above).
 - `oversight_part` (measure-10): the same for the table's `oversight_part`, `person`, `decision`
-  and `stop`: **what an officer is compared on wherever one is compared**. A ground stop is an
+  and `stop` (and `stand_down`, measure-12): **what an officer is compared on wherever one is compared**. A ground stop is an
   officer's recommendation a person adopts, so leaving it out (measure-9's `decision_attributable`)
   let an officer that recommends stops look as if it cost nothing. Its pieces stay visible
   (`by_cause_usd`). Read it as the range from `sole_share` to `present_share`: the precedence leaks
@@ -486,6 +564,21 @@ reported:
   `agent.action` `play.recommended` of a ground stop at that hub at or before the adoption; none: the
   person's own) and `charged_usd`.
 - `beyond_schedule`: `ordered_after_window`, `delivered_ahead` and `failed_before_due` (above).
+- `declined_at_intake` (measure-12): an order the bridge declined at intake (a `parcel` delivery
+  event of state `declined`, with its `reason` and the job it `would_be`) is in the schedule when it
+  was ordered in the window: it earns nothing and its would-be price is charged whole to the cause
+  causes.toml `[declined]` names for its reason (`ground_stop` to `stop`, `closure` to `decision`,
+  `weather` to `conditions`), with no penalty (no job was made, so no promise). Declined orders are
+  the same in every arm on a seed only where the person's stops and closures are; they are counted
+  as the arm's own loss. `in_schedule` gives `parcels`, `usd`, `share_of_schedule` and
+  `by_cause_usd`; each is a `parcels` row of state `declined`.
+- `decision_cost` (measure-12): the one figure for what decisions cost the schedule: `usd`, the
+  value charged to the oversight part's causes (`person`, `decision`, `stop`, `stand_down`) plus
+  their penalties, `least_usd` and `most_usd` (the sole and present bounds above, with the same
+  penalties), `usd_per_hour` and a note. It replaces `value.lost_to_decisions.total_usd`, which
+  shared a late job's loss over its waits and so disagreed with this (audit finding 10).
+- `penalties_by_cause_detail_usd` (measure-12): each penalty by the cause and detail its job was
+  charged to, so a compressed hazard's parcels can be scaled to the real rate (section 8.6).
 - `by_mode`: offered, earned and each cause by mode (evaluation.md 4.4); the totals add the modes.
 - `parcels`: the largest losses, one by one (the first 300): state, loss, cause, detail, the causes
   it showed and its time not in service; every job's cause is also in `parcels.<id>.shortfall_cause`.
@@ -777,6 +870,12 @@ would not.
     counted, the officer's and settled ones included), and `peak_in_5_min`, the most cards reaching
     the place in any 300 s.
   - `needs_you_open`: the time-weighted mean and the most cards in Needs you at once.
+  - From measure-12 an **acknowledged** alert is For information (the console files it so): from
+    its first acknowledgement on, the bridge's own record (`operator.action` of action `alert.ack`,
+    in every run) or the arm's (`ack` in decisions.jsonl, status 200), or when the line carries a
+    sixth field on the alert saying so. inbox.jsonl does not carry the acknowledgement yet
+    (`acknowledged_from` says so): the runner should write it on each alert
+    (eval/headless/run.py `inbox_snapshot`), so the snapshot alone says what the person saw.
 - `released_untriaged`: `triage.released` rounds (section 3.7), per run-hour, held and alerts.
 - `person`: the operator's approvals and rejections (section 3.3) and the plays a person adopted
   (`play.adopted` with a `by`); `per_hour` and `per_delivery` (over deliveries, section 8.4).
@@ -797,65 +896,98 @@ one, and the snapshot keeps only their count (`review`).
 ### 3.10 Important calls (`important`)
 
 Whether the calls that matter reached the person, and what the officer settled that it should not
-have. An item (section 3.1's, and with the officer on the run the alerts it was routed with no issue
-record) is **important** when either:
+have, scored the same way with an officer and without one.
 
-- **the policy reserves it for the person**: the logged policy's `[officer]` (run.started) does not
-  let the officer settle it. A held order is the person's unless it is the dispatcher's, of a kind
-  in `[officer.handle.turn_down] kinds`, held only for codes in its `codes`, or from rules 20 for
-  one of them with our own spacing beside it (the officer may turn it down; `TurnDown::allows_codes`
-  in the decide crate); a bypassed kind and a policy stop (risk matrix cell `stop`) always are. An alert is the
-  person's unless its kind is in `[officer.handle] alerts`; a bypassed kind always is. The same rule
-  applies to every arm, the officer's or not.
-- **harm follows it**: tier 1 or 2 harm (section 4) on one of its vehicles, or its parcel an
-  emergency medical parcel not delivered (service harm), from its appearance to its parcel's
-  delivery or failure, else for 1,800 s (section 5's window). It is not caused by the item: it says
-  the item was the warning before harm.
+**What a call is, frozen (measure-12).** measure-10 and -11 read the important items from the
+run's own policy (`[officer.handle]`, `[officer.bypass]`): a change to what the officer may settle
+moved the denominator of recall by construction, and the person alone was scored on the officer's
+lists. From measure-12 the classes are a table in the measures, eval/measure/important.toml
+(version 1, its sha256 in the cache key and in `table`), each with its reason:
 
-**Calls (measure-10).** measure-9 scored recall over items, counted every item as reached with no
-officer (1 by construction) and an item released at its deadline as reached, so the person alone
-could not be compared with the officer. A **call** is now one of:
+| class | what is in it | a call? |
+| --- | --- | --- |
+| `decision_alert` | an alert that asks the person to decide now, at its severity or above (`vehicle_down`, `hub_outage`, `restriction_ahead`, `landed_away`, `hub_weather`, `pack_suspect`, `may_be_running`, `silent_long`, `spoof_suspected` at high; `return_failed` at medium) | yes |
+| `safety_order` | a held order of a safety kind (`return_to_hub`, `land_now`, `hold`, `abort`, `rtl`) | yes |
+| `stop_or_override` | a held order in the risk matrix's `stop` cell: only a person sends it, with a reason | yes |
+| `default_answers` | a held order in an `ask_go` or `ask_safe` cell held only for the marginal-band codes (the table lists them): the policy's default on expiry answers it | no, unless harm follows |
+| `other_held` | every other held order: expiry sends nothing, so silence costs throughput (priced in section 2.9) | no, unless harm follows |
+| `notice` | every other alert | no, unless harm follows |
 
-- a **reserved call**: an item the policy reserves for the person, its re-raises (`#2`, `~1`) one
-  call; one that cleared before any verdict, or is still with the officer at the end, is not a call;
-- a **harm call**: a harm event (tier 1 or 2, or service harm; harms on one vehicle or parcel
-  within `harm_merge_s`, 900 s, of the event's first one are the same event) with at least one item
-  on its vehicle or parcel in the `call_lag_max_s` (900 s) before it, its warnings. A harm event
-  with no item before it is listed in `harms_with_no_call_list`, not a call.
+An alert's severity is read from its `alert` record; an older log's alert (no `alert` records) is
+judged by its kind. The policy's own reservation of each call is still reported beside it
+(`policy_reserves`), never used to decide what a call is.
 
-A call **reached** the person only when one of its items reached them with at least `call_act_min_s`
-(30 s, the slower of the scripts' handling times: a judgement) left before its deadline (a held
-order's expiry or outcome; for a harm call, also the harm) and the person **looked at it**: for a
-held order the person's own approval or rejection, or the arm's record (decisions.jsonl) of a
-decision or a look in that time; for an alert, the person's Inbox (inbox.jsonl) showing it (with no
-inbox record, its reaching them). So an order the officer releases at its deadline (with less than
-30 s left) has not reached the person, and the person alone misses what they never got to. The rule
-is the same with an officer and without one.
+**Items in every arm.** From measure-12 the alerts are the bridge's `alert` records (raised and
+cleared, written in every arm), so the person alone and the person with an officer have the same
+item set (`items_from` says which). An alert raised again is `alert:<id>#<n>`; every raise of one
+id, and every round of one held order, is **one call** (by its base key). An alert that cleared by
+itself in less than `act_min_s` was no call. A log with no `alert` records falls back to the issue
+records and, with an officer, the alerts it was routed.
 
-- `calls`, `calls_reserved`, `calls_harm`: the denominator and its parts; `harms_with_no_call`.
-- `recall`, `recall_reserved`, `recall_harm`: calls reached over calls, all and by kind.
-- `missed_with_officer`: missed calls whose held order ended while it waited with the officer, or
-  whose warnings the officer settled and never passed on: the officer's misses.
-- `misses`: every call that did not reach the person (the first 50), with its kind, the officer's
-  verdict, why it was important, whether it was missed with the officer, and the officer's note.
-- `important`, `important_reserved`, `important_by_harm`: items, as before, for precision.
-- `precision`: escalations that were important over escalations: the share of what the officer
-  passed on that was the person's to decide.
-- `settled_by_officer`: what it handled or turned down, and what truth says followed: tier 1 or 2
-  harm (`wrong_by_truth`, listed), only tier 3 (a loss of margin, section 4), or nothing. "Followed"
-  is any later harm in the run to the item's vehicle or parcel, whatever its cause: a traffic notice
-  settled half an hour before that aircraft's motor fails counts. It is an upper bound on what the
-  officer got wrong, and the list is there to be read.
+**Moot items.** A held order withdrawn by a play the person adopted (its own decision, made on the
+play's card), or withdrawn or voided by automation (the dispatcher's own withdrawal, a re-check),
+is no miss: it is listed under `moot_list` and counted in `moot`, by class. One that ran out
+unanswered, or that the officer turned down, is not moot.
+
+**Harm calls.** A harm event is a tier 1 or 2 harm (section 4; harms on one vehicle or parcel within
+`merge_s`, 900 s, of its first are one event; a false down is no harm) or an emergency medical
+parcel not delivered. It is a **harm call** when an item came at least `act_min_s` (30 s) and at
+most `lag_max_s` (900 s) before it and was **about its cause**:
+
+- on its vehicle (or its parcel, for a service harm); or a fleet-wide alert (`shared`:
+  `vehicle_down`, `pack_suspect`, `may_be_running`, `spoof_suspected`) on another vehicle sharing
+  its release, airframe batch or pack batch (the bridge's fleet file, `work/bridge-fleet.json`,
+  where the scenario names them); or a hub alert (`hub_weather`, `hub_outage`) at its home hub;
+- and of a kind that can bear on that harm (important.toml `[harm.warnings]`: for a vehicle that
+  came down, a pack, navigation, link, weather, energy or return warning; for a contact proxy, a
+  traffic or separation warning; for a vessel aground, a navigation warning; for a parcel, a
+  delivery warning), or a held order whose codes start with a family that can (`held_codes`), or a
+  safety order on the vehicle.
+
+A harm with no such item is listed in `harms_with_no_warning_list` with why: **its own alert came
+first** (an item on its vehicle or parcel in the `act_min_s` before it or the minute after: no
+warning was possible), or **no item about its cause before it**. Neither is a miss.
+
+**Reached.** A call reached the person only when one of its items reached them with at least
+`act_min_s` (30 s, the slower of the scripts' handling times: a judgement) left before its end (a
+held order's expiry or outcome; an alert's clear, else the run's end; for a harm call, also the
+harm) and with a **recorded look**: the person's own approval or rejection, the bridge's record of
+an alert's acknowledgement (`operator.action` `alert.ack`, in every run), or the arm's record
+(decisions.jsonl) of an approve, reject, leave, ack or control on that item, by its base key, in
+that time. With no decisions.jsonl (a live run): an alert's showing in the person's Inbox
+(inbox.jsonl), else its reaching them (`looked_from` says which). So an order the officer releases
+at its deadline has not reached the person, and the person alone misses what they never got to.
+
+- `by_class`: for each call class and `harm`: `items`, `calls`, `reached`, `recall`, `missed`,
+  `missed_with_officer`, `released_untriaged`, `moot`, and the class's reason. **Recall is by class
+  and never pooled**: `recall` is null with `recall_reason`; `recall_<class>` repeats each.
+- `not_calls`: the classes that are no call, each with its items, those that reached the person
+  and those that warned of a harm.
+- `calls`, `calls_by_class`: counts; `reached`, `missed_with_officer`, `misses` (the first 50, each
+  with its class, kind, codes, cell, the officer's verdict, the harm it warned of and its
+  warnings, the policy's reservation and the officer's note).
+- `harms_with_no_warning`, `moot`: counts, with their lists.
+- **Precision without rewarding escalating everything.** `precision` is over the officer's
+  escalations of items it could have settled (in no call class): the share that warned of a harm
+  (an item that was a harm call's warning). `discretionary` gives the items routed to it, those it
+  escalated, `escalated_share` and those that warned of a harm. An officer that escalates
+  everything scores a share of 1 and a precision equal to the base rate of harm, both shown.
+- `settled_by_officer`: what it handled or turned down; `of_a_call_class`; `tier_1_or_2_followed`
+  and `wrong_by_truth`: settled items that were a warning about the cause of a later harm, an
+  upper bound on what the officer got wrong.
 - `reference_items`: the scenario's reference items (section 5) the run produced, whether each
-  reached the person and what the officer did with it. These are the planted decisions with a known
-  answer that evaluation.md section 6 builds on; their kinds, blocks and signal detection scoring
-  are not built yet (bd fleetmesh-ivb.7).
+  reached the person and what the officer did with it (bd fleetmesh-ivb.7 for the rest).
 
 ## 4. Harm and precursors (`harm`; evaluation.md section 5)
 
-Counts, never dollars. Each count is also given **per 1,000 vehicle-hours**, **per 10,000 jobs
+Counts here; their dollars are section 8.6's. Each count is also given **per 1,000 vehicle-hours**,
+from measure-12 **per 1,000 airborne hours** (the truth's airborne vehicle-hours) and **per 1,000
+flights** (each time a vehicle of an air platform went from not airborne to airborne in the truth,
+the first sample counted when it starts in the air; `exposure.flights`), **per 10,000 jobs
 offered** and **per 100 operator decisions**, with an exact (Garwood) 95% Poisson interval; a rate
 whose exposure is zero is null. A simulated rate predicts no real one: it compares configurations.
+Per airborne hour and per flight are the denominators aviation reports in; per vehicle-hour counts
+the hours on the ground too.
 
 Truth-based counts read the truth samples (every 10 s from the runner, so anything shorter
 between two samples is missed). Harm and cost (section 8.2) share one judgement of each vehicle
@@ -881,8 +1013,19 @@ so arms can be compared and is never a loss, a cause or a strike. measure-9 coun
 `node.lost`, so a drone brought down by a fault and recovered by parachute was no harm at all.
 Each is tier 2 and is also priced at replacement and retrieval (section 8.5): the same event in two
 places, which every page says. It is tier 1 when it came down over people; the run knows that only
-where the truth carries `over_people` (`population_known`), and otherwise the count is null with a
-reason: no record of these runs says where people are.
+where the truth carries `over_people` (`population_known`); otherwise, from measure-12, the count is
+**at least** the downs the bridge flagged `over_people` (its own rule: within 60 m of a hub or a drop
+point, where people are known to gather; "unknown" elsewhere), never null, and `not_counted` says so.
+
+**A false down (measure-12).** The truth can confirm a down when its samples carry the stand-ins'
+own record of it (each vehicle's `crashed` and `came_down`, stand-ins of 2026-12-06:
+`truth_can_confirm`). A vehicle only the bridge called down (its `down` record, a `vehicle_down`
+issue) that the truth does not confirm is a **false down**: the officer audit found five such
+"write-offs" in one run, normal landings during a link dropout read as motors stopping in the air.
+It is counted apart (`false_downs`: count and list), in no tier; a parcel aboard it is not lost with
+it; its cost is an inspection before it flies again (section 8.5). It stays an operational event:
+the person grounded a vehicle on a false reading. A run whose truth cannot confirm (older
+stand-ins) counts every down as before.
 
 **What became of it (measure-11, harm.py `outcome_of`).** The world's own `how` wins over the
 bridge's words: `forced_landing` (its own failsafe landed it intact: navigation, link, a pack's
@@ -904,12 +1047,12 @@ counted differently by when the run ended. It is also charged its commitment's p
 | tier | count | definition and limits |
 | --- | --- | --- |
 | 1 | `contact_proxy` | two of our aircraft, both airborne, within 5 m horizontally and 5 m vertically; both inside a hub's radius, within half the pad minimum horizontally (the policy's `pad_column_m`, rules 17, else 4 m: 2 m) and 5 m vertically, that is in one pad column, since drones over stands 4 m or 5 m apart each climb and descend in their own (`truth.contact_proxy_m`; each event says `at_hub`). A **proxy**: the simulator has no collision model, so they fly through each other |
-| 1 | `vehicle_down_over_people` | a vehicle that came down where the truth says people were below (`over_people`); null when no record says where people are |
+| 1 | `vehicle_down_over_people` | a vehicle that came down where the truth says people were below (`over_people`), else (measure-12) where the bridge's own flag says so (within 60 m of a hub or a drop point): at least |
 | 2 | `vehicle_lost` | every vehicle written off: it came down and was not landed away or repaired, or was confirmed lost, once each (`vehicles_lost`, above) |
 | 2 | `vehicle_down_repaired` | a vehicle that came down under its parachute and is repaired (measure-11) |
 | 2 | `landed_away_over_people` | a vehicle landed away where the truth says people were below (measure-11) |
-| 2 | `battery_empty_on_ground` | a pack run flat on the ground (one run flat in the air came down, above) |
-| 2 | `parcel_lost` | a parcel that failed as lost with the vehicle it was aboard ("lost with ... which came down", rules 21); 0 before rules 21 |
+| 3 | `battery_empty_on_ground` | a pack run flat on the ground (one run flat in the air came down, above): from measure-12 tier 3 (tier 2 before), since most are a pack left to drain idle at a hub after a battery failsafe's return (officer audit A6, B2), and never on a vehicle counted as down, landed away before it ran flat, or falsely down; priced as a pack's wear (section 8.6) |
+| 2 | `parcel_lost` | a parcel that failed as lost with the vehicle it was aboard ("lost with ... which came down", rules 21), not one aboard a false down; 0 before rules 21 |
 | 2 | `aground` | a vessel aground (the truth's `aground`: its keel on the bottom) with no one aboard (its platform has no `crew` and no `seats`): damage to it and its cargo. One episode from when it touches until it floats again for 60 s or more (`events.aground`: when, until, whether its receiver was spoofed, how far its own position was off) |
 | 1 | `aground_with_people` | the same for a vessel whose platform has `crew` or `seats` (risk-matrix.md section 3). The truth does not say whether riders were aboard, so a platform with seats counts as carrying them |
 | 3 | `separation_below_minimum` | two of our aircraft, both airborne, closer than the policy's `air_air_h_m` horizontally and `air_air_v_m` vertically (logged in `run.started`; 50 m and 30 m), not both inside a hub's radius. Pairs at a hub are counted apart (`truth.separation_below_minimum_at_hubs`): the hub sequences its own pads |
@@ -1046,8 +1189,8 @@ an error.
   The two sizes compose: the scale multiplies each unit's vehicles and the demand on every hub,
   copies included.
 - **Which runs are in the means (measure-10).** A run that did not finish (run.json `ok` false) or
-  whose officer went off watch before the end (section 3.7) is in no mean; `excluded` lists each with
-  why. In each (scenario, variant, scale, sites) cell, means are over the seeds **every arm of the
+  whose officer went off watch before the end (section 3.7), or (measure-12) whose truth ends before
+  its stated end (section 7, `run_valid`), is in no mean; `excluded` lists each with why. In each (scenario, variant, scale, sites) cell, means are over the seeds **every arm of the
   cell completed**, so no mean sets one seed's weather against another's; `seeds_dropped` lists the
   seeds each group lost to that rule, and the text and HTML say so. Each row of `runs` says whether
   it is `in_means` and, if not, why.
@@ -1097,6 +1240,17 @@ an error.
   while a ground stop held its hub, vehicles lost with their replacement and retrieval and the
   deliveries forgone while they were out, and net margin per run-hour. Harm is not priced: the
   money rows are read beside the tier 1 and 2 rows, and nothing in compare ranks groups by money.
+- **measure-12's rows**: margin and net margin per hour of orders (the `*_per_run_hour_usd` rows
+  renamed), value per paid operator-hour; the one decision-cost figure with its least and most
+  (`decision_cost_usd`, replacing `lost_to_decisions_usd`); orders declined at intake and their
+  share of the value due; vehicles down as realised (the drawn rate, so labelled) and false downs;
+  tier 2 per 1,000 airborne hours and per 1,000 flights; the important calls and their recall **one
+  row per class** (decision alerts, safety orders, stops and overrides, harm calls; never a pooled
+  recall), the harms no warning could precede and the moot calls; the other losses, the airframe
+  risk by exposure, the vehicles down at the real rate, harm to people, the pause and the
+  regulatory line; and the bottom line in the run and an hour of orders, with the judged lines
+  halved and doubled. Harm is priced from measure-12, with judgements: the bottom line is read as
+  its range and the interval over seeds, never as a ranking by one figure.
 - **Per-parcel counterfactual**: demand is seeded, so a (scenario, seed, scale, sites) has the same parcel
   ids in every run. For each parcel whose order reached the person in at least one run, its fate
   and earnings under each group and what became of its held orders there ("approve: on time
@@ -1199,6 +1353,18 @@ run.json says it did not finish (`ok` false) is left out of every figure and lis
 `--measures-dir DIR` keeps each run's measures.json in DIR, so a batch one may not write to is
 measured in place (compare takes it too).
 
+**measure-12 changes to the page.** The money table adds, after the harms, the orders declined at
+intake (a share of the value due), the one decision-cost figure, vehicles down as realised and at
+the real rate, false downs, the airframe risk by exposure, the other losses, harm to people and the
+pause (expected), and the bottom line with the penalties and judged harm lines halved and doubled
+and an hour of orders; still in the arms' order, never sorted by money. "What this does and does not
+show" says harm is priced with judgements (VSL and DOT's injury fractions sourced; the exposure,
+crash area and injuries judged), and that the money carries a compressed hazard at its real rate
+while the counts show what struck. The recall column is the decision alerts' (section 3.10's
+classes, never pooled), with safety orders, stops and overrides and harm calls as their own
+fields, and a miss's reason is its class. A run whose truth ends before its stated end is left out
+and listed, as one that did not finish.
+
 **measure-10 changes to the page**, each answering a review:
 
 - **No margin.** The cost list leaves out crews beyond the one person, insurance and leases, so a
@@ -1269,12 +1435,23 @@ or judgement, and every report prints them ("an assumed rate"), as it prints eac
 hazard ("drawn at N times the real rate", or "an assumed rate"). The log's counts add
 `missed_by_type` (strikes that found their vehicle on the ground) and `came_down_by_type`.
 
+**Is it a whole run (measure-12): `run_valid`.** `valid`, `why`, `audit_ends_s`, `truth_ends_s`,
+`stated_end_s`. A run is no whole run when run.json says it did not finish (`ok` false) or when its
+truth (sampled every 10 s to the end, whatever happens) ends more than 120 s before its stated
+`end_s`; a truth of fewer than 20 samples (one a test writes by hand) is not judged, and the audit
+log's end is reported, not judged (it can be quiet for minutes). The officer audit found two model
+runs killed part-way (ending at 4,560 s and 3,810 s of a stated 8,930 s) measured to their stated
+end as if they had run. compare and the page for experts leave such a run out of every mean and
+list it with why (section 6).
+
 ## 8. Operating cost and margin (`cost`; evaluation.md section 1)
 
 Cost, like value, is notional and measurement only: a cost list fixed for the comparison, applied
-to what the run did. It sits beside value and never blends with harm (harms are never priced,
-evaluation.md section 5). evaluation.md quotes the lever: cost per delivery, about $13.50 a drone
-delivery with one pilot per drone and $1.50 to $2 at twenty.
+to what the run did. Until measure-12 it never blended with harm (harms were never priced); from
+measure-12 the risk section (8.6) prices harm as an expected cost on its own lines, with its inputs
+and a sensitivity, and the counts of harm stay beside every money figure. evaluation.md quotes the
+lever: cost per delivery, about $13.50 a drone delivery with one pilot per drone and $1.50 to $2 at
+twenty.
 
 ### 8.1 The cost list (`sim/costs.toml`)
 
@@ -1293,6 +1470,17 @@ maker publishes a delivery aircraft's price or upkeep.
 | delivery car | $40,000 over 20,000 h ($2.00 an hour); $2.00 a moving hour; 0.10 kWh a km | judgements |
 | delivery boat | $60,000 over 20,000 h ($3.00 an hour); $5.00 a moving hour; 4.0 kWh a moving hour | judgements |
 | a vehicle lost (section 8.5) | its platform's capital as a replacement; 2 hours of a hub worker to retrieve it; out of service for 24 h, longer than any run | judgements (version 2026-12-05) |
+| a false down (8.5) | 0.5 h of a hub worker to inspect it | judgement, range 0.25 to 2 h |
+| a ground courier (8.6) | $9.75 a parcel | DoorDash Drive's base fee within 5 miles (P, medium); Uber Direct from $7.99; range $7.99 to $9.75 |
+| a van between hubs (8.6) | $60 a trip, the parcels of one divert within 1,800 s one trip | judgement, range $40 to $80 |
+| a boat aground (8.6) | $750 tow and 2% of the boat's capital | BoatUS towing FAQ, $600 to $1,000 a soft ungrounding (S, medium); the share a judgement, range 0 to 5% |
+| a pack run flat on the ground (8.6) | 25% of a $585 pack: $146.25 | DJI DB2000 $2,340 for 2 kWh (S, medium), so $1.17 a Wh for a 0.5 kWh pack (derived); the share a judgement, range 0 to 1 |
+| goods lost with a vehicle (8.6) | $42.96 a kg, at most $100 | BTS Commodity Flow Survey (S, medium); UPS's default declared value $100 (S, medium) |
+| a failed first attempt (8.6) | $5 for the contact and re-booking | judgement, range $2 to $17 (a 2020 retail survey, vendor-cited, low) |
+| harm to people (8.6) | VSL $14.2 million; MAIS fractions 0.003, 0.047, 0.105, 0.266, 0.593, 1; 0.00719 people a m2 | DOT revised VSL guidance, 2025 base year (P, high); DOT's MAIS fractions as FMCSA applies them (P, high); Census QuickFacts San Francisco 2020 (P, high); the exposed share 0.5, crash area 2 m2, near-place factor 2 and the injuries a person struck suffers are judgements |
+| a pause after a tier 1 event (8.6) | 2 days x 11 h x the schedule's value an hour of orders; 60 days as the long case | Amazon's 2-day Tolleson pause, Oct 2025 (S, medium), and its January to March 2025 pause (S, medium); probability 1 a judgement |
+| a flight into an active restriction (8.6) | $75,000 x 0.1 | FAA maximum civil penalty for a company, Federal Register 30 Dec 2024 (P, high); the chance it is enforced a judgement, range 0.02 to 0.5 |
+| a hull deductible | not charged | the whole replacement is charged; a deductible on top would count one loss twice (SkyWatch, DJI Enterprise: 5 to 15% of value, S, low) |
 
 Cross-check (derived, low): McKinsey's figures imply about $12.40 of labour a delivery at 1:1 and
 about $1.10 of everything else; at $49.94 an hour that is about four deliveries an hour per pilot.
@@ -1314,7 +1502,7 @@ From the truth samples, per platform (`eval/measure/activity.py`, the same judge
 
 | component | how |
 | --- | --- |
-| `operator` | run.json `operators` x run hours x wage x loaded factor; 0 when nobody was on duty |
+| `operator` | paid operator-hours (section 1: the rostered operator over the whole run, in every arm, the silent one too; measure-12) x wage x loaded factor |
 | `vehicle_capital` | each platform's hours on duty x `capital_usd` / `service_life_h` |
 | `vehicle_maintenance` | each platform's active hours x `maintenance_usd_per_active_h` |
 | `energy` | (active hours x `energy_kwh_per_active_h` + km x `energy_kwh_per_km`) x the electricity price; `energy_kwh` gives the kWh |
@@ -1322,7 +1510,8 @@ From the truth samples, per platform (`eval/measure/activity.py`, the same judge
 
 `total_usd` sums them and is null when any is (a platform the list does not name, no truth
 samples), with `null_reasons`; the components that are known are still given. `by_platform` gives
-each platform's hours, kilometres and parts. `cost_per_run_hour_usd` = total / run hours.
+each platform's hours, kilometres and parts. `cost_per_order_hour_usd` = total / hours of orders
+(measure-12; `cost_per_run_hour_usd` before).
 
 ### 8.4 Per delivery, the operator's share, margin
 
@@ -1331,11 +1520,12 @@ each platform's hours, kilometres and parts. `cost_per_run_hour_usd` = total / r
 - `cost_per_delivery_usd` = total / deliveries, and each component's
   (`cost_per_delivery_by_component_usd`).
 - `operator_cost_per_delivery_usd` and `operator_share_of_cost` (operator / total): the lever.
-- `margin_usd` = value earned (section 2.3) less total cost; `margin_per_operator_hour_usd`
-  (null with nobody on duty, with the reason), `margin_per_run_hour_usd`, `margin_per_delivery_usd`.
+- `margin_usd` = value earned (section 2.3) less total cost; `margin_per_operator_hour_usd` (per
+  paid operator-hour), `margin_per_order_hour_usd`, `margin_per_delivery_usd`. `rostered_operators`,
+  `paid_operator_hours`, `run_hours` and `order_hours` give the denominators (section 1).
 - `net_value_usd` (section 2.7) and `net_margin_usd` = net value less total cost,
-  `net_margin_per_run_hour_usd`; `net_margin_after_losses_usd` also less the vehicles lost
-  (section 8.5).
+  `net_margin_per_order_hour_usd`; `net_margin_after_losses_usd` also less the vehicles lost
+  (section 8.5). The bottom line with every priced loss and the expected harm is section 8.6's.
 - **The margin is no operator's (measure-10).** The cost list leaves out crews beyond the one
   person, insurance, leases and the rest below, so `margin_note` says what it omits, the page for
   experts shows no margin, and compare labels it. A margin per run-hour is null for a run with less
@@ -1347,8 +1537,9 @@ Reading them:
   fail, while deliveries count what was delivered inside the run. Cost per delivery is biased up
   in a short run, or one that carries or fails many jobs; equally for every arm of a (scenario,
   seed, scale) pair.
-- With nobody on duty no operator is paid, so a silent baseline looks cheaper per delivery than an
-  arm with a person; a real operation pays for the person on duty whether or not they answer.
+- From measure-12 the rostered operator is paid in every arm, so a silent baseline no longer looks
+  cheaper per delivery than an arm with a person for the wage it leaves unpaid (economic audit
+  finding 8): a real operation pays the person on duty whether or not they answer.
 - The operator's cost per delivery falls as vehicles per operator rise only while each vehicle
   keeps delivering. The sweep sets deliveries per vehicle-hour and the vehicles' cost per delivery
   beside it, so a reader sees where the fleet, not the person, sets cost per delivery.
@@ -1370,7 +1561,16 @@ battery run empty in the air) is priced by what became of it (measure-11, sectio
 - **landed away** (a failsafe's landing, intact): no replacement; `[landed_away] crew_h` of a hub
   worker unless it flew on from where it landed, and out until it flew on, a crew brought it back
   (the world's record) or `[landed_away] retrieval_h`, whichever is first, at most the rest of the
-  run.
+  run;
+- **false down** (measure-12, section 4: only the bridge called it down, the truth says it never
+  came down): no replacement and no retrieval; `[false_down] inspection_h` of a hub worker, out
+  until it flew on or the run's end.
+
+Each event also carries where it came down (`at`), the bridge's `over_people`, the `hazard` that
+brought it down (its id, type and source) and that hazard's `compress`, and `real_rate_usd` (its
+charge divided by the compression). The charges here are **as drawn**: a strike of a hazard drawn
+600 times its real rate is here at the drawn rate; `real_rate_usd` and `compressed` say so beside
+it, and section 8.6 carries every loss at the real rate.
 
 `vehicles_lost` (written off), `vehicles_repaired` and `landed_away` count them, `by_outcome` and
 each event's `outcome` say which, and each event's `total_usd` sums its charges. A written-off
@@ -1387,9 +1587,120 @@ vehicle is charged:
   that the loss could explain.
 
 Each loss says `how`, its `outcome` and its `sources`. `cost.net_value_after_losses_usd` is the
-net value (section 2.7) less `losses.total_usd`: both sides of a decision that keeps vehicles on
+net value (section 2.7) less `losses.total_usd`, as drawn (a compressed hazard at its drawn rate; the
+bottom line, section 8.6, carries every loss at the real rate): both sides of a decision that keeps vehicles on
 the ground on one line. Not seen yet: a vehicle out of service without coming down (a hub closed or
 short of packs, a stand-down).
+
+### 8.6 Risk priced, other losses, and the bottom line (`risk`, `cost.other_losses`; measure-12)
+
+measure-11 priced a vehicle loss only when a seeded draw struck, priced a hazard drawn at
+`compress` times its real rate at that rate (one motor loss at 600 times was about $128,000 of
+"loss" against a careful arm), and counted harm to people without a price, so on money alone the
+careful arm came last. measure-12 prices every happening with a real cost, and the risk an arm took
+whether or not a draw struck.
+
+**Other losses (`cost.other_losses`).** Each line gives its count, its unit price and the cost
+list's section; `total_usd` sums them.
+
+| line | what is counted |
+| --- | --- |
+| `courier` | parcels handed to a ground courier (a `parcel` event of state `courier`) |
+| `van` | van trips moving parcels between hubs (`diverted`), one trip per divert's play, from, to and 1,800 s window |
+| `aground` | boats aground (the truth's episodes): a tow and a share of the boat's capital |
+| `pack_flat` | packs run flat on the ground, the same set as section 4's tier 3 count |
+| `goods` | the goods aboard each parcel lost with its vehicle (not a false down): the lesser of $42.96 a kg and $100, divided by the compression of the hazard that brought the vehicle down (`usd_as_drawn` beside) |
+| `failed_attempt` | failed delivery attempts that struck (`failed_attempt` disruptions) |
+
+**Risk by exposure (`risk.exposure`).** For each hazard of the run's regime (run.json
+`disruptions.hazards`) whose strike brings a vehicle down whatever anyone does next (a motor lost,
+control lost in a gust, a strike low down in a gust or in fog):
+
+    expected strikes = rate at the real rate (never rate x compress) per airborne hour
+                       x the sum over airborne samples of (seconds / 3600) x how hard it bites there
+
+A rate per flight is turned into one per airborne hour by its `flight_s`. How hard it bites is the
+hazard's `when` (sim/world-hazards.toml): 1 with no condition; for a gust, 0 at or below
+`gust_above_mps`, rising linearly to 1 at `at_mps`, held to `cap_mps`, on the gust the truth gives
+where the vehicle is (`gust_mps`); only below `below_agl_m` (the truth's `above_home_m` stands for
+it); for visibility the same from `visibility_below_m` to `at_m`. Only the samples of a platform the
+hazard applies to count. A hazard whose condition needs a field the truth does not carry for any
+vehicle (fog needs `visibility_m`, which the truth does not give) is **not computable**, says so,
+and its realised strikes are charged instead (below). The expected strikes are split by the place
+each sample was (**water** by the scenario's land/water grid, **near** within `near_place_m` of a
+hub or a drop point, else **city**) and priced:
+
+- the airframe: a fall written off (capital and retrieval), a descent under the parachute repaired
+  (`[parachute] repair_share` of capital and retrieval);
+- harm to people, expected (below), for the place;
+- the pause of a tier 1 event for each strike near a hub or drop point.
+
+Each hazard's row gives its rate, compression, basis and range, its exposed and weighted airborne
+hours, the expected strikes (and at the compressed rate, to compare with what struck), the strikes
+that did land (`realised_strikes`) and the dollars. Its realised strikes are a check: they are
+never charged as well.
+
+**Realised losses at the real rate (`risk.realised`).** Every other vehicle down (a placed fault, a
+pack run out in the air, a pack weaker than its gauge whose outcome hangs on the response, a link or
+navigation failsafe's landing away) is charged as it happened (section 8.5's charge) plus the
+expected harm to people where it came down (a fall or a descent under a canopy; a failsafe's landing
+and a false down strike no one) and a pause when it came down near a hub or drop point (or where the
+bridge flagged people), **each divided by its hazard's compression** (1 for a placed fault or a
+hazard at its real rate). A down of a hazard priced by exposure is listed in `checks`, charged
+nothing here. `tier_1_events` counts the tier 1 events at the real rate.
+
+**Harm to people, expected (`risk.third_party`).** For one vehicle coming down at a place:
+
+    people per m2 (x near_place_factor near a hub or drop point; 0 over water)
+      x exposed share x crash area
+      x the sum over severities of P(severity | a person struck) x VSL x DOT's fraction
+
+with VSL $14.2 million (DOT, 2025 base year) and DOT's MAIS fractions (MAIS 1 to 5: 0.003, 0.047,
+0.105, 0.266, 0.593; a fatality 1), 0.00719 people a m2 (San Francisco, Census 2020), and as
+judgements an exposed share of 0.5, a crash area of 2 m2, a near-place factor of 2 and the injuries
+of a person struck by a fall (0.3 fatal, 0.1 MAIS 5, 0.1 MAIS 4, 0.2 MAIS 3, 0.2 MAIS 2, 0.1 MAIS
+1) and by a descent under a canopy (0.05 MAIS 3, 0.25 MAIS 2, 0.5 MAIS 1). That is about $42,500 a
+fall in the city, $85,000 near a hub or drop point, $1,900 a canopy descent in the city, nothing
+over water. `per_fall_usd`, `per_canopy_usd`, `inputs` and `judgements` give them; `water_known`
+says whether the scenario has a land/water grid (without one everything off a hub or drop point
+counts as city). The truth carries no population layer, so the place classes stand for one.
+
+**A pause after a tier 1 event (`risk.pause`).** Each tier 1 event (realised at the real rate, or
+expected) is charged `probability` x `days` x the schedule's value an hour of orders x
+`hours_per_day` (2 days x 11 hours: Amazon's Tolleson pause of October 2025); the long case (60
+days, Amazon's pause of early 2025) is given beside it (`per_tier_1_event_long_pause_usd`), not in
+the sum.
+
+**Regulatory (`risk.incursions`).** Each vehicle airborne inside a restriction the scenario publishes
+(events.toml `[[fault]]` with a `restriction` effect and a `circle`), from `at_s` + `notice_s` for
+`duration_s`, more than `grace_s` (60 s) after it came into force, once per vehicle and
+restriction, at $75,000 (the FAA's maximum for a company) x 0.1 (a judged chance of enforcement).
+A polygon restriction is not read (`unread`). A closure the person took is the operator's own.
+
+**The compression adjustment.** A compressed hazard's parcels lost value and penalties at the drawn
+rate; `compression_adjustment` adds back (1 - 1 / compress) of what the shortfall charged to that
+hazard's id (its detail), so the bottom line sees them at the real rate.
+
+**The bottom line (`risk.bottom_line`).**
+
+    bottom line = value earned - penalties - operating cost (section 8.3)
+                  - vehicles down not priced by exposure, at the real rate
+                  - other losses
+                  - the airframe risk by exposure
+                  - harm to people (realised at the real rate and expected)
+                  - the pause - the regulatory penalty
+                  + the compression adjustment
+
+`lines_usd` gives each line, `usd` the sum, `usd_per_order_hour` over hours of orders, and
+`sensitivity` the same with the penalties and the judged harm lines (harm to people, the pause, the
+regulatory) halved (`low`) and doubled (`high`). It is a contribution, not an operator's margin (no
+crews, insurance, leases). **No arm is ranked on it alone**: compare and the page give it with that
+range and the interval over seeds, and the counts of harm beside it.
+
+**What the world does not log yet, so is not priced:** a fog strike's exposure (visibility at each
+vehicle), each vehicle's integrated hazard per hazard id (so the exposure need not be rebuilt from
+10 s samples), a population layer (people below each vehicle), a collision (the contact proxy is
+counted, never priced), and a restriction drawn as a polygon.
 
 ## 9. The queueing baseline (`queue`; evaluation.md section 3.2)
 

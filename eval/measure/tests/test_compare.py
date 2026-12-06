@@ -147,23 +147,24 @@ def test_sweep_cost_queue_and_frontier(tmp_path):
     sw = c["sweep"]["harbour-city base/approve-all"]
     assert [p["scale"] for p in sw] == [1.0, 2.0, 4.0]
     for k in ("cost_per_delivery_usd", "operator_cost_per_delivery_usd", "margin_per_operator_hour_usd",
-              "margin_per_run_hour_usd", "value_per_hour_usd", "unanswered_observed", "unanswered_predicted_poisson",
+              "margin_per_order_hour_usd", "value_per_hour_usd", "unanswered_observed", "unanswered_predicted_poisson",
               "unanswered_predicted_trace", "arrival_dispersion_300s", "deliveries_per_vehicle_hour"):
         assert k in sw[0]
     assert sw[0]["cost_per_delivery_usd"] is not None and sw[0]["operator_share_of_cost"] > 0
     silent = c["sweep"]["harbour-city base/silent"]
-    # nobody on duty: every per-operator-hour figure is null, every per-run-hour figure is not
-    assert silent[0]["value_per_operator_hour_usd"] is None and silent[0]["margin_per_operator_hour_usd"] is None
-    assert silent[0]["value_per_hour_usd"] is not None and silent[0]["margin_per_run_hour_usd"] is not None
-    assert silent[0]["operator_cost_per_delivery_usd"] == 0.0
+    # measure-12: nobody answers, yet the rostered operator is paid: every per-operator-hour figure is
+    # over that paid hour, and the operator's cost is charged
+    assert silent[0]["value_per_operator_hour_usd"] is not None and silent[0]["margin_per_operator_hour_usd"] is not None
+    assert silent[0]["value_per_hour_usd"] is not None and silent[0]["margin_per_order_hour_usd"] is not None
+    assert silent[0]["operator_cost_per_delivery_usd"] > 0.0
     keys = [h["key"] for h in c["headline"]]
-    for k in ("cost_per_delivery_usd", "margin_per_run_hour_usd", "items_per_hour", "held_per_hour", "decisions_per_hour",
+    for k in ("cost_per_delivery_usd", "margin_per_order_hour_usd", "items_per_hour", "held_per_hour", "decisions_per_hour",
               "reference_agree", "reference_disagree", "reference_unanswered", "tier_1_without_proxy",
               "queue_poisson_unanswered"):
         assert k in keys
     h = html_compare(c)
     assert "<svg" in h and "vehicles per operator" in h and "<script" not in h
-    assert "per run-hour" in h
+    assert "an hour of orders" in h
     t = text_compare(c)
     assert "SWEEP harbour-city base/approve-all: value and cost" in t and "load and the queueing baseline" in t
 

@@ -1,0 +1,545 @@
+"""Risk priced, and the bottom line (measure-12; METRICS.md section 8.6).
+
+measure-11 priced a vehicle loss only when a seeded draw struck, priced a hazard drawn at
+`compress` times its real rate at that rate, and counted harm to people without a price, so on net
+value the careful person came last. This prices every happening with a real cost, and risk taken
+even when nothing struck:
+
+- **Risk by exposure.** For each hazard of the run's regime (run.json `disruptions.hazards`) whose
+  strike brings a vehicle down whatever anyone does next (`EXPOSURE_TYPES`: a motor lost, control
+  lost in a gust, a strike low down in a gust or fog), the expected strikes at the **real** rate
+  (`rate`, never `rate x compress`) over the truth's exposure: each airborne sample of a platform it
+  applies to, weighted by the conditions it bites in (`when`: the gust where the vehicle truly is,
+  its height above home), times what a strike costs (the airframe as the cost list prices that
+  outcome, the expected harm to people where it was, a pause if that is among people). The
+  realised strikes of those hazards are shown beside as a check, never added.
+- **Realised losses at the real rate.** Every other vehicle down (a placed fault, a pack run out in
+  the air, a hazard whose outcome hangs on the response, such as a pack weaker than its gauge) is
+  charged as it happened, divided by its hazard's compression; a false down (the truth says it
+  never came down) only its inspection.
+- **Harm to people** (`third_party`), a **pause** after a tier 1 event (`pause`) and a flight into
+  an active restriction (`regulatory`), each with its inputs and a sensitivity, every judgement
+  marked in sim/costs.toml.
+- **The bottom line**: value earned less penalties, the operating cost, every priced loss and the
+  expected harm, with the value a compressed hazard's parcels lost scaled to the real rate, per
+  hour of orders, under the judgements halved, as set and doubled.
+"""
+
+from __future__ import annotations
+
+import gzip
+import json
+import sys
+import tomllib
+from array import array
+from pathlib import Path
+from typing import Any, Callable
+
+from .activity import judge, sample_t
+from .model import Model
+from .scenario import REPO, haversine_m
+
+# hazards whose strike brings the vehicle down whatever anyone does next, and how it comes down:
+# under its parachute (`canopy`) or falling (`fall`). Priced by exposure (their realised strikes
+# are luck, the exposure is what the decisions chose)
+EXPOSURE_TYPES = {"motor_loss": "canopy", "wind_upset": "canopy", "gust_low_strike": "fall", "fog_low_strike": "fall"}
+# how a realised down strikes people: one that fell, one under its canopy; a failsafe's landing
+# (landed away) and a false down strike no one
+STRIKE_KIND = {"written_off": "fall", "repaired": "canopy"}
+CELL_DEG = 0.0005    # a place class is memoised on cells of about 50 m
+
+
+def _num(x: Any) -> float | None:
+    return float(x) if isinstance(x, (int, float)) and not isinstance(x, bool) else None
+
+
+def _r(x: float | None, d: int = 2) -> float | None:
+    return None if x is None else round(x, d)
+
+
+# ---- where a vehicle is: water, near a hub or drop point, or elsewhere in the city ----------------
+
+def water_of(sd: Path | None) -> Callable[[float, float], bool | None] | None:
+    """The scenario's land/water grid (scenario.toml [terrain] `land_water`: a JSON header line,
+    then little-endian i16 water depths, above 0 water) as `is_water(lat, lon)` (None outside it);
+    None when the scenario names none."""
+    if sd is None:
+        return None
+    try:
+        sc = tomllib.loads((sd / "scenario.toml").read_text())
+    except (OSError, tomllib.TOMLDecodeError):
+        return None
+    lw = (sc.get("terrain") or {}).get("land_water")
+    if not lw:
+        return None
+    p = Path(lw)
+    if not p.is_absolute():
+        p = REPO / p if (REPO / p).exists() else sd / p
+    try:
+        raw = gzip.open(p).read()
+    except OSError:
+        return None
+    nl = raw.index(b"\n")
+    h = json.loads(raw[:nl])
+    a = array("h")
+    a.frombytes(raw[nl + 1:])
+    if sys.byteorder == "big":
+        a.byteswap()
+
+    def is_water(lat: float, lon: float) -> bool | None:
+        i = round((lat - h["lat0"]) / h["dlat"])
+        j = round((lon - h["lon0"]) / h["dlon"])
+        if not (0 <= i < h["nlat"] and 0 <= j < h["nlon"]):
+            return None
+        v = a[i * h["nlon"] + j]
+        return None if v == h["nodata"] else v * h["scale"] > 0
+    return is_water
+
+
+class Places:
+    """Each point's class for harm to people: `water` (no one exposed), `near` (within
+    `near_place_m` of a hub or drop point, where the bridge flags people near), else `city`."""
+
+    def __init__(self, places: dict[str, list[dict[str, Any]]], near_m: float, water: Callable | None):
+        self.pts = (places.get("hubs") or []) + (places.get("zones") or [])
+        self.near_m = near_m
+        self.water = water
+        self.memo: dict[tuple[int, int], str] = {}
+
+    def of(self, lat: float, lon: float) -> str:
+        k = (int(lat / CELL_DEG), int(lon / CELL_DEG))
+        c = self.memo.get(k)
+        if c is None:
+            la, lo = (k[0] + 0.5) * CELL_DEG, (k[1] + 0.5) * CELL_DEG
+            if any(haversine_m(la, lo, p["lat"], p["lon"]) <= p["radius_m"] + self.near_m for p in self.pts):
+                c = "near"
+            elif self.water is not None and self.water(la, lo):
+                c = "water"
+            else:
+                c = "city"
+            self.memo[k] = c
+        return c
+
+
+# ---- what a strike costs ------------------------------------------------------------------------
+
+def harm_per_strike(costs: dict[str, Any], kind: str, cls: str) -> float | None:
+    """The expected harm to people of one vehicle coming down (`fall` or `canopy`) at a place of
+    class `cls`, by sim/costs.toml [third_party]: people per m2 x exposed share x crash area x the
+    sum over severities of P(severity | a person struck) x VSL x DOT's fraction."""
+    tp = costs.get("third_party") or {}
+    vsl, dens, share, area = (_num(tp.get(k)) for k in ("vsl_usd", "people_per_m2", "exposed_share", "crash_area_m2"))
+    frac = tp.get("mais_fraction") or {}
+    dist = tp.get("struck_fall" if kind == "fall" else "struck_canopy") or {}
+    if None in (vsl, dens, share, area) or kind not in ("fall", "canopy"):
+        return None
+    if cls == "water":
+        return 0.0
+    if cls == "near":
+        dens *= _num(tp.get("near_place_factor")) or 1.0
+    per_struck = sum(float(p) * float(frac.get(k, 0.0)) for k, p in dist.items()) * vsl
+    return dens * share * area * per_struck
+
+
+def airframe_per_strike(costs: dict[str, Any], platform: str | None, kind: str) -> float | None:
+    """What one strike costs the airframe: a fall is written off ([loss]: its capital and a
+    retrieval), a canopy descent priced as [parachute] says (repaired: a share of its capital and a
+    retrieval; else written off)."""
+    cap = _num(((costs.get("platform") or {}).get(platform or "") or {}).get("capital_usd"))
+    hub, op = costs.get("hub") or {}, costs.get("operator") or {}
+    wage, loaded = _num(hub.get("handler_wage_usd_per_h")), _num(op.get("loaded_factor"))
+    ret_h = _num((costs.get("loss") or {}).get("retrieval_h")) or 0.0
+    if cap is None or wage is None or loaded is None:
+        return None
+    retrieval = ret_h * wage * loaded
+    chute = costs.get("parachute") or {}
+    if kind == "canopy" and str(chute.get("outcome") or "repaired") == "repaired":
+        return cap * (_num(chute.get("repair_share")) or 0.0) + retrieval
+    return cap + retrieval
+
+
+def pause_per_event(costs: dict[str, Any], schedule_per_hour: float | None, days_key: str = "days") -> float | None:
+    """The expected cost of the pause one tier 1 event brings ([pause]): probability x days x the
+    schedule's value an hour of orders x hours a day."""
+    p = costs.get("pause") or {}
+    prob, days, hpd = _num(p.get("probability")), _num(p.get(days_key)), _num(p.get("hours_per_day"))
+    if None in (prob, days, hpd) or schedule_per_hour is None:
+        return None
+    return prob * days * hpd * schedule_per_hour
+
+
+# ---- risk taken: the expected strikes over the truth's exposure, at the real rate ----------------
+
+def _factor(when: dict[str, Any], v: dict[str, Any]) -> float | None:
+    """How hard a hazard bites a vehicle in this sample (sim/world-hazards.toml `when`): 1 with no
+    condition; for a gust, 0 at or below `gust_above_mps` rising linearly to 1 at `at_mps`, held
+    past it to `cap_mps`; under `below_agl_m` only (the height above home stands for it); for
+    visibility, the same from `visibility_below_m` to `at_m`. None when the sample lacks what the
+    condition needs (a truth with no visibility)."""
+    if not when:
+        return 1.0
+    f = 1.0
+    if when.get("below_agl_m") is not None:
+        h = _num(v.get("above_home_m"))
+        if h is None:
+            h = _num(v.get("agl_m"))
+        if h is None:
+            return None
+        if h >= float(when["below_agl_m"]):
+            return 0.0
+    if when.get("gust_above_mps") is not None:
+        g = _num(v.get("gust_mps"))
+        if g is None:
+            return None
+        lo, at = float(when["gust_above_mps"]), float(when.get("at_mps") or when["gust_above_mps"] + 1.0)
+        cap = float(when.get("cap_mps") or 1e9)
+        f *= 0.0 if g <= lo else (min(g, cap) - lo) / (at - lo)
+    if when.get("visibility_below_m") is not None:
+        vis = _num(v.get("visibility_m"))
+        if vis is None:
+            return None
+        hi, at = float(when["visibility_below_m"]), float(when.get("at_m") or 0.0)
+        floor = float(when.get("floor_m") or 0.0)
+        f *= 0.0 if vis >= hi else (hi - max(vis, floor)) / (hi - at) if hi > at else 1.0
+    return f
+
+
+def _needs(when: dict[str, Any]) -> list[str]:
+    """The truth fields a hazard's condition reads (alternatives joined by `|`)."""
+    out = []
+    if when.get("gust_above_mps") is not None:
+        out.append("gust_mps")
+    if when.get("below_agl_m") is not None:
+        out.append("above_home_m|agl_m")
+    if when.get("visibility_below_m") is not None:
+        out.append("visibility_m")
+    return out
+
+
+def exposure(m: Model, truth: list[dict[str, Any]], regime: dict[str, Any] | None, costs: dict[str, Any],
+             platforms: dict[str, dict[str, Any]], where: Places, schedule_per_hour: float | None) -> dict[str, Any]:
+    """Each hazard of EXPOSURE_TYPES in the run's regime: its exposure in the truth, the expected
+    strikes at its real rate, and what they are expected to cost (airframe, harm to people, the
+    pause of a tier 1 event), with the strikes that did land beside it."""
+    hazards = [h for h in (regime or {}).get("hazards") or [] if isinstance(h, dict)
+               and h.get("type") in EXPOSURE_TYPES and (_num(h.get("rate")) or 0.0) > 0]
+    if not truth:
+        return {"available": False, "reason": "no truth samples", "hazards": []}
+    if regime is None:
+        return {"available": False, "reason": "run.json names no disruption regime (a run from before 2026-12-06)",
+                "hazards": []}
+    meta, airborne = judge(m, truth, platforms)
+    t0s = (m.t0_ms or 0) / 1000.0
+    # what the truth carries for each vehicle: a hazard whose condition needs a field no sample has
+    # (fog needs the visibility where the vehicle is) is not computable, and says which
+    have: set[str] = set()
+    for s in truth[:: max(1, len(truth) // 200)]:
+        for v in s.get("ours") or []:
+            have |= {k for k, x in v.items() if x is not None}
+    lacks = {h["id"]: [f for f in _needs(h.get("when") or {}) if not (set(f.split("|")) & have)] for h in hazards}
+    acc = {h["id"]: {"exposed_h": 0.0, "weighted_h": {"near": 0.0, "city": 0.0, "water": 0.0}, "missing": 0, "n": 0}
+           for h in hazards}
+    prev = None
+    for s in truth:
+        t = sample_t(s, t0s)
+        dt = 0.0 if prev is None else max(0.0, t - prev)
+        prev = t
+        if dt <= 0:
+            continue
+        for v in s.get("ours") or []:
+            uid = str(v.get("uid"))
+            lat, lon = v.get("lat"), v.get("lon")
+            if not isinstance(lat, (int, float)) or not isinstance(lon, (int, float)) or not airborne(uid, v):
+                continue
+            plat = meta[uid]["platform"]
+            cls = None
+            for h in hazards:
+                if h.get("platforms") and plat not in h["platforms"]:
+                    continue
+                a = acc[h["id"]]
+                a["exposed_h"] += dt / 3600.0
+                a["n"] += 1
+                if lacks[h["id"]]:
+                    continue
+                f = _factor(h.get("when") or {}, v)
+                if f is None:
+                    a["missing"] += 1
+                    continue
+                if f <= 0:
+                    continue
+                cls = cls or where.of(float(lat), float(lon))
+                a["weighted_h"][cls] += f * dt / 3600.0
+    out = []
+    struck = _struck(m)
+    for h in hazards:
+        a = acc[h["id"]]
+        rate = float(h["rate"])
+        per = h.get("per")
+        if per == "flight":
+            fs = _num(h.get("flight_s"))
+            rate_h = rate * 3600.0 / fs if fs else None
+        elif per == "flight_hour":
+            rate_h = rate
+        else:
+            rate_h = None
+        kind = EXPOSURE_TYPES[h["type"]]
+        plat = (h.get("platforms") or ["delivery_drone"])[0]
+        row: dict[str, Any] = {"id": h["id"], "type": h["type"], "per": per, "rate": rate,
+                               "compress": float(h.get("compress") or 1.0), "basis": h.get("basis"),
+                               "rate_low": h.get("rate_low"), "rate_high": h.get("rate_high"), "when": h.get("when"),
+                               "comes_down": "under its parachute" if kind == "canopy" else "falls",
+                               "exposed_airborne_h": round(a["exposed_h"], 3),
+                               "weighted_h_by_place": {k: round(x, 4) for k, x in a["weighted_h"].items()},
+                               "realised_strikes": struck.get(h["id"], 0)}
+        if lacks[h["id"]] or (a["n"] and a["missing"] >= 0.5 * a["n"]):
+            row["computable"] = False
+            row["reason"] = ("the truth does not carry what its condition needs (" +
+                             ", ".join(f.replace("|", " or ") for f in (lacks[h["id"]] or _needs(h.get("when") or {})))
+                             + " for each vehicle): expected strikes not computed; its realised strikes are charged "
+                               "instead, divided by its compression")
+            out.append(row)
+            continue
+        if a["missing"]:
+            row["samples_lacking_a_field"] = a["missing"]
+        if rate_h is None:
+            row["computable"] = False
+            row["reason"] = f"a rate per {per} has no exposure in the truth"
+            out.append(row)
+            continue
+        exp = {k: rate_h * x for k, x in a["weighted_h"].items()}
+        n = sum(exp.values())
+        air = airframe_per_strike(costs, plat, kind)
+        harm = sum(exp[k] * (harm_per_strike(costs, kind, k) or 0.0) for k in exp)
+        pause_each = pause_per_event(costs, schedule_per_hour)
+        pause = exp["near"] * pause_each if pause_each is not None else None
+        row.update({"computable": True, "rate_per_airborne_h": rate_h,
+                    "expected_strikes": round(n, 6), "expected_strikes_by_place": {k: round(x, 6) for k, x in exp.items()},
+                    "expected_airframe_usd": _r(n * air) if air is not None else None,
+                    "expected_third_party_usd": _r(harm),
+                    "expected_pause_usd": _r(pause),
+                    "expected_strikes_at_compressed_rate": round(n * float(h.get("compress") or 1.0), 4)})
+        out.append(row)
+    done = [r for r in out if r.get("computable")]
+    return {"available": True, "hazards": out,
+            "expected_airframe_usd": _r(sum(r["expected_airframe_usd"] or 0.0 for r in done)),
+            "expected_third_party_usd": _r(sum(r["expected_third_party_usd"] or 0.0 for r in done)),
+            "expected_pause_usd": _r(sum(r["expected_pause_usd"] or 0.0 for r in done)),
+            "priced_by_exposure": sorted(r["id"] for r in done),
+            "not_computable": sorted(r["id"] for r in out if not r.get("computable"))}
+
+
+def _struck(m: Model) -> dict[str, int]:
+    """Strikes that landed (not a miss), by hazard id."""
+    out: dict[str, int] = {}
+    for d in m.disruptions:
+        data = d.get("data") or {}
+        if data.get("phase") in (None, "strike") and data.get("id") is not None:
+            out[str(data["id"])] = out.get(str(data["id"]), 0) + 1
+    return out
+
+
+# ---- realised losses at the real rate -------------------------------------------------------------
+
+def realised(losses: dict[str, Any], costs: dict[str, Any], where: Places, priced_by_exposure: set[str],
+             schedule_per_hour: float | None, regime: dict[str, Any] | None) -> dict[str, Any]:
+    """Every vehicle down that the exposure does not price, at the real rate: its airframe charge
+    (cost.losses) and the expected harm to people where it came down, each divided by its hazard's
+    compression; a tier 1 event's pause the same. A down of a hazard priced by exposure is listed as
+    a check and charged nothing here."""
+    comp_by_id = {str(h.get("id")): float(h.get("compress") or 1.0) for h in (regime or {}).get("hazards") or []
+                  if isinstance(h, dict)}
+    rows, checks = [], []
+    air = harm = pause = 0.0
+    pause_each = pause_per_event(costs, schedule_per_hour)
+    for e in losses.get("events") or []:
+        hz = e.get("hazard") or {}
+        comp = float(e.get("compress") or comp_by_id.get(str(hz.get("id")), 1.0))
+        kind = STRIKE_KIND.get(e.get("outcome"))
+        at = e.get("at")
+        cls = ("near" if e.get("over_people") is True else
+               where.of(float(at[0]), float(at[1])) if isinstance(at, (list, tuple)) and len(at) == 2 else "city")
+        h_usd = harm_per_strike(costs, kind, cls) if kind else 0.0
+        p_usd = (pause_each if (cls == "near" and kind and pause_each is not None) else 0.0)
+        row = {"uid": e.get("uid"), "t_s": e.get("t_s"), "outcome": e.get("outcome"), "hazard": hz.get("id"),
+               "type": hz.get("type"), "source": hz.get("source"), "compress": comp, "place": cls,
+               "airframe_usd": e.get("total_usd"), "third_party_usd": _r(h_usd), "pause_usd": _r(p_usd)}
+        if hz.get("id") is not None and str(hz["id"]) in priced_by_exposure and hz.get("type") in EXPOSURE_TYPES:
+            row["priced"] = "by exposure (a check only)"
+            checks.append(row)
+            continue
+        row["priced"] = "realised" + (f", divided by its compression {comp:g}" if comp > 1 else "")
+        air += (e.get("total_usd") or 0.0) / comp
+        harm += (h_usd or 0.0) / comp
+        pause += (p_usd or 0.0) / comp
+        rows.append(row)
+    return {"airframe_usd": round(air, 2), "third_party_usd": round(harm, 2), "pause_usd": round(pause, 2),
+            "tier_1_events": round(sum(1.0 / r["compress"] for r in rows if r["place"] == "near" and
+                                       r["outcome"] in STRIKE_KIND), 4),
+            "events": rows, "checks": checks}
+
+
+# ---- flights into an active restriction ------------------------------------------------------------
+
+def incursions(m: Model, truth: list[dict[str, Any]], sd: Path | None, costs: dict[str, Any],
+               platforms: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """Each vehicle airborne inside a restriction the scenario publishes (events.toml [[fault]] with
+    `restriction` and a `circle`), in force from `at_s` + `notice_s` for `duration_s`, more than
+    `grace_s` after it came into force (one already inside has that long to leave), once per vehicle
+    and restriction; priced at the FAA's maximum penalty times a judged chance of enforcement."""
+    reg = costs.get("regulatory") or {}
+    grace = _num(reg.get("grace_s")) or 60.0
+    each = ((_num(reg.get("max_penalty_usd")) or 0.0) * (_num(reg.get("enforcement_probability")) or 0.0))
+    areas = []
+    if sd is not None:
+        try:
+            ev = tomllib.loads((sd / "events.toml").read_text())
+        except (OSError, tomllib.TOMLDecodeError):
+            ev = {}
+        for f in ev.get("fault") or []:
+            if not isinstance(f, dict) or not (f.get("effect") or {}).get("restriction"):
+                continue
+            c = f.get("circle")
+            on = float(f.get("at_s") or 0.0) + float(f.get("notice_s") or 0.0)
+            off = on + float(f["duration_s"]) if isinstance(f.get("duration_s"), (int, float)) else m.end_s
+            if isinstance(c, dict):
+                areas.append({"id": f.get("id"), "lat": float(c["lat"]), "lon": float(c["lon"]),
+                              "r": float(c["radius_m"]), "on": on, "off": off})
+            else:
+                areas.append({"id": f.get("id"), "unpriced": "a polygon (only circles are read)"})
+    live = [a for a in areas if "r" in a]
+    if not live or not truth:
+        return {"incursions": 0, "usd": 0.0, "areas": len(areas),
+                "note": "no circle restriction published in the scenario" if not live else "no truth samples",
+                "unread": [a["id"] for a in areas if "r" not in a]}
+    meta, airborne = judge(m, truth, platforms)
+    t0s = (m.t0_ms or 0) / 1000.0
+    seen: set[tuple[str, str]] = set()
+    rows = []
+    for s in truth:
+        t = sample_t(s, t0s)
+        for a in live:
+            if not (a["on"] + grace <= t <= a["off"]):
+                continue
+            for v in s.get("ours") or []:
+                uid = str(v.get("uid"))
+                lat, lon = v.get("lat"), v.get("lon")
+                if (uid, a["id"]) in seen or not isinstance(lat, (int, float)) or not airborne(uid, v):
+                    continue
+                if haversine_m(float(lat), float(lon), a["lat"], a["lon"]) <= a["r"]:
+                    seen.add((uid, a["id"]))
+                    rows.append({"uid": uid, "restriction": a["id"], "t_s": round(t, 1)})
+    return {"incursions": len(rows), "usd": round(len(rows) * each, 2), "each_usd": round(each, 2), "list": rows[:20],
+            "unread": [a["id"] for a in areas if "r" not in a]}
+
+
+# ---- the bottom line -------------------------------------------------------------------------------
+
+def compression_adjustment(shortfall: dict[str, Any], regime: dict[str, Any] | None) -> dict[str, Any]:
+    """The value and penalties the parcels charged to a compressed hazard lost (shortfall `by_detail`,
+    whose detail is the hazard's id), scaled to the real rate: what is added back is (1 - 1 /
+    compress) of it."""
+    comp = {str(h.get("id")): float(h.get("compress") or 1.0) for h in (regime or {}).get("hazards") or []
+            if isinstance(h, dict) and float(h.get("compress") or 1.0) > 1.0}
+    rows = []
+    back = 0.0
+    pen_d = (shortfall or {}).get("penalties_by_cause_detail_usd") or {}
+    for c, x in ((shortfall or {}).get("by_cause") or {}).items():
+        for d, usd in (x.get("by_detail") or {}).items():
+            if d in comp:
+                pen = float((pen_d.get(c) or {}).get(d) or 0.0)
+                add = (float(usd) + pen) * (1.0 - 1.0 / comp[d])
+                back += add
+                rows.append({"cause": c, "hazard": d, "compress": comp[d], "value_lost_usd": round(float(usd), 2),
+                             "penalties_usd": round(pen, 2), "added_back_usd": round(add, 2)})
+    return {"usd": round(back, 2), "rows": rows}
+
+
+def compute_risk(m: Model, run: dict[str, Any], truth: list[dict[str, Any]], value: dict[str, Any],
+                 shortfall: dict[str, Any], cost: dict[str, Any], costs: dict[str, Any] | None,
+                 platforms: dict[str, dict[str, Any]], places: dict[str, list[dict[str, Any]]],
+                 sd: Path | None) -> dict[str, Any]:
+    """The `risk` section: exposure, realised losses at the real rate, harm to people, the pause,
+    incursions, and the bottom line with its sensitivity (METRICS.md section 8.6)."""
+    if costs is None or not cost.get("available"):
+        return {"available": False, "reason": "no cost list"}
+    regime = run.get("disruptions") if isinstance(run.get("disruptions"), dict) else None
+    tp = costs.get("third_party") or {}
+    where = Places(places, _num(tp.get("near_place_m")) or 60.0, water_of(sd))
+    sched = _num((shortfall or {}).get("schedule_usd"))
+    sched_ph = sched / (m.rate_s / 3600.0) if sched is not None and m.rate_s > 0 else None
+    exp = exposure(m, truth, regime, costs, platforms, where, sched_ph)
+    priced = set(exp.get("priced_by_exposure") or [])
+    real = realised(cost.get("losses") or {}, costs, where, priced, sched_ph, regime)
+    inc = incursions(m, truth, sd, costs, platforms)
+    adj = compression_adjustment(shortfall, regime)
+    others = cost.get("other_losses") or {}
+    earned = _num(value.get("value_earned_usd")) if value.get("available") else None
+    pens = _num(value.get("penalties_usd")) if value.get("available") else None
+    op_cost = _num(cost.get("total_usd"))
+    lines = {
+        "value_earned": earned,
+        "penalties": None if pens is None else -pens,
+        "operating_cost": None if op_cost is None else -op_cost,
+        "vehicles_down_realised": -real["airframe_usd"],
+        "other_losses": -float(others.get("total_usd") or 0.0),
+        "risk_by_exposure_airframe": -float(exp.get("expected_airframe_usd") or 0.0),
+        "third_party_harm": -(real["third_party_usd"] + float(exp.get("expected_third_party_usd") or 0.0)),
+        "pause": -(real["pause_usd"] + float(exp.get("expected_pause_usd") or 0.0)),
+        "regulatory": -float(inc.get("usd") or 0.0),
+        "compression_adjustment": adj["usd"],
+    }
+    judged = ("third_party_harm", "pause", "regulatory")
+    ok = all(v is not None for v in lines.values())
+
+    def total(scale_pen: float, scale_harm: float) -> float | None:
+        if not ok:
+            return None
+        return round(sum(v * (scale_pen if k == "penalties" else scale_harm if k in judged else 1.0)
+                         for k, v in lines.items()), 2)
+    from .knobs import PENALTY_SCALES
+    oh = m.order_hours
+    sens = {k: {"scale": f, "usd": total(f, f), "usd_per_order_hour": (None if total(f, f) is None or not oh
+                                                                       else round(total(f, f) / oh, 2))}
+            for k, f in PENALTY_SCALES.items()}
+    bottom = total(1.0, 1.0)
+    pause_long = pause_per_event(costs, sched_ph, "days_high")
+    return {
+        "available": True,
+        "exposure": exp,
+        "realised": real,
+        "incursions": inc,
+        "compression_adjustment": adj,
+        "third_party": {"usd": -lines["third_party_harm"], "realised_usd": real["third_party_usd"],
+                        "expected_usd": exp.get("expected_third_party_usd"),
+                        "per_fall_usd": {c: _r(harm_per_strike(costs, "fall", c)) for c in ("near", "city", "water")},
+                        "per_canopy_usd": {c: _r(harm_per_strike(costs, "canopy", c)) for c in ("near", "city", "water")},
+                        "inputs": {k: tp.get(k) for k in ("vsl_usd", "people_per_m2", "exposed_share", "crash_area_m2",
+                                                          "near_place_factor", "near_place_m", "mais_fraction",
+                                                          "struck_fall", "struck_canopy")},
+                        "judgements": ["exposed_share", "crash_area_m2", "near_place_factor", "struck_fall",
+                                       "struck_canopy"],
+                        "water_known": where.water is not None,
+                        "sensitivity": {k: round(-lines["third_party_harm"] * f, 2) for k, f in PENALTY_SCALES.items()}},
+        "pause": {"usd": -lines["pause"], "per_tier_1_event_usd": _r(pause_per_event(costs, sched_ph)),
+                  "per_tier_1_event_long_pause_usd": _r(pause_long),
+                  "tier_1_events_realised_at_real_rate": real["tier_1_events"],
+                  "tier_1_events_expected": round(sum((r.get("expected_strikes_by_place") or {}).get("near", 0.0)
+                                                      for r in exp.get("hazards") or []), 6),
+                  "schedule_per_order_hour_usd": _r(sched_ph)},
+        "bottom_line": {
+            "lines_usd": {k: _r(v) for k, v in lines.items()},
+            "usd": bottom,
+            "usd_per_order_hour": None if bottom is None or not oh else round(bottom / oh, 2),
+            "order_hours": None if oh is None else round(oh, 4),
+            "sensitivity": sens,
+            "sensitivity_note": ("low and high scale the commitments' penalties and the judged harm lines (harm to "
+                                 "people, the pause, the regulatory) by 0.5 and 2 together; a single bottom line is "
+                                 "never a ranking without this range and the interval over seeds"),
+            "how": ("value earned less the penalties, the operating cost counted here (the rostered operator, the "
+                    "vehicles, energy, hub handling), the vehicles down that exposure does not price (at the real "
+                    "rate), every other priced loss, the airframe risk by exposure (at the real rate), the expected "
+                    "harm to people, the expected pause and the expected regulatory penalty; plus the value and "
+                    "penalties a compressed hazard's parcels lost, scaled to the real rate. A contribution, not an "
+                    "operator's margin: no overheads"),
+        },
+    }

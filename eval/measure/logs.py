@@ -185,6 +185,9 @@ class RunDir:
     model_calls: list[dict[str, Any]] | None = None
     # the person's Inbox at the operator's stops (the headless runner's, 2026-12-05; optional)
     inbox: list[dict[str, Any]] | None = None
+    # measure-12: the bridge's own fleet file the runner wrote (`work/bridge-fleet.json`): each
+    # vehicle's uid, home hub and, where the scenario names them, release and batches (optional)
+    bridge_fleet: list[dict[str, Any]] | None = None
 
 
 def slim_model_call(rec: dict[str, Any]) -> dict[str, Any]:
@@ -218,7 +221,7 @@ def slim_truth(sample: dict[str, Any]) -> dict[str, Any]:
     keep = ("uid", "callsign", "lat", "lon", "alt_m", "mode", "armed", "speed_mps", "battery_consumed_mah",
             "battery_capacity_mah", "battery_pct", "battery_true_pct", "in_air", "failsafe", "agl_m", "platform",
             "link_blocked", "aground", "spoofed", "nav_err_m", "traffic_nearest", "down", "came_down", "over_people",
-            "battery_health", "emergency", "crashed")
+            "battery_health", "emergency", "crashed", "gust_mps", "above_home_m", "visibility_m")
     return {
         "t": sample.get("t"),
         "wall": sample.get("wall"),
@@ -268,5 +271,13 @@ def read_run_dir(path: Path | str) -> RunDir:
     model_calls = [slim_model_call(r) for r in read_jsonl(p)] if p is not None else None
     p = find(path, "inbox.jsonl")
     inbox = list(read_jsonl(p)) if p is not None else None
+    bridge_fleet = None
+    bf = path / "work" / "bridge-fleet.json"
+    if bf.exists():
+        try:
+            got = json.loads(bf.read_text())
+            bridge_fleet = [v for v in (got.get("vehicles") if isinstance(got, dict) else got) or [] if isinstance(v, dict)]
+        except (json.JSONDecodeError, AttributeError, TypeError):
+            bridge_fleet = None
     return RunDir(path=path, run=run, audit=audit, truth=truth, decisions=decisions, fleet=fleet, missing=missing,
-                  officer_log=officer_log, model_calls=model_calls, inbox=inbox)
+                  officer_log=officer_log, model_calls=model_calls, inbox=inbox, bridge_fleet=bridge_fleet)

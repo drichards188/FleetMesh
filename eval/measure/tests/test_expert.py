@@ -37,10 +37,12 @@ def test_the_page_groups_by_size_and_officer_and_says_what_it_shows(tmp_path):
     data = collect([tmp_path])
     (g,) = data["groups"]
     assert (g["officer"], g["operator_arm"], g["sites"], g["runs"]) == ("fake", "careful", 1, 1)
-    assert g["cards_per_hour"]["mean"] == 2.0 and g["recall"]["mean"] == 0.6667
+    # measure-12: the fixture holds no important call (ordinary holds, notices, a pack drained on the
+    # ground): the decision-alert recall is empty, never a number
+    assert g["cards_per_hour"]["mean"] == 2.0 and g["recall"]["mean"] is None
     page = html_expert(data, {"config": {"config_file": "b.toml", "out": "logs/x", "seeds": [11]}})
     for part in ("How to read the figures", "Scenario harbour-city", "with the scripted officer",
-                 "Important calls that did not reach the person", "alert:fleet_conflict:3", "What the officer cost",
+                 "Important calls that did not reach the person", "What the officer cost",
                  "What this does and does not show", "The person is a script, not a human", "Runs and how to repeat them",
                  "python -m eval.headless.batch --config b.toml"):
         assert part in page, part
@@ -72,7 +74,9 @@ def test_the_page_leads_with_the_schedule_and_groups_by_a_disruption(tmp_path):
     money = money[:money.index("</table>")]
     assert "penalties halved" in money and "penalties doubled" in money and "tier 2 harms" in money
     assert "tier 1 harms" in money and "medical not delivered" in money and "margin" not in money.lower()
-    assert "Harm is not priced, and the penalties are partly judgements" in page
+    # measure-12: harm priced as an expected cost, its judgements named, the bottom line with its range
+    assert "Harm is priced with judgements, and the penalties are partly judgements" in page
+    assert "bottom line, judged lines halved" in money and "bottom line, judged lines doubled" in money
     for part in ("person, decision or stop: at least", "penalties (own line)", "Ratios past published practice",
                  "Rare faults are compressed", "seeds 11 to 13", "Decision losses leak",
                  "What the script does with the officer"):

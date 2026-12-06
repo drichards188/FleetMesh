@@ -84,18 +84,22 @@ def test_cost_by_component_by_hand(tmp_path):
     assert c["operator_share_of_cost"] == pytest.approx(45 / 58.4, abs=1e-4)
     assert c["margin_usd"] == pytest.approx(16 - 58.4, abs=0.01)
     assert c["margin_per_operator_hour_usd"] == pytest.approx(-42.4, abs=0.01)
-    assert c["margin_per_run_hour_usd"] == pytest.approx(-42.4, abs=0.01)
+    # measure-12: an hour of orders is the denominator for the run (its orders ran the whole hour)
+    assert c["margin_per_order_hour_usd"] == pytest.approx(-42.4, abs=0.01)
+    assert c["paid_operator_hours"] == pytest.approx(1.0) and c["order_hours"] == pytest.approx(1.0)
     h = m["header"]
     assert h["cost_list"]["version"] == "test-1" and len(h["cost_list"]["sha256"]) == 64
     assert h["cost_list_note"] is None
 
 
-def test_nobody_on_duty(tmp_path):
+def test_nobody_on_duty_is_still_paid(tmp_path):
+    # measure-12: the rostered operator is paid in every arm, the silent one too, so an arm that
+    # answers nothing does not save the wage it would have paid (economic audit finding 8)
     c = _run(tmp_path, operators=0)["cost"]
-    assert c["components_usd"]["operator"] == 0.0
-    assert c["margin_per_operator_hour_usd"] is None
-    assert "no operator" in c["null_reasons"]["margin_per_operator_hour_usd"]
-    assert c["margin_per_run_hour_usd"] == pytest.approx(16 - 13.4, abs=0.01)
+    assert c["components_usd"]["operator"] == pytest.approx(45.0)
+    assert c["rostered_operators"] == 1
+    assert c["margin_per_operator_hour_usd"] == pytest.approx(16 - 58.4, abs=0.01)
+    assert c["margin_per_order_hour_usd"] == pytest.approx(16 - 58.4, abs=0.01)
 
 
 def test_a_platform_without_costs_leaves_the_total_null(tmp_path):

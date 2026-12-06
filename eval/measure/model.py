@@ -149,6 +149,7 @@ class Item:
     officer: str | None = None
     round: int = 1                 # which time this order (or alert) waited for the person
     tri: TriageRound | None = None
+    severity: str | None = None    # an alert's (measure-12, from its `alert` record)
 
 
 @dataclass
@@ -211,6 +212,17 @@ class Model:
     disruptions: list[dict[str, Any]] = field(default_factory=list)
     # plays the officer recommended (`agent.action` play.recommended): t, by, incident, hub, kind
     play_recs: list[dict[str, Any]] = field(default_factory=list)
+    # measure-12: the `alert` delivery events every arm writes (controls.rs `log_alerts`): t,
+    # phase (raised | cleared), id, kind, severity, decision, uid
+    alerts: list[dict[str, Any]] = field(default_factory=list)
+    # measure-12: orders declined at intake (decision rules 25): t, parcel, reason, would_be
+    declined: list[dict[str, Any]] = field(default_factory=list)
+    # measure-12: each uid's home hub and what it shares with others (release, airframe batch,
+    # pack batch), from the bridge's fleet file in the run's `work/` (absent: none known)
+    fleet_meta: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # measure-12: each acknowledgement of an alert the bridge logged (`operator.action` of action
+    # `alert.ack`, in every run, a live one too): t, alert key (`alert:<id>`), operator
+    alert_acks: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def drained(self) -> bool:
@@ -235,6 +247,18 @@ class Model:
             return None
         v = float(x) / (self.rate_s / 3600.0)
         return v if digits is None else round(v, digits)
+
+    @property
+    def order_hours(self) -> float | None:
+        """measure-12: the one hour denominator of value, cost and margin "an hour": the hours of
+        the order window (`rate_s`; the drain finishes the window's orders), None for a short run."""
+        return None if self.short or self.rate_s <= 0 else self.rate_s / 3600.0
+
+    def paid_operator_hours(self, run: dict[str, Any]) -> float:
+        """measure-12: the hours the rostered operators are paid for: every hour of the run, the
+        drain included, in every arm (a silent arm's person is on the roster and paid whether or
+        not they answer): `rostered_operators(run)` x `end_s` / 3600."""
+        return rostered_operators(run) * self.end_s / 3600.0
 
 
 def _t(rec: dict[str, Any], t0: int) -> float:
@@ -268,6 +292,9 @@ def build(rd: RunDir) -> Model:
     downs: list[dict[str, Any]] = []
     disruptions: list[dict[str, Any]] = []
     play_recs: list[dict[str, Any]] = []
+    alerts: list[dict[str, Any]] = []
+    declined: list[dict[str, Any]] = []
+    alert_acks: list[dict[str, Any]] = []
     watch: list[tuple[float, bool]] = []
     platform: dict[str, str] = {}
     aboard: dict[str, str] = {}      # uid -> parcel aboard now
@@ -297,6 +324,16 @@ def build(rd: RunDir) -> Model:
                     decay=list(data.get("decay") or [[0, 1.0]]), late_is_harm=bool(data.get("late_is_harm")),
                     synthetic=bool(data.get("synthetic")), mode=str(data.get("mode") or "last_mile"),
                     commitment=data.get("commitment") if isinstance(data.get("commitment"), dict) else None)
+            elif kind == "alert":
+                # measure-12: the raise and clear of every alert, in every arm
+                alerts.append({"t": t, "phase": data.get("phase"), "id": data.get("id"), "kind": data.get("kind"),
+                               "severity": data.get("severity"), "decision": bool(data.get("decision")),
+                               "uid": uid})
+            elif kind == "parcel" and pid and data.get("state") == "declined":
+                # measure-12: an order declined at intake, with the job it would have been
+                would = data.get("would_be") if isinstance(data.get("would_be"), dict) else {}
+                declined.append({"t": t, "parcel": pid, "reason": str(data.get("reason") or "unknown"),
+                                 "from": data.get("from"), "would_be": would})
             elif kind == "parcel" and pid:
                 p = parcel(pid)
                 state = data.get("state")
@@ -452,6 +489,13 @@ def build(rd: RunDir) -> Model:
                 views.append({"t": t, "operator": None if r.get("operator") is None else str(r.get("operator")),
                               "intent": int(r["intent"]), "event": v.get("event"), "action": v.get("action"),
                               "open_ms": v.get("open_ms")})
+        elif typ == "operator.action" and r.get("action") == "alert.ack":
+            try:
+                d = json.loads(r.get("detail") or "{}")
+            except (TypeError, ValueError):
+                d = {}
+            if isinstance(d, dict) and d.get("alert") is not None:
+                alert_acks.append({"t": t, "key": f"alert:{d['alert']}", "operator": r.get("operator")})
         elif typ in ("node.presumed", "node.lost", "node.loss_revoked", "node.presumption_cleared"):
             nodes.append({"t": t, "type": typ, "uid": str(r.get("uid"))})
 
@@ -474,13 +518,29 @@ def build(rd: RunDir) -> Model:
     rounds, orphans = triage_rounds(triage, t0)
     items, triage_alerts = _items(intents, issues, rounds)
     num = lambda x: float(x) if isinstance(x, (int, float)) and not isinstance(x, bool) else None  # noqa: E731
+    meta: dict[str, dict[str, Any]] = {}
+    for v in getattr(rd, "bridge_fleet", None) or []:
+        if isinstance(v, dict) and v.get("uid") is not None:
+            meta[str(v["uid"])] = {k: v.get(k) for k in ("home_hub", "release", "airframe_batch", "batch", "pack_batch",
+                                                          "platform") if v.get(k) is not None}
     return Model(t0_ms=t0, end_s=end_s, run_event=run_event, run_started=run_started, jobs=jobs, parcels=parcels,
                  intents=intents, items=items, issues=issues, op_failures=op_failures, failsafes=failsafes,
                  plays=plays, triage=triage, nodes=nodes, vehicle_platform=platform, waits=waits,
                  officer_seen=officer_seen, triage_rounds=rounds, triage_orphans=orphans,
                  triage_alerts=triage_alerts, watch=watch, views=views, holds=holds, releases=releases,
                  orders_until_s=num(rd.run.get("orders_until_s")), drain_s=num(rd.run.get("drain_s")),
-                 downs=downs, disruptions=disruptions, play_recs=play_recs)
+                 downs=downs, disruptions=disruptions, play_recs=play_recs, alerts=alerts, declined=declined,
+                 fleet_meta=meta, alert_acks=alert_acks)
+
+
+def rostered_operators(run: dict[str, Any]) -> float:
+    """measure-12: the people on the roster, paid whether or not they answer: run.json `operators`
+    when it is a positive number, else 1 (a silent arm writes 0: nobody answers, but the
+    operation still pays the person on duty; a run.json with none assumes one)."""
+    v = run.get("operators")
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or v <= 0:
+        return 1.0
+    return float(v)
 
 
 def operators_of(run: dict[str, Any]) -> tuple[float, str | None]:
@@ -637,6 +697,41 @@ def reach(tri: TriageRound | None, t: float) -> tuple[float | None, str | None]:
     if tri.end in ("handled", "turned_down", "closed"):
         return None, tri.end
     return None, "held"
+
+
+def alert_items(m: "Model") -> list[Item] | None:
+    """measure-12: the alerts as items, from the `alert` records every arm writes (raised and
+    cleared, controls.rs `log_alerts`), so the person alone and the person with an officer have the
+    same set: one item per raise (`alert:<id>`, its later raises `alert:<id>#<n>`), each matched to
+    the triage round that routed it (none without an officer: it reached the person at once), its
+    `outcome_s` the clear that ended it (None: open at the end). None for a log with no `alert`
+    records (before they were written): the caller keeps the issue-based items."""
+    if not m.alerts:
+        return None
+    by_key: dict[str, list[TriageRound]] = {}
+    for r in m.triage_rounds:
+        if r.cls == "alert":
+            by_key.setdefault(r.item, []).append(r)
+    raised: dict[str, list[dict[str, Any]]] = {}
+    for a in sorted(m.alerts, key=lambda a: a["t"]):
+        key = f"alert:{a.get('id')}"
+        if a.get("phase") == "raised":
+            raised.setdefault(key, []).append({**a, "cleared_s": None})
+        elif a.get("phase") == "cleared" and raised.get(key) and raised[key][-1]["cleared_s"] is None:
+            raised[key][-1]["cleared_s"] = a["t"]
+    out: list[Item] = []
+    for key, rs in raised.items():
+        got, _ = _match([x["t"] for x in rs], by_key.get(key, []))
+        for n, a in enumerate(rs, start=1):
+            tr = got.get(n - 1)
+            reached, officer = reach(tr, a["t"])
+            out.append(Item(key=key if n == 1 else f"{key}#{n}", cls="alert", kind=str(a.get("kind")), codes=[],
+                            risk_class=None, severity=a.get("severity"), t_s=a["t"], reached_s=reached,
+                            outcome="cleared" if a["cleared_s"] is not None else "open", outcome_s=a["cleared_s"],
+                            parcel=_issue_parcel({"id": a.get("id")}), uids=[a["uid"]] if a.get("uid") else [],
+                            officer=officer, round=n, tri=tr, source="decision" if a.get("decision") else None))
+    out.sort(key=lambda i: (i.t_s, i.key))
+    return out
 
 
 def _items(intents: dict[int, Intent], issues: list[dict[str, Any]],

@@ -13,9 +13,16 @@
 #
 # "Active" is airborne for an aircraft and moving (0.5 m/s or more) for a ground or surface
 # vehicle, from the simulator's truth samples; km is the distance between those samples.
-# Not counted: insurance, the hub's rent and chargers, software and its people, supervisors
-# above the operator, a model's spend (reported apart), and anything a harm would cost (harms
-# are never priced: evaluation.md section 5).
+# Not counted: insurance (see [insurance]), the hub's rent and chargers, software and its people,
+# supervisors above the operator, a model's spend (reported apart).
+#
+# From version 2026-12-07 (measure-12) every happening with a real cost has one here, each with its
+# source or marked a judgement with its range: a delivery by ground courier, a van between hubs, a
+# boat aground, a pack run flat on the ground, the goods lost with a vehicle, a failed delivery
+# attempt, a vehicle grounded on a false reading, the expected harm to people when one falls
+# ([third_party]), a pause of operations after one falls where people are ([pause]) and a flight into
+# an active restriction ([regulatory]). The measures price risk by exposure as well as by what struck
+# (eval/measure/risk.py, METRICS.md section 8.6); harm is no longer only counted.
 #
 # Sources: P primary, S secondary, with a confidence; "judgement" marks a figure no source
 # gives. Most vehicle figures are judgements: no maker publishes a delivery aircraft's price or
@@ -27,10 +34,12 @@
 # delivery at 1:1 and about $1.10 of everything else; at the loaded wage below that is about four
 # deliveries an hour per pilot at 1:1.
 
-version = "2026-12-06"
+version = "2026-12-07"
 
 [operator]
-# A remote pilot or flight coordinator on duty, paid for every hour on duty (evaluation.md 3.3).
+# A remote pilot or flight coordinator on duty, paid for every hour on duty (evaluation.md 3.3), in
+# every arm: a silent arm's person is on the roster and paid whether or not they answer
+# (measure-12).
 # wage: what drone delivery posts for the job. Amazon Prime Air "Flight Monitor", $35.00 an hour;
 # Zipline "Fleet Commander (Remote Pilot in Command)", South San Francisco, $34 to $45 an hour
 # (both as listed by RobotTraining.jobs, reported by The Drone Girl, 26 Oct 2026; S, medium).
@@ -99,6 +108,132 @@ crew_h = 1.25
 # keeps it out to its end. The simulator brings it back after the same time (the world's
 # [recovery] landed_away_s in sim/world-hazards.toml).
 retrieval_h = 1.5
+
+[courier]
+# A parcel handed to a ground courier (rules 25's divert to couriers; the `parcel` event of state
+# `courier`): DoorDash Drive's base fee, $9.75 a delivery within 5 miles (DoorDash Drive pricing,
+# developer.doordash.com, P, medium); Uber Direct from $7.99 (Uber merchant pricing, P, medium).
+# Range $7.99 to $9.75.
+usd_per_delivery = 9.75
+
+[van]
+# A van moving a hub's waiting parcels to another hub (rules 25's divert by van; the `parcel` event
+# of state `diverted`): a judgement, $60 a trip (about an hour of a driver at the hub handler's
+# loaded wage, $38.53, the van's running cost and the handling at both ends), range $40 to $80. The
+# parcels one divert moves within `trip_window_s` ride in one trip (a judgement).
+usd_per_trip = 60.0
+trip_window_s = 1800
+
+[aground]
+# A boat aground (the truth's `aground`, one episode each): a tow off, about $750 on average (BoatUS
+# towing FAQ: a soft ungrounding $600 to $1,000, or $300 an hour plus $20 a foot; S, medium), and a
+# hull inspection and repair share of the boat's capital, a judgement: 0.02 (range 0, a soft
+# grounding, to 0.05).
+tow_usd = 750.0
+repair_share = 0.02
+
+[pack]
+# A pack run flat on the ground (tier 3, measure-12). This platform's pack is about 0.5 kWh (10,000
+# mAh at about 50 V in the truth); DJI's DB2000 (2 kWh) sells for $2,340 (Dronenerds, S, medium):
+# $1.17 a Wh, so about $585 a pack (derived). A pack's own cut-off usually stops it short of damage,
+# and one left at its cut-off for hours may not recover, so the charge is a judgement share of a
+# pack, 0.25 ($146), range 0 (the cut-off saved it) to 1 (it is scrapped).
+usd = 585.0
+flat_share = 0.25
+
+[goods]
+# The goods aboard a parcel lost with its vehicle (rules 21: failed, "lost with ..."): the lesser of
+# a carrier's default liability, $100 a package (UPS declared value, Unishippers, S, medium), and
+# $42.96 a kg, the mean value of parcel goods (BTS Commodity Flow Survey, as docs/design/evaluation.md
+# cites it, S, medium). Its price not earned and its commitment's miss are in the value already.
+usd_per_kg = 42.96
+cap_usd = 100.0
+
+[failed_attempt]
+# A delivery attempt that fails at the drop point (a `failed_attempt` disruption that struck): the
+# extra flight is charged already (maintenance, energy, handling) and its lateness by its
+# commitment; what is not is the customer contact and the re-booking, a judgement: $5, range $2 to
+# $17 (about $17 a failed delivery in a 2020 US survey of retail executives, Statista, which
+# includes the re-delivery a run charges by its flight; vendor-cited, low).
+usd = 5.0
+
+[false_down]
+# A vehicle the bridge read as down that the truth says never came down (a normal landing during a
+# link dropout read as "its motors stopped in the air"): no airframe lost, but grounded on a false
+# reading and inspected before it flies again: a judgement, 0.5 h of a hub worker at the handler's
+# loaded wage (range 0.25 to 2 h). Its hours out stay in the knock-on, as any vehicle's.
+inspection_h = 0.5
+
+[insurance]
+# A per-claim deductible is not charged: an airframe lost is charged its whole replacement ([loss])
+# as an operation that carries its own hull risk would bear it. Under hull insurance the operator
+# would pay a deductible of 5 to 15% of the value a claim (SkyWatch, DJI Enterprise; S, low) and a
+# premium of 8 to 12% of the value a year (the same in every arm on a seed); charging the deductible
+# on top of the replacement would count one loss twice.
+
+[third_party]
+# The expected harm to people when a vehicle falls (eval/measure/risk.py, METRICS.md section 8.6):
+#
+#     expected cost = people per m2 x exposed share x crash area x
+#                     sum over severities k of P(k | a person struck) x VSL x DOT's fraction for k
+#
+# VSL: $14.2 million, DOT's value of a statistical life for analyses with a 2025 base year (Revised
+# Departmental Guidance on Valuation of a Statistical Life in Economic Analysis, transportation.gov,
+# P, high; $13.7 million for 2024).
+vsl_usd = 14200000
+# DOT's relative disutility of an injury by its Maximum AIS, a fraction of VSL (DOT's departmental
+# guidance of 2011, unchanged in its later updates; FMCSA's crash cost methodology 2024 and 2025
+# applies the same factors; P, high): MAIS 1 minor 0.003, 2 moderate 0.047, 3 serious 0.105, 4
+# severe 0.266, 5 critical 0.593; a fatality 1.
+mais_fraction = { mais1 = 0.003, mais2 = 0.047, mais3 = 0.105, mais4 = 0.266, mais5 = 0.593, fatal = 1.0 }
+# People: San Francisco, 18,629.1 residents a square mile in 2020 (Census QuickFacts, San Francisco
+# County, P, high), 0.00719 a m2. The share exposed to a falling aircraft is a judgement, 0.5 (people
+# indoors are sheltered; the day's inflow of workers and roofs that do not stop a 15 kg fall add
+# back), range 0.1 to 1.
+people_per_m2 = 0.00719
+exposed_share = 0.5
+# Within `near_place_m` of a hub or a drop point (the bridge's own `near_people` radius: where
+# customers and staff are) the density is `near_place_factor` times that, a judgement; over water
+# (the scenario's land/water grid) no one is exposed.
+near_place_factor = 2.0
+near_place_m = 60.0
+# The ground area a falling aircraft can strike a person in: a judgement, 2 m2 (a 1.2 m aircraft
+# and a person's width), range 1 to 4.
+crash_area_m2 = 2.0
+# The injury to a person struck, a judgement each: by an aircraft falling from cruise height
+# (several kJ: no one struck walks away), and by one descending under its parachute (a few hundred
+# J at about 6 m/s; 0.2 unhurt). A failsafe's controlled landing strikes no one.
+struck_fall = { fatal = 0.3, mais5 = 0.1, mais4 = 0.1, mais3 = 0.2, mais2 = 0.2, mais1 = 0.1 }
+struck_canopy = { mais3 = 0.05, mais2 = 0.25, mais1 = 0.5 }
+# So, about $42,500 for a fall in the city, $85,000 within 60 m of a hub or a drop point, $1,900
+# under a canopy in the city, nothing over water or for a controlled landing. Every input above
+# except VSL, the MAIS fractions and the density is a judgement; the measures give the line halved
+# and doubled.
+
+[pause]
+# Operations paused after a tier 1 event (a vehicle down where people are). Amazon paused its drone
+# deliveries at Tolleson, Arizona for 2 days after two aircraft struck a crane in October 2025, with
+# the NTSB and the FAA investigating (NBC News; TechCrunch, 2 Oct 2025; S, medium), and paused Arizona
+# and Texas from January to March 2025 after two crashes at a test site (S, medium). Charged per tier
+# 1 event, realised or expected from exposure: `probability` (a judgement, 1: a fall among people is
+# investigated) x `days` x the schedule's value an hour of orders x `hours_per_day` (the cost list's
+# day, as [platform] service_life_h assumes). The value forgone is the measure, not the margin: a
+# paused operation still pays its people. `days_high` is the long pause the sensitivity runs to.
+days = 2.0
+days_high = 60.0
+probability = 1.0
+hours_per_day = 11.0
+
+[regulatory]
+# A flight into an active restriction (a pop-up restriction the scenario publishes, in force from
+# its `at_s` + `notice_s`; a vehicle already inside it has `grace_s` to leave): the FAA's civil
+# penalty for a person other than an individual, up to $75,000 a violation (Federal Register, 30
+# December 2024, the civil penalty inflation adjustment, P, high), times the chance it is enforced,
+# a judgement, 0.1 (range 0.02 to 0.5). A closure the person took is the operator's own and no
+# violation.
+max_penalty_usd = 75000
+enforcement_probability = 0.1
+grace_s = 60
 
 # Per platform (sim/platforms.toml's keys). capital_usd / service_life_h is charged for every hour
 # on duty, flying or not; maintenance for every active hour. A platform not listed here makes the

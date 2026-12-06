@@ -46,6 +46,10 @@ def text_run(m: dict[str, Any]) -> str:
     L.append(f"FleetMesh run measures ({h['tool']} {h['version']})")
     L.append(BANNER)
     flags = []
+    rv = h.get("run_valid") if isinstance(h.get("run_valid"), dict) else {}
+    if rv.get("valid") is False:
+        # measure-12: a run that did not finish, or whose truth ends before its stated end
+        flags.append("NOT A WHOLE RUN, left out of every mean: " + "; ".join(rv.get("why") or []))
     if h.get("dev_run"):
         flags.append("DEV RUN (never evidence)")
     if (m.get("value") or {}).get("synthetic_jobs"):
@@ -100,6 +104,7 @@ def text_run(m: dict[str, Any]) -> str:
                      _usd(d["value_offered_usd"]), _usd(d["value_earned_usd"]), _f(d["capture_ratio"], 3)]
                     for c, d in v["jobs_by_class"].items()])
     L += _text_cost(m.get("cost") or {})
+    L += _text_risk(m.get("risk") or {})
     o = m["oversight"]
     ld, q, ex = o["load"], o["quality"], o["exposure"]
     L.append("")
@@ -327,7 +332,7 @@ def triage_lines(t: dict[str, Any]) -> list[str]:
     out.append(f"verdicts the bridge refused: {_f(vr.get('count'))}" + (f" ({by})" if by else "")
                + (f", from {vr.get('source')}" if vr.get("source") else f" ({vr.get('reason')})"))
     a, r, st = t["appeared"], t["reached_person"], t["settled_by_officer"]
-    out.append(f"per run-hour: appeared {_f(a['items_per_hour'], 1)} (held {_f(a['held_per_hour'], 1)}, alerts "
+    out.append(f"an hour of orders: appeared {_f(a['items_per_hour'], 1)} (held {_f(a['held_per_hour'], 1)}, alerts "
                f"{_f(a['alerts_per_hour'], 1)}), all of which would reach the person without the officer; reached the person "
                f"{_f(r['items_per_hour'], 1)} (held {_f(r['held_per_hour'], 1)}, alerts {_f(r['alerts_per_hour'], 1)}); settled by "
                f"the officer {_f(st['items_per_hour'], 1)} (held {_f(st['held_per_hour'], 1)}, alerts {_f(st['alerts_per_hour'], 1)})")
@@ -367,7 +372,7 @@ def _text_triage(t: dict[str, Any]) -> list[str]:
     L = ["", "TRIAGE BY THE AI WATCH OFFICER (rules 7; the audit log's triage records, one per round)"]
     if not t.get("officer_on_run"):
         a = t.get("appeared") or {}
-        L.append(f"  {t.get('note')}: {_f(a.get('items_per_hour'), 1)} per run-hour (held {_f(a.get('held_per_hour'), 1)}, "
+        L.append(f"  {t.get('note')}: {_f(a.get('items_per_hour'), 1)} an hour of orders (held {_f(a.get('held_per_hour'), 1)}, "
                  f"alerts {_f(a.get('alerts_per_hour'), 1)})")
         return L
     L += table(["", "held", "alerts", "total"], triage_rows(t), "    ")
@@ -379,7 +384,7 @@ def _text_triage(t: dict[str, Any]) -> list[str]:
     return L
 
 
-SPEND_HEAD = ["actor", "CLI calls", "turns", "model calls", "tokens", "output tokens", "simulated s charged", "wall s", "$", "$/run-h"]
+SPEND_HEAD = ["actor", "CLI calls", "turns", "model calls", "tokens", "output tokens", "simulated s charged", "wall s", "$", "$/ord-h"]
 
 
 def spend_rows(by: dict[str, Any]) -> list[list[Any]]:
@@ -394,7 +399,7 @@ def _text_spend(sp: dict[str, Any]) -> list[str]:
         return []
     L = ["", "MODEL SPEND BY ACTOR (run.json model_spend and officer_spend, authoritative; never added to operating cost)"]
     L += table(SPEND_HEAD, spend_rows(by), "    ")
-    L.append(f"  all actors {_usd(sp.get('usd_all_actors'))}, {_usd(sp.get('usd_all_actors_per_run_hour'))} per run-hour; {sp.get('note')}")
+    L.append(f"  all actors {_usd(sp.get('usd_all_actors'))}, {_usd(sp.get('usd_all_actors_per_run_hour'))} an hour of orders; {sp.get('note')}")
     mc = sp.get("model_calls_by_actor")
     if mc:
         L.append("  model_calls.jsonl, as a check: " + "; ".join(f"{a} {c['lines']} lines, {_usd(c['usd'])}" for a, c in mc.items()))
@@ -413,10 +418,10 @@ def _text_cost(c: dict[str, Any]) -> list[str]:
     L += table(["component", "cost", "per delivery"],
                [[COMPONENT_LABEL[k], _usd(comp.get(k)), _usd(per.get(k))] for k in COMPONENTS]
                + [["total", _usd(c.get("total_usd")), _usd(c.get("cost_per_delivery_usd"))]], "    ")
-    L.append(f"  {c.get('deliveries')} deliveries ({c.get('deliveries_from')}), {c.get('loads')} loads; cost per run-hour "
-             f"{_usd(c.get('cost_per_run_hour_usd'))}; the operator's share of cost {_f(c.get('operator_share_of_cost'), 3)}")
-    L.append(f"  margin (value earned less cost) {_usd(c.get('margin_usd'))}: per operator-hour {_usd(c.get('margin_per_operator_hour_usd'))}, "
-             f"per run-hour {_usd(c.get('margin_per_run_hour_usd'))}, per delivery {_usd(c.get('margin_per_delivery_usd'))}")
+    L.append(f"  {c.get('deliveries')} deliveries ({c.get('deliveries_from')}), {c.get('loads')} loads; cost an hour of orders "
+             f"{_usd(c.get('cost_per_order_hour_usd'))}; the operator's share of cost {_f(c.get('operator_share_of_cost'), 3)}")
+    L.append(f"  margin (value earned less cost) {_usd(c.get('margin_usd'))}: per paid operator-hour {_usd(c.get('margin_per_operator_hour_usd'))}, "
+             f"an hour of orders {_usd(c.get('margin_per_order_hour_usd'))}, per delivery {_usd(c.get('margin_per_delivery_usd'))}")
     rows = []
     for plat, r in (c.get("by_platform") or {}).items():
         rows.append([plat, r.get("vehicles"), _f(r.get("on_duty_h"), 2), _f(r.get("active_h"), 2), _f(r.get("distance_km"), 1),
@@ -425,6 +430,29 @@ def _text_cost(c: dict[str, Any]) -> list[str]:
     for k, why in (c.get("null_reasons") or {}).items():
         L.append(f"  null {k}: {why}")
     L.append(f"  not counted: {c.get('not_counted')}")
+    return L
+
+
+def _text_risk(r: dict[str, Any]) -> list[str]:
+    """measure-12: risk priced and the bottom line (METRICS.md 8.6)."""
+    if not r.get("available"):
+        return ["", f"RISK AND THE BOTTOM LINE: not computed ({r.get('reason')})"]
+    b = r.get("bottom_line") or {}
+    L = ["", "RISK AND THE BOTTOM LINE (measure-12; every judged input in sim/costs.toml)"]
+    L += table(["line", "$"], [[k.replace("_", " "), _usd(v)] for k, v in (b.get("lines_usd") or {}).items()]
+               + [["bottom line", _usd(b.get("usd"))], ["an hour of orders", _usd(b.get("usd_per_order_hour"))]]
+               + [[f"bottom line, judged lines x {x.get('scale')}", _usd(x.get("usd"))]
+                  for k, x in (b.get("sensitivity") or {}).items() if k != "central"], "    ")
+    for h in (r.get("exposure") or {}).get("hazards") or []:
+        if h.get("computable"):
+            L.append(f"  {h['id']} ({h['type']}, compress {h['compress']:g}): {h['exposed_airborne_h']} airborne h, "
+                     f"{h['expected_strikes']:.5f} strikes expected at the real rate ({h['realised_strikes']} struck at "
+                     f"the drawn rate); airframe {_usd(h.get('expected_airframe_usd'))}, people "
+                     f"{_usd(h.get('expected_third_party_usd'))}, pause {_usd(h.get('expected_pause_usd'))}")
+        else:
+            L.append(f"  {h['id']} ({h['type']}): {h.get('reason')}")
+    tp = r.get("third_party") or {}
+    L.append(f"  harm to people per fall: {tp.get('per_fall_usd')}; under a canopy: {tp.get('per_canopy_usd')}")
     return L
 
 
@@ -544,17 +572,17 @@ def text_compare(c: dict[str, Any]) -> str:
             L.append(f"  ... {len(cf['parcels']) - 60} more in the JSON")
     for key, pts in c["sweep"].items():
         L.append("")
-        L.append(f"SWEEP {key}: value and cost (op-h: per operator-hour, run-h: per run-hour; per operator-hour is null "
-                 f"with nobody on duty; {_axis(pts)})")
-        L += table(["scale", "sites", "runs", "vehicles", "veh/op", "$/op-h", "$/run-h", "capture", "deliveries", "deliv/veh-h",
-                    "cost/deliv", "operator/deliv", "vehicles/deliv", "op share", "margin/op-h", "margin/run-h", "ratio"],
+        L.append(f"SWEEP {key}: value and cost (op-h: per paid operator-hour (the rostered operator over the whole run, paid in every arm), "
+                 f"ord-h: an hour of orders; {_axis(pts)})")
+        L += table(["scale", "sites", "runs", "vehicles", "veh/op", "$/op-h", "$/ord-h", "capture", "deliveries", "deliv/veh-h",
+                    "cost/deliv", "operator/deliv", "vehicles/deliv", "op share", "margin/op-h", "margin/ord-h", "ratio"],
                    [[p["scale"], p.get("sites", 1), p["runs"], p["vehicles"], p["vehicles_per_operator"],
                      p["value_per_operator_hour_usd"], p["value_per_hour_usd"], p["capture_ratio"], p.get("deliveries"),
                      p["deliveries_per_vehicle_hour"], p["cost_per_delivery_usd"], p["operator_cost_per_delivery_usd"],
                      p["vehicle_cost_per_delivery_usd"], p["operator_share_of_cost"], p["margin_per_operator_hour_usd"],
-                     p["margin_per_run_hour_usd"], p["ratio_label"] or "-"] for p in pts])
+                     p["margin_per_order_hour_usd"], p["ratio_label"] or "-"] for p in pts])
         L.append(f"SWEEP {key}: load and the queueing baseline")
-        L += table(["scale", "sites", "vehicles", "items/op-h", "items/run-h", "held/op-h", "held/run-h", "offered load",
+        L += table(["scale", "sites", "vehicles", "items/op-h", "items/ord-h", "held/op-h", "held/ord-h", "offered load",
                     "dispersion 300 s", "unanswered", "predicted Poisson", "predicted own arrivals", "precursors/1000 vh"],
                    [[p["scale"], p.get("sites", 1), p["vehicles"], p["items_per_operator_hour"], p["items_per_hour"],
                      p["held_per_operator_hour"], p["held_per_hour"], p["offered_load"], p["arrival_dispersion_300s"],
@@ -562,7 +590,7 @@ def text_compare(c: dict[str, Any]) -> str:
                      p["precursors_per_1000_vh"]] for p in pts])
     for s_, gs in (c.get("triage") or {}).items():
         L.append("")
-        L.append(f"TRIAGE, {s_}: what reached the person with and without the watch officer (mean per run; per run-hour)")
+        L.append(f"TRIAGE, {s_}: what reached the person with and without the watch officer (mean per run; an hour of orders)")
         hd, rows = triage_compare_table(gs)
         L += table(hd, rows)
     for s_, gs in (c.get("flood") or {}).items():
@@ -616,7 +644,9 @@ def flood_misses(gs: dict[str, Any]) -> list[str]:
     out = []
     for g, x in gs.items():
         for r in x.get("misses") or []:
-            why = r.get("reserved") or ", ".join(r.get("harm_followed") or []) or "-"
+            # measure-12: the class (important.toml) says why it was a call; a harm call names its harm
+            why = (", ".join(r.get("harm_followed") or []) if r.get("call") == "harm" else
+                   str(r.get("call") or r.get("reserved") or "-").replace("_", " "))
             out.append(f"{g} seed {r.get('seed')}: {r.get('item')} {r.get('kind')} {','.join(r.get('codes') or [])} at "
                        f"{r.get('t_s')} s, officer {r.get('officer')}; important because {why}; its note: {r.get('note') or '-'}")
     return out
@@ -630,7 +660,7 @@ def spend_compare_table(gs: dict[str, Any]) -> tuple[list[str], list[list[Any]]]
                          _f(x.get("tokens"), 0), _f(x.get("output_tokens"), 0), _f(x.get("charge_s"), 1), _f(x.get("wall_s"), 1),
                          _usd(x.get("usd")), _usd(x.get("usd_per_run_hour"))])
     return ["group", "actor", "runs", "CLI calls", "turns", "model calls", "tokens", "output tokens", "simulated s charged",
-            "wall s", "$", "$/run-h"], rows
+            "wall s", "$", "$/ord-h"], rows
 
 
 def _outcome(x: dict[str, Any]) -> str:
@@ -762,22 +792,23 @@ def html_compare(c: dict[str, Any]) -> str:
     fl = c["flags"]
     if fl["dev_runs"]:
         P.append(f"<div class='warn'>{fl['dev_runs']} dev run(s): a dev run is never evidence.</div>")
-    for c in fl.get("compressed") or []:
-        P.append(f"<div class='warn'>Compressed: {_e(c)} (a compressed hazard raises the prevalence of trouble).</div>")
+    # (not `c`: that is the comparison, read again below)
+    for comp in fl.get("compressed") or []:
+        P.append(f"<div class='warn'>Compressed: {_e(comp)} (a compressed hazard raises the prevalence of trouble).</div>")
     if fl["synthetic_jobs"]:
         P.append(f"<div class='warn'>{fl['synthetic_jobs']} run(s) carry job events synthesised by the dev tool, not logged by the run.</div>")
     if fl["decided_by_script_or_model"]:
         P.append(f"<div class='warn'>{fl['decided_by_script_or_model']} run(s) were decided by a script or a model: not evidence "
                  "about people, and their informed and meaningful fractions describe the arm's parameters (a script's fixed "
                  "handling time, a model's charged thinking time), not attention.</div>")
-    P.append("<h2>Runs</h2><p class='muted'>op-h: per operator-hour (null with nobody on duty); run-h: per run-hour, "
-             "defined for every arm, so a silent baseline lines up.</p>")
-    P.append(_tbl(["group", "scenario", "seed", "scale", "sites", "vehicles", "$/op-h", "$/run-h", "capture", "cost/deliv",
-                   "margin/run-h", "items/run-h", "unanswered", "predicted", "informed", "meaningful", "officer settled/run-h",
+    P.append("<h2>Runs</h2><p class='muted'>op-h: per paid operator-hour (the rostered operator over the whole run, paid in every arm, "
+             "the silent one too); ord-h: an hour of orders (METRICS.md 1).</p>")
+    P.append(_tbl(["group", "scenario", "seed", "scale", "sites", "vehicles", "$/op-h", "$/ord-h", "capture", "cost/deliv",
+                   "margin/ord-h", "items/ord-h", "unanswered", "predicted", "informed", "meaningful", "officer settled/ord-h",
                    "model $", "officer $", "precursors/1000 vh", "log"],
                   [[_e(r["group"]), _e(r["scenario"]), _e(r["seed"]), _e(r["scale"]), _e(r.get("sites", 1)), _e(r["vehicles"]),
                     _e(_f(r["value_per_operator_hour_usd"])), _e(_f(r["value_per_hour_usd"])), _e(_f(r["capture_ratio"], 3)),
-                    _e(_f(r["cost_per_delivery_usd"])), _e(_f(r["margin_per_run_hour_usd"])), _e(_f(r["items_per_hour"], 1)),
+                    _e(_f(r["cost_per_delivery_usd"])), _e(_f(r["margin_per_order_hour_usd"])), _e(_f(r["items_per_hour"], 1)),
                     _e(_f(r["unanswered_rate"], 3)), _e(_f(r["queue_poisson_unanswered"], 3)), _e(_f(r["informed_fraction"], 3)),
                     _e(_f(r["meaningful_fraction"], 3)), _e(_f(r["officer_settled_per_hour"], 1)), _e(_usd(r.get("model_usd"))),
                     _e(_usd(r.get("officer_usd"))), _e(_f(r["precursors_per_1000_vh"], 1)),
@@ -844,17 +875,17 @@ def html_compare(c: dict[str, Any]) -> str:
     for key, pts in c["sweep"].items():
         P.append(f"<h2>Sweep: {_e(key)}</h2><p class='muted'>{_e(_axis(pts))}</p>")
         P.append("<h3>Value and cost</h3>")
-        P.append(_tbl(["scale", "sites", "runs", "vehicles", "veh/op", "$/op-h", "$/run-h", "capture", "deliveries",
+        P.append(_tbl(["scale", "sites", "runs", "vehicles", "veh/op", "$/op-h", "$/ord-h", "capture", "deliveries",
                        "deliveries/veh-h", "cost/deliv", "operator/deliv", "vehicles/deliv", "operator share", "margin/op-h",
-                       "margin/run-h", "ratio"],
+                       "margin/ord-h", "ratio"],
                       [[_e(_f(p.get(k, 1 if k == "sites" else None), 3)) for k in
                         ("scale", "sites", "runs", "vehicles", "vehicles_per_operator", "value_per_operator_hour_usd",
                          "value_per_hour_usd", "capture_ratio", "deliveries", "deliveries_per_vehicle_hour",
                          "cost_per_delivery_usd", "operator_cost_per_delivery_usd", "vehicle_cost_per_delivery_usd",
-                         "operator_share_of_cost", "margin_per_operator_hour_usd", "margin_per_run_hour_usd")]
+                         "operator_share_of_cost", "margin_per_operator_hour_usd", "margin_per_order_hour_usd")]
                        + [_e(p["ratio_label"] or "-")] for p in pts]))
         P.append("<h3>Load and the queueing baseline</h3>")
-        P.append(_tbl(["scale", "sites", "vehicles", "items/op-h", "items/run-h", "held/op-h", "held/run-h", "offered load",
+        P.append(_tbl(["scale", "sites", "vehicles", "items/op-h", "items/ord-h", "held/op-h", "held/ord-h", "offered load",
                        "dispersion, 300 s", "unanswered", "predicted, Poisson", "predicted, own arrivals", "precursors/1000 vh"],
                       [[_e(_f(p.get(k, 1 if k == "sites" else None), 3)) for k in
                         ("scale", "sites", "vehicles", "items_per_operator_hour", "items_per_hour", "held_per_operator_hour",
@@ -862,7 +893,7 @@ def html_compare(c: dict[str, Any]) -> str:
                          "unanswered_predicted_poisson", "unanswered_predicted_trace", "precursors_per_1000_vh")] for p in pts]))
     for s_, gs in (c.get("triage") or {}).items():
         P.append(f"<h2>Triage: {_e(s_)}</h2><p class='muted'>What reached the person with and without the AI watch officer, "
-                 "and what the officer did: the mean per run of each group and scale, per run-hour. A group with no officer "
+                 "and what the officer did: the mean per run of each group and scale, an hour of orders. A group with no officer "
                  "shows what appeared, all of which reached the person.</p>")
         hd, rows = triage_compare_table(gs)
         P.append(_tbl(hd, [[_e(x) for x in r] for r in rows]))
@@ -902,6 +933,10 @@ def html_run(m: dict[str, Any]) -> str:
                     f"<div class='muted'>{_e(h['tool'])} {_e(h['version'])}; log {_e(str(h.get('log_sha256'))[:16])}; "
                     f"rules {_e(h.get('rules_version'))}</div>",
                     f"<div class='banner'>{_e(h['not_evidence'])}</div>"]
+    rv = h.get("run_valid") if isinstance(h.get("run_valid"), dict) else {}
+    if rv.get("valid") is False:
+        P.append("<div class='warn'>Not a whole run, left out of every mean: " + _e("; ".join(rv.get("why") or []))
+                 + ".</div>")
     if h.get("dev_run"):
         P.append("<div class='warn'>A dev run: never evidence.</div>")
     for c in (h.get("disruption_regime") or {}).get("compression") or []:
@@ -936,7 +971,7 @@ def html_run(m: dict[str, Any]) -> str:
             ("value offered", _usd(v["value_offered_usd"])), ("value earned", _usd(v["value_earned_usd"])),
             ("capture ratio", _f(v["capture_ratio"], 3)),
             ("value per operator-hour", _usd(v["value_per_operator_hour_usd"])),
-            ("value per run-hour", _usd(v.get("value_per_hour_usd"))),
+            ("value an hour of orders", _usd(v.get("value_per_hour_usd"))),
             ("on time, of offered", _f(v["on_time_of_offered"], 3)),
             ("jobs by state", ", ".join(f"{k} {n}" for k, n in v["jobs_by_state"].items())),
         )]))
@@ -959,11 +994,11 @@ def html_run(m: dict[str, Any]) -> str:
                       + [["<b>total</b>", _e(_usd(c.get("total_usd"))), _e(_usd(c.get("cost_per_delivery_usd")))]]))
         P.append(_tbl(["measure", "value"], [[_e(a), _e(b)] for a, b in (
             ("deliveries", f"{c.get('deliveries')} ({c.get('deliveries_from')})"),
-            ("cost per run-hour", _usd(c.get("cost_per_run_hour_usd"))),
+            ("cost an hour of orders", _usd(c.get("cost_per_order_hour_usd"))),
             ("operator's share of cost", _f(c.get("operator_share_of_cost"), 3)),
             ("margin (value earned less cost)", _usd(c.get("margin_usd"))),
             ("margin per operator-hour", _usd(c.get("margin_per_operator_hour_usd"))),
-            ("margin per run-hour", _usd(c.get("margin_per_run_hour_usd"))),
+            ("margin an hour of orders", _usd(c.get("margin_per_order_hour_usd"))),
         )]))
         P.append(_tbl(["platform", "vehicles", "on duty h", "active h", "km", "capital", "maintenance", "energy kWh"],
                       [[_e(pl_), _e(r.get("vehicles")), _e(_f(r.get("on_duty_h"), 2)), _e(_f(r.get("active_h"), 2)),
@@ -980,12 +1015,12 @@ def html_run(m: dict[str, Any]) -> str:
     out = q["outcomes"]
     P.append(_tbl(["measure", "value"], [[_e(a), _e(b)] for a, b in (
         ("items reaching the person", f"{ld['items']} ({ld['held_items']} held orders, {ld['alerts']} alerts)"),
-        ("items per operator-hour / per run-hour", f"{_f(ld['items_per_operator_hour'], 1)} / {_f(ld['items_per_hour'], 1)} "
+        ("items per paid operator-hour / an hour of orders", f"{_f(ld['items_per_operator_hour'], 1)} / {_f(ld['items_per_hour'], 1)} "
                                                    "(ISA-18.2: 6 acceptable, 12 manageable)"),
-        ("held orders per operator-hour / per run-hour", f"{_f(ld['held_per_operator_hour'], 1)} / {_f(ld['held_per_hour'], 1)}"),
+        ("held orders per paid operator-hour / an hour of orders", f"{_f(ld['held_per_operator_hour'], 1)} / {_f(ld['held_per_hour'], 1)}"),
         ("held orders' outcomes", ", ".join(f"{k} {n}" for k, n in out.items())),
         ("decisions by the operator", f"{q['decisions_by_operator']} ({_f(q['decisions_per_operator_hour'], 1)} per operator-hour, "
-                                      f"{_f(q.get('decisions_per_hour'), 1)} per run-hour)"),
+                                      f"{_f(q.get('decisions_per_hour'), 1)} an hour of orders)"),
         ("latency p50 / p90 / max, s", f"{_f(q['latency_s']['p50'], 1)} / {_f(q['latency_s']['p90'], 1)} / {_f(q['latency_s']['max'], 1)}"),
         ("unanswered at the deadline", f"{q['expiry']['unanswered_at_deadline']} of {q['expiry']['held_reached']} "
                                        f"({_f(q['expiry']['rate'], 3)})"),
@@ -1010,7 +1045,7 @@ def html_run(m: dict[str, Any]) -> str:
     P.append("<h2>Triage by the AI watch officer</h2>")
     if not t.get("officer_on_run"):
         a = t.get("appeared") or {}
-        P.append(f"<p>{_e(t.get('note'))}: {_e(_f(a.get('items_per_hour'), 1))} per run-hour (held "
+        P.append(f"<p>{_e(t.get('note'))}: {_e(_f(a.get('items_per_hour'), 1))} an hour of orders (held "
                  f"{_e(_f(a.get('held_per_hour'), 1))}, alerts {_e(_f(a.get('alerts_per_hour'), 1))}).</p>")
     else:
         P.append("<p class='muted'>The audit log's triage records, one per round: an item routed again later is a new round.</p>")

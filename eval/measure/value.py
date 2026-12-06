@@ -9,8 +9,17 @@ from collections import Counter, defaultdict
 from typing import Any
 
 from .knobs import PENALTY_SCALES
-from .model import GOING, SHORT_RUN_NOTE, Intent, Job, Model, ParcelRec, operators_of
+from .model import GOING, SHORT_RUN_NOTE, Intent, Job, Model, ParcelRec, operators_of, rostered_operators
 from .stats import decay_factor, summary
+
+# measure-12: one lateness mechanism per class, as sim/prices.toml (2026-12-07) sets each class and
+# says why: `credit` (the price is earned in full on delivery and the commitment's lateness credit
+# is charged) or `refund` (the price decays with lateness, which refunds it, and no credit is
+# charged on top). A log priced under an earlier list carried both for some classes; the measure
+# applies this table to every log, so a late parcel is never charged twice. A class not listed
+# keeps what its job logged (both, where it logged both).
+LATENESS = {"standard": "credit", "urgent": "refund", "medical_emergency": "refund", "medical_resupply": "refund",
+            "connection": "refund", "booked_window": "refund"}
 
 # value lost, by cause (METRICS.md 2.4), in report order
 CAUSES = ["person", "rejected_operator", "refused_checks", "conditions", "automation", "vehicle",
@@ -152,7 +161,7 @@ def timeline(m: Model, job: Job, p: ParcelRec | None, end_s: float) -> dict[str,
     return {k: round(v, 3) for k, v in out.items() if v > 0}
 
 
-def penalty(job: Job, state: str, late: float | None) -> tuple[float, str | None]:
+def penalty(job: Job, state: str, late: float | None, mechanism: str | None = None) -> tuple[float, str | None]:
     """What a job's commitment charges for its fate (METRICS.md 2.7): (dollars, `late` or `missed`
     or None). Missed: failed; open past a cut-off at the end; or delivered (or open at the end)
     more than `miss_after_s` late when that is given; it is charged `miss_usd` and no lateness
@@ -174,6 +183,9 @@ def penalty(job: Job, state: str, late: float | None) -> tuple[float, str | None
         if after is not None and late > float(after):
             return miss, "missed"
         rate, cap = float(c.get("late_usd_per_min") or 0.0), float(c.get("late_cap_usd") or 0.0)
+        if mechanism == "refund":
+            # measure-12: the decay refunds a late job; no credit on top
+            rate = 0.0
         charge = min(cap, rate * late / 60.0) if rate > 0 else 0.0
         return charge, ("late" if charge > 0 else None)
     return 0.0, None
@@ -185,9 +197,14 @@ def job_outcome(m: Model, job: Job) -> dict[str, Any]:
     end_s = m.end_s
     delivered = p is not None and p.delivered_s is not None
     failed = p is not None and p.failed_s is not None and not delivered
+    mech = LATENESS.get(job.cls)
+    if mech == "credit" and not float((job.commitment or {}).get("late_usd_per_min") or 0.0) > 0:
+        # no lateness credit logged (a log before prices 2026-12-05): its decay is the mechanism
+        mech = "refund"
     if delivered:
         late = p.delivered_s - job.due_s
-        f = decay_factor(job.decay, late)
+        # measure-12: a class whose lateness is a credit earns its price in full on delivery
+        f = 1.0 if mech == "credit" else decay_factor(job.decay, late)
         state = "late" if late > 0 else "on_time"
         earned = job.price * f
         offered = True
@@ -210,7 +227,7 @@ def job_outcome(m: Model, job: Job) -> dict[str, Any]:
             waits = {c: tl.get(c, 0.0) for c in WAIT_CAUSES if tl.get(c, 0.0) > 0}
             tot = sum(waits.values())
             cause = {c: lost * s / tot for c, s in waits.items()} if tot > 0 else {"service": lost}
-    pen, pen_kind = penalty(job, state, late)
+    pen, pen_kind = penalty(job, state, late, mech)
     # the penalty goes to the causes the lost value went to, in the same shares (a late delivery
     # within its decay's grace loses nothing yet may be charged: its delay's causes then)
     pen_cause: dict[str, float] = {}
@@ -231,7 +248,7 @@ def job_outcome(m: Model, job: Job) -> dict[str, Any]:
         "late_is_harm": job.late_is_harm, "reached_person": False,
         "commitment": (job.commitment or {}).get("name") if job.commitment else None,
         "cut_off": bool((job.commitment or {}).get("cut_off")),
-        "frm": job.frm, "priority": job.priority,
+        "frm": job.frm, "priority": job.priority, "lateness": mech or "as logged",
         "penalty": round(pen, 4), "penalty_kind": pen_kind,
         "penalty_by_cause": {k: round(v, 4) for k, v in pen_cause.items()},
     }
@@ -240,9 +257,10 @@ def job_outcome(m: Model, job: Job) -> dict[str, Any]:
 def compute_value(m: Model, run: dict[str, Any]) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
     """The value section and each job's outcome (by parcel id)."""
     operators, op_note = operators_of(run)
-    # per operator-hour as per hour (METRICS.md section 1): over the hours of orders (a drained
-    # run's window), and never for a run with less than an hour of orders
-    op_hours = 0.0 if m.short else operators * m.rate_s / 3600.0
+    # measure-12: per paid operator-hour, the rostered operators x the whole run (the drain included;
+    # a silent arm's person too), never for a run with less than an hour of orders. measure-11 divided
+    # by the order window alone, which put value an operator-hour 2.5 times what the person was paid for
+    op_hours = 0.0 if m.short else m.paid_operator_hours(run)
     if not m.jobs:
         reason = ("the log has no `job` events (the binary predates them, or it ran without a price "
                   "list): no price, class or due time is known, so no value is computed")
@@ -254,8 +272,10 @@ def compute_value(m: Model, run: dict[str, Any]) -> tuple[dict[str, Any], dict[s
         o["reached_person"] = pid in held_parcels
 
     modes = sorted({o["mode"] for o in outcomes.values()})
-    out: dict[str, Any] = {"available": True, "operators": operators,
+    out: dict[str, Any] = {"available": True, "operators": operators, "rostered_operators": rostered_operators(run),
                            "operator_hours": round(operators * m.end_s / 3600.0, 4),
+                           "paid_operator_hours": round(m.paid_operator_hours(run), 4),
+                           "order_hours": None if m.order_hours is None else round(m.order_hours, 4),
                            "rate_hours": round(m.rate_s / 3600.0, 4), "short_run": m.short,
                            "synthetic_jobs": any(j.synthetic for j in m.jobs.values()), "by_mode": {}}
     if m.short:
@@ -291,6 +311,18 @@ def compute_value(m: Model, run: dict[str, Any]) -> tuple[dict[str, Any], dict[s
                                       "net_value_per_hour_usd": m.per_hour(earned - f * pens)}
                                   for k, f in PENALTY_SCALES.items()}
     out["lost_to_decisions"] = lost_to_decisions(m, outcomes)
+    # measure-12: the orders declined at intake (no job: a lost sale, no penalty), by reason; the
+    # schedule counts those placed in the order window (METRICS.md 2.9)
+    by_r: dict[str, dict[str, float]] = defaultdict(lambda: {"orders": 0, "usd": 0.0})
+    for d in m.declined:
+        if d["parcel"] in m.jobs:
+            continue
+        by_r[d["reason"]]["orders"] += 1
+        by_r[d["reason"]]["usd"] += float((d.get("would_be") or {}).get("price_usd") or 0.0)
+    out["declined_at_intake"] = {"orders": int(sum(v["orders"] for v in by_r.values())),
+                                 "usd": round(sum(v["usd"] for v in by_r.values()), 2),
+                                 "by_reason": {k: {"orders": int(v["orders"]), "usd": round(v["usd"], 2)}
+                                               for k, v in sorted(by_r.items())}}
     return out, outcomes
 
 
@@ -442,18 +474,30 @@ def lost_to_decisions(m: Model, outcomes: dict[str, dict[str, Any]]) -> dict[str
                # still open when the stop began
                and (o.get("delivered_s") or o.get("failed_s") or m.end_s) >= w["from_s"]
                and not (w["except_priority"] is not None and (o.get("priority") or 0) >= w["except_priority"])]
+        # measure-12: the orders its hub declined at intake while it stood (a lost sale each)
+        dec = [d for d in m.declined if d.get("reason") == "ground_stop" and d.get("from") == w["hub"]
+               and w["from_s"] - 1.0 <= d["t"] <= w["to_s"] + 1.0]
+        dec_usd = sum(float((d.get("would_be") or {}).get("price_usd") or 0.0) for d in dec)
         stops.append({"play": w["id"], "hub": w["hub"], "from_s": round(w["from_s"], 1), "to_s": round(w["to_s"], 1),
                       "minutes": round((w["to_s"] - w["from_s"]) / 60.0, 1), "recall": w["recall"],
                       "jobs_late_or_missed": len(hit),
                       "commitments_missed": sum(1 for o in hit if o["penalty_kind"] == "missed"),
                       "by_commitment": dict(sorted(Counter(o["commitment"] or "none" for o in hit).items())),
-                      "value_lost_usd": round(sum(o["lost"] for o in hit), 2),
+                      "value_lost_usd": round(sum(o["lost"] for o in hit) + dec_usd, 2),
+                      "declined_orders": len(dec), "declined_usd": round(dec_usd, 2),
                       "penalties_usd": round(sum(o["penalty"] for o in hit), 2)})
     out["ground_stops"] = stops
     out["ground_stops_total_usd"] = round(sum(s["value_lost_usd"] + s["penalties_usd"] for s in stops), 2)
-    out["total_usd"] = round(sum(out[k]["total_usd"] for k in DECISION_CAUSES), 2)
+    # measure-12: no total here. The one figure for what decisions cost is the shortfall's
+    # `decision_cost` (METRICS.md 2.9); the rows above share each late job over its delays by time
+    # (section 2.4) and are kept as that breakdown
+    out["total_usd"] = None
+    out["total_reason"] = ("the one decision-cost figure is shortfall.decision_cost (measure-12); these rows share a "
+                           "late job's loss over its delays by time and are a breakdown, not a second total")
+    out["by_time_share_usd"] = round(sum(out[k]["total_usd"] for k in DECISION_CAUSES), 2)
     out["note"] = ("a ground stop's jobs may also be charged to a person or to waiting for a vehicle above: its "
-                   "figure is the schedule its hub lost while it was in force, not an addition to the total")
+                   "figure is the schedule its hub lost while it was in force (the orders it declined included), "
+                   "not an addition to the total")
     return out
 
 

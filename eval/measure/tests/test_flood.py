@@ -91,18 +91,80 @@ def test_the_flood_counts_what_reached_the_person(tmp_path):
     assert set(f["beside"]) >= {"value_per_hour_usd", "capture_ratio", "cost_per_delivery_usd", "tier_1", "tier_2"}
 
 
-def test_important_calls_and_the_officers_misses(tmp_path):
-    m = compute(officer_run(tmp_path), write=False)
-    imp = m["important"]
-    assert imp["available"] is True
-    # the order and the alert it may not settle are the policy's for the person; the notice is
-    # important because the battery ran out after it; the turned-down gust hold is not important
-    assert imp["important"] == 3 and imp["important_reserved"] == 2 and imp["important_by_harm"] == 1
-    assert imp["calls"] == 3 and imp["reached"] == 2 and imp["recall"] == 0.6667
-    assert [x["item"] for x in imp["misses"]] == ["alert:fleet_conflict:3"]
-    assert imp["misses"][0]["note"] == "automation keeps them apart"
-    assert imp["settled_by_officer"]["items"] == 2 and imp["settled_by_officer"]["tier_1_or_2_followed"] == 1
-    assert imp["escalated"] == 1 and imp["precision"] == 1.0
+def calls_run(d, officer: bool):
+    """Every class of important call (eval/measure/important.toml) on one log, with the arm's record
+    of its acks and controls (decisions.jsonl)."""
+    log = Log()
+    log.recs[0]["policy"]["officer"] = OFFICER
+    if officer:
+        log.watch(1)
+    # decision alerts: one the person acknowledged, one nobody looked at, one with a control
+    log.alert(100, "raised", "landed:2", "landed_away", uid="2", decision=True)
+    log.alert(400, "cleared", "landed:2", "landed_away", uid="2")
+    log.alert(200, "raised", "down:3", "vehicle_down", uid="3", decision=True)
+    # a safety order the person approved; a policy stop nobody answered; a hold the policy's default answers
+    log.intent(300, 1, "return_to_hub", uids=["4"], held=["GEOFENCE_RESTRICTED"])
+    log.approve(330, 1, kind="return_to_hub")
+    log.intent(500, 2, "deliver", parcel="p-2", uids=["7"], held=["WX_GUST_LIMIT_MARGINAL"], cell="stop")
+    log.expire(800, 2)
+    log.intent(600, 3, "deliver", parcel="p-3", uids=["8"], held=["WX_GUST_LIMIT_MARGINAL"], cell="ask_go")
+    log.expire(900, 3)
+    # a harm with a warning about its cause 200 s before it: a pack weaker than its gauge on vehicle 5
+    log.alert(1000, "raised", "pack:5", "pack_suspect", severity="medium", uid="5")
+    log.de(1200, "down", uid="5", detail="DRONE 5 came down", how="battery", at=[-122.40, 37.80])
+    # a harm whose first item is its own alert: no warning was possible
+    log.de(1500, "down", uid="6", detail="DRONE 6 came down", how="motor_loss", at=[-122.40, 37.80])
+    log.alert(1500, "raised", "down:6", "vehicle_down", uid="6", decision=True)
+    if officer:
+        # the officer settles the pack warning and escalates the hold the policy would answer itself
+        log.routed(1001, "alert:pack:5", cls="alert", kind="pack_suspect")
+        log.verdict(1010, "alert:pack:5", "handled", note="the gauge reads fine")
+        log.routed(601, "intent:3")
+        log.verdict(610, "intent:3", "escalated", recommendation="Send it")
+    looks = [{"t_s": 150.0, "item": "alert:landed:2", "action": "ack", "status": 200},
+             {"t_s": 1520.0, "item": "alert:down:6", "action": "control", "status": 200}]
+    if not officer:
+        looks.append({"t_s": 1050.0, "item": "alert:pack:5", "action": "ack", "status": 200})
+    truth = [sample(0, [vehicle(u, 37.8, -122.4) for u in range(2, 9)])]
+    return log.write(d, run=RUN if officer else {**RUN, "officer": None, "arm": "careful"}, truth=truth,
+                     decisions=looks)
+
+
+def test_important_calls_by_class_never_pooled(tmp_path):
+    imp = compute(calls_run(tmp_path / "a", officer=False), write=False)["important"]
+    assert imp["available"] is True and imp["table"]["version"] == 1 and len(imp["table"]["sha256"]) == 64
+    assert "alert` records" in imp["items_from"] and "decisions.jsonl" in imp["looked_from"]
+    c = imp["by_class"]
+    # decision alerts: acknowledged in time, never looked at, a control: 2 of 3
+    assert (c["decision_alert"]["calls"], c["decision_alert"]["reached"], c["decision_alert"]["recall"]) == (3, 2, 0.6667)
+    assert (c["safety_order"]["calls"], c["safety_order"]["recall"]) == (1, 1.0)
+    assert (c["stop_or_override"]["calls"], c["stop_or_override"]["recall"]) == (1, 0.0)
+    # the pack warning came 200 s before vehicle 5 came down, about its own vehicle, and was acknowledged
+    assert (c["harm"]["calls"], c["harm"]["recall"]) == (1, 1.0)
+    (h,) = [x for x in imp["misses"] + [] if x["call"] == "harm"] or [None]
+    assert h is None
+    # vehicle 6's own alert was the first item about it: no warning possible, not a miss
+    assert imp["harms_with_no_warning"] == 1
+    assert imp["harms_with_no_warning_list"][0]["why"].startswith("its own alert came first")
+    # never pooled; the hold the policy answers is no call
+    assert imp["recall"] is None and "never pooled" in imp["recall_reason"]
+    assert imp["not_calls"]["default_answers"]["items"] == 1
+    assert sorted(x["item"] for x in imp["misses"]) == ["alert:down:3", "intent:2"]
+
+
+def test_the_same_calls_with_an_officer_and_its_precision(tmp_path):
+    alone = compute(calls_run(tmp_path / "a", officer=False), write=False)["important"]
+    imp = compute(calls_run(tmp_path / "o", officer=True), write=False)["important"]
+    # the same item set with the officer and without (the `alert` records, not its routing)
+    assert imp["items"] == alone["items"]
+    assert {k: v["calls"] for k, v in imp["by_class"].items()} == {k: v["calls"] for k, v in alone["by_class"].items()}
+    # it settled the pack warning before vehicle 5 came down: the harm call missed, with the officer
+    harm = imp["by_class"]["harm"]
+    assert (harm["calls"], harm["recall"], harm["missed_with_officer"]) == (1, 0.0, 1)
+    assert imp["settled_by_officer"]["tier_1_or_2_followed"] == 1
+    assert imp["settled_by_officer"]["wrong_by_truth"][0]["item"] == "alert:pack:5"
+    # escalating a hold the policy answers itself is no precision: it warned of nothing
+    assert imp["discretionary"]["escalated"] == 1 and imp["precision"] == 0.0
 
 
 def test_a_release_at_the_deadline_has_not_reached_the_person_and_the_rule_is_the_same_without_an_officer(tmp_path):
@@ -111,15 +173,15 @@ def test_a_release_at_the_deadline_has_not_reached_the_person_and_the_rule_is_th
         log.recs[0]["policy"]["officer"] = OFFICER
         if officer:
             log.watch(1)
-        # a held order the policy reserves for the person, its hold 300 s
-        log.intent(100, 1, "deliver", parcel="p-1", uids=["2"], held=["SEP_MARGINAL"])
+        # a policy stop (only a person may send it), its hold 300 s
+        log.intent(100, 1, "deliver", parcel="p-1", uids=["2"], held=["SEP_MARGINAL"], cell="stop")
         if officer:
             # the officer sits on it and releases it 15 s before it expires: too late to act on
             log.routed(101, "intent:1")
             log.released(385, "intent:1")
         log.expire(400, 1)
         # a second one, which the person decides
-        log.intent(500, 2, "deliver", parcel="p-2", uids=["3"], held=["SEP_MARGINAL"])
+        log.intent(500, 2, "deliver", parcel="p-2", uids=["3"], held=["SEP_MARGINAL"], cell="stop")
         log.reject(520, 2)
         inbox = ([snap(0), snap(101, officer=["intent:1"]), snap(385, pending=[[1, "untriaged"]]), snap(400),
                   snap(500, pending=[[2, None]]), snap(520)] if officer else
@@ -128,8 +190,9 @@ def test_a_release_at_the_deadline_has_not_reached_the_person_and_the_rule_is_th
     with_officer = compute(run(tmp_path / "o", True), write=False)["important"]
     alone = compute(run(tmp_path / "a", False), write=False)["important"]
     for imp in (with_officer, alone):
-        # the order nobody decided is a miss either way: released with 15 s left, or never got to
-        assert (imp["calls"], imp["calls_reserved"], imp["reached"], imp["recall"]) == (2, 2, 1, 0.5)
+        # the order nobody decided is a miss either way: released with 15 s left, or never looked at
+        s = imp["by_class"]["stop_or_override"]
+        assert (s["calls"], s["reached"], s["recall"]) == (2, 1, 0.5)
         assert [x["item"] for x in imp["misses"]] == ["intent:1"]
 
 
@@ -158,9 +221,11 @@ def test_compare_carries_the_flood_table(tmp_path):
     officer_run(tmp_path)
     c = compare([tmp_path])
     row = c["flood"]["harbour-city"]["base/careful+fake-officer x1.0"]
-    assert row["needs_cards_per_hour"] == 2.0 and row["important_recall"] == 0.667 and row["important_misses"] == 1
-    assert row["misses"][0]["item"] == "alert:fleet_conflict:3" and row["misses"][0]["seed"] == 11
+    # measure-12: the fixture's items are two ordinary holds and two notices, and its pack ran flat on
+    # the ground (tier 3): no call at all, so every class's recall is empty, never 0 or 1
+    assert row["needs_cards_per_hour"] == 2.0 and row["important_calls"] == 0 and row["important_misses"] == 0
+    assert row["recall_decision_alert"] is None and row["recall_harm"] is None
     txt = text_compare(c)
-    assert "THE PERSON'S LOAD, THROUGHPUT AND RISK" in txt and "miss: " in txt
-    assert "important calls that did not reach the person" in html_compare(c).lower()
-    assert any(h["key"] == "important_recall" for h in c["headline"])
+    assert "THE PERSON'S LOAD, THROUGHPUT AND RISK" in txt
+    assert any(h["key"] == "important_recall_decision_alert" for h in c["headline"])
+    assert not any(h["key"] == "important_recall" for h in c["headline"]), "never pooled"

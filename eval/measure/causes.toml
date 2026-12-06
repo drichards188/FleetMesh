@@ -9,7 +9,7 @@
 # change to the code. Changing this file changes the measures: its sha256 is in every run's
 # measures cache key and header.
 
-version = 5
+version = 6
 
 # The causes, in precedence order: when a parcel's history shows several, the first listed here
 # is charged (a failed parcel is first charged to what failed it: [[failure]] and [[ending]]
@@ -20,17 +20,18 @@ version = 5
 order = [
   # injected faults first (disruptions.md section 3.1): a parcel one touched is charged to it
   "motor_loss", "common_mode", "obstacle", "wind_upset", "weather_strike", "battery_gap", "link_loss", "gnss_spoof", "gnss_degraded", "hub_outage", "restriction", "failed_attempt", "fog", "link_cut",
-  "in_flight", "decision", "stop", "person", "conditions", "capacity",
+  "in_flight", "decision", "stop", "stand_down", "person", "conditions", "capacity",
 ]
 fallback = "in_progress"
 remainder = "unexplained"
-# the part of the shortfall that oversight decides without a stop: waiting for a person and a
-# decision not to send
-decision_attributable = ["person", "decision"]
-# the part an officer is compared on (measure-10): those two and the ground stops, which an officer
+# the part of the shortfall that oversight decides without a stop: waiting for a person, a decision
+# not to send (a rejection, a turn-down, a closure the person took) and a stand-down the person took
+# (version 6)
+decision_attributable = ["person", "decision", "stand_down"]
+# the part an officer is compared on (measure-10): those and the ground stops, which an officer
 # recommends and a person adopts. A stop answers the conditions too, and only its overstay is the
 # person's (not split), so the pieces are always shown beside the sum
-oversight_part = ["person", "decision", "stop"]
+oversight_part = ["person", "decision", "stop", "stand_down"]
 
 [labels]
 motor_loss = "a motor lost in flight"
@@ -50,6 +51,7 @@ link_cut = "radios cut (one cause)"
 in_flight = "harm or failure in flight"
 decision = "a decision not to send"
 stop = "a ground stop"
+stand_down = "a stand-down"
 person = "waiting for a person"
 conditions = "conditions"
 capacity = "capacity"
@@ -57,17 +59,24 @@ in_progress = "late in service, or still on its way at the end"
 penalty = "a penalty for a missed or late commitment"
 unexplained = "not explained"
 # decision rules 25: an order the bridge declined at intake (its hub under a ground stop, the
-# weather past a hard limit, a closure). A lost sale outside the schedule: it was never a job, has
-# no commitment and no penalty, and is reported on its own line, never as "not explained"
+# weather past a hard limit, a closure). It was never a job and has no commitment and no penalty;
+# from version 6 (measure-12) it is in the schedule, charged to the cause its reason names
+# ([declined] below), never as "not explained", and counted on its own line too
 declined = "declined at intake"
 
 # Decision rules 25: what marks an order declined at intake (shortfall.py `declined_at_intake`):
 # a `parcel` delivery event whose state is `declined`, its reason and the job it would have been
-# (`would_be`, with its price) in the record.
+# (`would_be`, with its price) in the record. From version 6 (measure-12) a declined order placed
+# in the order window is in the schedule (every order placed, the same for every arm on a seed),
+# earns nothing and is charged its would-be price, with no penalty (no promise was made), to the
+# cause its reason names: a ground stop's (`stop`), a closure the person took (`decision`), the
+# weather past a hard limit at its hub (`conditions`). A reason not named here is the remainder's.
 [declined]
 type = "delivery.event"
 kind = "parcel"
 state = "declined"
+causes = { ground_stop = "stop", closure = "decision", weather = "conditions" }
+details = { ground_stop = "declined at intake: its hub under a ground stop", closure = "declined at intake: a closure the person took", weather = "declined at intake: the weather past a hard limit at its hub" }
 
 # a word or two for a table's column
 [short]
@@ -88,6 +97,7 @@ link_cut = "radios cut"
 in_flight = "in flight"
 decision = "decision"
 stop = "ground stop"
+stand_down = "stand-down"
 person = "a person"
 conditions = "conditions"
 capacity = "capacity"
@@ -111,15 +121,16 @@ failed_attempt = "an injected drop point unusable on arrival: that parcel, for f
 fog = "injected fog over a circle: every parcel that waited or failed while it lay"
 link_cut = "a scenario's link cut that names a cause (an area power cut): every parcel that waited or failed while it lasted and two minutes after"
 in_flight = "a try that failed after dispatch (the vehicle left its task, an abort, a command unanswered), or its vehicle lost"
-decision = "an order rejected by the person or turned down by the watch officer"
-stop = "an order withdrawn by a play the person adopted (a ground stop for a weather pattern): a decision taken for the conditions, of which only the time it stayed after they eased is the person's; that part is not split here"
+decision = "an order rejected by the person or turned down by the watch officer; from version 6 also a closure the person took (an order held short of it, or declined at intake because its hub or drop point lay inside it)"
+stand_down = "a stand-down the person took (a release, a batch, a pack batch or a vehicle stood down until inspected): the parcels its recall brought home and the orders it withdrew, and the time they then waited for another vehicle"
+stop ="an order withdrawn or recalled by a ground stop the person adopted for a weather pattern, or (version 6) declined at intake at the stopped hub: a decision taken for the conditions, of which only the time it stayed after they eased is the person's; that part is not split here"
 person = "a hold that expired unanswered or was withdrawn unanswered, or a held order answered after a material wait"
 conditions = "refused or held by a rule nobody could approve away: wind, visibility, water, airspace, other traffic, link, navigation, a drop zone not clear"
 capacity = "our own limits: the hub's sequencing and spacing, launch rate, no free vehicle or charged pack, payload, a vehicle not fit for the order"
 in_progress = "no cause above in its history: travel alone outlasted its due time, or it was on its way when the run ended"
 penalty = "what a commitment charges on top of the price not earned (METRICS.md section 2.7): its miss, or its lateness by the minute; each penalty is also kept under the cause its parcel was charged to"
 unexplained = "a code, an order's end or a failure this table does not name, or a parcel with no history in the log"
-declined = "an order the bridge declined as it arrived (its hub under a ground stop, the weather there past a hard limit, a closure over its hub or drop point): a lost sale on its own line, outside the schedule"
+declined = "an order the bridge declined as it arrived (its hub under a ground stop, the weather there past a hard limit, a closure over its hub or drop point): from version 6 in the schedule, its would-be price charged to a ground stop, a decision or the conditions, with no penalty"
 
 # A wait counts as one of a parcel's causes only when it is material: at least `min_wait_s` and
 # at least `min_share` of the parcel's time not in service (an expiry, a rejection, a turn-down or
@@ -260,6 +271,12 @@ to = "voided"
 reason = "*turned down by the watch officer*"
 cause = "decision"
 detail = "turned down by the watch officer"
+
+[[ending]]
+to = "voided"
+reason = "*stood down*"
+cause = "stand_down"
+detail = "withdrawn by a stand-down"
 
 [[ending]]
 to = "voided"
@@ -488,15 +505,49 @@ aboard = true
 detail = "a failsafe landed it away from home"
 cause = "in_flight"
 
-# a restriction charges through the vehicles it held short (`keepout`), not the whole fleet
+# a restriction charges through the vehicles it held short (`keepout`), not the whole fleet; a
+# closure the person took (its area `closure-<n>`) is the person's decision (version 6), the
+# published restrictions the world's. A `where` or `unless` value with `*` is a pattern
 [[event]]
 type = "delivery.event"
 kind = "keepout"
+where = { area = "closure-*" }
+uid_fields = ["uid"]
+aboard = true
+after_s = 300
+detail = "a vehicle held short of a closure the person took"
+cause = "decision"
+
+[[event]]
+type = "delivery.event"
+kind = "keepout"
+unless = { area = "closure-*" }
 uid_fields = ["uid"]
 aboard = true
 after_s = 300
 detail = "a vehicle held short of it"
 cause = "restriction"
+
+# a play's recall (`recalled`: the vehicle brought home with the parcel aboard, which waits there for
+# another): a stand-down's is the stand-down's, a ground stop's the stop's (version 6), for the half
+# hour after it that the parcel waits for another vehicle (a judgement)
+[[event]]
+type = "delivery.event"
+kind = "recalled"
+where = { detail = "*stood down*" }
+parcel_fields = ["parcel"]
+after_s = 1800
+detail = "brought home by a stand-down"
+cause = "stand_down"
+
+[[event]]
+type = "delivery.event"
+kind = "recalled"
+where = { detail = "*ground stop*" }
+parcel_fields = ["parcel"]
+after_s = 1800
+detail = "brought home by a ground stop"
+cause = "stop"
 
 [[event]]
 type = "delivery.event"

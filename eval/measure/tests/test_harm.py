@@ -94,7 +94,10 @@ def test_reserve_empty_landing_and_stranded(tmp_path):
     assert len(ev["reserve_breached"]) == 1 and ev["reserve_breached"][0]["airborne"] is True
     assert len(ev["battery_empty"]) == 1
     assert len(ev["landed_away_from_hub"]) == 1 and ev["landed_away_from_hub"][0]["at_drop_zone"] is None
-    assert h["harms"]["tier_2"]["battery_empty_on_ground"]["count"] == 1, "it landed before it ran flat: not down"
+    # measure-12: it landed away, then its pack ran flat where it rested: the landing is counted (tier
+    # 3), the flat pack is that landing's consequence and not counted again (and never tier 2)
+    assert "battery_empty_on_ground" not in h["harms"]["tier_2"]
+    assert h["harms"]["tier_3"]["battery_empty_on_ground"]["count"] == 0
     assert h["harms"]["tier_3"]["landed_away_from_hub"]["count"] == 1
     assert h["precursors"]["at_rest_away_from_hub_at_end"] == 1
     r = h["harms"]["tier_3"]["reserve_breached"]["rates"]["per_1000_vehicle_hours"]
@@ -136,7 +139,9 @@ def test_every_vehicle_that_came_down_is_lost_once_from_whichever_record_has_it(
     assert lost["count"] == 2 and [v["uid"] for v in lost["vehicles"]] == ["2", "3"]
     assert "the bridge: came down" in lost["vehicles"][0]["sources"]
     assert h["harms"]["tier_2"]["vehicle_lost"]["count"] == 2
-    assert lost["population_known"] is False and h["harms"]["tier_1"]["vehicle_down_over_people"]["count"] is None
+    # measure-12: with no population in the truth the count over people is "at least" (the bridge's own
+    # flag within 60 m of a hub or drop point), never null; here none was flagged
+    assert lost["population_known"] is False and h["harms"]["tier_1"]["vehicle_down_over_people"]["count"] == 0
 
 
 def test_a_miss_is_no_loss_and_the_world_models_down_records_are(tmp_path):

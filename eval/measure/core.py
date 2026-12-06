@@ -12,7 +12,7 @@ from . import VERSION
 from .activity import vehicle_activity
 from . import cost as cost_mod
 from .cost import compute_cost, load_costs
-from .flood import compute_flood, compute_important
+from .flood import IMPORTANT_PATH, compute_flood, compute_important
 from .harm import compute_harm, truth_harms, vehicles_down
 from .hub import compute_hub
 from .impact import decision_impacts, score_reference, uid_names
@@ -21,6 +21,7 @@ from .model import build, keyed_decisions, operators_of
 from .nav import compute_nav
 from .oversight import KNOBS, PASS_MARKS_VERSION, compute_oversight, vehicle_count
 from .queue import compute_queue
+from .risk import compute_risk
 from .shortfall import CAUSES_PATH, compute_shortfall
 from .scenario import REPO, dispatch_name, load_dispatch, load_platforms, load_reference, places, run_scenario_dir
 from .triage import compute_spend, compute_triage
@@ -87,6 +88,40 @@ def officer_off_watch(rd: RunDir, m) -> dict[str, Any] | None:
     return {"at_s": round(float(off["at_s"]), 1), "why": off.get("why"), "end_s": round(m.end_s, 1)}
 
 
+def validity(rd: RunDir, m) -> dict[str, Any]:
+    """measure-12: whether the run's measures can be trusted as a whole run: run.json says it
+    finished (`ok`), and its truth reaches its stated end (the last truth sample within
+    LOG_END_SLACK_S of `end_s`; the audit log's end is reported). A run that fails is flagged loudly in the header and
+    left out of every mean (compare, the page for experts): a run killed part-way (the officer
+    audit's two model runs ended at 4,560 s and 3,810 s of a stated 8,930 s) was measured to its
+    stated end as if it had run."""
+    why = []
+    run = rd.run
+    if run.get("ok") is False:
+        why.append(f"run.json says it did not finish: {run.get('error') or 'no error given'}")
+    stated = float(run.get("end_s") or 0.0)
+    t0 = (m.t0_ms or 0) / 1000.0
+    last_audit = max(((int(r.get("t") or 0) / 1000.0 - t0) for r in rd.audit.records[-200:] if r.get("t") is not None),
+                     default=None)
+    last_truth = None
+    if rd.truth:
+        s = rd.truth[-1]
+        last_truth = float(s["wall"]) - t0 if s.get("wall") is not None else float(s.get("t") or 0.0)
+    # the truth is sampled every 10 s to the end whatever happens, so it says where a run stopped;
+    # the audit log can be quiet for minutes and is reported, not judged
+    # (a truth of a few hand-placed samples, as a test writes, is not judged)
+    if (stated > 0 and last_truth is not None and len(rd.truth) >= MIN_TRUTH_SAMPLES
+            and last_truth < stated - LOG_END_SLACK_S):
+        why.append(f"the truth ends at {last_truth:.0f} s of a stated {stated:.0f} s")
+    return {"valid": not why, "why": why,
+            "audit_ends_s": None if last_audit is None else round(last_audit, 1),
+            "truth_ends_s": None if last_truth is None else round(last_truth, 1), "stated_end_s": stated or None}
+
+
+LOG_END_SLACK_S = 120.0
+MIN_TRUTH_SAMPLES = 20
+
+
 def header(rd: RunDir, m, n_vehicles: int | None, cost: dict[str, Any] | None = None) -> dict[str, Any]:
     run = rd.run
     regime = disruptions_of(rd)
@@ -104,6 +139,9 @@ def header(rd: RunDir, m, n_vehicles: int | None, cost: dict[str, Any] | None = 
         "version": VERSION,
         "run_ok": run.get("ok"),
         "run_error": run.get("error"),
+        # measure-12: a run that did not finish, or whose logs end before its stated end, is not a
+        # whole run: flagged here and left out of every mean
+        "run_valid": validity(rd, m),
         "scenario": run.get("scenario") or ev.get("scenario"),
         "seed": run.get("seed") if run.get("seed") is not None else ev.get("seed"),
         "scale": run.get("scale") if run.get("scale") is not None else ev.get("scale"),
@@ -207,15 +245,19 @@ def compute_dir(rd: RunDir, costs_path: Path | None = None) -> dict[str, Any]:
     hub = compute_hub(m, rd.truth, pl, platforms, costs, tr)
     queue = compute_queue(m, decisions, over, run.get("clock"))
     flood = compute_flood(m, run, rd.inbox, value, cost, harm, decisions)
-    important = compute_important(m, run, tr, outcomes, ref, rd.inbox, decisions, down)
+    important = compute_important(m, run, tr, outcomes, ref, rd.inbox, decisions, down,
+                                  looks_known="decisions.jsonl" not in rd.missing)
     shortfall = compute_shortfall(m, outcomes, rd.audit.records)
     by_parcel = shortfall.pop("_cause_by_parcel", {})
+    # measure-12: risk priced by exposure and at the real rate, harm to people, and the bottom line
+    risk = compute_risk(m, run, rd.truth, value, shortfall, cost, costs, platforms, pl, sd)
     return {
         "version": VERSION,
         "header": header(rd, m, n_veh, cost),
         "value": value,
         "shortfall": shortfall,
         "cost": cost,
+        "risk": risk,
         "oversight": over,
         "triage": compute_triage(m, run, rd.officer_log, rd.model_calls),
         "spend": compute_spend(run, rd.model_calls, 0.0 if m.short else m.rate_s),
@@ -263,11 +305,16 @@ def cache_key(run_dir: Path | str, costs_path: Path | None = None) -> dict[str, 
                                                     "model_calls.jsonl", "inbox.jsonl")}
     files["run.json"] = _sha256(run_dir / "run.json")
     files["audit.fleet.json"] = _sha256(run_dir / "audit.fleet.json")
+    files["work/bridge-fleet.json"] = _sha256(run_dir / "work" / "bridge-fleet.json")
     return {
         "version": VERSION,
         "inputs": files,
         "reference": _sha256(sd / "reference.toml") if sd else None,
         "dispatch": _sha256(sd / disp_name) if sd else None,
+        # measure-12: the restrictions a scenario publishes and its land/water grid (risk.py)
+        "scenario": _sha256(sd / "scenario.toml") if sd else None,
+        "events": _sha256(sd / "events.toml") if sd else None,
+        "important": _sha256(IMPORTANT_PATH),
         "platforms": _sha256(REPO / "sim" / "platforms.toml"),
         "prices": _sha256(REPO / "sim" / "prices.toml"),
         "costs": _sha256(Path(costs_path) if costs_path is not None else cost_mod.COSTS_PATH),

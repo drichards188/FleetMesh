@@ -37,6 +37,10 @@ def _num(x: Any) -> float | None:
     return float(x) if isinstance(x, (int, float)) and not isinstance(x, bool) else None
 
 
+# the important-call classes (eval/measure/important.toml), each its own row (measure-12)
+CALL_CLASS_LABELS = (("decision_alert", "decision alerts"), ("safety_order", "safety orders"),
+                     ("stop_or_override", "stops and overrides"), ("harm", "harm calls"))
+
 # the headline measures: (key, label, how to read it from a run's measures, higher is better?).
 # "an hour of orders" is said wherever that is what a figure compares (measure-10: a drained run's
 # figures are over its order window, the drain finishing the window's orders; a run before the
@@ -45,7 +49,8 @@ def _num(x: Any) -> float | None:
 # totals ("in the run") and shares are the rows it is compared on.
 HEADLINE: list[tuple[str, str, Callable[[dict[str, Any]], Any], bool | None]] = [
     ("value_earned_usd", "value earned, $ in the run", lambda m: _g(m, "value", "value_earned_usd"), True),
-    ("value_per_operator_hour_usd", "value per operator-hour, $", lambda m: _g(m, "value", "value_per_operator_hour_usd"), True),
+    ("value_per_operator_hour_usd", "value per paid operator-hour (the roster's whole run), $",
+     lambda m: _g(m, "value", "value_per_operator_hour_usd"), True),
     ("value_per_hour_usd", "value earned an hour of orders, $", lambda m: _g(m, "value", "value_per_hour_usd"), True),
     ("capture_ratio", "capture ratio", lambda m: _g(m, "value", "capture_ratio"), True),
     ("on_time_of_offered", "on time, of jobs offered", lambda m: _g(m, "value", "on_time_of_offered"), True),
@@ -56,10 +61,10 @@ HEADLINE: list[tuple[str, str, Callable[[dict[str, Any]], Any], bool | None]] = 
     ("operator_cost_per_delivery_usd", "operator cost per delivery, $",
      lambda m: _g(m, "cost", "operator_cost_per_delivery_usd"), False),
     ("operator_share_of_cost", "operator's share of operating cost", lambda m: _g(m, "cost", "operator_share_of_cost"), None),
-    ("margin_per_operator_hour_usd", "margin (value less cost) per operator-hour, $",
+    ("margin_per_operator_hour_usd", "margin (value less cost) per paid operator-hour, $",
      lambda m: _g(m, "cost", "margin_per_operator_hour_usd"), True),
-    ("margin_per_run_hour_usd", "margin (value less cost) per run-hour, $",
-     lambda m: _g(m, "cost", "margin_per_run_hour_usd"), True),
+    ("margin_per_order_hour_usd", "margin (value less cost) an hour of orders, $",
+     lambda m: _g(m, "cost", "margin_per_order_hour_usd"), True),
     ("items_per_operator_hour", "items reaching the person per operator-hour",
      lambda m: _g(m, "oversight", "load", "items_per_operator_hour"), None),
     ("items_per_hour", "items reaching the person an hour of orders", lambda m: _g(m, "oversight", "load", "items_per_hour"), None),
@@ -93,20 +98,27 @@ HEADLINE: list[tuple[str, str, Callable[[dict[str, Any]], Any], bool | None]] = 
     ("tier_1", "tier 1 harms, with the contact proxy", lambda m: _g(m, "harm", "harms", "tier_1", "total", "count"), False),
     ("tier_1_without_proxy", "tier 1 harms, without the contact proxy (no collision model)",
      lambda m: _g(m, "harm", "harms", "tier_1", "total_without_contact_proxy", "count"), False),
-    ("tier_2", "tier 2 harms (a vehicle lost, a parcel lost with it, a pack run flat, a cargo vessel aground)", lambda m: _g(m, "harm", "harms", "tier_2", "total", "count"), False),
+    ("tier_2", "tier 2 harms (a vehicle lost or down under its parachute, a parcel lost with it, a cargo vessel aground)",
+     lambda m: _g(m, "harm", "harms", "tier_2", "total", "count"), False),
+    ("tier_2_per_1000_airborne_h", "tier 2 harms per 1,000 airborne hours",
+     lambda m: _g(m, "harm", "harms", "tier_2", "total", "rates", "per_1000_airborne_hours", "rate"), False),
+    ("tier_2_per_1000_flights", "tier 2 harms per 1,000 flights",
+     lambda m: _g(m, "harm", "harms", "tier_2", "total", "rates", "per_1000_flights", "rate"), False),
     ("tier_3", "tier 3 harms (loss of margin)", lambda m: _g(m, "harm", "harms", "tier_3", "total", "count"), False),
     # the person's load beside them (METRICS.md sections 3.9 and 3.10)
     ("needs_cards_per_hour", "cards reaching the person's Needs you an hour of orders",
      lambda m: _g(m, "flood", "needs_you", "cards_per_hour"), False),
     ("person_decisions_per_hour", "the person's decisions an hour of orders (orders and plays)",
      lambda m: _g(m, "flood", "person", "per_hour"), None),
-    ("important_calls", "important calls made (the recall's denominator)", lambda m: _g(m, "important", "calls"), None),
-    ("important_recall", "important calls that reached the person in time and were looked at, of those made",
-     lambda m: _g(m, "important", "recall"), True),
-    ("important_recall_reserved", "of the calls the policy reserves, those that reached the person",
-     lambda m: _g(m, "important", "recall_reserved"), True),
-    ("important_recall_harm", "of the harm events with a call before them, those whose call reached the person",
-     lambda m: _g(m, "important", "recall_harm"), True),
+    # measure-12: by class, never pooled (eval/measure/important.toml)
+    *[(f"important_calls_{k}", f"important calls: {lab} (the recall's denominator)",
+       (lambda k: lambda m: _g(m, "important", "by_class", k, "calls"))(k), None) for k, lab in CALL_CLASS_LABELS],
+    *[(f"important_recall_{k}", f"of the {lab}, those that reached the person in time with a recorded look",
+       (lambda k: lambda m: _g(m, "important", "by_class", k, "recall"))(k), True) for k, lab in CALL_CLASS_LABELS],
+    ("harms_with_no_warning", "tier 1 and 2 harms no warning could precede (its own alert first, or nothing about "
+     "its cause)", lambda m: _g(m, "important", "harms_with_no_warning"), None),
+    ("important_moot", "calls withdrawn by a play or by automation (moot, not misses)",
+     lambda m: _g(m, "important", "moot"), None),
     ("important_missed_with_officer", "important calls missed while they waited with the officer",
      lambda m: _g(m, "important", "missed_with_officer"), False),
     ("parcels_failed", "parcels failed", lambda m: _g(m, "harm", "precursors", "parcels_failed"), False),
@@ -183,8 +195,15 @@ HEADLINE: list[tuple[str, str, Callable[[dict[str, Any]], Any], bool | None]] = 
      False),
     *[(f"penalties_{c}_usd", f"penalties charged to {VALUE_CAUSE_LABEL.get(c, c)}, $",
        (lambda c: lambda m: _g(m, "value", "penalties_by_cause_usd", c))(c), False) for c in VALUE_CAUSES],
-    ("lost_to_decisions_usd", "lost to rejections and waiting for a person (value and penalties), $",
-     lambda m: _g(m, "value", "lost_to_decisions", "total_usd"), False),
+    # measure-12: one decision-cost figure, with its range (audit finding 10)
+    ("decision_cost_usd", "lost to decisions (a person, a decision, a ground stop, a stand-down; value and penalties), $",
+     lambda m: _g(m, "shortfall", "decision_cost", "usd"), None),
+    ("decision_cost_least_usd", "of it at least, $", lambda m: _g(m, "shortfall", "decision_cost", "least_usd"), None),
+    ("decision_cost_most_usd", "of it at most, $", lambda m: _g(m, "shortfall", "decision_cost", "most_usd"), None),
+    ("declined_orders", "orders declined at intake, in the schedule (no penalty)",
+     lambda m: _g(m, "shortfall", "declined_at_intake", "in_schedule", "parcels"), None),
+    ("declined_share", "declined at intake, share of the value due",
+     lambda m: _g(m, "shortfall", "declined_at_intake", "in_schedule", "share_of_schedule"), None),
     ("lost_to_ground_stops_usd", "lost while a ground stop held its hub (value and penalties), $",
      lambda m: _g(m, "value", "lost_to_decisions", "ground_stops_total_usd"), None),
     ("vehicles_lost", "vehicles written off (fell, or confirmed lost; also tier 2 harm)",
@@ -193,9 +212,11 @@ HEADLINE: list[tuple[str, str, Callable[[dict[str, Any]], Any], bool | None]] = 
      lambda m: _g(m, "harm", "vehicles_lost", "repaired"), False),
     ("landed_away", "vehicles landed away by their own failsafe, intact (tier 3)",
      lambda m: _g(m, "harm", "landed_away", "count"), False),
-    ("vehicles_lost_usd", "vehicles down: replacement, repair and retrieval, $",
-     lambda m: _g(m, "cost", "losses", "total_usd"), False),
-    ("net_after_losses_usd", "net value less the vehicles down, $", lambda m: _g(m, "cost", "net_value_after_losses_usd"),
+    ("vehicles_lost_usd", "vehicles down: replacement, repair and retrieval as realised (compressed draws at their "
+     "drawn rate), $", lambda m: _g(m, "cost", "losses", "total_usd"), False),
+    ("false_downs", "vehicles the bridge called down that the truth says never came down (grounded on a false reading)",
+     lambda m: _g(m, "harm", "false_downs", "count"), False),
+    ("net_after_losses_usd", "net value less the vehicles down as drawn (see the bottom line), $", lambda m: _g(m, "cost", "net_value_after_losses_usd"),
      True),
     ("vehicles_lost_forgone_usd", "deliveries forgone while they were out (at most), $",
      lambda m: _g(m, "cost", "losses", "value_forgone_usd"), False),
@@ -204,8 +225,27 @@ HEADLINE: list[tuple[str, str, Callable[[dict[str, Any]], Any], bool | None]] = 
                                                                                  "medical_emergency_late", "count"), False),
     ("medical_not_delivered", "service harm: emergency medical parcels not delivered (failed or open past due)",
      lambda m: _g(m, "harm", "service_harm", "medical_emergency_not_delivered", "count"), False),
-    ("net_margin_per_run_hour_usd", "net margin, $ per run-hour (leaves out crews, insurance and leases: no operator's "
-                                    "margin)", lambda m: _g(m, "cost", "net_margin_per_run_hour_usd"), True),
+    ("net_margin_per_order_hour_usd", "net margin, $ an hour of orders (leaves out crews, insurance and leases: no "
+                                      "operator's margin)", lambda m: _g(m, "cost", "net_margin_per_order_hour_usd"), True),
+    # measure-12: risk priced and the bottom line (METRICS.md 8.6); every judged line beside it
+    ("other_losses_usd", "couriers, vans, aground, packs run flat, goods lost, failed attempts, $",
+     lambda m: _g(m, "cost", "other_losses", "total_usd"), False),
+    ("risk_airframe_usd", "airframe risk by exposure at the real rate (expected), $",
+     lambda m: _g(m, "risk", "exposure", "expected_airframe_usd"), False),
+    ("vehicles_down_real_rate_usd", "vehicles down that exposure does not price, at the real rate, $",
+     lambda m: _g(m, "risk", "realised", "airframe_usd"), False),
+    ("third_party_usd", "harm to people, expected (VSL; judged inputs), $", lambda m: _g(m, "risk", "third_party", "usd"),
+     False),
+    ("pause_usd", "operations paused after a tier 1 event, expected, $", lambda m: _g(m, "risk", "pause", "usd"), False),
+    ("regulatory_usd", "flights into an active restriction, expected penalty, $",
+     lambda m: _g(m, "risk", "incursions", "usd"), False),
+    ("bottom_line_usd", "bottom line (net value less operating cost, every priced loss and expected harm), $ in the run",
+     lambda m: _g(m, "risk", "bottom_line", "usd"), True),
+    ("bottom_line_per_order_hour_usd", "bottom line, $ an hour of orders",
+     lambda m: _g(m, "risk", "bottom_line", "usd_per_order_hour"), True),
+    *[(f"bottom_line_{k}_usd", f"bottom line, penalties and judged harm x {f:g}, $ in the run",
+       (lambda k: lambda m: _g(m, "risk", "bottom_line", "sensitivity", k, "usd"))(k), True)
+      for k, f in PENALTY_SCALES.items() if k != "central"],
 ]
 
 
@@ -333,6 +373,10 @@ def left_out(m: dict[str, Any]) -> str | None:
     h = m.get("header") or {}
     if h.get("run_ok") is False:
         return f"did not finish: {h.get('run_error')}"
+    # measure-12: logs that end before the run's stated end are no whole run
+    v = h.get("run_valid")
+    if isinstance(v, dict) and v.get("valid") is False:
+        return "not a whole run: " + "; ".join(v.get("why") or [])
     off = h.get("officer_off_watch_before_end")
     if isinstance(off, dict):
         return f"the officer went off watch at {off.get('at_s')} s of {off.get('end_s')} s ({off.get('why')})"
@@ -532,13 +576,13 @@ SWEEP_POINT: list[tuple[str, Callable[[dict[str, Any]], Any], int]] = [
     ("capture_ratio", lambda m: _g(m, "value", "capture_ratio"), 4),
     ("deliveries", lambda m: _g(m, "cost", "deliveries"), 1),
     ("deliveries_per_vehicle_hour", lambda m: _per_vh(m), 3),
-    ("cost_per_run_hour_usd", lambda m: _g(m, "cost", "cost_per_run_hour_usd"), 2),
+    ("cost_per_order_hour_usd", lambda m: _g(m, "cost", "cost_per_order_hour_usd"), 2),
     ("cost_per_delivery_usd", lambda m: _g(m, "cost", "cost_per_delivery_usd"), 3),
     ("operator_cost_per_delivery_usd", lambda m: _g(m, "cost", "operator_cost_per_delivery_usd"), 3),
     ("vehicle_cost_per_delivery_usd", lambda m: _vehicle_per_delivery(m), 3),
     ("operator_share_of_cost", lambda m: _g(m, "cost", "operator_share_of_cost"), 4),
     ("margin_per_operator_hour_usd", lambda m: _g(m, "cost", "margin_per_operator_hour_usd"), 2),
-    ("margin_per_run_hour_usd", lambda m: _g(m, "cost", "margin_per_run_hour_usd"), 2),
+    ("margin_per_order_hour_usd", lambda m: _g(m, "cost", "margin_per_order_hour_usd"), 2),
     ("items_per_operator_hour", lambda m: _g(m, "oversight", "load", "items_per_operator_hour"), 2),
     ("items_per_hour", lambda m: _g(m, "oversight", "load", "items_per_hour"), 2),
     ("held_per_operator_hour", lambda m: _g(m, "oversight", "load", "held_per_operator_hour"), 2),
@@ -668,10 +712,15 @@ FLOOD_POINT: list[tuple[str, str, Callable[[dict[str, Any]], Any], int]] = [
     ("person_decisions_per_delivery", "the person's decisions per delivery", lambda m: _g(m, "flood", "person", "per_delivery"), 3),
     ("unread_at_deadline", "held items never looked at before their deadline (share)",
      lambda m: _g(m, "flood", "person", "unread_at_deadline", "share"), 3),
-    ("important_calls", "important calls", lambda m: _g(m, "important", "calls"), 1),
-    ("important_recall", "of them reaching the person (recall)", lambda m: _g(m, "important", "recall"), 3),
+    ("important_calls", "important calls (all classes: a count, never a pooled recall)",
+     lambda m: _g(m, "important", "calls"), 1),
+    *[(f"recall_{k}", f"recall: {lab}", (lambda k: lambda m: _g(m, "important", "by_class", k, "recall"))(k), 3)
+      for k, lab in CALL_CLASS_LABELS],
     ("important_misses", "misses", lambda m: _len(_g(m, "important", "misses")), 1),
-    ("escalation_precision", "escalations that were important (precision)", lambda m: _g(m, "important", "precision"), 3),
+    ("escalation_precision", "of the officer's escalations of items it could settle, those that warned of a harm",
+     lambda m: _g(m, "important", "precision"), 3),
+    ("escalated_share", "of the items it could settle, the share it escalated",
+     lambda m: _g(m, "important", "discretionary", "escalated_share"), 3),
     ("settled_harm_followed", "settled by the officer, then any tier 1 or 2 harm to its vehicle or parcel (whatever its cause: at most)",
      lambda m: _g(m, "important", "settled_by_officer", "tier_1_or_2_followed"), 1),
     ("value_per_hour_usd", "value earned an hour of orders, $", lambda m: _g(m, "value", "value_per_hour_usd"), 2),

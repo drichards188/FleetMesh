@@ -87,9 +87,12 @@ def test_nobody_on_duty(tmp_path):
     _delivered(log, "p-1", 10, 500, 1, price=12.0)
     d = log.write(tmp_path / "r", run={"end_s": 3600.0, "operators": 0})
     m = compute(d, write=False)
-    assert m["value"]["value_per_operator_hour_usd"] is None
+    # measure-12: the rostered operator is paid in every arm, the silent one too: one paid
+    # operator-hour, so value per paid operator-hour is the value an hour
+    assert m["value"]["value_per_operator_hour_usd"] == pytest.approx(12.0)
+    assert m["value"]["rostered_operators"] == 1 and m["value"]["paid_operator_hours"] == pytest.approx(1.0)
     assert m["value"]["value_per_hour_usd"] == pytest.approx(12.0)
-    assert m["oversight"]["load"]["items_per_operator_hour"] is None
+    assert m["oversight"]["load"]["items_per_operator_hour"] == 0.0, "the paid hour, nothing reached"
     assert "no operator" in m["header"]["operators_note"]
 
 
@@ -201,7 +204,9 @@ def test_commitments_charge_penalties_and_net_is_earned_less_them(tmp_path):
     v = compute(d, write=False)["value"]
     assert v["commitments_logged"]
     late_factor = 1 - 0.6 * 600 / 10800
-    assert v["value_earned_usd"] == pytest.approx(8 + 0 + 10 * late_factor + 10 * late_factor, abs=0.02)
+    # measure-12: p-3's standard commitment carries a lateness credit, so its price is earned in full
+    # and the credit charged (one mechanism); p-5, with no commitment, keeps its decay
+    assert v["value_earned_usd"] == pytest.approx(8 + 0 + 10 + 10 * late_factor, abs=0.02)
     assert v["penalties_by_kind_usd"] == {"late": pytest.approx(1.0), "missed": pytest.approx(15 + 5)}
     assert v["penalties_usd"] == pytest.approx(21.0)
     assert v["net_value_usd"] == pytest.approx(v["value_earned_usd"] - 21.0, abs=0.02)

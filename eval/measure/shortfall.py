@@ -56,6 +56,8 @@ class Table:
     path: str
     # the part oversight decides, a ground stop with it (measure-10): what an officer is compared on
     oversight_part: list[str] = field(default_factory=list)
+    # how a declined order is read and charged (version 6, measure-12): `causes` and `details` by reason
+    declined: dict[str, Any] = field(default_factory=dict)
 
     def penalty_causes(self) -> set[str]:
         """The names the [[penalty]] rules charge: never a cause of the value not captured (a
@@ -94,9 +96,11 @@ def load_table(path: Path | str | None = None) -> Table:
               endings=list(raw.get("ending") or []), failures=list(raw.get("failure") or []),
               events=list(raw.get("event") or []), penalties=list(raw.get("penalty") or []),
               version=raw.get("version"), sha256=hashlib.sha256(raw_bytes).hexdigest(), path=str(p),
-              oversight_part=list(raw.get("oversight_part") or raw.get("decision_attributable") or []))
+              oversight_part=list(raw.get("oversight_part") or raw.get("decision_attributable") or []),
+              declined=dict(raw.get("declined") or {}))
     charged = ({t.fallback, t.remainder, t.start[0], *t.order} | {c for _, c, _ in t.codes}
-               | {str(e["cause"]) for e in t.endings + t.failures + t.events + t.penalties})
+               | {str(e["cause"]) for e in t.endings + t.failures + t.events + t.penalties}
+               | {str(c) for c in (t.declined.get("causes") or {}).values()})
     missing = sorted(c for c in charged - {"codes"} if c not in labels)
     if missing:
         raise ValueError(f"{p}: no label for cause(s) {missing}")
@@ -290,7 +294,9 @@ def _wanted(rec: dict[str, Any], where: dict[str, Any]) -> bool:
     for k, want in (where or {}).items():
         v = data[k] if k in data else rec.get(k)
         wants = want if isinstance(want, list) else [want]
-        if v is None or ("*" not in wants and str(v) not in {str(w) for w in wants}):
+        # a value with `*` in it is a pattern (causes.toml version 6: `closure-*`, `*stood down*`)
+        if v is None or not any(str(v) == str(w) or ("*" in str(w) and fnmatch.fnmatchcase(str(v), str(w)))
+                                for w in wants):
             return False
     return True
 
@@ -465,7 +471,8 @@ def declined_at_intake(t: Table, records: list[dict[str, Any]], window_s: float 
     """Orders the bridge declined at intake (decision rules 25), by reason: how many and the price
     each would have had (`would_be.price_usd`), within the order window of a drained run. A lost
     sale: no job, no commitment, no penalty; its own line beside the schedule's causes."""
-    spec = {"type": "delivery.event", "kind": "parcel", "state": "declined", **(getattr(t, "declined", None) or {})}
+    spec = {"type": "delivery.event", "kind": "parcel", "state": "declined",
+            **{k: v for k, v in (getattr(t, "declined", None) or {}).items() if k in ("type", "kind", "state")}}
     by: dict[str, dict[str, float]] = defaultdict(lambda: {"parcels": 0, "usd": 0.0})
     for r in records:
         if r.get("type") != spec["type"] or r.get("kind") != spec["kind"]:
@@ -526,6 +533,7 @@ def compute_shortfall(m: Model, outcomes: dict[str, dict[str, Any]], records: li
     pen_total = 0.0
     pen_by_kind: dict[str, float] = defaultdict(float)
     pen_by_parcel_cause: dict[str, float] = defaultdict(float)
+    pen_by_detail: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
     for job in m.jobs.values():
         o = outcomes.get(job.parcel)
         if o is None:
@@ -584,6 +592,7 @@ def compute_shortfall(m: Model, outcomes: dict[str, dict[str, Any]], records: li
             pen_total += pen
             pen_by_kind[pen_kind] += pen
             pen_by_parcel_cause[cause] += pen
+            pen_by_detail[cause][detail] += pen
             by_mode[o["mode"]]["penalties"] += pen
         if lost <= 1e-9:
             continue
@@ -613,6 +622,52 @@ def compute_shortfall(m: Model, outcomes: dict[str, dict[str, Any]], records: li
                         **({"penalty": round(pen, 2), "penalty_kind": pen_kind} if pen > 1e-9 else {}), "cause": cause,
                         "detail": detail, "present": {c: ds[:3] for c, ds in cs.items()},
                         "waiting_s": round(h.waiting_s, 1)})
+    # measure-12 (causes.toml version 6): every order placed in the window is in the schedule, one
+    # declined at intake too, the same for every arm on a seed: it earns nothing and is charged its
+    # would-be price, whole, to the cause its reason names (a ground stop, a closure the person took,
+    # the weather at its hub), with no penalty (no promise was made)
+    dec_causes = (t.declined or {}).get("causes") or {}
+    dec_details = (t.declined or {}).get("details") or {}
+    stops_now = ground_stops(m)
+    declined_in = {"parcels": 0, "usd": 0.0, "by_cause": defaultdict(float)}
+    for d in m.declined:
+        if d["parcel"] in m.jobs:
+            continue
+        w = d.get("would_be") or {}
+        price = float(w["price_usd"]) if isinstance(w.get("price_usd"), (int, float)) else 0.0
+        ordered, due = w.get("ordered_s"), w.get("due_s")
+        if drained:
+            if isinstance(ordered, (int, float)) and ordered > float(window) + 1e-6:
+                continue
+        elif not isinstance(due, (int, float)) or due > m.end_s:
+            continue
+        reason = str(d.get("reason") or "unknown")
+        cause = str(dec_causes.get(reason) or t.remainder)
+        detail = str(dec_details.get(reason) or f"declined at intake ({reason})")
+        mode = str(w.get("mode") or "last_mile")
+        offered += price
+        by_mode[mode]["offered"] += price
+        declined_in["parcels"] += 1
+        declined_in["usd"] += price
+        declined_in["by_cause"][cause] += price
+        if price <= 1e-9:
+            continue
+        usd[cause] += price
+        n[cause] += 1
+        detail_usd[cause][detail] += price
+        by_mode[mode][cause] += price
+        shown_usd[cause] += price
+        shown_n[cause] += 1
+        shown_sets.append(({cause}, price))
+        sole[cause] += price
+        if cause == "decision":
+            decided_by["the person (a closure)"] += price
+        if cause == "stop":
+            play = next((s["play"] for s in stops_now if s["hub"] == d.get("from")
+                         and s["from_s"] - 1.0 <= d["t"] <= s["to_s"] + 1.0), None)
+            stop_usd[play or "?"] += price
+        parcels.append({"parcel": d["parcel"], "state": "declined", "lost": round(price, 2), "cause": cause,
+                        "detail": detail, "present": {cause: [detail]}, "waiting_s": 0.0})
     logged_pen = 0.0
     for pen in t.penalties:
         if pen.get("source") == "outcome":
@@ -689,9 +744,18 @@ def compute_shortfall(m: Model, outcomes: dict[str, dict[str, Any]], records: li
                                 "net_share_of_value_due": share(earned - f * pen_total),
                                 "net_usd_per_hour": m.per_hour(earned - f * pen_total)}
                             for k, f in PENALTY_SCALES.items()}},
-        # decision rules 25: orders declined at intake, a lost sale on its own line (never a job, so
-        # never in the schedule, never a penalty, never "not explained")
-        "declined_at_intake": declined,
+        # decision rules 25: orders declined at intake, by reason; from measure-12 in the schedule and
+        # charged to their causes (`in_schedule`: how many, their value, by cause), never a penalty
+        "declined_at_intake": {**declined, "note": ("lost sales: no job, no commitment, no penalty; from measure-12 "
+                                                    "those placed in the order window are in the schedule, charged "
+                                                    "their would-be price to the cause their reason names"),
+                               "in_schedule": {"parcels": declined_in["parcels"], "usd": round(declined_in["usd"], 2),
+                                               "share_of_schedule": share(declined_in["usd"]),
+                                               "by_cause_usd": {c: round(v, 2) for c, v in
+                                                                sorted(declined_in["by_cause"].items())}}},
+        # the penalties by the cause and the detail their parcel was charged to (measure-12: what a
+        # compressed hazard's parcels were charged, to scale to the real rate)
+        "penalties_by_cause_detail_usd": {c: {d: round(v, 2) for d, v in ds.items()} for c, ds in pen_by_detail.items()},
         "beyond_schedule": {
             "ordered_after_window": {"parcels": after_window["parcels"], "usd": round(after_window["usd"], 2)},
             "delivered_ahead": {"parcels": ahead["parcels"], "usd": round(ahead["usd"], 2)},
@@ -707,6 +771,10 @@ def compute_shortfall(m: Model, outcomes: dict[str, dict[str, Any]], records: li
         "decision_attributable": _part(t, t.decision_attributable, usd, shown_sets, pen_by_parcel_cause, schedule),
         # ... and with it (`oversight_part`): what an officer is compared on, its pieces kept
         "oversight_part": _part(t, t.oversight_part, usd, shown_sets, pen_by_parcel_cause, schedule),
+        # measure-12: the one figure for what decisions cost the schedule (audit finding 10): the
+        # oversight part's value lost and the penalties of its parcels, with its least and most;
+        # value.lost_to_decisions (section 2.8) keeps its per-stop rows and no total of its own
+        "decision_cost": _decision_cost(_part(t, t.oversight_part, usd, shown_sets, pen_by_parcel_cause, schedule), m),
         "ground_stops": {"count": len(stops), "minutes": round(sum(s["minutes"] for s in stops), 1),
                          "charged_usd": round(usd.get("stop", 0.0), 2),
                          "recommended_by_officer": sum(1 for s in stops if s["recommended_by"]),
@@ -728,6 +796,21 @@ def compute_shortfall(m: Model, outcomes: dict[str, dict[str, Any]], records: li
         # every parcel's cause, for the per-parcel table (core.py takes it out of the section)
         "_cause_by_parcel": {x["parcel"]: x["cause"] for x in parcels},
     }
+
+
+def _decision_cost(part: dict[str, Any], m: Model) -> dict[str, Any]:
+    """measure-12's one decision-cost figure: the oversight part's charged value and its parcels'
+    penalties (`usd`), its least (`sole_usd`) and most (`present_usd`) value with the same
+    penalties, and each an hour of orders."""
+    pen = float(part.get("penalties_usd") or 0.0)
+    usd = float(part.get("usd") or 0.0) + pen
+    least = float(part.get("sole_usd") or 0.0) + pen
+    most = float(part.get("present_usd") or 0.0) + pen
+    return {"usd": round(usd, 2), "least_usd": round(least, 2), "most_usd": round(most, 2),
+            "usd_per_hour": m.per_hour(usd), "causes": part.get("causes"), "penalties_usd": round(pen, 2),
+            "note": ("value lost and penalties charged to waiting for a person, a decision not to send (a closure "
+                     "included), a ground stop and a stand-down, with the range the precedence leaves; the one "
+                     "decision-cost figure (measure-12)")}
 
 
 def _outcome_penalty_spec(t: Table) -> dict[str, Any]:

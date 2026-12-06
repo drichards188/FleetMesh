@@ -11,7 +11,7 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
-from .model import Model, operators_of
+from .model import Model, operators_of, rostered_operators
 from .scenario import REPO
 
 COMPONENTS = ["operator", "vehicle_capital", "vehicle_maintenance", "energy", "hub_handling"]
@@ -98,7 +98,15 @@ def vehicle_losses(m: Model, outcomes: dict[str, dict[str, Any]], tr: dict[str, 
         cap = _num((plat_costs.get(plat) or {}).get("capital_usd")) if plat else None
         left_h = max(0.0, m.end_s - t) / 3600.0
         replacement = repair = None
-        if outcome == "landed_away":
+        if outcome == "false_down":
+            # measure-12: the truth says it never came down: no airframe lost, an inspection before it
+            # flies again ([false_down]); out until it flew again, else to the end
+            flew = e.get("flew_on_s")
+            out_h = max(0.0, float(flew) - t) / 3600.0 if flew is not None else left_h
+            insp = _num((costs or {}).get("false_down", {}).get("inspection_h"))
+            retrieval = worker(insp) if insp is not None else None
+            replacement = 0.0
+        elif outcome == "landed_away":
             # no hull loss: out until the person flies it on, or a crew brings it back (the
             # simulator's `recovered`, else the cost list's retrieval time); the crew's time only
             # when a crew went
@@ -125,14 +133,22 @@ def vehicle_losses(m: Model, outcomes: dict[str, dict[str, Any]], tr: dict[str, 
         made = sum(1 for x in by_uid.get(uid, []) if x <= t)
         pace = made / (t / 3600.0) if t > 0 else 0.0
         parts = [repair, retrieval] if outcome == "repaired" else [replacement, retrieval]
+        hz = e.get("hazard") or {}
+        comp = float(hz.get("compress") or 1.0) if isinstance(hz.get("compress"), (int, float)) else 1.0
+        tot_e = None if any(v is None for v in parts) else round(sum(parts), 2)
         events.append({"uid": uid, "platform": plat, "t_s": round(t, 1), "how": e.get("how"), "outcome": outcome,
-                       "sources": e.get("sources"), "hours_out": round(out_h, 3),
+                       "sources": e.get("sources"), "at": e.get("at"), "over_people": e.get("over_people"),
+                       # measure-12: what brought it down and that hazard's compression; the money at the
+                       # real rate is the realised total divided by it (METRICS.md 8.6)
+                       "hazard": hz or None, "compress": comp,
+                       "real_rate_usd": None if tot_e is None else round(tot_e / comp, 2),
+                       "hours_out": round(out_h, 3),
                        "deliveries_before": made, "deliveries_forgone_at_its_pace": round(pace * out_h, 2),
                        "value_forgone_usd": round(pace * out_h * per_delivery, 2),
                        "replacement_usd": replacement if outcome != "repaired" else 0.0,
                        "repair_usd": repair if outcome == "repaired" else 0.0,
                        "retrieval_usd": retrieval,
-                       "total_usd": None if any(v is None for v in parts) else round(sum(parts), 2)})
+                       "total_usd": tot_e})
     tot = [x["total_usd"] for x in events]
 
     def part(key: str, outcome: str | None = None) -> float | None:
@@ -144,12 +160,21 @@ def vehicle_losses(m: Model, outcomes: dict[str, dict[str, Any]], tr: dict[str, 
         ts = [x["total_usd"] for x in xs]
         return {"count": len(xs), "total_usd": None if any(v is None for v in ts) else round(sum(ts), 2),
                 "vehicle_hours_out": round(sum(x["hours_out"] for x in xs), 3)}
+    real = [x["real_rate_usd"] for x in events]
     return {"available": True,
             # measure-11: written off only; the repaired and the landed away beside it
             "vehicles_lost": sum(1 for x in events if x["outcome"] == "written_off"),
             "vehicles_repaired": sum(1 for x in events if x["outcome"] == "repaired"),
             "landed_away": sum(1 for x in events if x["outcome"] == "landed_away"),
-            "by_outcome": {k: by(k) for k in ("written_off", "repaired", "landed_away")},
+            # measure-12: grounded on a bridge's reading the truth denies; priced as an inspection
+            "false_downs": sum(1 for x in events if x["outcome"] == "false_down"),
+            "by_outcome": {k: by(k) for k in ("written_off", "repaired", "landed_away", "false_down")},
+            # measure-12: the realised total at the real rate (each event's divided by its hazard's
+            # compression), and the events a compressed hazard brought down
+            "real_rate_usd": None if any(v is None for v in real) else round(sum(real), 2),
+            "compressed": [{"uid": x["uid"], "type": (x["hazard"] or {}).get("type"), "compress": x["compress"],
+                            "total_usd": x["total_usd"], "real_rate_usd": x["real_rate_usd"]}
+                           for x in events if x["compress"] > 1.0],
             "events": events,
             "vehicle_hours_out": round(sum(x["hours_out"] for x in events), 3),
             "deliveries_forgone_at_own_pace": round(sum(x["deliveries_forgone_at_its_pace"] for x in events), 2),
@@ -163,7 +188,101 @@ def vehicle_losses(m: Model, outcomes: dict[str, dict[str, Any]], tr: dict[str, 
                         "(measure-11): written off (it fell: its replacement and retrieval, [loss]), under its parachute "
                         "(inspected and repaired: a share of its capital and its retrieval, [parachute]) or landed "
                         "away intact by its own failsafe (a crew's time to fetch it unless the person flew it on, "
-                        "[landed_away]); a vehicle out for another cause (a hub closed, short of packs) is not a loss")}
+                        "[landed_away]); from measure-12 one only the bridge called down that the truth says never "
+                        "came down is a false down (an inspection, [false_down], no airframe). Each is charged as "
+                        "drawn: a strike of a hazard drawn `compress` times its real rate is here at the drawn rate, "
+                        "and the risk section (METRICS.md 8.6) carries it at the real rate. A vehicle out for another "
+                        "cause (a hub closed, short of packs) is not a loss")}
+
+
+def other_losses(m: Model, tr: dict[str, Any] | None, costs: dict[str, Any] | None,
+                 down: dict[str, Any] | None) -> dict[str, Any]:
+    """measure-12: every other happening with a real cost, priced by sim/costs.toml (each figure's
+    source or judgement there): parcels handed to ground couriers ([courier]), van trips between
+    hubs ([van]), boats aground ([aground]), packs run flat on the ground ([pack]), the goods lost
+    with a vehicle ([goods]) and failed delivery attempts ([failed_attempt]). Each line: how many,
+    the price of one, the dollars; a line the cost list does not price is null with why."""
+    c = costs or {}
+    t = tr or {}
+    avail = bool(t.get("available"))
+    lines: dict[str, dict[str, Any]] = {}
+
+    def line(key: str, label: str, n: int | None, each: float | None, basis: str) -> None:
+        usd = None if n is None or each is None else round(n * each, 2)
+        lines[key] = {"label": label, "count": n, "unit_usd": None if each is None else round(each, 2), "usd": usd,
+                      "basis": basis}
+    pev = [(p, e) for p in m.parcels.values() for e in p.events if e["kind"] == "parcel"]
+    # a parcel handed to a ground courier
+    line("courier", "parcels handed to a ground courier", sum(1 for _, e in pev if e["state"] == "courier"),
+         _num((c.get("courier") or {}).get("usd_per_delivery")), "[courier] usd_per_delivery a hand-off")
+    # van trips: the parcels one divert moved from one hub to another within a window ride together
+    van = c.get("van") or {}
+    win = _num(van.get("trip_window_s")) or 1800.0
+    trips = {(str((e["data"] or {}).get("play")), str((e["data"] or {}).get("from")), str((e["data"] or {}).get("to")),
+              int(e["t"] // win)) for _, e in pev if e["state"] == "diverted"}
+    line("van", "van trips moving parcels between hubs", len(trips), _num(van.get("usd_per_trip")),
+         f"[van] usd_per_trip, one trip per divert per {win:.0f} s window")
+    # boats aground, one episode each: a tow and a share of the boat's capital
+    ag = c.get("aground") or {}
+    plat = c.get("platform") or {}
+    eps = (t.get("aground") or []) if avail else None
+    if eps is None:
+        line("aground", "boats aground (tow and hull repair)", None, None, "no truth samples")
+    else:
+        tow, share = _num(ag.get("tow_usd")), _num(ag.get("repair_share"))
+        each = []
+        for e in eps:
+            cap = _num((plat.get(e.get("platform") or "") or {}).get("capital_usd"))
+            each.append(None if tow is None else tow + (cap * share if cap is not None and share is not None else 0.0))
+        usd = None if any(x is None for x in each) else round(sum(each), 2)
+        lines["aground"] = {"label": "boats aground (tow and hull repair)", "count": len(eps),
+                            "unit_usd": round(each[0], 2) if each and each[0] is not None else None, "usd": usd,
+                            "basis": "[aground] tow_usd + repair_share x the boat's capital_usd"}
+    # packs run flat on the ground, on a vehicle not counted as down (tier 3)
+    downs = {str(e.get("uid")) for e in (down or {}).get("vehicles") or []}
+    pk = c.get("pack") or {}
+    pack_each = (_num(pk.get("usd")) * _num(pk.get("flat_share"))
+                 if _num(pk.get("usd")) is not None and _num(pk.get("flat_share")) is not None else None)
+    from .harm import landed_away_before
+
+    # the same packs harm.py counts at tier 3: never on a vehicle down or landed away before it ran flat
+    flat = [e for e in (t.get("battery_empty") or [])
+            if not e.get("airborne") and str(e.get("uid")) not in downs and not landed_away_before(t, e)] \
+        if avail else None
+    line("pack_flat", "packs run flat on the ground", None if flat is None else len(flat), pack_each,
+         "[pack] usd x flat_share a pack")
+    # the goods aboard a parcel lost with its vehicle (not one the truth says never came down)
+    gd = c.get("goods") or {}
+    per_kg, cap_g = _num(gd.get("usd_per_kg")), _num(gd.get("cap_usd"))
+    false = {str(e.get("uid")) for e in (down or {}).get("vehicles") or [] if e.get("outcome") == "false_down"}
+    lost = [p for p in m.parcels.values() if p.delivered_s is None and (
+        p.lost_with_s is not None or "lost with" in str((p.failure or {}).get("detail") or ""))
+        and str((p.failure or {}).get("vehicle")) not in false]
+    # a vehicle brought down by a hazard drawn `compress` times its real rate: its goods at the real
+    # rate too (measure-12), as its airframe is in the risk section; the drawn figure beside
+    comp_of = {str(e.get("uid")): float((e.get("hazard") or {}).get("compress") or 1.0)
+               for e in (down or {}).get("vehicles") or []}
+    vals, drawn = [], []
+    for p in lost:
+        j = m.jobs.get(p.id)
+        kg = (j.mass_kg if j is not None and j.mass_kg is not None else (p.ready_detail or {}).get("mass_kg"))
+        v = None if per_kg is None or cap_g is None or kg is None else min(cap_g, per_kg * float(kg))
+        drawn.append(v)
+        vals.append(None if v is None else v / comp_of.get(str((p.failure or {}).get("vehicle")), 1.0))
+    unknown = any(v is None for v in vals)
+    lines["goods"] = {"label": "goods lost with their vehicle", "count": len(lost),
+                      "unit_usd": None, "usd": None if unknown else round(sum(vals), 2),
+                      "usd_as_drawn": None if unknown else round(sum(drawn), 2),
+                      "basis": ("[goods] the lesser of cap_usd and usd_per_kg x the parcel's mass, divided by the "
+                                "compression of the hazard that brought its vehicle down (the real rate)")}
+    # failed delivery attempts (a drawn or placed failed_attempt that struck)
+    fa = sum(1 for d in m.disruptions if (d.get("data") or {}).get("type") == "failed_attempt"
+             and (d.get("data") or {}).get("phase") not in ("miss", "end"))
+    line("failed_attempt", "failed delivery attempts (customer contact, re-booking)", fa,
+         _num((c.get("failed_attempt") or {}).get("usd")), "[failed_attempt] usd an attempt")
+    known = [x["usd"] for x in lines.values() if x["usd"] is not None]
+    return {"lines": lines, "total_usd": round(sum(known), 2),
+            "unpriced": sorted(k for k, x in lines.items() if x["usd"] is None and x["count"])}
 
 
 def compute_cost(m: Model, run: dict[str, Any], value: dict[str, Any], outcomes: dict[str, dict[str, Any]],
@@ -171,7 +290,10 @@ def compute_cost(m: Model, run: dict[str, Any], value: dict[str, Any], outcomes:
                  tr: dict[str, Any] | None = None, down: dict[str, Any] | None = None) -> dict[str, Any]:
     hours = m.end_s / 3600.0
     operators, op_note = operators_of(run)
-    op_hours = operators * hours
+    # measure-12: the rostered operators are paid for the whole run in every arm (a silent arm's
+    # person included), and money "an hour" is over the hours of orders (`order_hours`)
+    op_hours = m.paid_operator_hours(run)
+    oh = m.order_hours
     head = {"cost_list": {"version": (costs or {}).get("version"), "sha256": sha}}
     if costs is None:
         return {"available": False, "reason": why or "no cost list", **head}
@@ -257,18 +379,23 @@ def compute_cost(m: Model, run: dict[str, Any], value: dict[str, Any], outcomes:
     net = _num(value.get("net_value_usd")) if value.get("available") else None
     net_margin = net - total if net is not None and total is not None else None
     losses = vehicle_losses(m, outcomes, tr, costs, down)
+    others = other_losses(m, tr, costs, down)
+    per_oh = (lambda x: _r(x / oh) if x is not None and oh else None)
     out: dict[str, Any] = {
         "available": True,
         **head,
         "operators": operators,
+        "rostered_operators": rostered_operators(run),
         "operator_hours": round(op_hours, 4),
+        "paid_operator_hours": round(op_hours, 4),
         "run_hours": round(hours, 4),
+        "order_hours": None if oh is None else round(oh, 4),
         "rates": {"operator_usd_per_h": _r(wage * loaded, 4) if wage is not None and loaded is not None else None,
                   "electricity_usd_per_kwh": price,
                   "hub_usd_per_load": _r(h_min / 60.0 * h_wage * loaded, 4) if hub_usd is not None else None},
         "components_usd": {k: _r(v) for k, v in comp.items()},
         "total_usd": _r(total),
-        "cost_per_run_hour_usd": _r(total / hours) if total is not None and hours > 0 and not m.short else None,
+        "cost_per_order_hour_usd": per_oh(total),
         "by_platform": by_platform,
         "energy_kwh": _r(kwh, 3) if veh_ok else None,
         "loads": n_loads,
@@ -280,14 +407,17 @@ def compute_cost(m: Model, run: dict[str, Any], value: dict[str, Any], outcomes:
         "operator_share_of_cost": _r(operator_usd / total, 4) if operator_usd is not None and total else None,
         "value_earned_usd": earned,
         "margin_usd": _r(margin),
-        "margin_per_operator_hour_usd": _r(margin / op_hours) if margin is not None and op_hours > 0 else None,
-        "margin_per_run_hour_usd": _r(margin / hours) if margin is not None and hours > 0 and not m.short else None,
+        "margin_per_operator_hour_usd": (_r(margin / op_hours) if margin is not None and op_hours > 0 and not m.short
+                                         else None),
+        "margin_per_order_hour_usd": per_oh(margin),
         "margin_per_delivery_usd": per_del(margin),
         "net_value_usd": net,
         "net_margin_usd": _r(net_margin),
-        "net_margin_per_run_hour_usd": (_r(net_margin / hours) if net_margin is not None and hours > 0 and not m.short
-                                        else None),
+        "net_margin_per_order_hour_usd": per_oh(net_margin),
         "losses": losses,
+        # measure-12: every other happening with a real cost (couriers, vans, aground, packs flat,
+        # goods lost, failed attempts), sim/costs.toml
+        "other_losses": others,
         "net_margin_after_losses_usd": (_r(net_margin - losses["total_usd"])
                                         if net_margin is not None and losses.get("total_usd") is not None else None),
         # measure-11: the net value (earned less penalties) less what the vehicles that came down cost
@@ -296,19 +426,20 @@ def compute_cost(m: Model, run: dict[str, Any], value: dict[str, Any], outcomes:
         "net_value_after_losses_usd": (_r(net - (losses.get("total_usd") or 0.0))
                                        if net is not None and (losses.get("total_usd") is not None
                                                                or not losses.get("events")) else None),
-        "not_counted": ("insurance, the hub's rent and chargers, software and its people, supervisors above the "
-                        "operator, a model's spend (under oversight.quality.arm.model_spend), and harms, which are "
-                        "never priced"),
+        "not_counted": ("insurance (sim/costs.toml [insurance] says why), the hub's rent and chargers, software and "
+                        "its people, supervisors above the operator, a model's spend (under "
+                        "oversight.quality.arm.model_spend); harm and risk are priced in the risk section "
+                        "(measure-12), never here"),
         # measure-10: kept here, off the page for experts
-        "margin_note": ("the margin is value earned less the operating cost this list counts: one operator, the "
-                        "vehicles, energy and hub handling. It leaves out the crews beyond the one operator, "
+        "margin_note": ("the margin is value earned less the operating cost this list counts: the rostered operator, "
+                        "the vehicles, energy and hub handling. It leaves out the crews beyond the one operator, "
                         "insurance and the lease of hubs, pads and chargers, so it is no operator's margin; the page "
-                        "for experts does not show it. Per run-hour it is over the whole run, a drain included"),
+                        "for experts does not show it. An hour is an hour of orders (measure-12), a paid operator-hour "
+                        "the roster's whole run"),
     }
     if operators == 0:
-        nulls["margin_per_operator_hour_usd"] = (op_note or "nobody on duty") + (
-            "; no operator cost is charged, though a real operation pays for the person on duty whether or not "
-            "they answer")
+        out["operators_note"] = ((op_note or "nobody answered") + "; measure-12 charges the rostered operator "
+                                 "anyway: a real operation pays the person on duty whether or not they answer")
     elif op_note:
         out["operators_note"] = op_note
     if margin is None:

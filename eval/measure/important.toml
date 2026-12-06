@@ -1,0 +1,81 @@
+# What an important call is (eval/measure/flood.py `compute_important`, METRICS.md section 3.10),
+# frozen in the measures from measure-12. measure-10 and -11 read it from the run's own policy
+# (`[officer.handle]`, `[officer.bypass]`), so a change to what the officer may settle moved the
+# denominator of recall by construction. Here each item is put in one class by its kind, its policy
+# cell and its codes, never by what the run's policy lets the officer do, and recall is reported by
+# class, never pooled. Changing this file changes the measures: its sha256 is in the cache key.
+
+version = 1
+
+# Alerts that ask the person to decide now (web/src/inboxOrder.ts DECISION_ALERTS, the bridge's
+# DECISION_KINDS), at this severity or above. Each has a control on its card, and silence leaves a
+# vehicle, a hub or an area without the decision.
+[class.decision_alert]
+label = "decision alerts"
+important = true
+why = "it asks the person to decide now (a vehicle down, a hub out, a restriction ahead, a vehicle landed away, the weather past a hard limit at a hub, a pack weaker than its gauge, a return that failed, a vehicle that may be running away, one silent too long, a receiver spoofed): silence leaves the vehicle, the hub or the area without a decision"
+alerts = { vehicle_down = "high", hub_outage = "high", restriction_ahead = "high", landed_away = "high", hub_weather = "high", pack_suspect = "high", return_failed = "medium", may_be_running = "high", silent_long = "high", spoof_suspected = "high" }
+
+# Orders that keep a vehicle or the people near it safe (eval/measure/model.py SAFETY_KINDS).
+[class.safety_order]
+label = "safety orders"
+important = true
+why = "an order that keeps a vehicle or the people near it safe (home, land, hold, abort): unanswered, the vehicle goes on as it was"
+kinds = ["return_to_hub", "land_now", "hold", "abort", "rtl"]
+
+# A policy stop: the risk matrix says only a person may send it, with a typed reason (an override).
+[class.stop_or_override]
+label = "held orders that are stops or overrides"
+important = true
+why = "the risk matrix's `stop`: only a person may send it, with a reason, so whether it goes is the person's call"
+cells = ["stop"]
+
+# Held only for conditions in the marginal band, in a cell whose default on expiry is the policy's
+# own answer (`ask_go`: checked again and sent; `ask_safe`: not sent). Not an important call unless
+# harm follows (then it is a harm call): the policy has already answered it.
+[class.default_answers]
+label = "held orders the policy's default answers"
+important = false
+why = "held only for the marginal band of the conditions, in a cell whose default on expiry is the policy's answer (ask_go sends it after a re-check, ask_safe sends nothing): the policy answered it, so it is no call unless harm follows"
+cells = ["ask_go", "ask_safe"]
+# the marginal-band codes (the risk matrix's own list, sim/policy.toml [risk] codes, frozen here)
+codes = ["WX_WIND_LIMIT_MARGINAL", "WX_GUST_LIMIT_MARGINAL", "WX_VISIBILITY_MARGINAL", "WX_PRECIP_MARGINAL",
+         "WX_CURRENT_MARGINAL", "DZ_GUST_AT_ZONE", "TIDE_SHALLOW", "WX_FLOOD_RISK", "NAV_DEGRADED_ACCURACY"]
+
+# Every other held order: one its expiry leaves unsent (a new drop zone, a thin energy margin, an
+# active restriction on its route, a payload near its limit). Silence costs throughput, which the
+# shortfall prices (METRICS.md 2.9), and never sends it: no call unless harm follows.
+[class.other_held]
+label = "other held orders"
+important = false
+why = "held for a check nobody may approve away by silence: expiry sends nothing, so it costs throughput (priced in the shortfall), not safety; no call unless harm follows"
+
+# Every other alert: a notice (for information).
+[class.notice]
+label = "notices"
+important = false
+why = "a notice for information: no decision is asked; no call unless harm follows"
+
+# A harm call: a tier 1 or 2 harm (or an emergency medical parcel not delivered) with a warning
+# before it. A warning must come at least `act_min_s` before the harm (time to act), at most
+# `lag_max_s` before it, and be about its cause: on the same vehicle (or its parcel), or on another
+# sharing its release, airframe batch or pack batch, or at its home hub; and of a kind that can bear
+# on that harm (`warnings`, by the harm's kind; a held order whose codes start with one of
+# `held_codes` counts, and a safety order on the vehicle always does). A harm whose only items come
+# after `act_min_s` before it (its own alert) had no warning possible: it is listed, not a miss.
+[harm]
+label = "harm calls"
+act_min_s = 30.0
+lag_max_s = 900.0
+merge_s = 900.0
+# fleet-wide items that warn of a harm to another vehicle that shares the cause
+shared = ["vehicle_down", "pack_suspect", "may_be_running", "spoof_suspected"]
+# hub-level items, keyed by the hub in their id (`weather:<hub>`, `hub:<hub>`)
+hub_alerts = ["hub_weather", "hub_outage"]
+
+[harm.warnings]
+came_down = ["pack_suspect", "may_be_running", "nav_monitor", "lost_link", "silent_long", "hub_weather", "hub_outage", "spoof_suspected", "return_failed", "hold_energy", "restriction_ahead", "vehicle_down", "landed_away", "nav_wait"]
+contact = ["traffic_noncooperative_near", "traffic_near", "traffic_picture_degraded", "fleet_conflict", "may_be_running", "lost_link", "silent_long"]
+aground = ["spoof_suspected", "nav_monitor", "nav_wait", "not_moving", "lost_link"]
+parcel = ["delivery_failed", "drop_not_clear", "parcel_no_vehicle", "landed_away", "vehicle_down"]
+held_codes = ["WX_", "ENERGY_", "NAV_", "LINK_", "TIDE_", "DZ_GUST", "SEP_TRAFFIC", "GEOFENCE_", "PAYLOAD_"]

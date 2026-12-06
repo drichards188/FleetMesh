@@ -119,7 +119,9 @@ def compute_oversight(m: Model, run: dict[str, Any], decisions: list[dict[str, A
     # rates are an hour of orders (METRICS.md 1), none for less than an hour of them; exposure is the run
     rh = 0.0 if m.short else m.rate_s / 3600.0
     operators, op_note = operators_of(run)
-    op_hours = operators * rh
+    # measure-12: one operator-hour (METRICS.md 1): the rostered operator over the whole run, paid in
+    # every arm (the silent one too), as value and cost count it
+    op_hours = 0.0 if m.short else m.paid_operator_hours(run)
     veh_hours = n_vehicles * hours if n_vehicles else None
     held = [i for i in m.items if i.cls == "held"]
     alerts = [i for i in m.items if i.cls == "alert"]

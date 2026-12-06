@@ -201,7 +201,9 @@ def test_the_part_an_officer_is_compared_on_has_its_stops_beside_it(tmp_path):
     (one,) = gs["stops"]
     assert (one["adopted_by"], one["recommended_by"], one["charged_usd"]) == ("op-script", "agent-watch", 12.0)
     part = s["oversight_part"]
-    assert part["causes"] == ["person", "decision", "stop"] and part["by_cause_usd"]["stop"] == pytest.approx(12.0)
+    # measure-12: a stand-down recall is the oversight's too, with its own cause
+    assert part["causes"] == ["person", "decision", "stop", "stand_down"]
+    assert part["by_cause_usd"]["stop"] == pytest.approx(12.0)
     assert part["usd"] == pytest.approx(sum(part["by_cause_usd"].values()))
     assert part["sole_usd"] <= part["usd"] <= part["present_usd"]
     assert s["decision_attributable"]["usd"] == pytest.approx(part["usd"] - 12.0), "the stop apart from the rest"

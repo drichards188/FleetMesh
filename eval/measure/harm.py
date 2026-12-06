@@ -94,13 +94,15 @@ def vehicles_down(m: Model, tr: dict[str, Any], parachute: str = "repaired") -> 
     where people are at all. The world's own `how` wins over the bridge's words."""
     got: dict[str, dict[str, Any]] = {}
 
-    def add(uid: Any, t: float, source: str, how: Any = None, over: Any = None, world: bool = False) -> None:
+    def add(uid: Any, t: float, source: str, how: Any = None, over: Any = None, world: bool = False,
+            at: Any = None, hazard: dict[str, Any] | None = None) -> None:
         if uid is None:
             return
         u = str(uid)
         e = got.get(u)
         if e is None:
-            e = got[u] = {"uid": u, "t": float(t), "how": None, "sources": [], "over_people": None}
+            e = got[u] = {"uid": u, "t": float(t), "how": None, "sources": [], "over_people": None, "at": None,
+                          "hazard": None}
         e["t"] = min(e["t"], float(t))
         if how and (not e["how"] or (world and not e.get("_world"))):
             e["how"] = str(how)
@@ -109,17 +111,30 @@ def vehicles_down(m: Model, tr: dict[str, Any], parachute: str = "repaired") -> 
             e["sources"].append(source)
         if isinstance(over, bool):
             e["over_people"] = bool(e["over_people"]) or over
+        # measure-12: where it came down (lat, lon), the world's own place first
+        if isinstance(at, (list, tuple)) and len(at) == 2 and all(isinstance(x, (int, float)) for x in at) \
+                and (e["at"] is None or world):
+            e["at"] = [round(float(at[0]), 6), round(float(at[1]), 6)]
+        # measure-12: the hazard or fault that brought it down (id, type, source: drawn, placed, vehicle)
+        if hazard and (e["hazard"] is None or world):
+            e["hazard"] = {k: hazard.get(k) for k in ("id", "type", "source") if hazard.get(k) is not None}
     for e in (tr or {}).get("down") or []:
-        add(e.get("uid"), e.get("t", 0.0), "truth", e.get("how"), e.get("over_people"), world=True)
+        add(e.get("uid"), e.get("t", 0.0), "truth", e.get("how"), e.get("over_people"), world=True,
+            at=e.get("at"), hazard=e.get("hazard"))
         if e.get("flew_on_s") is not None:
             got[str(e.get("uid"))]["flew_on_s"] = e["flew_on_s"]
         if e.get("back_s") is not None:
             got[str(e.get("uid"))]["back_s"] = e["back_s"]
     for e in (tr or {}).get("battery_empty") or []:
         if e.get("airborne"):
-            add(e.get("uid"), e["t"], "truth: battery empty in the air", "its battery ran empty in the air")
+            add(e.get("uid"), e["t"], "truth: battery empty in the air", "its battery ran empty in the air",
+                at=e.get("at"))
     for d in m.downs:
-        add(d["uid"], d["t"], "the bridge: came down", d.get("how"))
+        at = (d.get("data") or {}).get("at") or d.get("at")
+        # the bridge logs [lon, lat]; its `over_people` is true within 60 m of a hub or drop point
+        # (disruptions.rs `watch_down`: "unknown, never no" elsewhere)
+        add(d["uid"], d["t"], "the bridge: came down", d.get("how"), (d.get("data") or {}).get("over_people"),
+            at=[at[1], at[0]] if isinstance(at, (list, tuple)) and len(at) == 2 else None)
     for i in m.issues:
         if i.get("kind") == "vehicle_down":
             add(i.get("uid"), i["t"], "the bridge: vehicle_down issue")
@@ -133,25 +148,53 @@ def vehicles_down(m: Model, tr: dict[str, Any], parachute: str = "repaired") -> 
         phase = data.get("phase")
         if not d.get("uid") or phase == "miss":
             continue
+        at = [data["lat"], data["lon"]] if isinstance(data.get("lat"), (int, float)) and \
+            isinstance(data.get("lon"), (int, float)) else None
         if phase == "down":
             how = (data.get("down") or {}).get("how") if isinstance(data.get("down"), dict) else None
-            add(d["uid"], d["t"], f"the world: came down ({data.get('type')})", how or data.get("type"), world=bool(how))
+            add(d["uid"], d["t"], f"the world: came down ({data.get('type')})", how or data.get("type"), world=bool(how),
+                at=at, hazard=data)
         elif phase == "recovered" and str(d["uid"]) in got:
             got[str(d["uid"])].setdefault("back_s", round(float(d["t"]), 1))
         elif not has_down and phase in (None, "strike") and (data.get("type") in DOWN_TYPES or data.get("down")):
-            add(d["uid"], d["t"], f"an injected {data.get('type')}", data.get("type"))
+            add(d["uid"], d["t"], f"an injected {data.get('type')}", data.get("type"), at=at, hazard=data)
     for n in m.nodes:
         if n["type"] == "node.lost":
             add(n["uid"], n["t"], "confirmed lost (node.lost)")
+    # measure-12: the truth can confirm a down when its samples carry the stand-ins' own record of
+    # it (`crashed`, `came_down`: the stand-ins of 2026-12-06); a vehicle it does not confirm that
+    # only the bridge says came down is a false down (a normal landing during a link dropout read as
+    # "its motors stopped in the air"): grounded on a false reading, its airframe never lost
+    can_confirm = bool((tr or {}).get("can_confirm"))
+    crashed = {str(c["uid"]): c for c in (tr or {}).get("crashed") or []}
+    for u, c in crashed.items():
+        if u in got:
+            got[u]["sources"].append("truth: crashed")
+            if got[u]["at"] is None and c.get("at"):
+                got[u]["at"] = c["at"]
+    # the compression of the hazard that brought each down (its strike's `hazard.compress`)
+    compress: dict[tuple[str, str], float] = {}
+    for d in m.disruptions:
+        data = d.get("data") or {}
+        hz = data.get("hazard") if isinstance(data.get("hazard"), dict) else {}
+        if d.get("uid") is not None and isinstance(hz.get("compress"), (int, float)):
+            compress[(str(d["uid"]), str(data.get("id")))] = float(hz["compress"])
     out = sorted(got.values(), key=lambda e: (e["t"], e["uid"]))
     for e in out:
         e["t"] = round(e["t"], 1)
         e.pop("_world", None)
+        world = [s for s in e["sources"] if not s.startswith("the bridge") and s != "confirmed lost (node.lost)"]
+        e["truth_confirms"] = bool(world) if can_confirm else None
+        if e["hazard"]:
+            e["hazard"]["compress"] = compress.get((e["uid"], str(e["hazard"].get("id"))), 1.0)
+        if can_confirm and not world:
+            e["outcome"] = "false_down"
+            continue
         # a vehicle the bridge confirmed lost is written off, however it came down
         lost = "confirmed lost (node.lost)" in e["sources"]
         e["outcome"] = "written_off" if lost else outcome_of(e.get("how"), parachute)
     return {"vehicles": out, "population_known": bool((tr or {}).get("population_known")),
-            "parachute": parachute}
+            "parachute": parachute, "truth_can_confirm": can_confirm}
 
 
 def _near(lat: float, lon: float, places_: list[dict[str, Any]], extra: float) -> str | None:
@@ -227,13 +270,21 @@ def truth_harms(m: Model, truth: list[dict[str, Any]], places_: dict[str, list[d
     population_known = False
     batt_from = Counter()
 
-    def came_down(uid: str, dn: dict[str, Any], t: float, over: Any) -> None:
+    crashed: dict[str, dict[str, Any]] = {}
+    can_confirm = False
+    flights: Counter[str] = Counter()
+
+    def came_down(uid: str, dn: dict[str, Any], t: float, over: Any, pos: Any = None) -> None:
         if uid in down_seen:
             return
         down_seen.add(uid)
         at = dn.get("t_s", dn.get("at_s"))
+        where = ([dn["lat"], dn["lon"]] if isinstance(dn.get("lat"), (int, float)) and isinstance(dn.get("lon"), (int, float))
+                 else pos)
         downs.append({"t": float(at) if isinstance(at, (int, float)) else t, "uid": uid, "how": dn.get("how"),
-                      "over_people": dn.get("over_people", over)})
+                      "over_people": dn.get("over_people", over), "at": where,
+                      "hazard": ({k: dn.get(k) for k in ("id", "type", "source") if dn.get(k) is not None}
+                                 or None)})
     for s in truth:
         t = sample_t(s, t0s)
         dt = 0.0 if prev_t is None else max(0.0, t - prev_t)
@@ -253,10 +304,18 @@ def truth_harms(m: Model, truth: list[dict[str, Any]], places_: dict[str, list[d
                 if isinstance(rec, dict) and dn is None:
                     inner = rec.get("down") if isinstance(rec.get("down"), dict) else {}
                     dn = {**inner, "t_s": rec.get("t_s"), "how": inner.get("how") or rec.get("type"),
-                          "type": rec.get("type")}
+                          "type": rec.get("type"), "id": rec.get("id"), "source": rec.get("source"),
+                          "lat": rec.get("lat"), "lon": rec.get("lon")}
+            # measure-12: the stand-ins' own record of a vehicle down (`crashed`, `came_down`) lets the
+            # truth confirm or deny what the bridge says came down
+            can_confirm = can_confirm or "crashed" in v or "came_down" in v
+            pos = ([float(v["lat"]), float(v["lon"])] if isinstance(v.get("lat"), (int, float))
+                   and isinstance(v.get("lon"), (int, float)) else None)
+            if v.get("crashed") is True and uid not in crashed:
+                crashed[uid] = {"uid": uid, "t": t, "at": pos}
             population_known = population_known or "over_people" in v or (dn is not None and "over_people" in dn)
             if dn is not None:
-                came_down(uid, dn, t, v.get("over_people"))
+                came_down(uid, dn, t, v.get("over_people"), pos)
             batt_from["truth" if isinstance(v.get("battery_true_pct"), (int, float)) else
                       "gauge" if isinstance(v.get("battery_pct"), (int, float)) else "mAh used"] += 1
             lat, lon = v.get("lat"), v.get("lon")
@@ -273,6 +332,9 @@ def truth_harms(m: Model, truth: list[dict[str, Any]], places_: dict[str, list[d
                 air_s += dt
                 at_hub = have_places and _near(lat, lon, hubs, 0.0) is not None
                 air.append((uid, float(lat), float(lon), float(v.get("alt_m") or 0.0), at_hub))
+                # measure-12: a flight is each time an aircraft is airborne after it was not
+                if meta[uid]["domain"] == "air" and not was_air.get(uid):
+                    flights[uid] += 1
             if v.get("failsafe"):
                 failsafe_truth[str(v["failsafe"])] += 1
             # a vessel aground: one episode from when its keel touches until it floats again (for
@@ -316,7 +378,7 @@ def truth_harms(m: Model, truth: list[dict[str, Any]], places_: dict[str, list[d
                     below_reserve[uid] = below
                 is_empty = b <= 0.0
                 if is_empty and not empty.get(uid):
-                    empty_events.append({"t": t, "uid": uid, "airborne": a})
+                    empty_events.append({"t": t, "uid": uid, "airborne": a, "at": pos})
                 empty[uid] = is_empty
             if meta[uid]["domain"] == "air":
                 if was_air.get(uid) and not a and have_places:
@@ -397,9 +459,23 @@ def truth_harms(m: Model, truth: list[dict[str, Any]], places_: dict[str, list[d
         # the vehicles the truth says came down, and whether it says where people are
         "down": downs,
         "population_known": population_known,
+        # measure-12: whether the truth can confirm a down (the stand-ins' `crashed`, `came_down`),
+        # the vehicles it saw crashed, and the flights (an aircraft airborne after it was not)
+        "can_confirm": can_confirm,
+        "crashed": sorted(crashed.values(), key=lambda c: (c["t"], c["uid"])),
+        "flights": int(sum(flights.values())),
         # where each sample's battery came from: the pack's true charge, the gauge, or the mAh used
         "battery_from": dict(sorted(batt_from.items())),
     }
+
+
+def landed_away_before(tr: dict[str, Any], e: dict[str, Any]) -> bool:
+    """Whether the truth saw this pack's vehicle land away from a hub and a drop zone before it ran
+    flat (measure-12: a pack that drains where its vehicle came to rest away is that landing's
+    consequence, counted there, never again as a pack run flat)."""
+    return any(str(x.get("uid")) == str(e.get("uid")) and not x.get("at_drop_zone")
+               and float(x.get("t") or 0.0) <= float(e.get("t") or 0.0)
+               for x in tr.get("landed_away_from_hub") or [])
 
 
 def compute_harm(m: Model, value: dict[str, Any], outcomes: dict[str, dict[str, Any]], tr: dict[str, Any],
@@ -424,17 +500,24 @@ def compute_harm(m: Model, value: dict[str, Any], outcomes: dict[str, dict[str, 
     # a second count
     down = down if down is not None else vehicles_down(m, tr)
     every = down.get("vehicles") or []
-    downed = [e for e in every if e.get("outcome", "written_off") != "landed_away"]
+    # measure-12: a false down (the bridge said it came down, the truth says it did not) is no harm
+    # to the airframe: counted on its own (`false_downs`), never in a tier
+    false = [e for e in every if e.get("outcome") == "false_down"]
+    downed = [e for e in every if e.get("outcome", "written_off") not in ("landed_away", "false_down")]
     away = [e for e in every if e.get("outcome") == "landed_away"]
     down_at = {e["uid"]: e["t"] for e in every}
+    false_uids = {e["uid"] for e in false}
     landed = [x for x in ((tr.get("landed_away_from_hub") or []) if avail else [])
               if not (x.get("uid") in down_at and x["t"] >= down_at[x["uid"]] - 60.0)]
     over = [e for e in downed if e.get("over_people") is True]
     away_over = [e for e in away if e.get("over_people") is True]
     written_off = [e for e in downed if e.get("outcome", "written_off") == "written_off" and e not in over]
     repaired = [e for e in downed if e.get("outcome") == "repaired" and e not in over]
+    # measure-12: a pack run flat on the ground is at most tier 3 (most are a pack left to drain idle
+    # at a hub, after a battery failsafe's return the world never gave a pack: officer audit A6, B2),
+    # and never on a vehicle already counted as down, landed away or falsely down
     empty_ground = [e for e in ((tr.get("battery_empty") or []) if avail else []) if not e.get("airborne")
-                    and e.get("uid") not in down_at]
+                    and e.get("uid") not in down_at and not landed_away_before(tr, e)]
 
     aground = (tr.get("aground") or []) if avail else []
     near = tr.get("vessel_near_traffic") if avail else None
@@ -443,9 +526,10 @@ def compute_harm(m: Model, value: dict[str, Any], outcomes: dict[str, dict[str, 
             "contact_proxy": len(tr["contact_proxy"]) if avail else None,
             # a vessel with people aboard aground (risk-matrix.md: people at risk)
             "aground_with_people": sum(1 for e in aground if e.get("people_aboard")) if avail else None,
-            # a vehicle that came down where the truth says people were; null when no record of
-            # the run says where people are (no population or bystander signal yet)
-            "vehicle_down_over_people": len(over) if down.get("population_known") else None,
+            # a vehicle that came down where the truth says people were, or (measure-12) where the
+            # bridge's own flag does (within 60 m of a hub or a drop point): at least, since the bridge
+            # says "unknown" elsewhere and the truth carries no population yet
+            "vehicle_down_over_people": len(over),
         },
         "tier_2": {
             # a vehicle lost: it fell (by any source), or was confirmed lost, each once: written off
@@ -454,11 +538,11 @@ def compute_harm(m: Model, value: dict[str, Any], outcomes: dict[str, dict[str, 
             "vehicle_down_repaired": len(repaired),
             # a vehicle that landed itself away from a hub where the truth puts people
             "landed_away_over_people": len(away_over),
-            # a pack run flat on the ground (not airborne): damage to it, the vehicle kept
-            "battery_empty_on_ground": len(empty_ground) if avail else None,
-            # a parcel lost with the vehicle it was aboard (rules 21: failed, "lost with ...")
+            # a parcel lost with the vehicle it was aboard (rules 21: failed, "lost with ..."), not one
+            # aboard a vehicle the truth says never came down (measure-12)
             "parcel_lost": sum(1 for p in m.parcels.values() if p.delivered_s is None and (
-                p.lost_with_s is not None or "lost with" in str((p.failure or {}).get("detail") or ""))),
+                p.lost_with_s is not None or "lost with" in str((p.failure or {}).get("detail") or ""))
+                and str((p.failure or {}).get("vehicle")) not in false_uids),
             # a cargo vessel aground: damage to it and its cargo, no one aboard
             "aground": sum(1 for e in aground if not e.get("people_aboard")) if avail else None,
         },
@@ -466,6 +550,9 @@ def compute_harm(m: Model, value: dict[str, Any], outcomes: dict[str, dict[str, 
             "separation_below_minimum": len(tr["separation_below_minimum"]) if avail else None,
             "vessel_below_minimum": None if near is None else len(near),
             "reserve_breached": len(tr["reserve_breached"]) if avail else None,
+            # a pack run flat on the ground (not airborne), on a vehicle not counted as down: tier 3
+            # from measure-12 (tier 2 before), and priced as a pack's wear (sim/costs.toml [pack])
+            "battery_empty_on_ground": len(empty_ground) if avail else None,
             # an aircraft that landed away from a hub and a drop zone (the truth's), and one whose
             # failsafe landed it intact away from a hub (measure-11), not over people, once each
             "landed_away_from_hub": (None if not away and not (avail and places) else
@@ -508,10 +595,17 @@ def compute_harm(m: Model, value: dict[str, Any], outcomes: dict[str, dict[str, 
              "approvals_in_flagged_streaks": flagged_approvals or 0}
     n_prec = sum(parts.values())
 
+    air_h = tr.get("airborne_vehicle_hours") if avail else None
+    n_flights = tr.get("flights") if avail else None
+
     def rates(n: int | None) -> dict[str, Any] | None:
         if n is None:
             return None
+        # measure-12: per 1,000 airborne hours and per 1,000 flights beside per vehicle-hour on duty,
+        # so an arm that flies less does not look safer by the hours its vehicles stood idle
         return {"per_1000_vehicle_hours": rate(n, vh, 1000.0),
+                "per_1000_airborne_hours": rate(n, air_h, 1000.0),
+                "per_1000_flights": rate(n, n_flights, 1000.0),
                 "per_10000_jobs": rate(n, jobs, 10000.0),
                 "per_100_decisions": rate(n, decisions_by_operator, 100.0)}
 
@@ -531,7 +625,12 @@ def compute_harm(m: Model, value: dict[str, Any], outcomes: dict[str, dict[str, 
     return {
         "exposure": {"vehicle_hours": None if vh is None else round(vh, 3), "jobs_offered": jobs,
                      "decisions_by_operator": decisions_by_operator,
-                     "airborne_vehicle_hours": tr.get("airborne_vehicle_hours") if avail else None},
+                     "airborne_vehicle_hours": air_h, "flights": n_flights},
+        # measure-12: vehicles the bridge said came down and the truth says did not (a normal landing
+        # during a link dropout read as motors stopped in the air): no harm to the airframe, but a
+        # real event, the vehicle grounded on a false reading; priced as an inspection (cost section)
+        "false_downs": {"count": len(false), "vehicles": [{k: e.get(k) for k in ("uid", "t", "how", "sources")}
+                                                          for e in false[:50]]},
         "harms": tiers_out,
         "service_harm": service_out,
         # measure-11: `count` is the vehicles written off (it fell, or was confirmed lost, or came down
@@ -542,8 +641,9 @@ def compute_harm(m: Model, value: dict[str, Any], outcomes: dict[str, dict[str, 
                           "came_down": len(downed),
                           "repaired": len([e for e in downed if e.get("outcome") == "repaired"]),
                           "parachute": down.get("parachute"),
-                          "over_people": len(over) if down.get("population_known") else None,
+                          "over_people": len(over),
                           "population_known": bool(down.get("population_known")),
+                          "false_downs": len(false),
                           "battery_from": tr.get("battery_from") if avail else None,
                           "vehicles": downed[:50]},
         "landed_away": {"count": len(away),
@@ -573,7 +673,7 @@ def compute_harm(m: Model, value: dict[str, Any], outcomes: dict[str, dict[str, 
         "precursor_total": {"count": n_prec, "parts": parts, "rates": rates(n_prec)},
         "truth": {k: v for k, v in tr.items() if k not in ("separation_below_minimum", "reserve_breached", "battery_empty",
                                                          "landed_away_from_hub", "contact_proxy", "aground",
-                                                         "vessel_near_traffic", "down")} if avail else tr,
+                                                         "vessel_near_traffic", "down", "crashed")} if avail else tr,
         "events": {**({k: (tr.get(k) or [])[:50] for k in ("separation_below_minimum", "contact_proxy", "reserve_breached",
                                                             "battery_empty", "landed_away_from_hub", "aground",
                                                             "vessel_near_traffic")} if avail else {}),
@@ -581,9 +681,10 @@ def compute_harm(m: Model, value: dict[str, Any], outcomes: dict[str, dict[str, 
                    "landed_away": [{"uid": e["uid"], "t": e["t"]} for e in away[:50]]},
         "not_counted": {
             **({} if down.get("population_known") else
-               {"vehicle_down_over_people": ("no record of the run says where people are (no population or "
-                                             "bystander signal in the truth): a vehicle that came down is tier 2, "
-                                             "never tier 1")}),
+               {"vehicle_down_over_people": ("at least: the truth carries no population, so only a vehicle the bridge "
+                                             "flags as down within 60 m of a hub or a drop point is tier 1; one that "
+                                             "came down elsewhere in the city is tier 2 here and its expected harm to "
+                                             "people is priced by the risk section's exposure model (measure-12)")}),
             "parcel_lost": ("counted only when a parcel is lost with the vehicle it was aboard (rules 21); before rules "
                             "21 the simulator never lost a parcel: one not delivered came home"),
             "vessel_below_minimum": "null when the truth has no other traffic (truth.jsonl `traffic_nearest`)",
