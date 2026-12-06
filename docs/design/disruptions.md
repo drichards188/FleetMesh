@@ -880,6 +880,13 @@ and then keeps the parcel there. The wait was timed from the job's wait of any k
 that had waited for the hub's sequencing found the look's time spent at its first look. It is now
 timed from the first look that is not clear, and ends when one is.
 
+**A parcel moves between a site's bases once, when it must** (`PARCEL_MOVES_SINCE`). The
+dispatcher moved a parcel to another base of its site whenever no vehicle at its base was free with
+room that second, and moved it again from there (the runner saw parcels moved up to 17 times). Now
+a parcel whose own base has a vehicle that carries it waits up to 300 s from when it was ready
+(`MOVE_AFTER_S`, a judgement), moves at most once, and only to a base whose vehicle's platform
+reaches its drop and back on 80% of its endurance at cruise.
+
 **Our own drone in a link gap is not traffic** (`OWN_IN_GAPS_SINCE`; the audit's B1, the "ghost"
 non-cooperative tracks). The cause was the bridge's: the tracker drops sensors' detections of our
 own vehicles against where the bridge knows them, if that is under five seconds old, and in a

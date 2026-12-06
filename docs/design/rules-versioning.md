@@ -265,6 +265,8 @@ single fault down and the recalled one on a second (`[plays.stand_down]`, marker
 traffic for a ground vehicle's order; the engine's. `ZONE_TURN_YIELD_SINCE`: a parcel the last
 plan left unassigned yields its drop zone's turn; the bridge's. `DEPART_LOOK_TIMER_SINCE`: the look
 before departure is timed from its own first look, not from any earlier wait; the bridge's.
+`PARCEL_MOVES_SINCE`: a parcel moves to another base of its site only when its own cannot carry it
+within 300 s, once, and to a base that reaches its drop; the bridge's.
 Replay
 flags a log whose version is older than a
 marker it contains (an event that

@@ -2904,6 +2904,9 @@ mod plays {
         // DEPART_LOOK_TIMER_SINCE is the bridge's: the look before departure is timed from its own start
         assert!(RulesConfig::default().depart_look_timer());
         assert!(!RulesConfig { rules_version: fleetmesh_decide::DEPART_LOOK_TIMER_SINCE - 1, ..RulesConfig::default() }.depart_look_timer());
+        // PARCEL_MOVES_SINCE is the bridge's: a parcel moves between a site's bases once, when it must
+        assert!(RulesConfig::default().parcel_moves());
+        assert!(!RulesConfig { rules_version: fleetmesh_decide::PARCEL_MOVES_SINCE - 1, ..RulesConfig::default() }.parcel_moves());
         // ZONE_TURN_YIELD_SINCE is the bridge's: a parcel a plan could not place yields its zone's turn
         assert!(RulesConfig::default().at_least(fleetmesh_decide::ZONE_TURN_YIELD_SINCE));
         // LANDED_STATE_SINCE is the bridge's: an aircraft's own land detector decides landed_away

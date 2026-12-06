@@ -913,6 +913,15 @@ pub const ZONE_TURN_YIELD_SINCE: u32 = 28;
 /// ends when one is. The bridge's.
 pub const DEPART_LOOK_TIMER_SINCE: u32 = 28;
 
+/// Rules 28: a parcel moves to another base of its site only when its own cannot carry it soon,
+/// once, and to a base that reaches its drop. The dispatcher moved a parcel whenever no vehicle at
+/// its base was free with room that second, and moved it again from there: the runner saw parcels
+/// moved up to 17 times. From rules 28 a parcel whose own base has a vehicle that carries it waits
+/// for it up to the bridge's `MOVE_AFTER_S` (300 s) from when it was ready, moves at most once, and
+/// only to a base whose vehicle's platform reaches its drop and back on 80% of its endurance at
+/// cruise. The bridge's; what each plan is given is logged with it.
+pub const PARCEL_MOVES_SINCE: u32 = 28;
+
 /// Rules 28: how far from the order's points a visibility sample still counts, m: the weather
 /// grid's spacing (sim/scenarios' `[terrain]`, about a kilometre), so the cell an order crosses is
 /// read and no other.
@@ -1248,6 +1257,12 @@ impl RulesConfig {
     /// ([`DEPART_LOOK_TIMER_SINCE`]).
     pub fn depart_look_timer(&self) -> bool {
         self.at_least(DEPART_LOOK_TIMER_SINCE)
+    }
+
+    /// Rules 28: whether a parcel moves between a site's bases only when it must, once, to a base
+    /// that reaches its drop ([`PARCEL_MOVES_SINCE`]).
+    pub fn parcel_moves(&self) -> bool {
+        self.at_least(PARCEL_MOVES_SINCE)
     }
 }
 

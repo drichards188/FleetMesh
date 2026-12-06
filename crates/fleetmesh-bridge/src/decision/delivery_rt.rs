@@ -1174,6 +1174,13 @@ fn energy_first_at(rt: &Runtime, h: &HoldState) -> Option<i64> {
     (h.priority || rt.releases.contains_key(&h.hub)).then(|| h.short_at_ms.unwrap_or(h.since_ms + 3_600_000))
 }
 
+/// Rules 28 ([`fleetmesh_decide::PARCEL_MOVES_SINCE`]): how long a parcel whose own base has a
+/// vehicle that carries it waits for one there before it may move to another base of its site, s
+/// (a judgement: about a drone's turn at its hub), and the share of a platform's endurance at
+/// cruise its round trip from the receiving base may take.
+const MOVE_AFTER_S: f64 = 300.0;
+const MOVE_REACH_FRAC: f64 = 0.8;
+
 /// Rules 17: how far a holding position keeps from one of ours orbiting near the holding layer's
 /// height, m: the delivery plane's loiter radius (120 m, platforms.toml) and the air minimum's
 /// marginal band (75 m), rounded.
@@ -1359,6 +1366,9 @@ pub struct Runtime {
     /// Rules 28 ([`fleetmesh_decide::ZONE_TURN_YIELD_SINCE`]): the parcels the last plan left
     /// unassigned: offered again, they do not keep their zone's turn.
     pub(super) zone_yield: BTreeSet<String>,
+    /// Rules 28 ([`fleetmesh_decide::PARCEL_MOVES_SINCE`]): the parcels moved to another base of
+    /// their site once already (never again).
+    pub(super) moved_parcels: BTreeSet<String>,
     /// Parcels a vehicle is bringing home for a fresh pack, its battery no longer covering their
     /// delivery with margin (bd fleetmesh-7ad): not a try; offered again once it is home.
     pub(super) energy_home: BTreeSet<String>,
@@ -4432,13 +4442,39 @@ impl Decision {
             .collect();
         let mut groups: Vec<(Vec<DUid>, Vec<OpenParcel>)> = Vec::new();
         let mut short: BTreeSet<String> = BTreeSet::new();
+        // rules 28: a move only when its own base cannot carry it soon, once, to a base that reaches
+        let moves_r28 = self.rules.parcel_moves();
+        let run_s = self.elapsed(&self.rt(), now);
+        let reach = |plat: &fleetmesh_decide::PlatformFacts, hub: &str, zone: &str| {
+            let (Some(h), Some(z)) = (places.hubs.get(hub), places.drop_zones.get(zone)) else { return true };
+            let (Some(cruise), Some(hours)) = (plat.cruise_mps, plat.endurance_h) else { return true };
+            2.0 * fleetmesh_decide::geo::haversine_m(h.at(), z.at()) <= MOVE_REACH_FRAC * cruise * hours * 3600.0
+        };
         for mut p in open {
             let mut key: Vec<DUid> = vehicles.iter().filter(|v| v.hub == p.hub && fits(&v.platform, v.kind, &p)).map(|v| v.uid.clone()).collect();
             if key.is_empty() {
                 // a vehicle with room free at another base of the same site: the parcel goes there
                 let site = site_of(&p.hub);
-                let other = site.iter().filter(|h| **h != p.hub).find(|h| vehicles.iter().any(|v| v.hub == **h && fits(&v.platform, v.kind, &p))).cloned();
+                let may_move = !moves_r28 || {
+                    let (moved, ready_s) = {
+                        let rt = self.rt();
+                        (rt.moved_parcels.contains(&p.id), rt.parcels.get(&p.id).map_or(run_s, |r| r.spec.ready_s))
+                    };
+                    let own_carries = fleet.iter().any(|(base, plat, kind)| base.as_deref() == Some(p.hub.as_str()) && fits(plat, *kind, &p));
+                    !moved && (!own_carries || run_s - ready_s >= MOVE_AFTER_S)
+                };
+                let other = if may_move {
+                    site.iter()
+                        .filter(|h| **h != p.hub)
+                        .find(|h| vehicles.iter().any(|v| v.hub == **h && fits(&v.platform, v.kind, &p) && (!moves_r28 || reach(&v.platform, h, &p.zone))))
+                        .cloned()
+                } else {
+                    None
+                };
                 if let Some(to) = other {
+                    if moves_r28 {
+                        self.rt().moved_parcels.insert(p.id.clone());
+                    }
                     let from = std::mem::replace(&mut p.hub, to.clone());
                     if let Some(r) = self.rt().parcels.get_mut(&p.id) {
                         r.spec.from = to.clone();
