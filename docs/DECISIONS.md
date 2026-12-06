@@ -1382,3 +1382,65 @@ and the turn-down together. A log made at rules 22 by the build before this merg
 that includes rules 20 without having had it; it can only have been stricter (the bridge refused
 those turn-downs), so it replays clean, but the important-call measure reads its spacing-beside
 items as the officer's when that build kept them for the person. The branch took measure-8.
+
+## 2026-12-05: Where the schedule went, by cause, and money never without the harm (measure-9)
+
+decision-stakes.md step 1. Demand is fixed, so the question about the officer is not whether value
+an hour rises but how much of a fixed schedule is protected, what harm is avoided and what the
+person carries. The measures had value lost by cause in proportion to delay (METRICS.md 2.4), which
+cannot say what a parcel was lost to, and compare and the expert page had no view of the
+schedule at all.
+
+**What it is** (METRICS.md 2.9, eval/measure/shortfall.py): the schedule is the value of every job
+due by the run's end, the same for every arm on a seed (the offered set is not: it grew by up to 8%
+with how fast an arm worked), plus the commitments' penalties; the shortfall is what those jobs did
+not earn, plus the penalties. Each job's whole loss goes to one cause, so the causes and an
+explicit remainder sum to the shortfall to the cent (`check`). Causes in precedence order: harm or
+failure in flight; a decision not to send (a rejection, a turn-down); a ground stop (kept apart:
+only its overstay is the person's, not split yet); waiting for a person; conditions; capacity; then
+the fallback (late in service, or on its way at the end), the penalty (on top, never instead) and
+the remainder. A job is charged what failed it, else the first cause its history showed for a
+material time (60 s and a fifth of its time not in service) or at a moment (an expiry, a rejection,
+a failure), else the fallback. How much the order mattered is reported: the value each cause was
+the only one for (a lower bound), the value of every job that showed it (an upper bound), and the
+pairs the precedence settled.
+
+**Table-driven.** Which code, order end, failure or log event means which cause is
+eval/measure/causes.toml (its sha256 in the cache key and the output). An injected fault of a type
+is an [[event]] and a label; a logged penalty is a [[penalty]] with a `type`; a commented example
+of each is in the file, and a test adds a disruption cause with no change to the code. Runs that
+name a disruption (run.json `disruption_regime` or `disruption`, now in the header) get a section
+of their own on the expert page.
+
+**Commitments folded in** (main's rules 22 and prices 2026-12-05): a job's penalty is the cause
+"a penalty for a missed or late commitment", kept also under the cause its job was charged to, and
+`decision_attributable.penalties_usd` sums those for the person and decisions. Compare gains rows
+for net value, net capture, penalties (missed, late, by section 2.4's cause), what rejections,
+waiting and ground stops cost the schedule, vehicles lost and net margin; the expert page a table
+"money, with the harm beside it" (each row ends with tier 1 and 2 harm and failed parcels, never
+sorted by money), net value in the paired lines and net margin in the cost table. Harm is not
+priced, so on net value alone approving everything leads; the page says so, and that most
+penalties are judgements. The officer's update now shows each held order's stake and the prompt
+weighs it (a turn-down near a large miss is escalated with the stake in line 1). Runs from before
+commitments measure as before (penalty 0 in all 45 officer-demo runs).
+
+**What the existing runs show** (the officer-demo and expert-demo-partial batches, rules 17 to 19,
+the person a script; 45 and 47 finished runs, two unfinished eight-site runs left out). The
+schedule is the same for every arm on a seed; every run's causes sum to its shortfall to the cent;
+nothing was charged to the remainder (23 wind-event parcels showed a wait with no code, each
+charged to another cause). Our own capacity is the largest loss at harbour-city (8 to 17% of the
+schedule, growing with sites); at wind-event the ground stop (23 to 27%) and the conditions (13 to
+27%) are. The part oversight decides (waiting for a person and decisions not to send) is 2 to 5% of
+the harbour-city schedule and 1 to 11% of wind-event's (11% at four sites, where holds expire
+unanswered), and the precedence matters: the parcels that showed more than one cause carry a third
+of the harbour-city shortfall and two thirds of wind-event's, and the person was almost never a
+parcel's only cause (the "at least" bound is near zero), so the decision-attributable part lies
+between that and the "at most" column, not at the charged figure. Section 2.8's
+`lost_to_decisions`, which shares a parcel over its delays, is smaller still (a hold that expired
+on a parcel then held an hour for the water is the person's here and mostly the conditions' there).
+
+**Not done.** Harm avoided by a decision needs the truth check (null with its reason); a ground
+stop's overstay is not split from the stop; the eight-site AI officer has not run.
+Checked against eval/measure tests (synthetic logs: every cause, a disruption added from the table
+alone, a missed connection's penalty), agents and headless tests, and both batches (every run's
+causes sum to its shortfall to the cent).

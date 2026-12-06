@@ -3,6 +3,8 @@
 
 from types import SimpleNamespace
 
+import pytest
+
 from eval.measure.expert import FIELDS, collect, finding, html_expert, officer_of, paired, text_expert
 from eval.measure.flood import unread_at_deadline
 from eval.measure.model import Item
@@ -44,6 +46,32 @@ def test_the_page_groups_by_size_and_officer_and_says_what_it_shows(tmp_path):
         assert part in page, part
     assert "—" not in page and "<script" not in page
     assert "careful+fake-officer" in text_expert(data)
+
+
+def test_the_page_leads_with_the_schedule_and_groups_by_a_disruption(tmp_path):
+    import json
+
+    from .test_shortfall import run
+
+    run(tmp_path / "a")
+    hit = run(tmp_path / "b")
+    rj = json.loads((hit / "run.json").read_text())
+    (hit / "run.json").write_text(json.dumps({**rj, "disruption": {"type": "motor-loss", "seed": 11}}))
+    data = collect([tmp_path])
+    assert sorted(g["scenario"] for g in data["groups"]) == ["harbour-city", "harbour-city, disruption motor-loss"]
+    g = data["groups"][0]
+    total = (g["captured_share"]["mean"] or 0) + sum(x["mean"] or 0 for x in g["shortfall"].values())
+    assert total == pytest.approx(1.0, abs=1e-3), "captured and the causes are the whole schedule"
+    page = html_expert(data)
+    section = page.index("<h2>Scenario harbour-city</h2>")
+    assert page.index("<h3>Where the schedule went</h3>", section) < page.index("<h3>Throughput, risk", section)
+    assert "<svg" in page and "lost to a decision not to send" in page
+    assert "Scenario harbour-city, disruption motor-loss" in page and "What decisions can be worth here" in page
+    # money never alone: net value and the harms in one table, and the limits say harm is not priced
+    money = page[page.index("<h3>Money, with the harm beside it</h3>", section):]
+    money = money[:money.index("</table>")]
+    assert "net value an hour" in money and "tier 2 harms" in money and "tier 1 harms" in money
+    assert "Harm is not priced, and the penalties are partly judgements" in page
 
 
 def test_a_run_that_did_not_finish_is_left_out_and_nothing_is_written_beside_the_runs(tmp_path):
