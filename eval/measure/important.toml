@@ -5,16 +5,26 @@
 # cell and its codes, never by what the run's policy lets the officer do, and recall is reported by
 # class, never pooled. Changing this file changes the measures: its sha256 is in the cache key.
 
-version = 1
+version = 2
 
 # Alerts that ask the person to decide now (web/src/inboxOrder.ts DECISION_ALERTS, the bridge's
 # DECISION_KINDS), at this severity or above. Each has a control on its card, and silence leaves a
 # vehicle, a hub or an area without the decision.
+# Version 2 (measure-13) adds two kinds rules 28 raises:
+# - parcel_at_risk at high only: the bridge raises it high when the parcel's lateness is a harm (an
+#   urgent or medical parcel), and then silence leaves a harm to someone outside the fleet that a
+#   courier or another order might still prevent. At medium (a standard parcel a courier could
+#   still bring in time) it is throughput, priced in the shortfall; at info nothing can help: both
+#   are notices.
+# - play_expired at medium (its only severity): a protective play (a ground stop, a closure, a
+#   stand-down) ran out of time with no one lifting it, so its hub, area or vehicles are no longer
+#   covered; whether what it guarded against still stands is the person's call, and silence
+#   decides it the unguarded way.
 [class.decision_alert]
 label = "decision alerts"
 important = true
-why = "it asks the person to decide now (a vehicle down, a hub out, a restriction ahead, a vehicle landed away, the weather past a hard limit at a hub, a pack weaker than its gauge, a return that failed, a vehicle that may be running away, one silent too long, a receiver spoofed): silence leaves the vehicle, the hub or the area without a decision"
-alerts = { vehicle_down = "high", hub_outage = "high", restriction_ahead = "high", landed_away = "high", hub_weather = "high", pack_suspect = "high", return_failed = "medium", may_be_running = "high", silent_long = "high", spoof_suspected = "high" }
+why = "it asks the person to decide now (a vehicle down, a hub out, a restriction ahead, a vehicle landed away, the weather past a hard limit at a hub, a pack weaker than its gauge, a return that failed, a vehicle that may be running away, one silent too long, a receiver spoofed, an urgent or medical parcel about to be late, a protective play that ran out): silence leaves the vehicle, the hub, the area or the parcel without a decision"
+alerts = { vehicle_down = "high", hub_outage = "high", restriction_ahead = "high", landed_away = "high", hub_weather = "high", pack_suspect = "high", return_failed = "medium", may_be_running = "high", silent_long = "high", spoof_suspected = "high", parcel_at_risk = "high", play_expired = "medium" }
 
 # Orders that keep a vehicle or the people near it safe (eval/measure/model.py SAFETY_KINDS).
 [class.safety_order]
@@ -77,5 +87,6 @@ hub_alerts = ["hub_weather", "hub_outage"]
 came_down = ["pack_suspect", "may_be_running", "nav_monitor", "lost_link", "silent_long", "hub_weather", "hub_outage", "spoof_suspected", "return_failed", "hold_energy", "restriction_ahead", "vehicle_down", "landed_away", "nav_wait"]
 contact = ["traffic_noncooperative_near", "traffic_near", "traffic_picture_degraded", "fleet_conflict", "may_be_running", "lost_link", "silent_long"]
 aground = ["spoof_suspected", "nav_monitor", "nav_wait", "not_moving", "lost_link"]
-parcel = ["delivery_failed", "drop_not_clear", "parcel_no_vehicle", "landed_away", "vehicle_down"]
+# (version 2: a parcel at risk warns of its own lateness, an emergency medical parcel's harm)
+parcel = ["delivery_failed", "drop_not_clear", "parcel_no_vehicle", "landed_away", "vehicle_down", "parcel_at_risk"]
 held_codes = ["WX_", "ENERGY_", "NAV_", "LINK_", "TIDE_", "DZ_GUST", "SEP_TRAFFIC", "GEOFENCE_", "PAYLOAD_"]

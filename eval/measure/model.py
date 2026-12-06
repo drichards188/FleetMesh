@@ -123,6 +123,11 @@ class TriageRound:
     intents: list[int] = field(default_factory=list)
     uid: str | None = None
     item_key: str | None = None    # the measures' item it was matched to (None: an alert with no issue record)
+    # rules 28 (OFFICER_ADVISES_SINCE): routed to the person at once with `advise`, the officer's
+    # advice to follow (an escalation on it): when it came and its line; never a delay to the person
+    advise: bool = False
+    advice_s: float | None = None
+    advice: str | None = None
 
 
 @dataclass
@@ -150,6 +155,9 @@ class Item:
     round: int = 1                 # which time this order (or alert) waited for the person
     tri: TriageRound | None = None
     severity: str | None = None    # an alert's (measure-12, from its `alert` record)
+    # rules 28: why it cleared (its `cleared` record's `why`; `changed: ...` when its severity
+    # changed and it was shown afresh as a new round)
+    cleared_why: str | None = None
 
 
 @dataclass
@@ -326,9 +334,12 @@ def build(rd: RunDir) -> Model:
                     commitment=data.get("commitment") if isinstance(data.get("commitment"), dict) else None)
             elif kind == "alert":
                 # measure-12: the raise and clear of every alert, in every arm
+                # rules 28: a clear says why, and a change of kind or severity on a subject is its
+                # own record (phase `changed`, with what it was)
                 alerts.append({"t": t, "phase": data.get("phase"), "id": data.get("id"), "kind": data.get("kind"),
                                "severity": data.get("severity"), "decision": bool(data.get("decision")),
-                               "uid": uid})
+                               "uid": uid, "why": data.get("why"), "from_kind": data.get("from_kind"),
+                               "from_severity": data.get("from_severity")})
             elif kind == "parcel" and pid and data.get("state") == "declined":
                 # measure-12: an order declined at intake, with the job it would have been
                 would = data.get("would_be") if isinstance(data.get("would_be"), dict) else {}
@@ -514,6 +525,12 @@ def build(rd: RunDir) -> Model:
         s = rd.truth[-1]
         last_truth = float(s["wall"] - t0 / 1000.0) if s.get("wall") is not None else float(s.get("t") or 0.0)
     end_s = float(rd.run.get("end_s") or 0.0) or max(last_t, last_truth)
+    # measure-13: a run stopped early says where it ended (run.json `ended_s`, the last instant
+    # reached; eval/headless/run.py): its jobs are judged at that instant, not at the stated end,
+    # so a job due between the two is carried, never open past due (the run is also flagged invalid)
+    ended = rd.run.get("ended_s")
+    if isinstance(ended, (int, float)) and not isinstance(ended, bool) and 0.0 < float(ended) < end_s:
+        end_s = float(ended)
 
     rounds, orphans = triage_rounds(triage, t0)
     items, triage_alerts = _items(intents, issues, rounds)
@@ -556,8 +573,15 @@ def operators_of(run: dict[str, Any]) -> tuple[float, str | None]:
 
 
 def _issue_parcel(data: dict[str, Any]) -> str | None:
+    """The parcel an alert is about, from its id: `delivery:<parcel>`, from rules 28 also with its
+    kind in front (`<kind>@delivery:<parcel>`), and a parcel at risk (`at_risk:<parcel>`)."""
     i = str(data.get("id") or "")
-    return i.split(":", 1)[1] if i.startswith("delivery:") else None
+    if "@" in i:
+        i = i.split("@", 1)[1]
+    for pre in ("delivery:", "at_risk:"):
+        if i.startswith(pre):
+            return i[len(pre):] or None
+    return None
 
 
 def _codes(rec: dict[str, Any], outcomes: tuple[str, ...]) -> list[str]:
@@ -622,6 +646,8 @@ def triage_rounds(triage: list[dict[str, Any]], t0: int) -> tuple[list[TriageRou
     its item is an orphan (none in a well-formed log)."""
     rounds: list[TriageRound] = []
     open_: dict[str, TriageRound] = {}
+    # rules 28: items the person has at once whose advice the officer may still give
+    advise_open: dict[str, TriageRound] = {}
     orphans: list[dict[str, Any]] = []
     for e in triage:
         key = e.get("item")
@@ -641,15 +667,29 @@ def triage_rounds(triage: list[dict[str, Any]], t0: int) -> tuple[list[TriageRou
             r = TriageRound(item=str(key), cls=cls, kind=inp.get("kind"), routed_s=e["t"],
                             route=str(route.get("route") or "officer"), why=route.get("why"),
                             deadline_s=(int(dl) - t0) / 1000.0 if isinstance(dl, (int, float)) else None,
-                            uid=None if about.get("uid") is None else str(about.get("uid")))
+                            uid=None if about.get("uid") is None else str(about.get("uid")),
+                            advise=bool(route.get("advise")) and str(route.get("route") or "officer") != "officer")
             rounds.append(r)
+            advise_open.pop(key, None)
             if r.route == "officer":
                 open_[key] = r
             else:
                 open_.pop(key, None)
+                if r.advise:
+                    advise_open[key] = r
             continue
         r = open_.pop(key, None)
         if r is None:
+            a = advise_open.get(key) if typ == "triage.verdict" else None
+            if a is not None:
+                # rules 28: the officer's advice on an item the person already has (the only verdict
+                # it may give there): the first one counts; the round stays the person's
+                advise_open.pop(key, None)
+                a.advice_s = e["t"]
+                a.by = None if e.get("by") is None else str(e.get("by"))
+                a.note = e.get("note") if isinstance(e.get("note"), str) else None
+                a.advice = e.get("recommendation") if isinstance(e.get("recommendation"), str) else None
+                continue
             orphans.append({"t_s": e["t"], "type": typ, "item": key})
             continue
         r.end_s = e["t"]
@@ -713,12 +753,25 @@ def alert_items(m: "Model") -> list[Item] | None:
         if r.cls == "alert":
             by_key.setdefault(r.item, []).append(r)
     raised: dict[str, list[dict[str, Any]]] = {}
+    # the log order (a `changed` record comes before the raise and the clear of the same tick)
     for a in sorted(m.alerts, key=lambda a: a["t"]):
         key = f"alert:{a.get('id')}"
         if a.get("phase") == "raised":
-            raised.setdefault(key, []).append({**a, "cleared_s": None})
+            raised.setdefault(key, []).append({**a, "cleared_s": None, "cleared_why": None})
         elif a.get("phase") == "cleared" and raised.get(key) and raised[key][-1]["cleared_s"] is None:
             raised[key][-1]["cleared_s"] = a["t"]
+            raised[key][-1]["cleared_why"] = a.get("why")
+        elif (a.get("phase") == "changed" and raised.get(key) and raised[key][-1]["cleared_s"] is None
+              and a.get("from_kind") == a.get("kind") and a.get("from_severity") != a.get("severity")):
+            # rules 28 (TRIAGE_ROUNDS_SINCE): its severity changed under the same id; the bridge closes
+            # its round and shows it afresh, so it is a new round of the item (a change of kind is a
+            # new id, raised and cleared on its own: its `changed` record names the new id before
+            # that is raised, and is passed over here)
+            last = raised[key][-1]
+            last["cleared_s"] = a["t"]
+            last["cleared_why"] = f"changed: severity {a.get('from_severity')} to {a.get('severity')}"
+            raised[key].append({**last, "t": a["t"], "severity": a.get("severity"), "cleared_s": None,
+                                "cleared_why": None})
     out: list[Item] = []
     for key, rs in raised.items():
         got, _ = _match([x["t"] for x in rs], by_key.get(key, []))
@@ -729,7 +782,8 @@ def alert_items(m: "Model") -> list[Item] | None:
                             risk_class=None, severity=a.get("severity"), t_s=a["t"], reached_s=reached,
                             outcome="cleared" if a["cleared_s"] is not None else "open", outcome_s=a["cleared_s"],
                             parcel=_issue_parcel({"id": a.get("id")}), uids=[a["uid"]] if a.get("uid") else [],
-                            officer=officer, round=n, tri=tr, source="decision" if a.get("decision") else None))
+                            officer=officer, round=n, tri=tr, source="decision" if a.get("decision") else None,
+                            cleared_why=a.get("cleared_why")))
     out.sort(key=lambda i: (i.t_s, i.key))
     return out
 

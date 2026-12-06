@@ -148,11 +148,16 @@ class Log:
         self.add(t_s, "delivery.event", **f)
 
     def alert(self, t_s: float, phase: str, id: str, kind: str, severity: str = "high", uid: str | None = None,
-              decision: bool = False):
-        """An `alert` record (controls.rs `log_alerts`): raised or cleared, in every arm."""
+              decision: bool = False, why: str | None = None, from_kind: str | None = None,
+              from_severity: str | None = None):
+        """An `alert` record (controls.rs `log_alerts`): raised, cleared (rules 28: with its `why`)
+        or changed (rules 28: with what it was), in every arm."""
         f: dict[str, Any] = {"kind": "alert", "detail": f"alert {kind} {phase}",
                              "data": {"phase": phase, "id": id, "kind": kind, "severity": severity, "t_s": t_s,
                                       "decision": decision}}
+        for k, v in (("why", why), ("from_kind", from_kind), ("from_severity", from_severity)):
+            if v is not None:
+                f["data"][k] = v
         if uid is not None:
             f["uid"] = uid
         self.add(t_s, "delivery.event", **f)
@@ -173,9 +178,12 @@ class Log:
         return self.add(t_s, "triage.watch", agent="agent-watch", on=on)
 
     def routed(self, t_s: float, item: str, cls: str = "held", kind: str = "deliver", route: str = "officer",
-               deadline_in_s: float = 60.0, why: str = "straight", uid: str | None = None):
+               deadline_in_s: float = 60.0, why: str = "straight", uid: str | None = None, advise: bool = False):
+        """rules 28: `advise`, the person's at once with the officer's advice to follow."""
         r: dict[str, Any] = ({"route": "officer", "deadline_t": self.t0 + int(round((t_s + deadline_in_s) * 1000))}
                              if route == "officer" else {"route": "person", "why": why})
+        if advise and route != "officer":
+            r["advise"] = True
         about: dict[str, Any] = {"uid": int(uid)} if uid is not None else {}
         return self.add(t_s, "triage.routed", item=item, input={"class": cls, "kind": kind, "source": "agent"},
                         route=r, about=about)

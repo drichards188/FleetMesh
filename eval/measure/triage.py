@@ -169,6 +169,35 @@ def _refused(run: dict[str, Any], model_calls: list[dict[str, Any]] | None) -> d
     return out
 
 
+def _alert_answer_s(m: Model, r: TriageRound) -> float | None:
+    """When the person first answered an alert after it was routed: its acknowledgement (the
+    bridge's `alert.ack`), or a clear its `why` says a person's control made (rules 28)."""
+    aid = r.item.split(":", 1)[1] if r.item.startswith("alert:") else r.item
+    ts = [a["t"] for a in m.alert_acks if a["key"] == r.item and a["t"] >= r.routed_s - 1e-6]
+    ts += [a["t"] for a in m.alerts if a.get("phase") == "cleared" and str(a.get("id")) == aid
+           and a["t"] >= r.routed_s - 1e-6 and " chose " in str(a.get("why") or "")]
+    return min(ts) if ts else None
+
+
+def _advice_refused(model_calls: list[dict[str, Any]] | None, items: set[str]) -> int | None:
+    """The officer's `triage_item` calls on an item it could only advise on that the bridge refused
+    (rules 28: anything but an escalation with a note and a recommendation), from model_calls.jsonl
+    (each turn's `calls`); None without that file."""
+    if model_calls is None:
+        return None
+    n = 0
+    for r in model_calls:
+        if r.get("actor") != "officer":
+            continue
+        for c in (r.get("calls") or []) + (r.get("triage_calls") or []):
+            if not isinstance(c, dict) or not c.get("is_error"):
+                continue
+            inp = c.get("input") if isinstance(c.get("input"), dict) else {}
+            if (c.get("name") in (None, "triage_item") and str(inp.get("item") or c.get("item") or "") in items):
+                n += 1
+    return n
+
+
 def compute_triage(m: Model, run: dict[str, Any], officer_log: list[dict[str, Any]] | None,
                    model_calls: list[dict[str, Any]] | None) -> dict[str, Any]:
     hours = 0.0 if m.short else m.rate_s / 3600.0
@@ -181,6 +210,7 @@ def compute_triage(m: Model, run: dict[str, Any], officer_log: list[dict[str, An
     rounds = m.triage_rounds
     to_off = [r for r in rounds if r.route == "officer"]
     to_person = [r for r in rounds if r.route != "officer"]
+    advise = [r for r in to_person if r.advise]
     items_by_key = {i.key: i for i in m.items + m.triage_alerts}
 
     def ended(e: str | None) -> list[TriageRound]:
@@ -261,6 +291,56 @@ def compute_triage(m: Model, run: dict[str, Any], officer_log: list[dict[str, An
         else:
             row.update({"stance": None, "decision": None, "followed": None})
         esc.append(row)
+    # rules 28 (OFFICER_ADVISES_SINCE): advice on what the person had at once, never a delay to the
+    # person and never an untriaged release; whether it came before the person's own answer
+    adv_rows: list[dict[str, Any]] = []
+    adv_agree = Counter()
+    for r in advise:
+        if r.advice_s is None:
+            continue
+        line = (r.advice or "").strip().splitlines()[0].strip() if (r.advice or "").strip() else ""
+        it = items_by_key.get(r.item_key or "")
+        dec = it.outcome if it is not None else None
+        dec_s = None if it is None else it.outcome_s
+        if r.cls == "held":
+            before = dec_s is None or dec not in DECIDED or r.advice_s <= dec_s + 1e-6
+        else:
+            # an alert's answer: its first acknowledgement, or a person's control that cleared it
+            ans = _alert_answer_s(m, r)
+            before = ans is None or r.advice_s <= ans + 1e-6
+        row = {"item": r.item_key or r.item, "class": r.cls, "kind": r.kind, "routed_s": round(r.routed_s, 1),
+               "advice_s": round(r.advice_s, 1), "line": line[:240], "unread": bool(UNREAD_RE.match(line)),
+               "before_the_answer": before}
+        if r.cls == "held":
+            st = stance(line)
+            by_op = it is not None and dec in DECIDED and bool(it.by)
+            followed = (dec == "approve") == (st == "send") if by_op and st is not None and before else None
+            row.update({"stance": st, "decision": dec, "followed": followed})
+            if st is None:
+                adv_agree["no_stance"] += 1
+            elif not by_op:
+                adv_agree["not_decided"] += 1
+            elif not before:
+                adv_agree["after_the_answer"] += 1
+            else:
+                adv_agree[("followed_" if followed else "against_") + st] += 1
+        adv_rows.append(row)
+    adv_refused = _advice_refused(model_calls, {r.item for r in advise})
+    advice = {
+        "items": _split(advise),
+        "given": _split([r for r in advise if r.advice_s is not None]),
+        "not_given": _split([r for r in advise if r.advice_s is None]),
+        "refused": adv_refused,
+        "routing_to_advice_s": summary([r.advice_s - r.routed_s for r in advise if r.advice_s is not None]),
+        "before_the_answer": sum(1 for x in adv_rows if x["before_the_answer"]),
+        "agreement": {k: adv_agree.get(k, 0) for k in ("followed_send", "followed_dont_send", "against_send",
+                                                        "against_dont_send", "not_decided", "after_the_answer",
+                                                        "no_stance")},
+        "lines": adv_rows[:60],
+        "note": ("rules 28: an item the officer could only pass on reaches the person at once (routed with advise); "
+                 "its escalation is advice the card shows when it comes. It adds no delay and is never released "
+                 "untriaged, so it is counted here and not among the verdicts, the delay or the releases"),
+    }
     n_dec = sum(v for k, v in agree.items() if k.startswith(("followed_", "against_")))
     n_fol = sum(v for k, v in agree.items() if k.startswith("followed_"))
     agreement = {
@@ -277,11 +357,13 @@ def compute_triage(m: Model, run: dict[str, Any], officer_log: list[dict[str, An
         "routed": {
             "records": len(rounds),
             "to_officer": _split(to_off),
-            "to_person": {**_split(to_person), "why": dict(Counter(str(r.why) for r in to_person).most_common())},
+            "to_person": {**_split(to_person), "why": dict(Counter(str(r.why) for r in to_person).most_common()),
+                          "with_advice_to_follow": _split(advise)},
             "held_without_an_approval_round": sum(1 for r in rounds if r.cls == "held" and r.item_key is None),
             "alerts_without_an_issue_record": len(m.triage_alerts),
         },
         "verdicts": {v: _split(ended(v)) for v in VERDICTS},
+        "advice": advice,
         "released_untriaged": rel,
         "closed_before_verdict": {**_split(closed),
                                   "by_why": dict(Counter(str(r.closed_why) for r in closed).most_common())},

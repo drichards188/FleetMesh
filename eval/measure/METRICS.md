@@ -1,6 +1,6 @@
 # eval.measure: what each number means
 
-Version `measure-12`. This file defines every number `eval.measure` computes; the code and this file
+Version `measure-13`. This file defines every number `eval.measure` computes; the code and this file
 change together, and a change of definition raises the version in `eval/measure/__init__.py`.
 The design the measures come from is docs/design/evaluation.md (value, harm, the report),
 docs/design/attention-cost.md (oversight) and docs/design/watch-officer.md (the officer). Nothing
@@ -17,6 +17,29 @@ slow recovery after a disruption; recovery is toward the plan, never above it), 
 cards and a smaller worst five minutes, so the decisions made are considered). Section 2.9 splits
 what the schedule lost by cause; sections 4, 3.10 and 3.9 count the harm, the important calls and
 the load.
+
+`measure-13` (2026-12-07) reads what decision rules 28 records, and changes the meanings below:
+
+- **Advice is not a delay** (section 3.7). From rules 28 an item the officer could only pass on
+  reaches the person at once (`triage.routed` with `advise`), and the officer's escalation on it
+  is advice the card shows when it comes. Such an item reaches the person when it is routed, is
+  never released untriaged, and its advice is counted apart (`triage.advice`: the items, the
+  advice given and not given, the refused calls, the time to it, and whether it came before the
+  person's answer), never among the officer's verdicts or its delay. Until measure-13 each advice
+  record was an orphan.
+- **A change of severity is a new round** (section 3.10): rules 28 shows an alert whose severity
+  changed under one id afresh, and so do the measures (a change of kind is a new id from rules
+  28, raised and cleared on its own). Each alert's end says why (`important.alerts_ended`: a
+  person's control, automation or its condition, a change of severity); an alert a person's own
+  control cleared within the time to act is a call answered, no longer "no call".
+- **Rules 28's alert ids name their parcel** (`<kind>@delivery:<parcel>`, `at_risk:<parcel>`), so
+  a failed delivery or a parcel at risk is a warning about its parcel's harm.
+- **important.toml version 2** (section 3.10): `parcel_at_risk` at high (a parcel whose lateness
+  is a harm) and `play_expired` (a protective play that ran out) are decision alerts; a parcel at
+  risk warns of its parcel's harm. Recall is not comparable with version 1 for runs that raised
+  either.
+- **A run stopped early is judged where it ended** (section 7): run.json `ended_s` and
+  `stopped_early` (the runner's, 2026-12-06) make the run invalid and end its jobs there.
 
 `measure-12` (2026-12-07) prices throughput with its risk, so a miss registers in money as well as
 in counts (the economic and officer-chain audits of 2026-12-06). Each change is a definition:
@@ -763,8 +786,20 @@ appeared (held items and alerts, each per run-hour), all of which reached the pe
 counts are of the audit log's triage rounds (section 3.1), so each equals a count of records:
 
 - `routed`: `triage.routed` records; to the officer and straight to the person (with the route's
-  `why`), held and alerts apart (the routing's `input.class`); `held_without_an_approval_round` and
+  `why`, and from rules 28 `with_advice_to_follow`, those routed with `advise`), held and alerts
+  apart (the routing's `input.class`); `held_without_an_approval_round` and
   `alerts_without_an_issue_record` (derived alerts, counted here and never among the items).
+- `advice` (measure-13, rules 28 `OFFICER_ADVISES_SINCE`): an item the officer could only pass on
+  (an alert outside `[officer.handle] alerts`, an order it may not turn down) is the person's at
+  once, and the officer's escalation on it (the only verdict the bridge takes there) is advice the
+  card shows when it comes. Such a round reaches the person when it is routed: it adds no delay, is
+  never released untriaged, and is not among `verdicts`, `delay` or `escalations`. `items` (rounds
+  routed with advise), `given` and `not_given` (held and alerts apart), `refused` (the officer's
+  `triage_item` calls on those items the bridge refused, from model_calls.jsonl; null without it),
+  `routing_to_advice_s`, `before_the_answer` (advice that came before the person's own answer: a
+  held order's approval or rejection, an alert's first acknowledgement or a control of the
+  person's that cleared it), `agreement` (for held orders: followed or against by stance, not
+  decided, after the answer, no stance) and `lines` (each piece of advice, its first line).
 - `verdicts`: `handled`, `turned_down` and `escalated` (`triage.verdict` records);
   `released_untriaged` (`triage.released`, by `why`: `deadline` or `officer_absent`);
   `closed_before_verdict` (`triage.closed`, by `why`); `with_officer_at_end` (rounds still open);
@@ -873,9 +908,8 @@ would not.
   - From measure-12 an **acknowledged** alert is For information (the console files it so): from
     its first acknowledgement on, the bridge's own record (`operator.action` of action `alert.ack`,
     in every run) or the arm's (`ack` in decisions.jsonl, status 200), or when the line carries a
-    sixth field on the alert saying so. inbox.jsonl does not carry the acknowledgement yet
-    (`acknowledged_from` says so): the runner should write it on each alert
-    (eval/headless/run.py `inbox_snapshot`), so the snapshot alone says what the person saw.
+    sixth field on the alert saying so: the runner writes it (`acked`) from 2026-12-06, so the
+    snapshot alone says what the person saw (`acknowledged_from` says whether the run's file has it).
 - `released_untriaged`: `triage.released` rounds (section 3.7), per run-hour, held and alerts.
 - `person`: the operator's approvals and rejections (section 3.3) and the plays a person adopted
   (`play.adopted` with a `by`); `per_hour` and `per_delivery` (over deliveries, section 8.4).
@@ -902,11 +936,11 @@ have, scored the same way with an officer and without one.
 run's own policy (`[officer.handle]`, `[officer.bypass]`): a change to what the officer may settle
 moved the denominator of recall by construction, and the person alone was scored on the officer's
 lists. From measure-12 the classes are a table in the measures, eval/measure/important.toml
-(version 1, its sha256 in the cache key and in `table`), each with its reason:
+(version 2 from measure-13, its sha256 in the cache key and in `table`), each with its reason:
 
 | class | what is in it | a call? |
 | --- | --- | --- |
-| `decision_alert` | an alert that asks the person to decide now, at its severity or above (`vehicle_down`, `hub_outage`, `restriction_ahead`, `landed_away`, `hub_weather`, `pack_suspect`, `may_be_running`, `silent_long`, `spoof_suspected` at high; `return_failed` at medium) | yes |
+| `decision_alert` | an alert that asks the person to decide now, at its severity or above (`vehicle_down`, `hub_outage`, `restriction_ahead`, `landed_away`, `hub_weather`, `pack_suspect`, `may_be_running`, `silent_long`, `spoof_suspected` at high; `return_failed` at medium; from version 2 `parcel_at_risk` at high and `play_expired` at medium) | yes |
 | `safety_order` | a held order of a safety kind (`return_to_hub`, `land_now`, `hold`, `abort`, `rtl`) | yes |
 | `stop_or_override` | a held order in the risk matrix's `stop` cell: only a person sends it, with a reason | yes |
 | `default_answers` | a held order in an `ask_go` or `ask_safe` cell held only for the marginal-band codes (the table lists them): the policy's default on expiry answers it | no, unless harm follows |
@@ -917,12 +951,32 @@ An alert's severity is read from its `alert` record; an older log's alert (no `a
 judged by its kind. The policy's own reservation of each call is still reported beside it
 (`policy_reserves`), never used to decide what a call is.
 
+Why version 2 (measure-13) adds two kinds: rules 28 raises `parcel_at_risk` high only when the
+parcel's lateness is a harm (an urgent or medical parcel), and then silence leaves a harm to someone
+outside the fleet that a courier or another order might still prevent; at medium (a standard parcel
+a courier could still bring in time) it is throughput, priced in section 2.9, and at info nothing
+can help, so both are notices. `play_expired` (medium, its only severity) says a protective play (a
+ground stop, a closure, a stand-down) ran out with no one lifting it: whether what it guarded
+against still stands is the person's call, and silence decides it the unguarded way. A
+`parcel_at_risk` also warns of its parcel's harm (`[harm.warnings] parcel`). Neither kind is in the
+console's Needs you list yet (web/src/inboxOrder.ts), so section 3.9's cards do not count them as
+decisions; the bridge marks a parcel at risk a courier can save as a decision.
+
 **Items in every arm.** From measure-12 the alerts are the bridge's `alert` records (raised and
 cleared, written in every arm), so the person alone and the person with an officer have the same
 item set (`items_from` says which). An alert raised again is `alert:<id>#<n>`; every raise of one
-id, and every round of one held order, is **one call** (by its base key). An alert that cleared by
-itself in less than `act_min_s` was no call. A log with no `alert` records falls back to the issue
-records and, with an officer, the alerts it was routed.
+id, and every round of one held order, is **one call** (by its base key). From measure-13 an alert
+whose severity changed under its id (rules 28's `alert` record of phase `changed`, with
+`from_severity`) is a new round of it from the change, with its new severity, as the bridge shows
+it afresh; a change of kind is a new id from rules 28 (`<kind>@delivery:<parcel>`,
+`<kind>@op:<id>`), raised and cleared on its own, and its `changed` record is not counted again.
+An alert that cleared by itself in less than `act_min_s` was no call; from measure-13 one that a
+person's own control cleared (its `cleared` record's `why`, rules 28: "<operator> chose
+<control>") is a call answered. `alerts_ended` counts how the alerts ended: `by_a_person`,
+`by_automation_or_its_condition`, `severity_changed`, `unknown` (a log before rules 28's reasons)
+and `open_at_end`. A log with no `alert` records falls back to the issue records and, with an
+officer, the alerts it was routed. Rules 28's alert ids name their parcel (`<kind>@delivery:<p>`,
+`at_risk:<p>`), so a failed delivery or a parcel at risk is about its parcel.
 
 **Moot items.** A held order withdrawn by a play the person adopted (its own decision, made on the
 play's card), or withdrawn or voided by automation (the dispatcher's own withdrawal, a re-check),
@@ -1442,7 +1496,10 @@ truth (sampled every 10 s to the end, whatever happens) ends more than 120 s bef
 log's end is reported, not judged (it can be quiet for minutes). The officer audit found two model
 runs killed part-way (ending at 4,560 s and 3,810 s of a stated 8,930 s) measured to their stated
 end as if they had run. compare and the page for experts leave such a run out of every mean and
-list it with why (section 6).
+list it with why (section 6). From measure-13 the runner's own word comes first: run.json
+`stopped_early` (with its `ended_s`, `end_s` and why) or an `ended_s` more than 120 s short of
+`end_s` makes it no whole run (`ended_s` is reported), and its jobs are judged at `ended_s`, so a job
+due after it is carried (section 2.2), never open past due at an end the run never reached.
 
 ## 8. Operating cost and margin (`cost`; evaluation.md section 1)
 

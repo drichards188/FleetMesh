@@ -113,9 +113,21 @@ def validity(rd: RunDir, m) -> dict[str, Any]:
     if (stated > 0 and last_truth is not None and len(rd.truth) >= MIN_TRUTH_SAMPLES
             and last_truth < stated - LOG_END_SLACK_S):
         why.append(f"the truth ends at {last_truth:.0f} s of a stated {stated:.0f} s")
+    # measure-13: the runner's own word on where the run ended (run.json `ended_s`, `stopped_early`,
+    # 2026-12-06), read before the truth's
+    ended = run.get("ended_s")
+    stopped = run.get("stopped_early")
+    if stopped:
+        d = stopped if isinstance(stopped, dict) else {}
+        why.append(f"run.json says it stopped early, at {d.get('ended_s')} s of {d.get('end_s')} s: "
+                   f"{d.get('why') or d.get('reason') or stopped}")
+    elif (isinstance(ended, (int, float)) and not isinstance(ended, bool) and stated > 0
+          and float(ended) < stated - LOG_END_SLACK_S):
+        why.append(f"run.json says it ended at {float(ended):.0f} s of a stated {stated:.0f} s")
     return {"valid": not why, "why": why,
             "audit_ends_s": None if last_audit is None else round(last_audit, 1),
-            "truth_ends_s": None if last_truth is None else round(last_truth, 1), "stated_end_s": stated or None}
+            "truth_ends_s": None if last_truth is None else round(last_truth, 1), "stated_end_s": stated or None,
+            "ended_s": float(ended) if isinstance(ended, (int, float)) and not isinstance(ended, bool) else None}
 
 
 LOG_END_SLACK_S = 120.0

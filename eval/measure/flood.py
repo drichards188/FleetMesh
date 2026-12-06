@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import tomllib
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -233,9 +234,12 @@ def compute_flood(m: Model, run: dict[str, Any], snaps: list[dict[str, Any]] | N
                 k = str(d.get("item"))
                 acks[k] = min(acks.get(k, float("inf")), float(d["t_s"]))
         f = inbox_flood(snaps, m, acks)
-        f["acknowledged_from"] = ("the bridge's alert.ack records (operator.action) and the arm's ack records "
-                                  "(decisions.jsonl): inbox.jsonl does not carry an alert's acknowledgement; the "
-                                  "runner should write it on each alert (eval/headless/run.py inbox_snapshot)")
+        acked_field = any(len(a) > 5 for s in snaps for a in s.get("alerts") or [])
+        f["acknowledged_from"] = ("the bridge's alert.ack records (operator.action), the arm's ack records "
+                                  "(decisions.jsonl) and " + (
+                                      "each alert's sixth field in inbox.jsonl (`acked`, the runner's from 2026-12-06)"
+                                      if acked_field else
+                                      "nothing in inbox.jsonl (a run before the runner wrote each alert's `acked`)"))
         apps = f.pop("_appearances")
         # what the officer settled, of what was raised: the audit's verdicts on items the person never saw
         settled = 0
@@ -356,6 +360,34 @@ def classify(i: Item, table: dict[str, Any]) -> str:
     if at is not None and (i.severity is None or SEVERITY_RANK.get(str(i.severity), 0) >= SEVERITY_RANK.get(str(at), 2)):
         return "decision_alert"
     return "notice"
+
+
+def cleared_by_person(i: Item) -> bool:
+    """Whether an alert's `cleared` record says a person's own control withdrew it (rules 28: the
+    bridge's `<operator> chose <control>`)."""
+    return bool(i.cleared_why) and " chose " in str(i.cleared_why)
+
+
+def clear_reasons(items: list[Item]) -> dict[str, Any]:
+    """measure-13: how the alerts ended, from their `cleared` records' `why` (rules 28): by a
+    person's control, shown afresh after a change of severity, or by automation or its condition
+    ending; and those still open at the end. Earlier logs carry no reason (`unknown`)."""
+    out = Counter()
+    for i in items:
+        if i.cls == "held":
+            continue
+        if i.outcome != "cleared":
+            out["open_at_end"] += 1
+        elif not i.cleared_why:
+            out["unknown"] += 1
+        elif cleared_by_person(i):
+            out["by_a_person"] += 1
+        elif str(i.cleared_why).startswith("changed:"):
+            out["severity_changed"] += 1
+        else:
+            out["by_automation_or_its_condition"] += 1
+    return {k: out.get(k, 0) for k in ("by_a_person", "by_automation_or_its_condition", "severity_changed",
+                                        "unknown", "open_at_end")}
 
 
 def moot(i: Item, m: Model) -> str | None:
@@ -599,9 +631,10 @@ def compute_important(m: Model, run: dict[str, Any], tr: dict[str, Any], outcome
         why_moot = [moot(i, m) for i in its]
         live = [i for i, w in zip(its, why_moot) if w is None and i.officer != "held"
                 and not (i.cls != "held" and i.officer == "closed")
-                # an alert that cleared by itself before anyone could act on it was no call
+                # an alert that cleared by itself before anyone could act on it was no call (rules 28:
+                # its `why` says when a person's own control cleared it: that one was a call answered)
                 and not (i.cls != "held" and i.outcome == "cleared" and i.outcome_s is not None
-                         and i.outcome_s - i.t_s < act_min)]
+                         and i.outcome_s - i.t_s < act_min and not cleared_by_person(i))]
         if not live:
             if any(why_moot):
                 mooted.append({"item": key, "class": c, "kind": its[0].kind, "why": next(w for w in why_moot if w)})
@@ -729,6 +762,9 @@ def compute_important(m: Model, run: dict[str, Any], tr: dict[str, Any], outcome
         "looked_from": looked_how,
         "officer_on_run": officer_on,
         "items": len(items),
+        # measure-13: how the alerts ended (rules 28's `why` on each clear); an alert a person's own
+        # control cleared within the time to act is still a call, answered
+        "alerts_ended": clear_reasons(alerts),
         "by_class": by_class,
         "not_calls": not_calls,
         # counts of calls, by class above; a recall is never pooled across classes (measure-12)

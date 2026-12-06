@@ -658,6 +658,9 @@ TRIAGE_POINT: list[tuple[str, Callable[[dict[str, Any]], Any], int]] = [
     ("alerts_reached_per_hour", lambda m: _g(m, "triage", "reached_person", "alerts_per_hour"), 2),
     ("settled_per_hour", lambda m: _g(m, "triage", "settled_by_officer", "items_per_hour"), 2),
     ("escalated", lambda m: _g(m, "triage", "verdicts", "escalated", "total"), 2),
+    # measure-13: advice on what the person had at once (rules 28), apart from the verdicts
+    ("advised_items", lambda m: _g(m, "triage", "advice", "items", "total"), 2),
+    ("advice_given", lambda m: _g(m, "triage", "advice", "given", "total"), 2),
     ("released_untriaged", lambda m: _g(m, "triage", "released_untriaged", "total"), 2),
     ("released_after_it_stopped_waking", lambda m: _g(m, "triage", "released_untriaged", "after_it_stopped_waking"), 2),
     ("verdicts_refused", lambda m: _g(m, "triage", "verdicts_refused", "count"), 2),

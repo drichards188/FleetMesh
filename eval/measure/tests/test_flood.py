@@ -132,7 +132,7 @@ def calls_run(d, officer: bool):
 
 def test_important_calls_by_class_never_pooled(tmp_path):
     imp = compute(calls_run(tmp_path / "a", officer=False), write=False)["important"]
-    assert imp["available"] is True and imp["table"]["version"] == 1 and len(imp["table"]["sha256"]) == 64
+    assert imp["available"] is True and imp["table"]["version"] == 2 and len(imp["table"]["sha256"]) == 64
     assert "alert` records" in imp["items_from"] and "decisions.jsonl" in imp["looked_from"]
     c = imp["by_class"]
     # decision alerts: acknowledged in time, never looked at, a control: 2 of 3

@@ -1,0 +1,105 @@
+"""measure-13 (METRICS.md): the measures read rules 28's records: the officer's advice on what the
+person had at once, an alert whose severity changed, the reasons alerts cleared, rules 28's alert
+ids, and where a run stopped."""
+
+import pytest
+
+from eval.measure import compute
+from eval.measure.model import _issue_parcel
+
+from .logkit import Log, sample, vehicle
+
+RUN = {"operators": 1, "clock": "charged", "operator": {"kind": "script"}, "operator_arm": "careful",
+       "arm": "careful+fake-officer", "officer": {"id": "agent-watch", "kind": "fake"}}
+
+
+def test_advice_on_what_the_person_has_at_once_is_no_delay_and_no_release(tmp_path):
+    log = Log()
+    log.run_event()
+    log.watch(1)
+    # rules 28: a hold the officer may not turn down goes to the person at once, advised later
+    log.intent(100, 1, "deliver", parcel="p-1", uids=["2"], held=["WX_VISIBILITY_MARGINAL"], cell="ask_go")
+    log.routed(100, "intent:1", route="person", why="the officer may not turn it down", advise=True)
+    log.verdict(160, "intent:1", "escalated", recommendation="Send: inside the soft band")
+    log.approve(200, 1)
+    # a decision alert advised after the person acted on it
+    log.alert(300, "raised", "weather:hub-marina", "hub_weather", decision=True)
+    log.routed(300, "alert:weather:hub-marina", cls="alert", kind="hub_weather", route="person", advise=True)
+    log.alert(320, "cleared", "weather:hub-marina", "hub_weather", why="op-1 chose ground_stop")
+    log.verdict(380, "alert:weather:hub-marina", "escalated", recommendation="Bring them home")
+    # one the officer never advised on
+    log.alert(400, "raised", "spoof:3", "spoof_suspected", uid="3", decision=True)
+    log.routed(400, "alert:spoof:3", cls="alert", kind="spoof_suspected", route="person", advise=True)
+    # and an ordinary officer round, released at its deadline
+    log.alert(500, "raised", "link:4", "lost_link", severity="medium", uid="4")
+    log.routed(500, "alert:link:4", cls="alert", kind="lost_link")
+    log.released(800, "alert:link:4")
+    looks = [{"t_s": 200.0, "item": "intent:1", "action": "approve", "status": 200},
+             {"t_s": 318.0, "item": "alert:weather:hub-marina", "action": "control", "status": 200}]
+    m = compute(log.write(tmp_path / "r", run=RUN, decisions=looks), write=False)
+    tr = m["triage"]
+    a = tr["advice"]
+    assert a["items"]["total"] == 3 and a["given"]["total"] == 2 and a["not_given"]["total"] == 1
+    assert a["routing_to_advice_s"]["n"] == 2 and a["routing_to_advice_s"]["max"] == pytest.approx(80.0)
+    assert a["before_the_answer"] == 1, "the hold's advice came before the approval; the alert's after its control"
+    assert a["agreement"]["followed_send"] == 1
+    assert tr["orphan_records"]["count"] == 0, "advice closes its own round"
+    # never an officer verdict, a delay or a release
+    assert tr["verdicts"]["escalated"]["total"] == 0
+    assert tr["released_untriaged"]["total"] == 1, "only the officer's own round"
+    assert tr["delay"]["routing_to_person_s"]["n"] == 1
+    assert tr["routed"]["to_person"]["with_advice_to_follow"]["total"] == 3
+    # each reached the person when it was routed
+    held = next(i for i in m["impact"]["items"] if i.get("item") == "intent:1") if m["impact"]["items"] else None
+    assert held is None or held.get("reached_s", 100.0) == pytest.approx(100.0)
+    # an alert the person's own control cleared within the time to act is a call answered, not moot
+    imp = m["important"]
+    assert imp["alerts_ended"]["by_a_person"] == 1
+    assert imp["by_class"]["decision_alert"]["calls"] == 2
+
+
+def test_a_change_of_severity_is_a_new_round_and_a_change_of_kind_is_a_new_id(tmp_path):
+    log = Log()
+    log.run_event()
+    # a parcel at risk: a notice, then high when it was seen to be an urgent one's
+    log.alert(100, "raised", "at_risk:p-9", "parcel_at_risk", severity="info")
+    log.alert(400, "changed", "at_risk:p-9", "parcel_at_risk", severity="high", from_kind="parcel_at_risk",
+              from_severity="info")
+    log.alert(900, "cleared", "at_risk:p-9", "parcel_at_risk", why="no longer at risk: delivered")
+    # rules 28: an order's alert carries its kind in its id: a change of kind is a new id
+    log.alert(200, "raised", "drop_not_clear@delivery:p-5", "drop_not_clear", severity="medium")
+    log.alert(500, "changed", "delivery_failed@delivery:p-5", "delivery_failed", severity="medium",
+              from_kind="drop_not_clear", from_severity="medium")
+    log.alert(500, "raised", "delivery_failed@delivery:p-5", "delivery_failed", severity="medium")
+    log.alert(500, "cleared", "drop_not_clear@delivery:p-5", "drop_not_clear",
+              why="automation withdrew it: its cause ended, or its time to show passed")
+    m = compute(log.write(tmp_path / "r", run={**RUN, "officer": None, "arm": "careful"}), write=False)
+    imp = m["important"]
+    assert imp["items"] == 4, "two rounds of the parcel at risk, and one alert of each kind"
+    assert imp["alerts_ended"] == {"by_a_person": 0, "by_automation_or_its_condition": 2, "severity_changed": 1,
+                                   "unknown": 0, "open_at_end": 1}
+    # the high round is a decision alert (version 2 of important.toml); nobody looked at it
+    assert imp["by_class"]["decision_alert"]["calls"] == 1 and imp["by_class"]["decision_alert"]["reached"] == 0
+
+
+def test_rules_28_alert_ids_name_their_parcel():
+    assert _issue_parcel({"id": "delivery:p-1"}) == "p-1"
+    assert _issue_parcel({"id": "delivery_failed@delivery:p-2"}) == "p-2"
+    assert _issue_parcel({"id": "at_risk:p-3"}) == "p-3"
+    assert _issue_parcel({"id": "not_moving@op:7"}) is None
+
+
+def test_a_run_stopped_early_is_judged_where_it_ended(tmp_path):
+    log = Log()
+    log.run_event()
+    log.job(10, "p-1", price=10.0, due_in_s=1000.0)    # due at 1,010 s: after the run stopped
+    log.job(10, "p-2", price=10.0, due_in_s=100.0)     # due at 110 s: past due when it stopped
+    run = {"ok": False, "end_s": 3600.0, "ended_s": 600.0,
+           "stopped_early": {"ended_s": 600.0, "end_s": 3600.0, "why": "killed"}}
+    truth = [sample(t, [vehicle(1, 37.8, -122.4)]) for t in range(0, 601, 30)]
+    m = compute(log.write(tmp_path / "r", run=run, truth=truth), write=False)
+    v = m["value"]
+    assert v["jobs_by_state"]["carried"] == 1 and v["jobs_by_state"]["open_past_due"] == 1
+    h = m["header"]["run_valid"]
+    assert h["valid"] is False and h["ended_s"] == 600.0
+    assert any("stopped early" in w for w in h["why"])
