@@ -2979,6 +2979,9 @@ mod plays {
         // HOLD_ENERGY_EARLY_SINCE is the bridge's: a holder short of energy is told of as it goes energy first
         assert!(RulesConfig::default().hold_energy_early());
         assert!(!RulesConfig { rules_version: fleetmesh_decide::HOLD_ENERGY_EARLY_SINCE - 1, ..RulesConfig::default() }.hold_energy_early());
+        // LANDED_AWAY_ANY_SINCE is the bridge's: any aircraft disarmed off a hub's landing zone is landed away
+        assert!(RulesConfig::default().landed_away_any());
+        assert!(!RulesConfig { rules_version: fleetmesh_decide::LANDED_AWAY_ANY_SINCE - 1, ..RulesConfig::default() }.landed_away_any());
     }
 
     /// Rules 28 (SILENT_SIGNALS_SINCE): the bridge's signals for what went silent; the policy logs

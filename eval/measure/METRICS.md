@@ -1,6 +1,6 @@
 # eval.measure: what each number means
 
-Version `measure-13`. This file defines every number `eval.measure` computes; the code and this file
+Version `measure-14`. This file defines every number `eval.measure` computes; the code and this file
 change together, and a change of definition raises the version in `eval/measure/__init__.py`.
 The design the measures come from is docs/design/evaluation.md (value, harm, the report),
 docs/design/attention-cost.md (oversight) and docs/design/watch-officer.md (the officer). Nothing
@@ -17,6 +17,15 @@ slow recovery after a disruption; recovery is toward the plan, never above it), 
 cards and a smaller worst five minutes, so the decisions made are considered). Section 2.9 splits
 what the schedule lost by cause; sections 4, 3.10 and 3.9 count the harm, the important calls and
 the load.
+
+`measure-14` (2026-12-07) reads what decision rules 30 records, and changes the meanings below:
+
+- **A landing within a hub's landing zone is at the hub** (section 8.5). A failsafe's landing
+  within a hub's radius and `NEAR_HUB_M` (30 m) is charged no crew: the hub's own handlers bring it
+  in. The bridge calls the same landings away from rules 30 (`LANDED_AWAY_ANY_SINCE`), where it
+  used 1.5 times the radius and 30 m and the measures charged every failsafe landing a crew, so a
+  drone down 125 m from Pier 39 was home to the bridge and a crew's retrieval here. Each loss says
+  `at_hub`.
 
 `measure-13` (2026-12-07) reads what decision rules 28 records, and changes the meanings below:
 
@@ -1681,9 +1690,10 @@ battery run empty in the air) is priced by what became of it (measure-11, sectio
   run); the cost list states its source (Manna's Balbriggan aircraft "struck the ground with minor
   damage", AAIU 2024-011);
 - **landed away** (a failsafe's landing, intact): no replacement; `[landed_away] crew_h` of a hub
-  worker unless it flew on from where it landed, and out until it flew on, a crew brought it back
-  (the world's record) or `[landed_away] retrieval_h`, whichever is first, at most the rest of the
-  run;
+  worker unless it flew on from where it landed or (measure-14) came down within a hub's landing
+  zone (its radius and `NEAR_HUB_M`, 30 m: the bridge's bound from rules 30; `at_hub` names the
+  hub), and out until it flew on, a crew brought it back (the world's record) or `[landed_away]
+  retrieval_h`, whichever is first, at most the rest of the run;
 - **false down** (measure-12, section 4: only the bridge called it down, the truth says it never
   came down): no replacement and no retrieval; `[false_down] inspection_h` of a hub worker, out
   until it flew on or the run's end.

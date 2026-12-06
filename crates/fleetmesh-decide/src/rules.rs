@@ -1117,6 +1117,18 @@ pub const ENERGY_OVER_MARGINAL_SINCE: u32 = 30;
 /// spare lasts. The bridge's.
 pub const HOLD_ENERGY_EARLY_SINCE: u32 = 30;
 
+/// Rules 30: an aircraft on the ground and disarmed away from a hub is landed away, whatever its mode
+/// or load, and away is one bound in the bridge and the measures. The bridge raised `landed_away`
+/// only for one in LAND mode or with a parcel aboard, so one its failsafe landed and an order then
+/// reached as it touched down sat disarmed in AUTO, empty, unseen (harbour-city-day seed 21,
+/// careful with the fake officer: DRONE 14 for 53 minutes); and it called a landing within 1.5
+/// times a hub's radius and 30 m "at the hub" where the measures' bound is the radius and 30 m
+/// (DRONE 26 down 125 m from Pier 39: home to the bridge, a crew's retrieval to the measures). From
+/// rules 30 a flying vehicle disarmed on the ground off every hub's landing zone (its radius and
+/// `AT_HUB_MARGIN_M`, the measures' `NEAR_HUB_M`) and not at a drop zone is landed away, and its
+/// battery failsafe's return is over only within that zone. The bridge's.
+pub const LANDED_AWAY_ANY_SINCE: u32 = 30;
+
 /// Rules 28: how far from the order's points a visibility sample still counts, m: the weather
 /// grid's spacing (sim/scenarios' `[terrain]`, about a kilometre), so the cell an order crosses is
 /// read and no other.
@@ -1548,6 +1560,12 @@ impl RulesConfig {
     /// ([`HOLD_ENERGY_EARLY_SINCE`]).
     pub fn hold_energy_early(&self) -> bool {
         self.at_least(HOLD_ENERGY_EARLY_SINCE)
+    }
+
+    /// Rules 30: whether any aircraft disarmed off a hub's landing zone is landed away, by the
+    /// measures' bound ([`LANDED_AWAY_ANY_SINCE`]).
+    pub fn landed_away_any(&self) -> bool {
+        self.at_least(LANDED_AWAY_ANY_SINCE)
     }
 }
 

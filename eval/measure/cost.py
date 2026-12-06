@@ -90,6 +90,10 @@ def vehicle_losses(m: Model, outcomes: dict[str, dict[str, Any]], tr: dict[str, 
             if e["kind"] == "parcel" and e["state"] == "delivered" and e.get("uid"):
                 by_uid.setdefault(str(e["uid"]), []).append(e["t"])
     events = []
+    # measure-14: a landing within a hub's landing zone (its radius and NEAR_HUB_M, the bridge's own
+    # bound from decision rules 30, LANDED_AWAY_ANY_SINCE) is at the hub: no crew goes out for it
+    from .harm import NEAR_HUB_M, _near
+    hub_places = (tr or {}).get("hub_places") or []
     for e in down.get("vehicles") or []:
         uid = str(e.get("uid"))
         t = float(e["t"])
@@ -119,8 +123,11 @@ def vehicle_losses(m: Model, outcomes: dict[str, dict[str, Any]], tr: dict[str, 
                 out_h = max(0.0, float(back) - t) / 3600.0
             else:
                 out_h = left_h if away_h is None else min(left_h, away_h)
-            retrieval = 0.0 if flown_on else (worker(crew_h) if crew_h is not None else None)
+            at = e.get("at")
+            at_hub = _near(at[0], at[1], hub_places, NEAR_HUB_M) if at and hub_places else None
+            retrieval = 0.0 if flown_on or at_hub else (worker(crew_h) if crew_h is not None else None)
             replacement = 0.0
+            e = {**e, "at_hub": at_hub}
         elif outcome == "repaired":
             # under its parachute: inspected and repaired (sim/costs.toml [parachute])
             out_h = left_h if chute_out_h is None else min(left_h, chute_out_h)
@@ -138,6 +145,8 @@ def vehicle_losses(m: Model, outcomes: dict[str, dict[str, Any]], tr: dict[str, 
         tot_e = None if any(v is None for v in parts) else round(sum(parts), 2)
         events.append({"uid": uid, "platform": plat, "t_s": round(t, 1), "how": e.get("how"), "outcome": outcome,
                        "sources": e.get("sources"), "at": e.get("at"), "over_people": e.get("over_people"),
+                       # measure-14: the hub whose landing zone a landing away is in (no crew), or None
+                       "at_hub": e.get("at_hub"),
                        # measure-12: what brought it down and that hazard's compression; the money at the
                        # real rate is the realised total divided by it (METRICS.md 8.6)
                        "hazard": hz or None, "compress": comp,

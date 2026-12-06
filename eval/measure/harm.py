@@ -452,6 +452,8 @@ def truth_harms(m: Model, truth: list[dict[str, Any]], places_: dict[str, list[d
         "lowest_battery_pct": {u: round(b, 1) for u, b in sorted(min_batt.items(), key=lambda kv: kv[1])[:10]},
         "failsafe_in_truth": dict(failsafe_truth),
         "places_known": have_places,
+        # measure-14: the hubs' landing zones (each hub's point and radius), for what is at a hub
+        "hub_places": hubs,
         "aground": aground_events,
         "vessel_minimum_m": surface_min,
         # None: the truth has no other traffic (a run from before it was written, or none)

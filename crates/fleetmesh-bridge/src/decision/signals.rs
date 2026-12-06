@@ -313,6 +313,13 @@ impl Decision {
                 continue;
             }
             let Some(hub) = self.on_ground_at_hub(&uid) else { continue };
+            // rules 30: home only within the hub's landing zone (one down short of it is landed away)
+            if self.rules.landed_away_any() {
+                let pos = bridge_uid(&uid).and_then(|b| self.world.vehicles().into_iter().find(|c| c.uid == b)).and_then(|c| c.read(|v| v.pos));
+                if !pos.is_some_and(|(lat, lon)| self.landing_hub(LonLat::new(lon, lat)).is_some()) {
+                    continue;
+                }
+            }
             {
                 let mut rt = self.rt();
                 rt.jobs.remove(&uid);

@@ -190,3 +190,26 @@ async fn a_closure_round_a_downed_drone_keeps_the_hubs_departures_clear() {
     let r8 = closure("down:8").expect("offered");
     assert!(r8 <= 290.0 - clear + 1.0, "{r8}");
 }
+
+/// Rules 30 (`LANDED_AWAY_ANY_SINCE`): a copter disarmed on the ground off every hub's landing
+/// zone, in AUTO with nothing aboard (an order reached it as its failsafe set it down), is landed
+/// away; under rules 29 only one in LAND or with a parcel was. Both replay.
+#[tokio::test(start_paused = true)]
+async fn from_rules_30_one_disarmed_off_a_hub_is_landed_away_whatever_its_mode() {
+    for version in [fleetmesh_decide::LANDED_AWAY_ANY_SINCE - 1, fleetmesh_decide::LANDED_AWAY_ANY_SINCE] {
+        let r = super::lost_link::rig_rules(version);
+        r.vehicle(8, Firmware::Copter, "delivery_drone", (LAT, LON));
+        sleep(Duration::from_millis(500)).await;
+        let now = fleetmesh_decide::Clock::now(&r.clock);
+        let cell = r.world.vehicles().into_iter().find(|c| c.uid == 8).expect("8");
+        cell.write(|v| {
+            v.armed = false;
+            v.mode = Some("AUTO".into());
+        });
+        let away = r.d.landed_away_now(&fleetmesh_decide::Uid::new("8"), None, now);
+        assert_eq!(away, version >= fleetmesh_decide::LANDED_AWAY_ANY_SINCE, "rules {version}");
+        let opts = replay::ReplayOptions { rules: replay::RulesAccepted::AtLeast(version), ..replay::ReplayOptions::default() };
+        let report = replay::replay_str_with(&r.log.text(), &opts).expect("log parses");
+        assert!(report.ok(), "rules {version}: replay mismatches: {:?}", report.mismatches);
+    }
+}

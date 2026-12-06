@@ -77,6 +77,11 @@ impl Decision {
 /// it lifts itself, s.
 pub const VIS_CLEAR_S: i64 = 120;
 
+/// Rules 30 ([`fleetmesh_decide::LANDED_AWAY_ANY_SINCE`]): how far beyond a hub's radius a vehicle
+/// on the ground is still at the hub, m: the measures' `NEAR_HUB_M` (eval/measure/harm.py), so the
+/// bridge and the measures call the same landings away.
+pub const AT_HUB_MARGIN_M: f64 = 30.0;
+
 /// Rules 29: how long an order for a hub its weather keeps on the ground waits for the weather
 /// before it is declined, s: ten minutes, about as long as an on-demand service shows an order
 /// "delayed" before telling the customer it cannot be served (a judgement; no published figure).
@@ -435,10 +440,14 @@ impl Decision {
             let r28 = self.rules.down_evidence();
             let own_state = self.rules.landed_state();
             let wall = crate::clock::wall();
-            let (pos, known, airborne, flying, landing, damaged) = cell.read(|v| {
+            let (pos, known, airborne, flying, landing, damaged, armed) = cell.read(|v| {
                 (v.pos, v.alt_rel.is_some(), up_for_landings(v, own_state, wall), v.kind.is_some_and(|k| k.flying()),
-                 v.mode.as_deref().is_some_and(|m| m.eq_ignore_ascii_case("LAND")), v.damage.is_some_and(|d| d.mobility) || (r28 && v.emergency_since.is_some()))
+                 v.mode.as_deref().is_some_and(|m| m.eq_ignore_ascii_case("LAND")), v.damage.is_some_and(|d| d.mobility) || (r28 && v.emergency_since.is_some()),
+                 v.armed)
             });
+            // rules 30: one disarmed off a hub is down there whatever its mode (a failsafe that
+            // landed it may have been followed by an order as it touched down)
+            let landing = landing || (self.rules.landed_away_any() && !armed);
             let Some((lat, lon)) = pos else { continue };
             // one the person sent on from there waits no more once it has flown
             if airborne {
@@ -454,7 +463,7 @@ impl Decision {
                 continue;
             }
             let at = LonLat::new(lon, lat);
-            let hub = self.places.hubs.values().find(|h| haversine_m(at, h.at()) <= h.radius_m * 1.5 + 30.0).map(|h| h.id.clone());
+            let hub = self.landing_hub(at);
             // still where it landed (waiting for the person, or sent on and not yet flown)
             let waiting = {
                 let rt = self.rt();
@@ -473,6 +482,18 @@ impl Decision {
                 _ => {}
             }
         }
+    }
+
+    /// The hub whose landing zone `at` lies in, for a landing: from rules 30
+    /// ([`fleetmesh_decide::LANDED_AWAY_ANY_SINCE`]) within its radius and [`AT_HUB_MARGIN_M`], the
+    /// measures' own bound; before, within 1.5 times its radius and 30 m.
+    pub(super) fn landing_hub(&self, at: LonLat) -> Option<String> {
+        let one = self.rules.landed_away_any();
+        self.places
+            .hubs
+            .values()
+            .find(|h| haversine_m(at, h.at()) <= if one { h.radius_m + AT_HUB_MARGIN_M } else { h.radius_m * 1.5 + 30.0 })
+            .map(|h| h.id.clone())
     }
 
     /// Rules 26: a vehicle that waited away from a hub is at one again (a crew brought it back): it
@@ -1109,7 +1130,9 @@ impl Decision {
         let r28 = self.rules.landed_state();
         let wall = crate::clock::wall();
         let (pos, known, airborne, flying, landing) = cell.read(|v| {
-            (v.pos, v.alt_rel.is_some(), up_for_landings(v, r28, wall), v.kind.is_some_and(|k| k.flying()), v.mode.as_deref().is_some_and(|m| m.eq_ignore_ascii_case("LAND")))
+            (v.pos, v.alt_rel.is_some(), up_for_landings(v, r28, wall), v.kind.is_some_and(|k| k.flying()),
+             // rules 30: or disarmed, whatever its mode
+             v.mode.as_deref().is_some_and(|m| m.eq_ignore_ascii_case("LAND")) || (self.rules.landed_away_any() && !v.armed))
         });
         let Some((lat, lon)) = pos else { return false };
         // the person sent it on from there: it waits no more until it has flown again
@@ -1125,9 +1148,8 @@ impl Decision {
             return false;
         }
         let at = LonLat::new(lon, lat);
-        // away from a hub: outside its landing zone (with the margin a swap allows), wherever the
-        // hub's wider catchment reaches
-        if self.places.hubs.values().any(|h| haversine_m(at, h.at()) <= h.radius_m * 1.5 + 30.0) {
+        // away from a hub: outside its landing zone, wherever the hub's wider catchment reaches
+        if self.landing_hub(at).is_some() {
             return false;
         }
         {

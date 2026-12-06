@@ -1138,3 +1138,13 @@ wait and `energy_lead_s`: two to three minutes of hover out), saying how long it
 a landing at a free pad (the card's advice) can still be ordered. The air-wait watch (rules 28)
 still leaves arrival holds to the queue's own energy logic, which acts sooner than it would (energy
 first at the wait and two minutes, a divert at two turns, against the watch's two minutes alone).
+
+**A vehicle down off a hub is landed away, by one bound** (`LANDED_AWAY_ANY_SINCE`). The bridge
+raised `landed_away` only for an aircraft in LAND mode or with a parcel aboard: one its failsafe
+set down and an order then reached as it touched down sat disarmed in AUTO, empty and unseen
+(harbour-city-day seed 21, careful with the fake officer: DRONE 14, 53 minutes). And it called a
+landing within 1.5 times a hub's radius and 30 m "at the hub" where the measures' bound is the
+radius and 30 m. Now any flying vehicle disarmed on the ground off every hub's landing zone (its
+radius and `AT_HUB_MARGIN_M`, 30 m, the measures' `NEAR_HUB_M`), and not at a drop zone, is landed
+away, and a battery failsafe's return is over only within that zone. From measure-14 the measures
+charge no crew for a failsafe landing within it (the hub's handlers bring it in).

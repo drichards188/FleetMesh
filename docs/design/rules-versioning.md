@@ -313,7 +313,8 @@ ours holding still at the height this aircraft sets off from (its climb-out's st
 the steps judge it at; the engine's. `ENERGY_OVER_MARGINAL_SINCE`: an aircraft energy first is not
 held by the marginal band of one of ours holding still; the engine's (both replayed from the
 logged traffic facts). `HOLD_ENERGY_EARLY_SINCE`: a holder short of energy is told of as it goes
-energy first; the bridge's.
+energy first; the bridge's. `LANDED_AWAY_ANY_SINCE`: any flying vehicle disarmed off every hub's
+landing zone (its radius and 30 m, the measures' bound) is landed away; the bridge's.
 
 Replay
 flags a log whose version is older than a
