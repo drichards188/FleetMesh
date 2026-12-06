@@ -271,6 +271,8 @@ holding a place in a hub's queue passes over the aircraft holding for that hub b
 engine's. `STALE_FACTS_WAIT_SINCE`: a delivery refused only for facts too old to
 judge is proposed again, not a try; the bridge's. `CLOSURE_CLEARS_HUBS_SINCE`: the closure offered round a
 downed vehicle leaves the geofence buffer and 20 m clear of every hub's landing zone; the bridge's.
+`NOGO_BUFFER_PLAN_SINCE`: a leg passing within the geofence's buffer of a no-go area is planned
+round it, as one crossing it is; the engine's (replayed from the logged plan inputs).
 Replay
 flags a log whose version is older than a
 marker it contains (an event that

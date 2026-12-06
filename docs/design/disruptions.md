@@ -910,6 +910,13 @@ downed drone by hub-marina failed 16 parcels. The offer now leaves the aircraft 
 (`CLOSURE_HUB_MARGIN_M`, a judgement) clear of every hub's landing zone, and is not offered if that
 leaves less than 50 m.
 
+**A leg that grazes a no-go is planned round it** (`NOGO_BUFFER_PLAN_SINCE`). The planner
+(rules 22) routed a leg only when it entered a no-go area, while the geofence rule refuses one that
+comes within its buffer (30 m for an aircraft, plus the fix's accuracy): a delivery whose straight
+leg grazed a person's closure was refused, a final refusal, and its parcel failed (harbour-city-day
+seed 21, the careful person: 9 parcels, "leg 1 comes within 33 m of no-go closure-3 (251 m along
+it)"). Such a leg is now planned too, its end excepted (a drop within the buffer no route helps).
+
 **Our own drone in a link gap is not traffic** (`OWN_IN_GAPS_SINCE`; the audit's B1, the "ghost"
 non-cooperative tracks). The cause was the bridge's: the tracker drops sensors' detections of our
 own vehicles against where the bridge knows them, if that is under five seconds old, and in a

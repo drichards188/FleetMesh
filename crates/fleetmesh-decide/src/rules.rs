@@ -949,6 +949,15 @@ pub const STALE_FACTS_WAIT_SINCE: u32 = 28;
 /// landing zone. The bridge's (what a card offers).
 pub const CLOSURE_CLEARS_HUBS_SINCE: u32 = 28;
 
+/// Rules 28: a leg passing within the geofence's buffer of a no-go area is planned round it, as one
+/// crossing it is. The planner (rules 22) routed a leg only when it entered a no-go area, while the
+/// geofence rule refuses one that comes within its buffer (30 m for an aircraft, plus the fix's
+/// accuracy): a delivery whose straight leg grazed a person's closure was refused, a final refusal,
+/// and its parcel failed (harbour-city-day seed 21, careful person: 9 parcels, "leg 1 comes within
+/// 33 m of no-go closure-3 (251 m along it)"). From rules 28 such a leg is planned too, its end
+/// excepted (a drop within the buffer no route can help). The engine's.
+pub const NOGO_BUFFER_PLAN_SINCE: u32 = 28;
+
 /// Rules 28: how far from the order's points a visibility sample still counts, m: the weather
 /// grid's spacing (sim/scenarios' `[terrain]`, about a kilometre), so the cell an order crosses is
 /// read and no other.
@@ -1302,6 +1311,12 @@ impl RulesConfig {
     /// ([`CLOSURE_CLEARS_HUBS_SINCE`]).
     pub fn closure_clears_hubs(&self) -> bool {
         self.at_least(CLOSURE_CLEARS_HUBS_SINCE)
+    }
+
+    /// Rules 28: whether a leg grazing a no-go within the geofence's buffer is planned round it
+    /// ([`NOGO_BUFFER_PLAN_SINCE`]).
+    pub fn nogo_buffer_plan(&self) -> bool {
+        self.at_least(NOGO_BUFFER_PLAN_SINCE)
     }
 }
 

@@ -453,6 +453,32 @@ fn met(leg: &RouteLeg, need: Option<&str>, world: &WorldSnapshot, oracle: &dyn T
     None
 }
 
+/// Rules 28 ([`crate::rules::NOGO_BUFFER_PLAN_SINCE`]): the first no-go area a straight leg passes
+/// within `buffer_m` of without entering it (one whose end is that near is not: no route helps).
+fn near_no_go(leg: &RouteLeg, world: &WorldSnapshot, buffer_m: f64) -> Option<String> {
+    let areas = world.areas.as_ref()?;
+    let len = haversine_m(leg.from, leg.to);
+    let n = ((len / NEAR_STEP_M).ceil() as usize).max(1);
+    let (e, nn) = enu(leg.from, leg.to);
+    for a in areas.no_go() {
+        if a.contains(leg.to) || boundary_distance(leg.to, a) < buffer_m {
+            continue;
+        }
+        let close = (0..=n).map(|i| offset(leg.from, e * i as f64 / n as f64, nn * i as f64 / n as f64)).any(|p| a.contains(p) || boundary_distance(p, a) < buffer_m);
+        if close {
+            return Some(format!("within {buffer_m:.0} m of no-go {}", a.id));
+        }
+    }
+    None
+}
+
+/// Rules 28: how often a leg is sampled for a no-go within the geofence's buffer, m.
+const NEAR_STEP_M: f64 = 10.0;
+
+/// Rules 28: what a leg keeps from a no-go beyond the geofence's buffer before it is planned, m
+/// (the fix's accuracy the rule adds to the buffer, a judgement).
+const NEAR_MARGIN_M: f64 = 10.0;
+
 /// The legs of `spec`'s vehicles a plan may route: a vehicle's transit and, for a patrol, its
 /// legs, each with what it met and the surface it keeps to.
 #[allow(clippy::type_complexity)]
@@ -493,7 +519,12 @@ fn needing(spec: &IntentSpec, world: &WorldSnapshot, oracle: &dyn TerrainOracle,
             }
             // rules 13: an aircraft's leg goes round ours holding on it too
             let held = if leg.name.starts_with(crate::route::LegKind::Transit.as_str()) { holders(leg.from, leg.to, uid, world, cfg) } else { Vec::new() };
-            match met(&leg, need, world, oracle) {
+            // rules 28: a leg that grazes a no-go within the geofence's buffer is planned too
+            let near = || {
+                let domain = v.platform.as_ref().map(|p| p.domain)?;
+                cfg.nogo_buffer_plan().then(|| near_no_go(&leg, world, cfg.delivery_rules().geofence.buffer_m.get(domain) + NEAR_MARGIN_M)).flatten()
+            };
+            match met(&leg, need, world, oracle).or_else(near) {
                 Some(m) => out.push((uid.clone(), leg, m, need, held)),
                 None if !held.is_empty() => out.push((uid.clone(), leg, fleet_met(&held), need, held)),
                 None => {}

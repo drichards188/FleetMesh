@@ -4336,3 +4336,41 @@ fn a_rules_19_cross_check_replays_and_given_an_older_header_is_found() {
     let rep = fleetmesh_decide::replay::replay_with(&events, &opts);
     assert!(rep.mismatches.iter().any(|m| m.what.contains("rules markers") && m.logged.contains("delivery.nav.dr_offset_m")), "{:?}", rep.mismatches);
 }
+
+/// Rules 28 (NOGO_BUFFER_PLAN_SINCE): a delivery's straight leg that passes within the geofence's
+/// buffer of a no-go square, without entering it, is planned round it and passes; under rules 27
+/// it was not planned, and the geofence refused it.
+#[test]
+fn rules_28_a_leg_grazing_a_no_go_within_the_buffer_is_planned_round_it() {
+    let (a, b) = (hub(), places().drop_zones["dz-harbour-17"].at());
+    let (e, n) = fleetmesh_decide::geo::enu(a, b);
+    let len = e.hypot(n);
+    let (pe, pn) = (-n / len, e / len);
+    let m = mid();
+    let half = 0.0015;
+    // slide the square towards the leg until the leg passes 15 to 25 m from it, outside it
+    let mut found = None;
+    for step in 0..400 {
+        let off = 400.0 - step as f64;
+        let c = fleetmesh_decide::geo::offset(m, pe * off, pn * off);
+        let set = areas_from(&format!("{OPS},{}", square("closure-9", "no_go", "", c.lon, c.lat, half)));
+        let area = set.no_go().next().expect("the square").clone();
+        let near = (0..=200)
+            .map(|i| fleetmesh_decide::geo::offset(a, e * i as f64 / 200.0, n * i as f64 / 200.0))
+            .map(|p| if area.contains(p) { 0.0 } else { fleetmesh_decide::geo::boundary_distance(p, &area) })
+            .fold(f64::INFINITY, f64::min);
+        if near < 25.0 {
+            assert!(near > 5.0, "{near}");
+            found = Some(set);
+            break;
+        }
+    }
+    let mut w = world();
+    w.areas = Some(found.expect("a placement 15 to 25 m off the leg"));
+    let sea = island(east_north(0.0, -50_000.0), 10.0);
+    let (_, old) = decided(deliver(), &w, &sea, &under(fleetmesh_decide::NOGO_BUFFER_PLAN_SINCE - 1));
+    expect(&old, RuleId::Geofence, Outcome::Fail, Some("GEOFENCE_NO_GO"));
+    let (now, rs) = decided(deliver(), &w, &sea, &cfg());
+    assert!(!planned_legs(&now).is_empty(), "the leg is planned");
+    expect_pass(&rs, RuleId::Geofence);
+}
