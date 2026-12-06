@@ -47,6 +47,11 @@ definition:
   officer was on the run, what it handled, turned down and escalated, the advice it gave, what was
   released untriaged, and of the important calls it had in hand those answered in time. On
   harbour-city-day seed 21 the settle-all officer had 5 calls in hand and none answered.
+- **A reserve breach mostly ends in a forced landing, and a weak pack's at the real rate**
+  (section 8.6): checking the degenerate officers against the honest one found the honest run
+  charged $1,310 for one pack a weak-pack hazard drawn 130 times its rate had drained, priced as a
+  fall. A breach is now priced as a crew's retrieval, `reserve_fall_share` (0.1, 0.02 to 0.5, a
+  judgement) of it as a fall, divided by the compression of a pack hazard that struck the vehicle.
 - **A grounding is priced by what it needed** (section 8.6, sim/costs.toml [aground]): a tow only
   when one was needed (the world logged one, or the boat was still aground at the end; hard, three
   times a soft one, past 6 hours), the hull's share of capital growing an hour aground from 1% (at
@@ -2102,18 +2107,25 @@ judgements with low, central and high) stand for what it leaves out:
   contact within `SEP_IN_CONTACT_S` (300 s) is priced as the contact;
 - a **reserve breached** (section 4): a pack whose true charge went below its reserve while
   airborne, its vehicle not down within `DOWN_AFTER_RESERVE_S` (1,800 s) after (a down is priced
-  as itself): one aircraft, falling where it flew lowest, with the chance a real pack held less
-  than the model by more than the least charge it flew at (`min_air_pct`, recorded on each breach
-  from measure-15), the shortfall half-normal with `reserve_sigma_pct` 5% of capacity (3 to 10).
-  So a pack flown to 20% risks about 3 in 100,000, to 10% about 2 in 100, to 5% about 16 in 100.
+  as itself): one aircraft, with the chance a real pack held less than the model by more than the
+  least charge it flew at (`min_air_pct`, recorded on each breach from measure-15), the shortfall
+  half-normal with `reserve_sigma_pct` 5% of capacity (3 to 10). So a pack flown to 20% risks
+  about 3 in 100,000, to 10% about 2 in 100, to 5% about 16 in 100. A pack that runs short mostly
+  trips its voltage failsafe and lands where it is (a crew's retrieval, `[landed_away] crew_h`);
+  `reserve_fall_share`, 0.1 (0.02 to 0.5), collapse in the air and fall where it flew lowest. A
+  pack a pack hazard struck (a weak pack drawn `compress` times its rate, the latest strike on the
+  vehicle by then) is priced divided by that compression, as its down would be.
 
 `by_kind` gives each kind's events priced, those left to another line (`not_priced_here`), its
 probability, and its dollars at each level (`usd_range`), each event with its place, probability
 and the loss it risked. The line (`near_misses`) is a judged line: the sensitivity halves and
 doubles it with the others. On harbour-city-day seed 21 the careful arm's three losses of separation
-near a hub cost $628 and its eight reserve breaches $2,037 (one pack flown to 6.7%: $1,359), so its
-bottom line falls from $288 to below zero; the measure says those margins were thin, from figures
-that are judgements.
+near a hub cost $628 and its eight reserve breaches $209, so its bottom line falls from $288 to
+-$535; the measure says those margins were thin, from figures that are judgements. Priced as a
+fall at the drawn rate, the breaches were $2,037, and the honest officer's run on that seed was
+charged $1,310 for one pack, flown to 6.8%, that a weak-pack hazard drawn 130 times its rate had
+struck: that is why a reserve's loss is mostly a forced landing, and a compressed pack hazard's
+breach is at the real rate.
 
 **Regulatory (`risk.incursions`).** Each vehicle airborne inside a restriction the scenario publishes
 (events.toml `[[fault]]` with a `restriction` effect and a `circle`), from `at_s` + `notice_s` for

@@ -132,6 +132,12 @@ def test_margins_flown_thin_are_priced_as_the_loss_they_risked():
     assert k["reserve"]["events"] == 1 and k["reserve"]["not_priced_here"] == 2
     # flown down to 10%: the chance a real pack held 10 points less, half-normal with sigma 5: about 0.023
     assert k["reserve"]["rows"][0]["probability"] == pytest.approx(0.0228, abs=0.0005)
+    # and it mostly lands where it is (a crew's retrieval), a tenth falling
+    crew = 1.25 * costs["hub"]["handler_wage_usd_per_h"] * costs["operator"]["loaded_factor"]
+    assert k["reserve"]["usd"] == pytest.approx(0.02275 * (0.1 * fall + 0.9 * crew), rel=0.02)
+    # a pack weakened by a hazard drawn 130 times its rate: at the real rate
+    weak = near_misses(tr, costs, where, 100.0, {"6": [(10.0, 130.0)]})
+    assert weak["by_kind"]["reserve"]["usd"] == pytest.approx(k["reserve"]["usd"] / 130.0, rel=0.02)
     assert k["reserve"]["usd_range"]["low"] < k["reserve"]["usd"] < k["reserve"]["usd_range"]["high"]
     assert nm["usd"] == pytest.approx(sum(x["usd"] for x in k.values()), abs=0.05)
 

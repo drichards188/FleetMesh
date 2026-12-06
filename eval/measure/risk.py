@@ -490,15 +490,33 @@ SEP_IN_CONTACT_S = 300.0     # a loss of separation that became a contact is pri
 DOWN_AFTER_RESERVE_S = 1800.0  # a breach whose vehicle came down after it: the down is priced instead
 
 
+PACK_HAZARDS = ("battery_gap",)   # a strike that leaves a pack weaker than its gauge
+
+
+def pack_strikes_of(m: Model) -> dict[str, list[tuple[float, float]]]:
+    """Each vehicle's strikes of a pack hazard (PACK_HAZARDS), (t, its hazard's compress), in time
+    order."""
+    out: dict[str, list[tuple[float, float]]] = defaultdict(list)
+    for d in sorted(m.disruptions, key=lambda d: d["t"]):
+        data = d.get("data") or {}
+        if d.get("uid") is None or data.get("type") not in PACK_HAZARDS or data.get("phase") not in (None, "strike"):
+            continue
+        hz = data.get("hazard") if isinstance(data.get("hazard"), dict) else {}
+        out[str(d["uid"])].append((float(d["t"]), float(hz.get("compress") or 1.0)))
+    return dict(out)
+
+
 def near_misses(tr: dict[str, Any] | None, costs: dict[str, Any], where: Places,
-                schedule_per_hour: float | None) -> dict[str, Any]:
+                schedule_per_hour: float | None,
+                pack_strikes: dict[str, list[tuple[float, float]]] | None = None) -> dict[str, Any]:
     """measure-15: each margin flown thin that did not end in a loss in the run, priced as the loss
     it risked (sim/costs.toml [near_miss]): P(loss | the event), at each level of its range, x what
     the loss costs, the vehicles it would bring down falling where it was (`airframe_per_strike`,
     `harm_per_strike` and the pause near people). A contact proxy risks both aircraft; a loss of
     separation both (one that became a contact within SEP_IN_CONTACT_S is priced as the contact); a
     pack below its reserve in the air the one (one that came down within DOWN_AFTER_RESERVE_S is
-    priced as its down)."""
+    priced as its down), divided by the compression of a pack hazard that struck it (`pack_strikes`,
+    the latest strike by then): a weak pack drawn 130 times its rate breaches as often."""
     nm = costs.get("near_miss") or {}
     if not tr or not tr.get("available"):
         return {"available": False, "reason": "no truth samples", "usd": 0.0}
@@ -515,6 +533,11 @@ def near_misses(tr: dict[str, Any] | None, costs: dict[str, Any], where: Places,
             down_at[str(d.get("uid"))].append(float(d.get("t") or 0.0))
     out: dict[str, Any] = {"available": True, "by_kind": {}, "usd_range": {lv: 0.0 for lv in PAUSE_LEVELS}}
     sigma = nm.get("reserve_sigma_pct") or {}
+    # a crew's retrieval of a vehicle landed away ([landed_away] crew_h at the hub's loaded wage)
+    wage = _num((costs.get("hub") or {}).get("handler_wage_usd_per_h"))
+    loaded = _num((costs.get("operator") or {}).get("loaded_factor"))
+    crew_h = _num((costs.get("landed_away") or {}).get("crew_h"))
+    landed_away_usd = crew_h * wage * loaded if None not in (crew_h, wage, loaded) else 0.0
 
     def reserve_p(e: dict[str, Any], lv: str) -> float:
         """P(a real pack runs out | the least true charge it flew at): the chance the real pack held
@@ -548,11 +571,25 @@ def near_misses(tr: dict[str, Any] | None, costs: dict[str, Any], where: Places,
                     (harm_per_strike(costs, "fall", cls) or 0.0)
             pause_lv = {lv: (pause_per_event(costs, schedule_per_hour, kind="fall", cls=cls, level=lv) or 0.0)
                         for lv in PAUSE_LEVELS}
+            if kind == "reserve":
+                # a pack that runs short mostly trips its voltage failsafe and lands where it is (a
+                # crew fetches it); `reserve_fall_share` of them collapse in the air and fall
+                fs = _num(nm.get("reserve_fall_share"))
+                fs = 1.0 if fs is None else fs
+                loss = fs * loss + (1.0 - fs) * landed_away_usd
+                pause_lv = {lv: fs * x for lv, x in pause_lv.items()}
             p_lv = {lv: (reserve_p(e, lv) if kind == "reserve" else
                          float(_num(prob.get(lv)) or _num(prob.get("central")) or 0.0)) for lv in PAUSE_LEVELS}
-            usd = {lv: p_lv[lv] * (loss + pause_lv["central"]) for lv in PAUSE_LEVELS}
+            # a pack drained by a compressed hazard (a weak pack drawn `compress` times its rate)
+            # breached its reserve as often as that hazard was drawn: at the real rate, as its down
+            # would be (realised), divided by the compression
+            comp = 1.0
+            if kind == "reserve":
+                st = [c for x, c in (pack_strikes or {}).get(str(e.get("uid")), []) if x <= t + DOWN_AFTER_RESERVE_S]
+                comp = st[-1] if st else 1.0
+            usd = {lv: p_lv[lv] * (loss + pause_lv["central"]) / comp for lv in PAUSE_LEVELS}
             rows.append({"t_s": round(t, 1), "uids": e.get("uids") or [e.get("uid")], "place": cls,
-                         "probability": round(p_lv["central"], 6),
+                         "probability": round(p_lv["central"], 6), **({"compress": comp} if comp > 1.0 else {}),
                          **({"min_air_pct": e.get("min_air_pct")} if kind == "reserve" else {}),
                          "loss_usd": round(loss + pause_lv["central"], 2), "usd": round(usd["central"], 2),
                          "usd_low": round(usd["low"], 2), "usd_high": round(usd["high"], 2)})
@@ -674,7 +711,7 @@ def compute_risk(m: Model, run: dict[str, Any], truth: list[dict[str, Any]], val
     priced = set(exp.get("priced_by_exposure") or [])
     real = realised(cost.get("losses") or {}, costs, where, priced, sched_ph, regime)
     inc = incursions(m, truth, sd, costs, platforms)
-    near = near_misses(tr, costs, where, sched_ph)
+    near = near_misses(tr, costs, where, sched_ph, pack_strikes_of(m))
     adj = compression_adjustment(shortfall, regime)
     others = cost.get("other_losses") or {}
     earned = _num(value.get("value_earned_usd")) if value.get("available") else None

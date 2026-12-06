@@ -329,10 +329,15 @@ hours_per_day = 11.0
 #   battery-gap hazard the world draws), the shortfall half-normal with `reserve_sigma_pct` of
 #   capacity, a judgement, 5 (3 to 10): a state-of-charge estimate is commonly specified within a
 #   few percent (S, low). So a pack flown down to 20% risks about 3 in 100,000, to 10% about 2 in
-#   100, to 5% about 16 in 100. It falls where it was at its lowest.
+#   100, to 5% about 16 in 100. A pack that runs short mostly trips its voltage failsafe and lands
+#   where it is (a crew fetches it, as [landed_away]); `reserve_fall_share` of them collapse in the
+#   air and fall where it was at its lowest: a judgement, 0.1 (range 0.02 to 0.5). A pack drained
+#   by a compressed hazard (a weak pack drawn 130 times its rate) is priced divided by that
+#   compression, as its down would be.
 contact_probability = { low = 0.006, central = 0.1, high = 0.5 }
 separation_probability = { low = 0.0001, central = 0.001, high = 0.01 }
 reserve_sigma_pct = { low = 3.0, central = 5.0, high = 10.0 }
+reserve_fall_share = 0.1
 
 [regulatory]
 # A flight into an active restriction (a pop-up restriction the scenario publishes, in force from
