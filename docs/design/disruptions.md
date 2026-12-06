@@ -57,7 +57,7 @@ links and GNSS) and gains four:
 id = "drone-motor-loss"
 platforms = ["delivery_drone"]
 per = "flight_hour"          # flight_hour | flight | delivery | vehicle_hour | km
-rate = 3.0e-4                # Manna 2020-23: 2 accidents in 5,972 h (AAIU; derived, low)
+rate = 1.7e-4                # Manna 2020-23: 1 propulsion loss in 5,972 h (AAIU; derived, low)
 effect = { vehicle = "motor_loss" }   # the vehicle terminates its flight on its own
 source = "AAIU 2024-011"
 
