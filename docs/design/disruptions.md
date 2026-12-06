@@ -1186,3 +1186,27 @@ of the risk matrix's marginal band, does not load, and replay flags a rules 31 l
 A kind raised below its severity as a notice (a parcel at risk no courier can save, an order
 nothing confirmed whose vehicle is only silent) may still be the officer's there; at or above it,
 it goes to the person at once with the officer's advice after.
+
+**A carrier is stood down on evidence about it, and its vehicles come in**
+(`CARRIER_EVIDENCE_SINCE`). Rules 28 offered a bounded stand-down of a release or batch after any
+single fault down, and the pull of a pack batch on any single weak pack. On a day whose motor
+losses and weak packs are independent draws, the careful person stood down sound aircraft for
+them; the bounded stand-down recalled nothing, and while it was in force the card hid the wider one,
+so a batch-mate already flying came down after the person had acted. Now the card offers a stand-down
+of the carrier only where something points at it: a second event of the same carrier within
+`widen_within_s` (another vehicle carrying it down for a fault whose cause is evidence about it, or
+for a pack batch another pack read low for its gauge or a down on one), or a known defect notice
+naming it (a manufacturer's bulletin or recall, `suspect = "batch"` and the like in the fleet file's
+unit). Its `why` says which. It recalls those of the carrier in the air to the nearest open hub with
+what they carry, each inspected there before it flies again, and one in force hides it only where it
+covers the same vehicles and recalls too. An isolated fault offers none: the crew recovers that
+vehicle. A single weak pack offers that vehicle in for a pack from outside its batch.
+
+**A pack pulled is replaced by a pack from outside its batch** (`PACK_SWAP_SINCE`). A pull of a
+pack batch ended, as any stand-down, with the airframe inspection and power-cycle, and each vehicle
+flew again on a pack of the same batch, as weak as before. Now the crew fits a vehicle stood down for
+its pack batch, or whose own pack read low for its gauge, a charged pack from outside the batch from
+its hub's stock, in the hub's swap time (the airframe is inspected too where the stand-down was for
+its release or batch), and only then is it released; the pack taken out stays off charge. A hub with
+no charged pack keeps it stood down until one is ready, said once (`inspection` with phase
+`waits`). Its `inspection` events carry `pack_swap`.

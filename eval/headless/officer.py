@@ -58,7 +58,8 @@ policy's notices, look up the parcel before settling a failed delivery and escal
 medical one, turn down only for the policy's codes and never an urgent parcel or a last try,
 soonest deadline first, one play per pattern from its table, the controls its rule table names on
 decision alerts (a closure only where a vehicle struck something, the stand-down its card offers
-for a fault, the pack batch for a pack, a recalling ground stop for the gusts).
+where the evidence points at a carrier and "an isolated fault" where it offers none (rules 31), a
+weak pack out of service, a recalling ground stop for the gusts).
 
 The run's group is the arm with the officer named (`label`): `ai+officer`, `silent+officer`,
 `approve-all+fake-officer`; run.json's `arm` is that label (eval/measure groups by variant and
@@ -197,8 +198,11 @@ FAKE_ALERT_RULES: tuple[dict, ...] = (
     # lifted by the gusts), never its release's or batch's stand-down. 2026-12-07: a closure only
     # where it struck something (what it struck is still there); a failure of the aircraft leaves no
     # hazard in the air, and the crew recovering it keeps people clear on the ground
+    # rules 31: a carrier's stand-down only where the card offers it (a second event, or a defect
+    # notice); `none` is the line when it offers none of the rule's controls (an isolated fault)
     {"kinds": ("vehicle_down",), "causes": ("pack",), "controls": ("stand_down_pack_batch",),
-     "line": "Pull its pack batch: its pack was low when it came down"},
+     "line": "Pull its pack batch: its pack was low when it came down, and not the only one",
+     "none": "Recover it: its pack failed it; no other pack of its batch points at the batch yet"},
     {"kinds": ("vehicle_down",), "causes": ("weather",), "controls": ("ground_stop",),
      "line": "Bring the hub's drones home until the gusts drop: the weather's, not a fault"},
     # 2026-12-06: one that came down while its hub's gusts were past the soft limit is the weather's
@@ -207,7 +211,8 @@ FAKE_ALERT_RULES: tuple[dict, ...] = (
      "body": {"ground_stop": {"recall": True, "lift": "codes", "codes": ["WX_GUST_LIMIT_MARGINAL"]}},
      "line": "Stop the hub, drones home: it came down in gusts, not its release's fault"},
     {"kinds": ("vehicle_down",), "controls": ("stand_down_release", "stand_down_batch"),
-     "line": "Take the inspection its card offers: the others of its release or batch may share the fault"},
+     "line": "Stand down what the card offers: a second event points at its release or batch",
+     "none": "Recover and inspect it: an isolated fault, no common carrier in evidence"},
     # 2026-12-07: the couriers only once the weather has stood as long as one takes (a courier is
     # slow: the card says about how long); the fake does not come back to recommend them later
     {"kinds": ("hub_weather",), "controls": ("ground_stop",),
@@ -216,8 +221,8 @@ FAKE_ALERT_RULES: tuple[dict, ...] = (
      "line": "Move the hub's parcels and drones: its estimate is longer than its packs last"},
     {"kinds": ("hub_outage",), "controls": (),
      "line": "Keep flying on the packs it has: back soon by its own estimate"},
-    {"kinds": ("pack_suspect",), "controls": ("stand_down_pack_batch", "stand_down_vehicle"),
-     "line": "Pull the pack batch: the others may hold less than their gauges say"},
+    {"kinds": ("pack_suspect",), "controls": ("stand_down_pack_batch|stand_down_vehicle",),
+     "line": "Take its pack out of service: the batch where another points at it, else this one in"},
     {"kinds": ("restriction_ahead",), "controls": ("deliver|home",),
      "line": "Send it round, its new way planned clear of the area; home if its drop is inside it"},
     {"kinds": ("landed_away",), "causes": ("battery",), "controls": ("hold",),
@@ -306,6 +311,9 @@ def fake_alert_advice(alert: dict, gusty: set[str] | frozenset[str] = frozenset(
     # each a control id, or alternatives `a|b`: the first of them the alert offers
     picks = [next((x for x in c.split("|") if x in offered), None) for c in r["controls"]]
     taken = [offered[c] for c in picks if c is not None]
+    if not taken and r.get("none"):
+        # rules 31: the card offers none of them (an isolated fault): say so, recommend nothing
+        return [], f"{r['none']} (fake officer)"
     # a rule's own reading of a control's body (a ground stop that recalls, lifted by the gusts)
     extra = r.get("body") or {}
     taken = [{**c, "body": {**(c.get("body") or {}), **extra[str(c.get("id"))]}} if str(c.get("id")) in extra else c

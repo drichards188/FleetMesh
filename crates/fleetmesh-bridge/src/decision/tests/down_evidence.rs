@@ -13,12 +13,30 @@ fn delivery_events(r: &Rig, kind: &str) -> Vec<serde_json::Value> {
         .collect()
 }
 
+/// A log of older rules replayed under its own.
+fn replays_under(r: &Rig, version: u32) {
+    let opts = replay::ReplayOptions { rules: replay::RulesAccepted::AtLeast(version), ..replay::ReplayOptions::default() };
+    let report = replay::replay_str_with(&r.log.text(), &opts).expect("log parses");
+    assert!(report.ok(), "rules {version}: replay mismatches: {:?}", report.mismatches);
+}
+
+/// Rules 28: a vehicle its pack brought down is said so, and (to rules 30) offered its pack batch's
+/// stand-down; from rules 31 only where the evidence points at the batch (here a known defect
+/// notice), never for a single weak pack alone.
 #[tokio::test(start_paused = true)]
 async fn a_vehicle_its_pack_brought_down_is_said_so_and_offered_its_pack_batch_stand_down() {
-    let r = rig();
+    for (version, suspect) in [(fleetmesh_decide::CARRIER_EVIDENCE_SINCE - 1, false), (fleetmesh_decide::CARRIER_EVIDENCE_SINCE, false), (fleetmesh_decide::CARRIER_EVIDENCE_SINCE, true)] {
+        pack_down(version, suspect).await;
+    }
+}
+
+async fn pack_down(version: u32, suspect: bool) {
+    let r = super::lost_link::rig_rules(version);
     r.vehicle(7, Firmware::Copter, "delivery_drone", (LAT, LON));
     sleep(Duration::from_millis(500)).await;
-    r.world.manifest().extras.insert(7, crate::world::ManifestExtra { release: Some("4.6.0".into()), batch: Some("A-1".into()), pack_batch: Some("PB-0611".into()) });
+    let suspect = if suspect { vec!["pack_batch".to_string()] } else { Vec::new() };
+    let offered = version < fleetmesh_decide::CARRIER_EVIDENCE_SINCE || !suspect.is_empty();
+    r.world.manifest().extras.insert(7, crate::world::ManifestExtra { release: Some("4.6.0".into()), batch: Some("A-1".into()), pack_batch: Some("PB-0611".into()), suspect });
     let cell = r.world.vehicles().into_iter().find(|c| c.uid == 7).expect("7");
     cell.write(|v| {
         v.battery_failsafe = Some(1.0);
@@ -33,9 +51,9 @@ async fn a_vehicle_its_pack_brought_down_is_said_so_and_offered_its_pack_batch_s
     assert_eq!(card["cause"], "pack", "the field agrees with the words: {card}");
     assert!(card["detail"].as_str().is_some_and(|d| d.contains("its pack was low")), "{card}");
     let controls: Vec<String> = card["controls"].as_array().into_iter().flatten().filter_map(|c| c["id"].as_str().map(str::to_string)).collect();
-    assert!(controls.contains(&"stand_down_pack_batch".to_string()), "{controls:?}");
+    assert_eq!(controls.contains(&"stand_down_pack_batch".to_string()), offered, "rules {version}: {controls:?}");
     assert!(!controls.iter().any(|c| c == "stand_down_release" || c == "stand_down_batch"), "not the airframe's: {controls:?}");
-    r.replays();
+    replays_under(&r, version);
 }
 
 #[tokio::test(start_paused = true)]
@@ -96,7 +114,7 @@ fn a_landing_ordered_is_over_at_touchdown_not_at_the_mark() {
 /// release offers the wide one.
 #[tokio::test(start_paused = true)]
 async fn a_stand_down_ends_by_inspection_and_widens_only_on_a_second_down() {
-    let r = rig();
+    let r = super::lost_link::rig_rules(fleetmesh_decide::CARRIER_EVIDENCE_SINCE - 1);
     let hub = r.d.places.hubs["hub-presidio"].at();
     for u in [7, 8, 9] {
         r.vehicle(u, Firmware::Copter, "delivery_drone", (hub.lat, hub.lon));
@@ -104,7 +122,7 @@ async fn a_stand_down_ends_by_inspection_and_widens_only_on_a_second_down() {
     sleep(Duration::from_millis(500)).await;
     for u in [7, 8, 9] {
         let mut m = r.world.manifest();
-        m.extras.insert(u, crate::world::ManifestExtra { release: Some("4.6.0".into()), batch: Some("A-1".into()), pack_batch: None });
+        m.extras.insert(u, crate::world::ManifestExtra { release: Some("4.6.0".into()), batch: Some("A-1".into()), pack_batch: None, suspect: Vec::new() });
         let id = r.world.vehicles().into_iter().find(|c| c.uid == u).and_then(|c| c.read(|v| v.identity.clone())).expect("identity");
         m.identities.insert(u, id);
     }
@@ -159,6 +177,61 @@ async fn a_stand_down_ends_by_inspection_and_widens_only_on_a_second_down() {
     let second = offer("down:8");
     assert_eq!(second["body"]["recall"].as_bool(), Some(true), "{second}");
     assert!(second["body"].get("for_s").is_none());
+    replays_under(&r, fleetmesh_decide::CARRIER_EVIDENCE_SINCE - 1);
+}
+
+/// Rules 31 (`CARRIER_EVIDENCE_SINCE`): a single fault down offers no stand-down of its release (an
+/// isolated fault); a second down of the release offers the one that recalls, and a stand-down in
+/// force that recalls nothing does not hide it; a single weak pack points at no batch.
+#[tokio::test(start_paused = true)]
+async fn from_rules_31_a_carrier_is_stood_down_only_on_evidence_and_its_vehicles_come_in() {
+    let r = rig();
+    let hub = r.d.places.hubs["hub-presidio"].at();
+    for u in [7, 8, 9] {
+        r.vehicle(u, Firmware::Copter, "delivery_drone", (hub.lat, hub.lon));
+    }
+    sleep(Duration::from_millis(500)).await;
+    for u in [7, 8, 9] {
+        let mut m = r.world.manifest();
+        m.extras.insert(u, crate::world::ManifestExtra { release: Some("4.6.0".into()), batch: Some("A-1".into()), pack_batch: Some("PB-0611".into()), suspect: Vec::new() });
+        let id = r.world.vehicles().into_iter().find(|c| c.uid == u).and_then(|c| c.read(|v| v.identity.clone())).expect("identity");
+        m.identities.insert(u, id);
+    }
+    let down = |u: u64, lat: f64| {
+        let cell = r.world.vehicles().into_iter().find(|c| c.uid == u).expect("vehicle");
+        cell.write(|v| v.damage = Some(crate::vehicle::DamageReport { mobility: true, since: 1.0, last: 1.0, how: Some(crate::vehicle::DISARMED_ALOFT_HOW), at: Some((lat, hub.lon)), ..Default::default() }));
+        r.d.disruption_step(fleetmesh_decide::Clock::now(&r.clock));
+    };
+    let controls = |id: &str| -> Vec<serde_json::Value> {
+        let inbox = r.d.inbox_json();
+        let card = inbox["alerts"].as_array().expect("alerts").iter().find(|a| a["id"] == id).cloned().unwrap_or_else(|| panic!("{id}: {inbox}"));
+        card["controls"].as_array().cloned().unwrap_or_default()
+    };
+    down(7, hub.lat + 0.02);
+    assert!(!controls("down:7").iter().any(|c| c["id"] == "stand_down_release"), "an isolated fault: {:?}", controls("down:7"));
+    // a stand-down by hand that recalls nothing, then a second down of the release
+    let scope = crate::decision::plays::StandDownScope { platform: Some("delivery_drone".into()), release: Some("4.6.0".into()), ..Default::default() };
+    let ask = crate::decision::plays::PlayAsk {
+        kind: fleetmesh_decide::plays::PlayKind::StandDown,
+        hub: "hub-presidio".into(),
+        codes: vec![],
+        limits: fleetmesh_decide::plays::PlayLimits::default(),
+        except_priority: None,
+        for_s: None,
+        lift: None,
+        recall: false,
+        area: None,
+        scope: Some(scope),
+        to: None,
+    };
+    r.d.adopt_play(&op1(), ask).expect("adopted");
+    down(8, hub.lat - 0.02);
+    let wide = controls("down:8").into_iter().find(|c| c["id"] == "stand_down_release").expect("the wide one, not hidden by the bounded one in force");
+    assert_eq!(wide["body"]["recall"].as_bool(), Some(true), "{wide}");
+    assert!(wide["why"].as_str().is_some_and(|w| w.contains("came down too")), "{wide}");
+    // a weak pack of 9 alone points at no batch
+    let ev = r.d.carrier_evidence(&fleetmesh_decide::Uid::new("9"), crate::decision::inspection::Carrier::Packs, fleetmesh_decide::Clock::now(&r.clock));
+    assert_eq!(ev, None, "no second weak pack, no down on one");
     r.replays();
 }
 
@@ -189,6 +262,54 @@ async fn a_closure_round_a_downed_drone_keeps_the_hubs_departures_clear() {
     assert_eq!(closure("down:7"), None, "not offered: it would reach the hub's departures");
     let r8 = closure("down:8").expect("offered");
     assert!(r8 <= 290.0 - clear + 1.0, "{r8}");
+}
+
+/// Rules 30 (`LANDED_AWAY_ANY_SINCE`): a copter disarmed on the ground off every hub's landing
+/// Rules 31 (`PACK_SWAP_SINCE`): a pull of a pack batch ends with each vehicle on a pack from
+/// outside the batch, taken from its hub's stock in the hub's swap time; with none in stock it waits
+/// stood down.
+#[tokio::test(start_paused = true)]
+async fn from_rules_31_a_pack_batch_pull_ends_on_packs_from_outside_it() {
+    let r = rig();
+    let hub = r.d.places.hubs["hub-presidio"].at();
+    for u in [7, 8] {
+        r.vehicle(u, Firmware::Copter, "delivery_drone", (hub.lat, hub.lon));
+    }
+    sleep(Duration::from_millis(500)).await;
+    for u in [7, 8] {
+        let mut m = r.world.manifest();
+        m.extras.insert(u, crate::world::ManifestExtra { release: Some("4.6.0".into()), batch: Some("A-1".into()), pack_batch: Some("PB-0611".into()), suspect: Vec::new() });
+        let id = r.world.vehicles().into_iter().find(|c| c.uid == u).and_then(|c| c.read(|v| v.identity.clone())).expect("identity");
+        m.identities.insert(u, id);
+    }
+    r.d.feed().hub_packs.insert("hub-presidio".into(), 1);
+    let scope = crate::decision::plays::StandDownScope { pack_batch: Some("PB-0611".into()), ..Default::default() };
+    let ask = crate::decision::plays::PlayAsk {
+        kind: fleetmesh_decide::plays::PlayKind::StandDown,
+        hub: "hub-presidio".into(),
+        codes: vec![],
+        limits: fleetmesh_decide::plays::PlayLimits::default(),
+        except_priority: None,
+        for_s: None,
+        lift: None,
+        recall: true,
+        area: None,
+        scope: Some(scope),
+        to: None,
+    };
+    r.d.adopt_play(&op1(), ask).expect("adopted");
+    r.d.step_inspections();
+    r.clock.advance_ms(i64::from(r.d.rules.delivery_rules().hub.swap_s) * 1000);
+    r.d.step_inspections();
+    let done: Vec<_> = delivery_events(&r, "inspection").into_iter().filter(|e| e["data"]["phase"] == "done").collect();
+    assert_eq!(done.len(), 1, "one pack in stock: one swapped");
+    assert_eq!((done[0]["data"]["pack_swap"].as_bool(), done[0]["data"]["reboot"].as_bool()), (Some(true), Some(false)), "{}", done[0]);
+    assert_eq!(r.d.stood_down().len(), 1, "the other waits stood down for a pack");
+    assert_eq!(delivery_events(&r, "inspection").iter().filter(|e| e["data"]["phase"] == "waits").count(), 1);
+    assert_eq!(r.d.feed().hub_packs["hub-presidio"], 0);
+    let swapped = done[0]["uid"].as_str().and_then(|u| u.parse::<u64>().ok()).expect("uid");
+    assert!(r.world.manifest().extras[&swapped].pack_batch.is_none(), "it carries the batch no more");
+    r.replays();
 }
 
 /// Rules 30 (`LANDED_AWAY_ANY_SINCE`): a copter disarmed on the ground off every hub's landing

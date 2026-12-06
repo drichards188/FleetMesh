@@ -1167,6 +1167,33 @@ pub const VAN_GATHER_SINCE: u32 = 30;
 /// The engine's (`officer::route_under`, replayed).
 pub const OFFICER_KEEPS_DECISIONS_SINCE: u32 = 31;
 
+/// Rules 31: a release, airframe batch or pack batch stand-down is offered only where the evidence
+/// points at the carrier, and then it brings in those of the carrier in the air. Rules 28 offered a
+/// bounded stand-down of the release or batch after any single fault down, and a pack-batch pull on
+/// any single weak pack, so on harbour-city-day, whose drawn motor losses and weak packs name no
+/// carrier, the careful person stood down sound aircraft for independent faults (audit 2, finding
+/// 3a); and the bounded one recalled nothing, while a stand-down in force hid the wider one, so a
+/// batch-mate already flying fell after the person's stand-down (fault-motor-loss seed 22, finding
+/// 9). From rules 31 a card offers the stand-down of a carrier only with a second event of it within
+/// `[plays.stand_down] widen_within_s` (another vehicle carrying it down for a fault its cause points
+/// at, or, for a pack batch, another pack read low or a down on its pack) or a known defect notice
+/// naming it (`suspect` in the fleet file); it then recalls the carrier's vehicles in the air to the
+/// nearest open hub with what they carry, until each is inspected, and a stand-down in force hides
+/// it only where it covers the same vehicles and recalls. An isolated fault offers that one
+/// vehicle's inspection: a weak pack, its vehicle in for a pack from outside its batch; a vehicle
+/// down, nothing more than its recovery. The bridge's.
+pub const CARRIER_EVIDENCE_SINCE: u32 = 31;
+
+/// Rules 31: a stand-down for packs ends with a pack from outside the suspect batch. Rules 26 to 30
+/// ended a pack-batch pull, as any stand-down, by the airframe inspection and power-cycle, after
+/// which each vehicle flew again on a pack of the same batch, still weak (fault-battery-gap, audit
+/// 2, finding 3b). From rules 31 the inspection of a vehicle stood down for its pack batch, or whose
+/// own pack read low for its gauge, fits it a pack from outside the batch from its hub's stock (the
+/// hub's swap time, the pack taken out kept off charge), and only then releases it; with no pack in
+/// stock it stays stood down until one is charged. The bridge's (the crew's work, as the
+/// power-cycle; the release is the engine's and replayed).
+pub const PACK_SWAP_SINCE: u32 = 31;
+
 /// Rules 28: how far from the order's points a visibility sample still counts, m: the weather
 /// grid's spacing (sim/scenarios' `[terrain]`, about a kilometre), so the cell an order crosses is
 /// read and no other.
@@ -1622,6 +1649,18 @@ impl RulesConfig {
     /// ([`OFFICER_KEEPS_DECISIONS_SINCE`]).
     pub fn officer_keeps_decisions(&self) -> bool {
         self.at_least(OFFICER_KEEPS_DECISIONS_SINCE)
+    }
+
+    /// Rules 31: whether a carrier's stand-down is offered only on evidence about the carrier, and
+    /// recalls its vehicles in the air ([`CARRIER_EVIDENCE_SINCE`]).
+    pub fn carrier_evidence(&self) -> bool {
+        self.at_least(CARRIER_EVIDENCE_SINCE)
+    }
+
+    /// Rules 31: whether a stand-down for packs ends with a pack from outside the batch
+    /// ([`PACK_SWAP_SINCE`]).
+    pub fn pack_swap(&self) -> bool {
+        self.at_least(PACK_SWAP_SINCE)
     }
 }
 

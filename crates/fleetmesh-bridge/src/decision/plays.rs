@@ -124,6 +124,7 @@ impl Decision {
         // rules 25: a stand-down's vehicles, named from the fleet file by its scope
         let mut uids: Vec<fleetmesh_decide::Uid> = Vec::new();
         let mut scope_words = None;
+        let pack_pull = ask.scope.as_ref().and_then(|s| s.pack_batch.clone()).filter(|_| ask.kind == PlayKind::StandDown && self.rules.pack_swap());
         if let Some(s) = &ask.scope {
             if s.pack_batch.is_some() && !self.rules.at_least(fleetmesh_decide::FAULT_EVIDENCE_SINCE) {
                 return Err(DecisionError::new(422, format!("these decision rules take no stand-down by pack batch (rules {})", fleetmesh_decide::FAULT_EVIDENCE_SINCE)));
@@ -174,6 +175,10 @@ impl Decision {
         };
         if let Some(l) = lift {
             self.rt().play_lifts.insert(play.id, l);
+        }
+        // rules 31: a pull of a pack batch ends with packs from outside it (inspection.rs)
+        if let Some(pb) = pack_pull {
+            self.rt().controls.pack_plays.insert(play.id, pb);
         }
         self.apply_play(&play);
         self.publish();

@@ -245,8 +245,8 @@ What fits each pattern family (`family`):
 
 - `weather`, or several causes with weather among them ("traffic and weather"): limits or a
   ground stop, as above, for the weather's codes; the traffic part is automation's.
-- `vehicle down` (two of one release or batch): the stand-downs its card offers; a closure round
-  one only where it struck something (below).
+- `vehicle down` (two of one release or batch): the stand-downs its card offers (two are the
+  evidence); a closure round one only where it struck something (below).
 - `pack batch` (two suspect packs of one batch, wherever based): the pack-batch stand-down its
   card offers.
 - `traffic`, `separation`, `drop zone`: no play; automation is on it. Settle the notices and say
@@ -279,14 +279,17 @@ kind and the control's `body` as `control`. You never take one yourself.
   failure of the aircraft itself (a motor, a pack, its motors stopped in the air): that leaves no
   hazard in the air, and the crew recovering it keeps people clear on the ground.
 - `stand_down`: the vehicles of one software release or one airframe or pack batch are inspected
-  before they fly again (each at its hub when it lands, then released), and after a second down
-  of the same release or batch those out come home first. Right when what brought one down could
-  be in the others: a second of the same release or batch is not needed to say so, and the card
-  offers the bounded one after a first. Not when the weather explains it: one that came down
-  while its hub's gusts were past the soft limit (a weather pattern or `hub_weather` there) is the
-  weather's, so recommend a ground stop that recalls, not its release. Not again for a scope
-  already stood down (`plays`). An alert may offer more than one (its release and its batch):
-  recommend each that fits, one call each.
+  before they fly again (each at its hub when it lands, then released; a pack batch's each fitted
+  a pack from outside the batch), and those in the air come to the nearest hub first. The card
+  offers it only where the evidence points at the shared carrier: a second event of the same
+  release or batch (another down for a fault its cause points at, another weak pack of the batch)
+  or a known defect notice naming it; its `why` says which. An isolated fault offers none, and is
+  no common cause: say so, and that the crew recovers and inspects that one vehicle. Not when the
+  weather explains it: one that came down while its hub's gusts were past the soft limit (a
+  weather pattern or `hub_weather` there) is the weather's, so recommend a ground stop that
+  recalls, not its release. Not again for a scope already stood down with its vehicles recalled
+  (`plays`); one that recalls nothing does not answer a second event. An alert may offer more than
+  one (its release and its batch): recommend each that fits, one call each.
 - `divert`: a hub's waiting parcels and its drones go to another hub, or its parcels to ground
   couriers. Right when the hub cannot launch for long (its power out and its packs running low,
   the weather past a hard limit) and parcels with commitments wait there. A courier is slow (its
@@ -303,8 +306,10 @@ kind and the control's `body` as `control`. You never take one yourself.
   (`restore_in_s`, and its words say what the estimate was before). Judge it afresh: an outage
   first said to be short and now long is a reason to move the work before the packs run out.
 - `pack_suspect`: a pack reads lower in voltage than its gauge's charge implies, so it holds less
-  than the gauge says, and the others of its pack batch may too. Its control pulls the batch
-  (`stand_down` with the pack batch as its scope): recommend it unless the facts say otherwise.
+  than the gauge says. One alone offers that vehicle in for a pack from outside its batch
+  (`stand_down` of the vehicle); a second weak pack of the batch, a down on one, or a defect notice
+  offers the pull of the batch (`stand_down` with the pack batch as its scope). Recommend the one
+  the card offers unless the facts say otherwise.
 - A vehicle on the ground away from a hub (`landed_away`) or held short of an area
   (`restriction_ahead`) waits for the person: say whether to send it on, hold it or bring it
   home, and why. These are the vehicle's own actions, not plays: name the one you recommend by its
@@ -318,13 +323,11 @@ kind and the control's `body` as `control`. You never take one yourself.
   battery failsafe acted, or its pack read low for its gauge: pull its pack batch), `weather` (the
   gust where it came down was over its platform's soft limit: bring the hub's drones home until
   the gusts drop), `impact` (it struck something: a closure round where it came down), otherwise
-  its words (`motor`, its motors stopped in the air, `unknown`: a fault, so the inspection of its
-  release or airframe batch, no closure). Its card offers the controls
-  that fit the cause; recommend from them. After a single fault down the release or batch
-  stand-down it offers is the bounded one ("Inspect ... as they land": those out finish their
-  trip, each is inspected at its hub and flies again, it lapses); only a second down of the same
-  release or batch offers the one that brings those out home until lifted. Recommend the one the
-  card offers; a single down is not yet a common cause.
+  its words (`motor`, its motors stopped in the air, `unknown`: a fault, no closure). Its card
+  offers the controls that fit the cause; recommend from them. A single fault down offers no
+  stand-down of its release or batch: it is not yet a common cause. A second down of the same
+  release or batch, or a defect notice naming it, offers the stand-down that brings those in the
+  air to the nearest hub until each is inspected: recommend it then.
 
 Say why, bottom line first: line 1 of `why` is shown whole above the incident's facts, so keep it
 to about 15 words, the reason the play is right now ("gusts over the soft limit and still rising");

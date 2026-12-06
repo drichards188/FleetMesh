@@ -3001,7 +3001,13 @@ mod plays {
         // LANDED_AWAY_ANY_SINCE is the bridge's: any aircraft disarmed off a hub's landing zone is landed away
         assert!(RulesConfig::default().landed_away_any());
         assert!(!RulesConfig { rules_version: fleetmesh_decide::LANDED_AWAY_ANY_SINCE - 1, ..RulesConfig::default() }.landed_away_any());
-        // RETURN_EXPIRED_AGAIN_SINCE is the bridge's: a return left unanswered is proposed again
+        // CARRIER_EVIDENCE_SINCE is the bridge's: a carrier's stand-down only on evidence about it
+    assert!(RulesConfig::default().carrier_evidence());
+    assert!(!RulesConfig { rules_version: fleetmesh_decide::CARRIER_EVIDENCE_SINCE - 1, ..RulesConfig::default() }.carrier_evidence());
+    // PACK_SWAP_SINCE is the bridge's: a pack pulled is replaced by one from outside its batch
+    assert!(RulesConfig::default().pack_swap());
+    assert!(!RulesConfig { rules_version: fleetmesh_decide::PACK_SWAP_SINCE - 1, ..RulesConfig::default() }.pack_swap());
+    // RETURN_EXPIRED_AGAIN_SINCE is the bridge's: a return left unanswered is proposed again
         assert!(RulesConfig::default().return_expired_again());
         assert!(!RulesConfig { rules_version: fleetmesh_decide::RETURN_EXPIRED_AGAIN_SINCE - 1, ..RulesConfig::default() }.return_expired_again());
     }

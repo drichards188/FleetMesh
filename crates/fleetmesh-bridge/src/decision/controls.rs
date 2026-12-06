@@ -135,6 +135,15 @@ pub struct ControlsState {
     /// vehicles whose pack has been raised (`pack_suspect`, once each).
     pub pack_low: BTreeMap<DUid, i64>,
     pub pack_raised: BTreeSet<DUid>,
+    /// Rules 31: the batch each was of and when it was raised (the engine's ms), so a second weak
+    /// pack of a batch points at the batch ([`fleetmesh_decide::CARRIER_EVIDENCE_SINCE`]), even
+    /// after the first was swapped out of it.
+    pub pack_raised_at: BTreeMap<DUid, (Option<String>, i64)>,
+    /// Rules 31 ([`fleetmesh_decide::PACK_SWAP_SINCE`]): the stand-downs adopted for a pack batch
+    /// (play id, batch), whose inspection fits each vehicle a pack from outside it, and the vehicles
+    /// told they wait for one (none in stock at their hub).
+    pub pack_plays: BTreeMap<u64, String>,
+    pub pack_wait_said: BTreeSet<DUid>,
     /// Rules 28: the parcels raised at risk of missing their commitment, and when they were last
     /// looked at (ms).
     pub at_risk: BTreeMap<String, super::signals::AtRisk>,
@@ -396,7 +405,12 @@ impl Decision {
             if now.0 - since < PACK_LOW_S * 1000 {
                 continue;
             }
-            self.rt().controls.pack_raised.insert(uid.clone());
+            {
+                let mut rt = self.rt();
+                rt.controls.pack_raised.insert(uid.clone());
+                let batch = self.pack_batch_of(&uid);
+                rt.controls.pack_raised_at.insert(uid.clone(), (batch, now.0));
+            }
             let name = self.callsign_of(&uid);
             let batch = self.pack_batch_of(&uid);
             let of = batch.as_ref().map_or(String::new(), |b| format!(" (pack batch {b})"));
@@ -412,6 +426,11 @@ impl Decision {
                     ),
                     did: "nothing yet: its gauge still shows charge, so its energy checks pass; its own battery failsafe will act on the voltage (home, or a landing where it is)".into(),
                     recommend: match &batch {
+                        // rules 31: the batch only on evidence about it
+                        Some(b) if self.rules.carrier_evidence() => match self.carrier_evidence(&uid, super::inspection::Carrier::Packs, now) {
+                            Some(ev) => format!("{ev}: pull pack batch {b} (its vehicles in for packs from outside it, those out to the nearest hub)"),
+                            None => format!("bring {name} in for a pack from outside batch {b}: one weak pack is no pattern of its batch yet"),
+                        },
                         Some(b) if others > 0 => format!("pull pack batch {b} from service (stand down the {} vehicles carrying it, those out brought home) until its packs are checked against their gauges", others + 1),
                         Some(b) => format!("pull pack batch {b} from service and bring {name} home on the charge it truly has"),
                         None => format!("bring {name} home on the charge it truly has and have its pack checked"),
@@ -1497,15 +1516,27 @@ impl Decision {
                 }
                 // rules 28: the remedy that fits what the evidence says brought it down
                 let cause = if self.rules.down_evidence() { self.rt().controls.down_causes.get(&u).copied() } else { None };
+                let now_t = fleetmesh_decide::Clock::now(&self.clock);
+                // rules 31: a carrier's stand-down only where the evidence points at it
+                let r31 = self.rules.carrier_evidence();
                 if cause == Some("pack") {
                     if let Some(pb) = self.pack_batch_of(&u) {
                         let n = self.roster_match_packs(None, None, None, Some(&pb)).len();
-                        out.push(play(
-                            "stand_down_pack_batch",
-                            format!("Pull pack batch {pb}: stand down the {n} vehicle(s) carrying it"),
-                            "its pack was low when it came down: the others of its batch may be too; those out come home with what they carry".into(),
-                            json!({ "kind": "stand_down", "hub": hub, "scope": { "pack_batch": pb }, "recall": true }),
-                        ));
+                        if !r31 {
+                            out.push(play(
+                                "stand_down_pack_batch",
+                                format!("Pull pack batch {pb}: stand down the {n} vehicle(s) carrying it"),
+                                "its pack was low when it came down: the others of its batch may be too; those out come home with what they carry".into(),
+                                json!({ "kind": "stand_down", "hub": hub, "scope": { "pack_batch": pb }, "recall": true }),
+                            ));
+                        } else if let Some(ev) = self.carrier_evidence(&u, super::inspection::Carrier::Packs, now_t) {
+                            out.push(play(
+                                "stand_down_pack_batch",
+                                format!("Pull pack batch {pb}: its {n} vehicle(s) in for packs from outside it"),
+                                format!("its pack was low when it came down and {ev}: those in the air come to the nearest hub with what they carry, and each flies again on a pack from outside the batch"),
+                                json!({ "kind": "stand_down", "hub": hub, "scope": { "pack_batch": pb }, "recall": true }),
+                            ));
+                        }
                     }
                 } else if cause == Some("weather") && !hub.is_empty() {
                     out.push(play(
@@ -1521,11 +1552,30 @@ impl Decision {
                 // software) or an airframe batch (its hardware) only where the cause is evidence
                 // about it (inspection.rs `evidence_of`)
                 let scoped = self.stand_down_policy();
-                let (of_release, of_batch) = if scoped.is_some() { super::inspection::evidence_of(cause) } else { (true, true) };
+                let (of_release, of_batch) = if scoped.is_some() || r31 { super::inspection::evidence_of(cause) } else { (true, true) };
                 let fault_r = fault && of_release;
                 let fault_b = fault && of_batch;
-                let now_t = fleetmesh_decide::Clock::now(&self.clock);
-                if let Some(r) = release.as_ref().filter(|_| fault_r) {
+                if r31 {
+                    // rules 31: the wide one where a second event or a known defect notice points
+                    // at the carrier; an isolated fault offers none (the crew recovers that one)
+                    use super::inspection::Carrier;
+                    for (carrier, label, id) in [(Carrier::Release, release.as_ref().filter(|_| fault_r), "stand_down_release"), (Carrier::Batch, batch.as_ref().filter(|_| fault_b), "stand_down_batch")] {
+                        let Some(l) = label else { continue };
+                        let Some(ev) = self.carrier_evidence(&u, carrier, now_t) else { continue };
+                        let (scope, what) = match carrier {
+                            Carrier::Release => (json!({ "platform": platform, "release": l }), format!("the {pname}s on release {l}")),
+                            _ => (json!({ "platform": platform, "batch": l }), format!("batch {l}")),
+                        };
+                        let n = self.control_uids(&json!({ "scope": scope })).len();
+                        out.push(play(
+                            id,
+                            format!("Stand down {what} ({n}) until inspected"),
+                            format!("{ev}: they take no new trips until each is inspected at its hub; those in the air come to the nearest hub with what they carry"),
+                            json!({ "kind": "stand_down", "hub": hub, "scope": scope, "recall": true }),
+                        ));
+                    }
+                }
+                if let Some(r) = release.as_ref().filter(|_| fault_r && !r31) {
                     let n = self.roster_match(platform.as_deref(), Some(r), None).len();
                     match scoped.as_ref().filter(|sd| !self.second_fault_down(&u, true, now_t, sd.widen_within_s)) {
                         Some(sd) => out.push(play(
@@ -1550,7 +1600,7 @@ impl Decision {
                         )),
                     }
                 }
-                if let Some(bt) = batch.as_ref().filter(|_| fault_b) {
+                if let Some(bt) = batch.as_ref().filter(|_| fault_b && !r31) {
                     let n = self.roster_match(platform.as_deref(), None, Some(bt)).len();
                     match scoped.as_ref().filter(|sd| !self.second_fault_down(&u, false, now_t, sd.widen_within_s)) {
                         Some(sd) => out.push(play(
@@ -1635,7 +1685,27 @@ impl Decision {
                 // rules 26: pull the pack batch (the vehicles carrying it stand down, those out come
                 // home with what they carry)
                 let hub = self.home_hub(&u, None).unwrap_or_default();
-                if let Some(pb) = self.pack_batch_of(&u) {
+                // rules 31: the batch only where a second weak pack of it, a down on one, or a
+                // known defect notice points at it; else this one vehicle, in for a pack from
+                // outside its batch
+                let now_t = fleetmesh_decide::Clock::now(&self.clock);
+                let evidence = self.rules.carrier_evidence().then(|| self.carrier_evidence(&u, super::inspection::Carrier::Packs, now_t));
+                if let (Some(pb), Some(Some(ev))) = (self.pack_batch_of(&u), &evidence) {
+                    let n = self.roster_match_packs(None, None, None, Some(&pb)).len();
+                    out.push(play(
+                        "stand_down_pack_batch",
+                        format!("Pull pack batch {pb}: its {n} vehicle(s) in for packs from outside it"),
+                        format!("{ev}: they take no new trips until each flies on a pack from outside the batch; those in the air come to the nearest hub with what they carry"),
+                        json!({ "kind": "stand_down", "hub": hub, "scope": { "pack_batch": pb }, "recall": true }),
+                    ));
+                } else if evidence.is_some() {
+                    out.push(play(
+                        "stand_down_vehicle",
+                        format!("Bring {} in for a pack from outside its batch", self.callsign_of(&u)),
+                        "one pack reading low is no pattern of its batch yet: this vehicle takes no new trips, comes to the nearest hub with what it carries if it is out, and flies again on a pack from outside its batch; a second weak pack of the batch offers the batch".into(),
+                        json!({ "kind": "stand_down", "hub": hub, "scope": { "uids": [u.as_str()] }, "recall": true }),
+                    ));
+                } else if let Some(pb) = self.pack_batch_of(&u) {
                     let n = self.roster_match_packs(None, None, None, Some(&pb)).len();
                     out.push(play(
                         "stand_down_pack_batch",
@@ -1725,6 +1795,13 @@ impl Decision {
             match b["kind"].as_str() {
                 Some("ground_stop") => !plays.iter().any(|p| p.kind == PlayKind::GroundStop && p.hub == hub),
                 Some("divert") => !plays.iter().any(|p| p.kind == PlayKind::Divert && p.hub == hub),
+                // rules 31: by what it does: one in force hides it only where it names every vehicle
+                // the control would and recalls if the control does (a bounded one widens)
+                Some("stand_down") if self.rules.carrier_evidence() => {
+                    let want = self.control_uids(b);
+                    let recall = b["recall"].as_bool().unwrap_or(false);
+                    !plays.iter().any(|p| p.kind == PlayKind::StandDown && (p.recall || !recall) && want.iter().all(|x| p.uids.contains(x)))
+                }
                 Some("stand_down") => !plays.iter().any(|p| p.kind == PlayKind::StandDown && p.uids.contains(&u)),
                 Some("closure") => {
                     let at = LonLat::new(b["area"]["lon"].as_f64().unwrap_or(0.0), b["area"]["lat"].as_f64().unwrap_or(0.0));

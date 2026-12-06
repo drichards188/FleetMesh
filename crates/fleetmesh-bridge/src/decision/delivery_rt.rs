@@ -5691,6 +5691,13 @@ impl Decision {
         if nearest.as_deref() == Some(home.as_str()) {
             return Some((home, true));
         }
+        // rules 31: one a recalling stand-down brings in (its carrier suspect) lands at the nearest
+        // open hub, not its home farther on
+        if self.rules.carrier_evidence()
+            && self.plays_in_force().iter().any(|p| p.kind == fleetmesh_decide::plays::PlayKind::StandDown && p.recall && p.uids.contains(uid))
+        {
+            return nearest.map(|h| (h, false));
+        }
         let b = bridge_uid(uid)?;
         let req = IntentRequest {
             task: "return_to_hub".into(),

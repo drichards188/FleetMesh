@@ -88,6 +88,10 @@ pub struct ManifestExtra {
     pub batch: Option<String>,
     /// Rules 26: the batch its packs come from (a `pack_suspect` names it; a stand-down's scope)
     pub pack_batch: Option<String>,
+    /// Rules 31: which of the three a known defect notice already names (`release`, `batch`,
+    /// `pack_batch`: a manufacturer's bulletin, a recall), so a first fault of it points at the
+    /// carrier (`suspect` in the fleet file's unit)
+    pub suspect: Vec<String>,
 }
 
 /// A vehicle's home base as the manifest gives it.
@@ -134,8 +138,14 @@ impl Manifest {
             }
             let text = |k: &str| entry.get(k).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
             let (release, batch, pack_batch) = (text("release"), text("batch"), text("pack_batch"));
-            if release.is_some() || batch.is_some() || pack_batch.is_some() {
-                m.extras.insert(uid, ManifestExtra { release, batch, pack_batch });
+            // rules 31: the labels a known defect notice names (one, or a list)
+            let suspect: Vec<String> = match entry.get("suspect") {
+                Some(Value::String(s)) if !s.is_empty() => vec![s.clone()],
+                Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).map(str::to_string).collect(),
+                _ => Vec::new(),
+            };
+            if release.is_some() || batch.is_some() || pack_batch.is_some() || !suspect.is_empty() {
+                m.extras.insert(uid, ManifestExtra { release, batch, pack_batch, suspect });
             }
             if let Some(port) = entry
                 .get("port")

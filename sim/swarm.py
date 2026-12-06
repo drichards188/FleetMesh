@@ -673,6 +673,14 @@ def plan(fleet, platforms):
                     if not isinstance(unit[key], str):
                         sys.exit(f"{where}: {key} is a name, as a string")
                     vehicles[-1][key] = unit[key]
+            if unit.get("suspect"):
+                # decision rules 31: which of its release, batch and pack batch a known defect
+                # notice names (a bulletin, a recall), so a first fault of it points at the carrier:
+                # only when the unit says so
+                sus = unit["suspect"] if isinstance(unit["suspect"], list) else [unit["suspect"]]
+                if not all(k in ("release", "batch", "pack_batch") and unit.get(k) for k in sus):
+                    sys.exit(f"{where}: suspect names which of its release, batch or pack_batch is suspect (one it names)")
+                vehicles[-1]["suspect"] = sus
             if unit.get("swarm"):
                 # the swarm it belongs to (fleet_swarms): only when it has one, so a fleet without
                 # swarms writes the manifest it always did

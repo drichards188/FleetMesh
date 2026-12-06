@@ -352,6 +352,12 @@ fn command(v: &mut Vehicle, from: (u8, u8), c: Cmd) {
             if v.charge_in_place(f64::from(c.p[0])) { MavResult::MAV_RESULT_ACCEPTED } else { MavResult::MAV_RESULT_DENIED }
         }
         MAV_CMD_BATTERY_RESET => {
+            // param3 1 (the stand-ins' own use of a reserved field): the pack fitted is from
+            // outside its cell lot (a pack batch pulled from service), so the lot's weakness goes
+            // with the pack taken out
+            if c.p[2] == 1.0 {
+                v.lot_health = None;
+            }
             v.reset_battery();
             MavResult::MAV_RESULT_ACCEPTED
         }

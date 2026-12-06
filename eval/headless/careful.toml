@@ -117,7 +117,8 @@ ack = true
 reason = "it struck something that is still there: close the corridor round where it came down so nothing else flies into it, and send a crew"
 
 # A vehicle down whose pack was low for its gauge or set it down (`pack`): the others of its pack
-# batch may hold less than their gauges say. Pull the batch (its card's control); no closure, since
+# batch may hold less than their gauges say. Pull the batch where its card offers it (rules 31: a
+# second weak pack of the batch, or a defect notice, points at it); no closure, since
 # a failed pack leaves nothing in the air for the next aircraft to meet, and the crew recovering the
 # wreck keeps people clear of it on the ground.
 [[alert]]
@@ -140,13 +141,15 @@ ack = true
 reason = "the gusts brought it down: bring the hub's drones home until they drop, not its release or batch"
 
 # A vehicle down by a fault (a motor, motors stopped in the air, a cause unknown): take the
-# stand-down its card offers, which rules 28 scopes to the evidence. After a single down that is
-# "inspect as they land" (those out finish their trip, each is inspected at its hub and flies
-# again): what a maintenance organisation does after one unexplained failure, since motors fail
-# now and then on any fleet; after a second of the same release or batch the card offers the one
-# that brings them home until inspected, and that is taken too. No closure: a failure of the
-# aircraft leaves no hazard in the air where it came down (until 2026-12-07 every down was closed
-# for the rest of the hour, which turned away every order to a drop point inside it).
+# stand-down its card offers. From rules 31 the card offers one only where the evidence points at
+# the shared carrier (a second down of the same release or batch, or a known defect notice), and
+# that one brings those of the carrier in the air to the nearest hub until each is inspected; a
+# single unexplained failure offers none (motors fail now and then on any fleet, and standing down
+# sound aircraft for an independent fault is pure cost), so it is acknowledged and the crew
+# recovers it. Until 2026-12-07 (rules 28) a single down offered "inspect as they land", which this
+# rule took for every drawn fault. No closure: a failure of the aircraft leaves no hazard in the air
+# where it came down (until 2026-12-07 every down was closed for the rest of the hour, which turned
+# away every order to a drop point inside it).
 [[alert]]
 name = "down-by-a-fault"
 kinds = ["vehicle_down"]
@@ -193,7 +196,9 @@ kinds = ["hub_outage"]
 ack = true
 reason = "back soon by its own estimate: keep flying on the packs it has rather than move everything"
 
-# A pack reading lower than its gauge: the others of its batch may too. Pull the batch.
+# A pack reading lower than its gauge: take it out of service. From rules 31 the card offers the
+# batch only where another weak pack of it, a down on one, or a defect notice points at the batch;
+# a single one offers its vehicle in for a pack from outside its batch, which is taken.
 [[alert]]
 name = "pack-weaker-than-its-gauge"
 kinds = ["pack_suspect"]
