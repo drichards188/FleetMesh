@@ -245,3 +245,34 @@ def test_compare_carries_the_flood_table(tmp_path):
     assert "THE PERSON'S LOAD, THROUGHPUT AND RISK" in txt
     assert any(h["key"] == "important_recall_decision_alert" for h in c["headline"])
     assert not any(h["key"] == "important_recall" for h in c["headline"]), "never pooled"
+
+
+def test_a_warning_is_about_the_harms_cause_not_a_coincidence(tmp_path):
+    """measure-15 (important.toml version 3): a lost link before an independent drawn motor loss is
+    no warning of it; a vehicle down of a placed batch fault warns its batch-mates."""
+    import json
+
+    log = Log()
+    log.run_event()
+    # vehicle 2: a lost link at 100 s, then a drawn motor loss at 300 s (each vehicle's own draw)
+    log.alert(100, "raised", "link:2", "lost_link", severity="medium", uid="2")
+    log.alert(130, "cleared", "link:2", "lost_link", uid="2")
+    log.de(300, "disruption", uid="2", detail="motor_loss", id="motor-loss", type="motor_loss", source="drawn",
+           phase="down", lat=37.82, lon=-122.46, down={"how": "under_parachute"})
+    # vehicles 3 and 4 of batch A-1: the placed fault brings 3 down at 400 s, 4 at 640 s
+    for t, u in ((400, "3"), (640, "4")):
+        log.de(t, "disruption", uid=u, detail="motor_loss", id="motor-1", type="motor_loss", source="placed",
+               cause="batch-A-1-mounts", phase="down", lat=37.82, lon=-122.46, down={"how": "under_parachute"})
+    log.alert(401, "raised", "down:3", "vehicle_down", uid="3", decision=True)
+    d = log.write(tmp_path / "r", run={"end_s": 3600.0, "disruptions": {"faults": [
+        {"id": "motor-1", "type": "motor_loss", "cause": "batch-A-1-mounts", "batch": "A-1", "uids": [3]}]}})
+    (d / "work").mkdir()
+    (d / "work" / "bridge-fleet.json").write_text(json.dumps({"vehicles": [
+        {"uid": u, "batch": "A-1" if u in (3, 4) else "A-0", "home_hub": "hub-marina"} for u in (2, 3, 4)]}))
+    imp = compute(d, write=False)["important"]
+    calls = [c for c in imp["misses"] if c["call"] == "harm"]
+    # the lost link is no warning of vehicle 2's motor loss: nothing about its cause came before it
+    assert any(x["uid"] == "2" and x["why"] == "no item about its cause before it" for x in imp["harms_with_no_warning_list"])
+    # vehicle 3's down warns vehicle 4, which shares the batch the fault names
+    assert len(calls) == 1 and calls[0]["item"] == "alert:down:3"
+    assert "batch A-1" in calls[0]["warnings"][0]

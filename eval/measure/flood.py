@@ -16,6 +16,7 @@ every moot item and every harm no warning could precede are reported."""
 from __future__ import annotations
 
 import hashlib
+import re
 import tomllib
 from collections import Counter
 from pathlib import Path
@@ -679,6 +680,8 @@ def compute_important(m: Model, run: dict[str, Any], tr: dict[str, Any], outcome
     officer_on = bool(run.get("officer")) or m.officer_seen
     off = ((m.run_started or {}).get("policy") or {}).get("officer")
     off = off if isinstance(off, dict) else {}
+    from .harm import vehicles_down as _vehicles_down
+
     by_uid, by_parcel = _harm_index(m, tr or {}, outcomes, down)
     held = [i for i in m.items if i.cls == "held"]
     from_records = alert_items(m)
@@ -811,48 +814,131 @@ def compute_important(m: Model, run: dict[str, Any], tr: dict[str, Any], outcome
                       "harm_followed": [], "note": first.tri.note if first.tri is not None else None})
 
     # ---- harm calls -----------------------------------------------------------------------------
+    # measure-15 (important.toml version 3): a warning is about the harm's cause: of a kind its
+    # cause's family lists, on its vehicle or on one sharing its common carrier
     warns = hz.get("warnings") or {}
-    held_codes = tuple(warns.get("held_codes") or [])
+    held_by = hz.get("held_codes") if isinstance(hz.get("held_codes"), dict) else {}
+    legacy_held = tuple(warns.get("held_codes") or []) if isinstance(warns.get("held_codes"), list) else ()
+    causes_tbl = hz.get("causes") or {}
+    carriers = hz.get("carriers") or {}
+    named_keys = tuple(carriers.get("named") or ("release", "batch", "airframe_batch", "pack_batch"))
+    area_fams = set(carriers.get("area") or ())
+    lag_by = hz.get("lag_max_by") or {}
     safety = set(((t.get("class") or {}).get("safety_order") or {}).get("kinds") or [])
     shared = set(hz.get("shared") or [])
     hub_kinds = set(hz.get("hub_alerts") or [])
     meta = m.fleet_meta or {}
+    every = (down if down is not None else _vehicles_down(m, tr or {})).get("vehicles") or []
+    faults = {str(f.get("id")): f for f in ((run.get("disruptions") or {}).get("faults") or [])
+              if isinstance(f, dict) and f.get("id") is not None} if isinstance(run.get("disruptions"), dict) else {}
+    downs_of: dict[str, list[dict[str, Any]]] = {}
+    for e in every:
+        if e.get("outcome") != "false_down":
+            downs_of.setdefault(str(e["uid"]), []).append(e)
+    # what each alert said, by its base key (a conflict names the other vehicle)
+    said: dict[str, str] = {}
+    for a in m.alerts:
+        if a.get("phase") == "raised" and a.get("detail"):
+            said[f"alert:{a.get('id')}"] = said.get(f"alert:{a.get('id')}", "") + " " + str(a["detail"])
+    contacts = (tr or {}).get("contact_proxy") or [] if (tr or {}).get("available") else []
 
-    def siblings(u: str, v: str) -> str | None:
-        a, b = meta.get(u) or {}, meta.get(v) or {}
-        for k, name in (("release", "release"), ("airframe_batch", "airframe batch"), ("batch", "airframe batch"),
-                        ("pack_batch", "pack batch")):
-            if a.get(k) is not None and a.get(k) == b.get(k):
-                return name
+    def family_of(e: dict[str, Any] | None) -> str:
+        """The family of what brought a vehicle down (important.toml [harm.causes])."""
+        if not e:
+            return "unknown"
+        hzd = e.get("hazard") or {}
+        for k in ((hzd.get("by") if hzd.get("type") == "forced_landing" else None), hzd.get("type"), hzd.get("id"),
+                  hzd.get("by"), f"bridge:{e.get('bridge_cause')}" if e.get("bridge_cause") else None):
+            if k and str(k) in causes_tbl:
+                return str(causes_tbl[str(k)])
+        how = str(e.get("how") or "").lower()
+        if "battery" in how or "pack" in how:
+            return str(causes_tbl.get("battery_exhausted") or "energy")
+        return "unknown"
+
+    def down_near(u: str, at: float) -> dict[str, Any] | None:
+        xs = [e for e in downs_of.get(u, []) if abs(float(e["t"]) - at) <= merge_s]
+        return min(xs, key=lambda e: abs(float(e["t"]) - at)) if xs else None
+
+    def carrier_of(e: dict[str, Any] | None) -> dict[str, Any]:
+        """The common carrier the fault that brought it down names (run.json `disruptions.faults`):
+        its `cause` and the carrier fields it rides on; none for a drawn hazard."""
+        hzd = (e or {}).get("hazard") or {}
+        f = faults.get(str(hzd.get("id"))) or {}
+        cause = hzd.get("cause") or f.get("cause")
+        if not cause:
+            return {}
+        return {"cause": str(cause), **{k: f[k] for k in named_keys if f.get(k) is not None}}
+
+    def carrier(u: str, x: str, fam: str, e: dict[str, Any] | None) -> str | None:
+        """How vehicle `x` shares the harm's common carrier, or None."""
+        named = carrier_of(e)
+        mx = meta.get(x) or {}
+        if named:
+            for k in named_keys:
+                if k in named and (mx.get("home_hub") if k == "hub" else mx.get(k)) == named[k]:
+                    return f"{k.replace('_', ' ')} {named[k]}"
+            if any(carrier_of(d).get("cause") == named["cause"] for d in downs_of.get(x, [])):
+                return f"common cause {named['cause']}"
+            return None
+        if fam in area_fams:
+            hu = (meta.get(u) or {}).get("home_hub")
+            if hu and mx.get("home_hub") == hu and any(family_of(d) == fam for d in downs_of.get(x, [])):
+                return f"area (its home hub {hu})"
         return None
 
-    def about(i: Item, h: dict[str, Any], group: str) -> str | None:
-        """How an item bears on a harm's cause, or None."""
-        relevant = (i.kind in safety or any(c.startswith(held_codes) for c in i.codes)) if i.cls == "held" \
-            else i.kind in (warns.get(group) or [])
-        if not relevant:
-            return None
+    merge_s = float(hz.get("merge_s", 900.0))
+
+    def harm_family(h: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
+        g = _harm_group(h["kinds"])
+        if g != "came_down":
+            return g, None
+        e = down_near(str(h.get("uid")), float(h["t"]))
+        return family_of(e), e
+
+    def about(i: Item, h: dict[str, Any], fam: str, e: dict[str, Any] | None) -> str | None:
+        """How an item bears on a harm's cause (its family `fam`), or None."""
         if h.get("parcel"):
-            return "its parcel" if i.parcel == h["parcel"] else None
+            codes = tuple(held_by.get("parcel") or legacy_held)
+            rel = any(c.startswith(codes) for c in i.codes) if i.cls == "held" else i.kind in (warns.get("parcel") or [])
+            return "its parcel" if rel and i.parcel == h["parcel"] else None
         u = str(h.get("uid"))
-        if u in [str(x) for x in i.uids]:
+        own = u in [str(x) for x in i.uids]
+        if i.cls == "held":
+            codes = tuple(held_by.get(fam) if fam in held_by else legacy_held)
+            if own and (any(c.startswith(codes) for c in i.codes) or (fam == "unknown" and i.kind in safety)):
+                return "its vehicle"
+            return None
+        kinds = warns.get(fam) or []
+        if own and i.kind in kinds:
+            if fam == "contact":
+                other = h.get("other")
+                text = said.get(_base(i.key), "")
+                if not other or not re.search(rf"(?<![\w.]){re.escape(str(other))}:", text):
+                    return None
+                return f"its vehicle (a conflict with {other})"
             return "its vehicle"
-        if i.cls != "held" and i.kind in shared:
+        if i.kind in shared and not own and fam != "contact":
             for x in i.uids:
-                s = siblings(u, str(x))
-                if s:
-                    return f"a vehicle of its {s}"
-        if i.cls != "held" and i.kind in hub_kinds and _hub_of_alert(i) and \
+                c = carrier(u, str(x), fam, e)
+                if c:
+                    return f"a vehicle of its {c}"
+        if i.kind in hub_kinds and i.kind in kinds and _hub_of_alert(i) and \
                 _hub_of_alert(i) == (meta.get(u) or {}).get("home_hub"):
             return "its home hub"
         return None
 
     no_warning: list[dict[str, Any]] = []
     warned_keys: set[str] = set()
-    for h in harm_events(by_uid, by_parcel, float(hz.get("merge_s", 900.0))):
-        group = _harm_group(h["kinds"])
+    for h in harm_events(by_uid, by_parcel, merge_s):
+        fam, e = harm_family(h)
+        if fam == "contact":
+            pair = next((c["uids"] for c in contacts if abs(float(c["t"]) - float(h["t"])) <= 1.0
+                         and str(h.get("uid")) in [str(x) for x in c.get("uids") or []]), None)
+            h = {**h, "other": next((str(x) for x in pair or [] if str(x) != str(h.get("uid"))), None)}
+        lag = float(lag_by.get(fam, lag_max))
         what = f"{', '.join(h['kinds'])} at {h['t']:.0f} s"
-        cand = [(i, about(i, h, group)) for i in items if h["t"] - lag_max <= i.t_s <= h["t"] - act_min
+        cand = [(i, about(i, h, fam, e)) for i in items if h["t"] - lag <= i.t_s <= h["t"] - act_min
                 and i.officer != "held" and moot(i, m) is None]
         warn = [(i, a) for i, a in cand if a]
         if not warn:

@@ -351,7 +351,9 @@ def build(rd: RunDir) -> Model:
                 alerts.append({"t": t, "phase": data.get("phase"), "id": data.get("id"), "kind": data.get("kind"),
                                "severity": data.get("severity"), "decision": bool(data.get("decision")),
                                "uid": uid, "why": data.get("why"), "from_kind": data.get("from_kind"),
-                               "from_severity": data.get("from_severity")})
+                               "from_severity": data.get("from_severity"),
+                               # measure-15: what it said (a conflict names the other vehicle)
+                               "detail": str(r.get("detail") or "")[:2000]})
             elif kind == "parcel" and pid and data.get("state") == "declined":
                 # measure-12: an order declined at intake, with the job it would have been
                 would = data.get("would_be") if isinstance(data.get("would_be"), dict) else {}

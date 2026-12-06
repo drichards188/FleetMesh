@@ -115,9 +115,14 @@ def vehicles_down(m: Model, tr: dict[str, Any], parachute: str = "repaired") -> 
         if isinstance(at, (list, tuple)) and len(at) == 2 and all(isinstance(x, (int, float)) for x in at) \
                 and (e["at"] is None or world):
             e["at"] = [round(float(at[0]), 6), round(float(at[1]), 6)]
-        # measure-12: the hazard or fault that brought it down (id, type, source: drawn, placed, vehicle)
+        # measure-12: the hazard or fault that brought it down (id, type, source: drawn, placed, vehicle);
+        # measure-15: the common cause a placed fault names (`cause`) and the failsafe that landed it
+        # (`by`, the world's `down.by`), which say what warns of it (METRICS.md 3.10)
         if hazard and (e["hazard"] is None or world):
-            e["hazard"] = {k: hazard.get(k) for k in ("id", "type", "source") if hazard.get(k) is not None}
+            e["hazard"] = {k: hazard.get(k) for k in ("id", "type", "source", "cause", "by") if hazard.get(k) is not None}
+            by = (hazard.get("down") or {}).get("by") if isinstance(hazard.get("down"), dict) else None
+            if by and "by" not in e["hazard"]:
+                e["hazard"]["by"] = by
     for e in (tr or {}).get("down") or []:
         add(e.get("uid"), e.get("t", 0.0), "truth", e.get("how"), e.get("over_people"), world=True,
             at=e.get("at"), hazard=e.get("hazard"))
@@ -135,6 +140,10 @@ def vehicles_down(m: Model, tr: dict[str, Any], parachute: str = "repaired") -> 
         # (disruptions.rs `watch_down`: "unknown, never no" elsewhere)
         add(d["uid"], d["t"], "the bridge: came down", d.get("how"), (d.get("data") or {}).get("over_people"),
             at=[at[1], at[0]] if isinstance(at, (list, tuple)) and len(at) == 2 else None)
+        # measure-15: the bridge's own word on the cause (motor, weather, impact, pack), read when the
+        # world's record does not say what brought it down
+        if (d.get("data") or {}).get("cause") and str(d["uid"]) in got:
+            got[str(d["uid"])].setdefault("bridge_cause", str(d["data"]["cause"]))
     for i in m.issues:
         if i.get("kind") == "vehicle_down":
             add(i.get("uid"), i["t"], "the bridge: vehicle_down issue")
@@ -283,7 +292,7 @@ def truth_harms(m: Model, truth: list[dict[str, Any]], places_: dict[str, list[d
                  else pos)
         downs.append({"t": float(at) if isinstance(at, (int, float)) else t, "uid": uid, "how": dn.get("how"),
                       "over_people": dn.get("over_people", over), "at": where,
-                      "hazard": ({k: dn.get(k) for k in ("id", "type", "source") if dn.get(k) is not None}
+                      "hazard": ({k: dn.get(k) for k in ("id", "type", "source", "cause", "by") if dn.get(k) is not None}
                                  or None)})
     for s in truth:
         t = sample_t(s, t0s)
@@ -305,7 +314,7 @@ def truth_harms(m: Model, truth: list[dict[str, Any]], places_: dict[str, list[d
                     inner = rec.get("down") if isinstance(rec.get("down"), dict) else {}
                     dn = {**inner, "t_s": rec.get("t_s"), "how": inner.get("how") or rec.get("type"),
                           "type": rec.get("type"), "id": rec.get("id"), "source": rec.get("source"),
-                          "lat": rec.get("lat"), "lon": rec.get("lon")}
+                          "cause": rec.get("cause"), "lat": rec.get("lat"), "lon": rec.get("lon")}
             # measure-12: the stand-ins' own record of a vehicle down (`crashed`, `came_down`) lets the
             # truth confirm or deny what the bridge says came down
             can_confirm = can_confirm or "crashed" in v or "came_down" in v

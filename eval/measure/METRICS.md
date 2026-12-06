@@ -30,6 +30,14 @@ definition:
   decided, an acknowledgement only where the card offered nothing else, a decision to leave it with
   its reason. `recall` is answered in time (the headline); `recall_seen` (measure-13's `recall`)
   is beside it. The careless script's decision-alert recall there is 0 of 5, seen 5 of 5.
+- **A warning is about the harm's cause** (section 3.10, important.toml version 3): a lost link
+  was the scored warning of an independent drawn motor loss (harbour-city-day seed 21, DRONE 13),
+  and a settled `fleet_conflict` the missed warning of a contact minutes later. The kinds that can
+  warn are now keyed by the family of what brought the vehicle down (motor, airframe, obstacle,
+  weather, energy, navigation, link), and an item on another vehicle counts only when the two share
+  the harm's common carrier (a batch, a pack lot, a release or a hub the fault names, or the
+  weather at one hub). On that seed the careful person's harm calls go from 2 (one missed) to 0:
+  nothing about either motor loss's cause came before it.
 - **One list of decision alerts** (section 3.9): the person's cards in Needs you read the decision
   alerts from important.toml, as the calls do; flood.py's own list lacked `parcel_at_risk` (high)
   and `play_expired` (medium), so where commitments went wrong the cards were undercounted.
@@ -1084,17 +1092,38 @@ unanswered, or that the officer turned down, is not moot.
 **Harm calls.** A harm event is a tier 1 or 2 harm (section 4; harms on one vehicle or parcel within
 `merge_s`, 900 s, of its first are one event; a false down is no harm) or an emergency medical
 parcel not delivered. It is a **harm call** when an item came at least `act_min_s` (30 s) and at
-most `lag_max_s` (900 s) before it and was **about its cause**:
+most `lag_max_s` (900 s; a family's own `lag_max_by`: 120 s for a contact) before it and was
+**about its cause**. From measure-15 (important.toml version 3) the cause decides what can warn of
+it. measure-12 and -13 let fourteen kinds warn of any vehicle coming down, so on harbour-city-day
+seed 21 a lost link on DRONE 13 at 608 s was scored the missed warning of its motor loss at 749 s,
+a drawn hazard that strikes each vehicle on its own, and with the officer, which settles a lost
+link as the policy asks, the miss was charged to it.
 
-- on its vehicle (or its parcel, for a service harm); or a fleet-wide alert (`shared`:
-  `vehicle_down`, `pack_suspect`, `may_be_running`, `spoof_suspected`) on another vehicle sharing
-  its release, airframe batch or pack batch (the bridge's fleet file, `work/bridge-fleet.json`,
-  where the scenario names them); or a hub alert (`hub_weather`, `hub_outage`) at its home hub;
-- and of a kind that can bear on that harm (important.toml `[harm.warnings]`: for a vehicle that
-  came down, a pack, navigation, link, weather, energy or return warning; for a contact proxy, a
-  traffic or separation warning; for a vessel aground, a navigation warning; for a parcel, a
-  delivery warning), or a held order whose codes start with a family that can (`held_codes`), or a
-  safety order on the vehicle.
+- **The cause's family** (`[harm.causes]`): what brought the vehicle down, by the world's record of
+  the down (its hazard or fault `type`; a failsafe's landing with no strike behind it, by the
+  failsafe, `by`: `battery_failsafe` is energy, `ekf_failsafe` navigation, `gcs_failsafe` link),
+  else the bridge's own word (`bridge:<cause>`), else **unknown**: motor, airframe (common mode,
+  a false landing, a flight terminated), obstacle, weather (an upset, a strike low down in a gust
+  or fog), energy (a pack weaker than its gauge, one run out, a battery failsafe), navigation,
+  link. A contact proxy is `contact`, a vessel aground `aground`, a medical parcel `parcel`.
+- **Of a kind its family lists** (`[harm.warnings]`): weather a hub's weather; energy a pack, an
+  energy hold, a failed return, a hub out of power; navigation and link their own monitors; a
+  contact between two of ours only a `fleet_conflict` on one of them whose text names the other;
+  aground a navigation warning; a parcel a delivery warning. Nothing the simulator raises comes
+  before a motor, an airframe or an obstacle fault on its own vehicle (it models no vibration,
+  temperature or current precursor), so those lists are empty. `unknown` (a log from before the
+  world recorded what brought a vehicle down) keeps version 2's list. A held order counts when its
+  codes start with one of its family's `[harm.held_codes]`; a safety order counts only for
+  `unknown`.
+- **On its vehicle** (or its parcel), **or on another that shares its common carrier**
+  (`[harm.carriers]`, for the `shared` kinds `vehicle_down`, `pack_suspect`, `may_be_running`,
+  `spoof_suspected`): `named`, the harm's fault names a common cause (run.json
+  `disruptions.faults`: its `cause` and the carrier it rides on, `release`, `batch`, `pack_batch`
+  or `hub`) and the other vehicle shares it in the bridge's fleet file (`work/bridge-fleet.json`),
+  or came down of the same named cause; `area`, the harm is weather and the other vehicle, of the
+  same home hub, came down in the weather too. A drawn hazard strikes each vehicle on its own
+  (hazard.rs), so two drawn motor losses share nothing. Or a hub alert (`hub_weather`,
+  `hub_outage`) at its home hub, when its family lists it.
 
 A harm with no such item is listed in `harms_with_no_warning_list` with why: **its own alert came
 first** (an item on its vehicle or parcel in the `act_min_s` before it or the minute after: no

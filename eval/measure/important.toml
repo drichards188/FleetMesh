@@ -94,11 +94,14 @@ why = "a notice for information: no decision is asked; no call unless harm follo
 
 # A harm call: a tier 1 or 2 harm (or an emergency medical parcel not delivered) with a warning
 # before it. A warning must come at least `act_min_s` before the harm (time to act), at most
-# `lag_max_s` before it, and be about its cause: on the same vehicle (or its parcel), or on another
-# sharing its release, airframe batch or pack batch, or at its home hub; and of a kind that can bear
-# on that harm (`warnings`, by the harm's kind; a held order whose codes start with one of
-# `held_codes` counts, and a safety order on the vehicle always does). A harm whose only items come
-# after `act_min_s` before it (its own alert) had no warning possible: it is listed, not a miss.
+# `lag_max_s` before it (or its family's `lag_max_by`), and be about the harm's cause (version 3,
+# measure-15): of a kind its cause's family lists (`warnings`), or a held order whose codes start
+# with one of its family's `held_codes`; on the same vehicle (or its parcel), or on another vehicle
+# that shares its common carrier (`carriers`), or a hub alert at its home hub. A harm whose only items
+# come after `act_min_s` before it (its own alert) had no warning possible: it is listed, not a miss.
+# Version 2 let fourteen kinds warn of any vehicle coming down whatever its cause, so a lost link on
+# DRONE 13 was scored the missed warning of its independent drawn motor loss (harbour-city-day seed
+# 21), and the officer that settled the lost link, as the policy asks, was charged with the miss.
 [harm]
 label = "harm calls"
 # a response to a warning (its order decided, a control on its card, a play, its alert cleared by
@@ -109,15 +112,84 @@ answered_by = ["approve", "reject", "control", "play", "cleared_by_person", "ord
 act_min_s = 30.0
 lag_max_s = 900.0
 merge_s = 900.0
-# fleet-wide items that warn of a harm to another vehicle that shares the cause
+# a conflict between two of ours says nothing of a contact minutes later: a fleet_conflict warns of
+# a contact only within this long of it
+lag_max_by = { contact = 120.0 }
+# items on another vehicle that warn of a harm when the two share its common carrier
 shared = ["vehicle_down", "pack_suspect", "may_be_running", "spoof_suspected"]
 # hub-level items, keyed by the hub in their id (`weather:<hub>`, `hub:<hub>`)
 hub_alerts = ["hub_weather", "hub_outage"]
 
+# What brought a vehicle down, and so the family of its cause: the world's record of the down (its
+# hazard or fault `type`; a failsafe's landing with no strike behind it, by the failsafe, `by`), else
+# the bridge's own word on its cause (`bridge:<cause>`). A down with none of these is `unknown`.
+[harm.causes]
+motor_loss = "motor"
+common_mode = "airframe"
+false_landing = "airframe"
+flight_termination = "airframe"
+parachute = "airframe"
+obstacle_strike = "obstacle"
+wind_upset = "weather"
+gust_low_strike = "weather"
+fog_low_strike = "weather"
+battery_gap = "energy"
+battery_exhausted = "energy"
+battery_failsafe = "energy"
+gnss_degraded = "navigation"
+gnss_spoof = "navigation"
+ekf_failsafe = "navigation"
+link_loss = "link"
+gcs_failsafe = "link"
+"bridge:motor" = "motor"
+"bridge:weather" = "weather"
+"bridge:impact" = "obstacle"
+"bridge:pack" = "energy"
+"bridge:battery" = "energy"
+
+# The kinds that can bear on a harm, by its cause's family. Nothing the simulator raises comes before
+# a motor or an airframe fault on its own vehicle (no vibration, temperature or current precursor),
+# so those are warned of only through their common carrier; a contact between two of ours only by a
+# conflict naming the other one (within `lag_max_by`); `unknown` (a log from before the world
+# recorded what brought a vehicle down) keeps version 2's list.
 [harm.warnings]
-came_down = ["pack_suspect", "may_be_running", "nav_monitor", "lost_link", "silent_long", "hub_weather", "hub_outage", "spoof_suspected", "return_failed", "hold_energy", "restriction_ahead", "vehicle_down", "landed_away", "nav_wait"]
-contact = ["traffic_noncooperative_near", "traffic_near", "traffic_picture_degraded", "fleet_conflict", "may_be_running", "lost_link", "silent_long"]
-aground = ["spoof_suspected", "nav_monitor", "nav_wait", "not_moving", "lost_link"]
+motor = []
+airframe = []
+obstacle = []
+weather = ["hub_weather"]
+energy = ["pack_suspect", "hold_energy", "return_failed", "hub_outage"]
+navigation = ["nav_monitor", "nav_wait", "spoof_suspected", "may_be_running"]
+link = ["lost_link", "silent_long", "may_be_running"]
+unknown = ["pack_suspect", "may_be_running", "nav_monitor", "lost_link", "silent_long", "hub_weather", "hub_outage", "spoof_suspected", "return_failed", "hold_energy", "restriction_ahead", "vehicle_down", "landed_away", "nav_wait"]
+contact = ["fleet_conflict"]
+aground = ["spoof_suspected", "nav_monitor", "nav_wait"]
 # (version 2: a parcel at risk warns of its own lateness, an emergency medical parcel's harm)
 parcel = ["delivery_failed", "drop_not_clear", "parcel_no_vehicle", "landed_away", "vehicle_down", "parcel_at_risk"]
-held_codes = ["WX_", "ENERGY_", "NAV_", "LINK_", "TIDE_", "DZ_GUST", "SEP_TRAFFIC", "GEOFENCE_", "PAYLOAD_"]
+
+# A held order on the vehicle (or the parcel) warns when its codes start with one of its family's;
+# a safety order counts only for `unknown` (version 2's rule), never for a cause it says nothing of.
+[harm.held_codes]
+motor = []
+airframe = []
+obstacle = []
+weather = ["WX_", "DZ_GUST"]
+energy = ["ENERGY_"]
+navigation = ["NAV_"]
+link = ["LINK_"]
+unknown = ["WX_", "ENERGY_", "NAV_", "LINK_", "TIDE_", "DZ_GUST", "SEP_TRAFFIC", "GEOFENCE_", "PAYLOAD_"]
+contact = ["SEP_"]
+aground = ["NAV_", "TIDE_"]
+parcel = ["WX_", "ENERGY_", "NAV_", "LINK_", "TIDE_", "DZ_GUST", "SEP_TRAFFIC", "GEOFENCE_", "PAYLOAD_"]
+
+# When an item on another vehicle is about the harm's cause (a `shared` kind):
+# - `named`: the harm's fault names a common cause (run.json `disruptions.faults`: its `cause` and
+#   the carrier it rides on, `release`, `batch`, `pack_batch` or `hub`); the other vehicle shares
+#   that carrier in the bridge's fleet file (its home hub, for `hub`), or came down of the same
+#   named cause;
+# - `area`: the harm's family is one the place itself carries (the weather at a hub): the other
+#   vehicle has the same home hub and came down of the same family.
+# A drawn hazard strikes each vehicle on its own (hazard.rs): two drawn motor losses, or two drawn
+# GNSS losses, share nothing.
+[harm.carriers]
+named = ["release", "batch", "airframe_batch", "pack_batch", "hub"]
+area = ["weather"]
