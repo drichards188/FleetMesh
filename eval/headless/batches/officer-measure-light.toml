@@ -1,0 +1,18 @@
+# The light measurement on held-out seeds: the person alone against the person with the scripted
+# officer, on an ordinary hour and on an hour of drawn disruptions, at one site (the person is not
+# saturated: a control) and at four (the person is). Six seeds give six pairs a cell, enough to
+# list every pair and give an interval; officer-measure.toml is the fuller design (ten seeds and
+# the handling-time variant). No eight-site runs.
+out = "logs/headless/batches/officer-measure-light"
+scenarios = ["harbour-city", "harbour-city-day"]
+seeds = "21-26"
+scales = [1.0]
+sites = [1, 4]
+arms = ["careful"]
+officers = ["none", "fake"]
+parallel = 4
+parallel_sites = 8
+baseline = "base/careful"
+
+[[variant]]
+name = "base"
