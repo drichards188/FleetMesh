@@ -91,10 +91,11 @@ stand_down_max_s = 86400
 # line on a hold for the weather alone (the cost of a late or failed parcel against a weather
 # refusal) is a switch a study varies: on, the person sees what is at stake on a weather hold;
 # off, they see the weather only. Handling times are first-draft figures, s: reading an order's
-# card, an alert, a pattern of several, and taking a control (a closure, a stand-down, a divert).
+# card, an alert, a pattern of several, taking a control (a closure, a stand-down, a divert), and
+# reading a notice (info: an alert for information, 2026-12-06, the scripted person reads each).
 [console]
 stake_on_weather_holds = true
-script_handling_s = { order = 10.0, alert = 20.0, pattern = 30.0, control = 15.0 }
+script_handling_s = { order = 10.0, alert = 20.0, pattern = 30.0, control = 15.0, info = 4.0 }
 
 # Rules 28 (policy schema 12, docs/design/disruptions.md section 8): what the bridge watches for and
 # raises to the person, and what its controls take. No check reads these.
