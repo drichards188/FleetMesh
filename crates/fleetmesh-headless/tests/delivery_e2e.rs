@@ -496,6 +496,9 @@ fn run_and_jobs(text: &str, parcels: &Value) -> (Value, Vec<Value>) {
         .into_iter()
         .flatten()
         .filter(|p| p["state"] != json!("waiting"))
+        // rules 25: an order declined at intake (its hub under a ground stop, the weather past a
+        // hard limit, a closure) was never a job
+        .filter(|p| p["failure"]["stage"] != json!("intake"))
         .filter_map(|p| p["id"].as_str().map(str::to_string))
         .collect();
     assert_eq!(created, ids, "one job per parcel created, and none for a parcel not yet ready");
