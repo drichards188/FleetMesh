@@ -2901,6 +2901,9 @@ mod plays {
         let mut older = Policy::load(&root().join("sim/policy.toml")).expect("policy");
         older.rules.rules_version = fleetmesh_decide::STAND_DOWN_SCOPE_SINCE - 1;
         assert!(older.as_logged().plays.as_ref().is_some_and(|p| p.stand_down.is_none()));
+        // DEPART_LOOK_TIMER_SINCE is the bridge's: the look before departure is timed from its own start
+        assert!(RulesConfig::default().depart_look_timer());
+        assert!(!RulesConfig { rules_version: fleetmesh_decide::DEPART_LOOK_TIMER_SINCE - 1, ..RulesConfig::default() }.depart_look_timer());
         // ZONE_TURN_YIELD_SINCE is the bridge's: a parcel a plan could not place yields its zone's turn
         assert!(RulesConfig::default().at_least(fleetmesh_decide::ZONE_TURN_YIELD_SINCE));
         // LANDED_STATE_SINCE is the bridge's: an aircraft's own land detector decides landed_away

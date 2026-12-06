@@ -1127,6 +1127,9 @@ pub(super) struct Job {
     /// vehicle does next (`restriction_ahead`: held short of an area; `landed_away`: on the ground
     /// away from a hub): the dispatcher proposes nothing for it until they do.
     pub(super) waits_person: Option<&'static str>,
+    /// Rules 28 ([`fleetmesh_decide::DEPART_LOOK_TIMER_SINCE`]): since when (ms) its drop zone has
+    /// not looked clear before departure.
+    pub(super) look_since_ms: Option<i64>,
 }
 
 /// Rules 17 ([`fleetmesh_decide::PAD_COLUMN_SINCE`]): an aircraft in the air waiting for its hub
@@ -1200,6 +1203,7 @@ impl Job {
             wants: Vec::new(),
             margin_looked_ms: 0,
             waits_person: None,
+            look_since_ms: None,
         }
     }
 
@@ -4816,8 +4820,19 @@ impl Decision {
         // ground at the hub only: one in the air near it (held there for one of ours ahead, bd
         // fleetmesh-sff) is under way, and keeping its parcel "at the hub" left it hovering there
         let at_hub = self.on_ground_at_hub(uid).is_some();
-        if at_hub && let Err(why) = self.zone_look(&zone, now, false) {
-            let since = since.unwrap_or(now.0);
+        let look = if at_hub { self.zone_look(&zone, now, false) } else { Ok(String::new()) };
+        // rules 28: the look's wait is its own, from its first look that is not clear
+        let own_timer = self.rules.depart_look_timer();
+        if own_timer && look.is_ok() && let Some(j) = self.rt().jobs.get_mut(uid) {
+            j.look_since_ms = None;
+        }
+        if let Err(why) = look {
+            let since = if own_timer {
+                let mut rt = self.rt();
+                rt.jobs.get_mut(uid).map_or(now.0, |j| *j.look_since_ms.get_or_insert(now.0))
+            } else {
+                since.unwrap_or(now.0)
+            };
             if (now.0 - since) as f64 / 1000.0 >= a.depart_wait_s {
                 self.rt().jobs.remove(uid);
                 self.rt().waits_said.remove(uid);

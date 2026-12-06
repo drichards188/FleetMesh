@@ -905,6 +905,14 @@ pub const STANDS_OFF_ROAD_SINCE: u32 = 28;
 /// parcel for that zone. The bridge's; what each plan is given is logged with it.
 pub const ZONE_TURN_YIELD_SINCE: u32 = 28;
 
+/// Rules 28: the look before departure is timed from its own first look. A loaded vehicle whose
+/// drop zone does not look clear waits at the hub up to `[automation] depart_wait_s` and then keeps
+/// the parcel there; the wait was timed from the job's wait of any kind, so a delivery that had
+/// waited for the hub's sequencing found its look's time already spent at its first look (the
+/// runner's finding). From rules 28 the look's wait starts at the first look that is not clear and
+/// ends when one is. The bridge's.
+pub const DEPART_LOOK_TIMER_SINCE: u32 = 28;
+
 /// Rules 28: how far from the order's points a visibility sample still counts, m: the weather
 /// grid's spacing (sim/scenarios' `[terrain]`, about a kilometre), so the cell an order crosses is
 /// read and no other.
@@ -1234,6 +1242,12 @@ impl RulesConfig {
     /// ([`ZONE_TURN_YIELD_SINCE`]).
     pub fn zone_turn_yield(&self) -> bool {
         self.at_least(ZONE_TURN_YIELD_SINCE)
+    }
+
+    /// Rules 28: whether the look before departure is timed from its own first look
+    /// ([`DEPART_LOOK_TIMER_SINCE`]).
+    pub fn depart_look_timer(&self) -> bool {
+        self.at_least(DEPART_LOOK_TIMER_SINCE)
     }
 }
 

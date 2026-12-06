@@ -874,6 +874,12 @@ assigner's order that no vehicle could take (its range, its battery) was offered
 plan and held the zone's turn all hour. A parcel the last plan left unassigned is still offered,
 but the next parcel for its zone is offered beside it.
 
+**The look before departure has its own time** (`DEPART_LOOK_TIMER_SINCE`). A loaded vehicle
+whose drop zone does not look clear waits at the hub up to `[automation] depart_wait_s` (120 s)
+and then keeps the parcel there. The wait was timed from the job's wait of any kind, so a delivery
+that had waited for the hub's sequencing found the look's time spent at its first look. It is now
+timed from the first look that is not clear, and ends when one is.
+
 **Our own drone in a link gap is not traffic** (`OWN_IN_GAPS_SINCE`; the audit's B1, the "ghost"
 non-cooperative tracks). The cause was the bridge's: the tracker drops sensors' detections of our
 own vehicles against where the bridge knows them, if that is under five seconds old, and in a
