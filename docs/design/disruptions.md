@@ -1018,9 +1018,10 @@ idle load all the while. On harbour-city seed 21 (careful, with the fake officer
 Marina Green, its pack at 6% at 3,990 s and "ready in about 38 min", ran flat on the ground at
 5,750 s, before the charge was done. Now the bridge tells the vehicle its charger is on, with its
 own message (MAV_CMD_USER_2, param1 the seconds a flat pack takes, `[rules.delivery.hub]
-charge_s`: no autopilot has such a command), and the stand-in, disarmed on the ground, charges at
-that rate instead of drawing its idle load, until full or armed. The swap onto its own pack that
-follows is unchanged.
+charge_s`: no autopilot has such a command), again each step while the pack charges (a drone home
+on its battery failsafe is called home as it descends, before it is down to take the word), and the
+stand-in, on the ground, charges at that rate while disarmed instead of drawing its idle load,
+until full or in the air. The swap onto its own pack that follows is unchanged.
 
 **An order waits for the weather, not for the person's silence** (`WEATHER_ORDERS_WAIT_SINCE`).
 Rules 26 let an order for a hub whose weather is past a hard limit wait while the hub's
