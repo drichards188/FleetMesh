@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use mavlink::MessageData;
-use mavlink::dialects::ardupilotmega::{HOME_POSITION_DATA, MavMessage, MavSeverity};
+use mavlink::dialects::ardupilotmega::{HOME_POSITION_DATA, MavMessage, MavSeverity, MavType};
 use tokio::net::UdpSocket;
 use tokio::time::MissedTickBehavior;
 
@@ -968,6 +968,53 @@ impl Vehicle {
             rec["cause"] = c.clone();
         }
         self.records.push(rec);
+    }
+
+    /// A tow brought a boat in (the bridge's word, MAV_CMD_USER_1 param1 1, rules 29, when the tow
+    /// it called is done): it lies afloat at its home dock, disarmed and stopped, what it carries
+    /// still aboard, its navigation filter at the dock; the record (`phase = "towed"`) says from
+    /// where, and whether it was aground. Only a surface vessel: false for anything else.
+    pub fn towed_in(&mut self, now: f64) -> bool {
+        if !self.behavior.marine() || self.behavior.mav_type() != MavType::MAV_TYPE_SURFACE_BOAT {
+            return false;
+        }
+        let (lat0, lon0, _) = self.truth();
+        let was_aground = self.st.aground;
+        let [lat, lon, _, hdg] = self.cfg.home;
+        let alt = self.st.home.2;
+        self.st.lat = lat;
+        self.st.lon = lon;
+        self.st.alt = alt;
+        self.st.heading = hdg;
+        self.st.speed = 0.0;
+        self.st.vz = 0.0;
+        self.st.ve = 0.0;
+        self.st.vn = 0.0;
+        self.st.armed = false;
+        self.st.aground = false;
+        self.st.home = (lat, lon, alt);
+        self.st.hold_point = (lat, lon);
+        self.st.demand = 0.0;
+        self.nav.err_n = 0.0;
+        self.nav.err_e = 0.0;
+        self.ground_pin = None;
+        self.streams.once.push(HOME_POSITION_DATA::ID);
+        let r1 = |x: f64| (x * 10.0).round() / 10.0;
+        self.records.push(json!({
+            "type": "tow",
+            "source": "the person's tow (bridge)",
+            "where": "vehicle",
+            "phase": "towed",
+            "t_s": r1(now),
+            "uid": self.cfg.uid(),
+            "callsign": self.cfg.callsign,
+            "lat": (lat * 1e6).round() / 1e6,
+            "lon": (lon * 1e6).round() / 1e6,
+            "in_flight": false,
+            "effect": { "towed": "a tow brought it afloat to its dock", "was_aground": was_aground,
+                        "from_lat": (lat0 * 1e6).round() / 1e6, "from_lon": (lon0 * 1e6).round() / 1e6 },
+        }));
+        true
     }
 
     /// Disarmed on the ground (not afloat: a boat drifts), its true position does not move,

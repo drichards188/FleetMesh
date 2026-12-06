@@ -273,6 +273,13 @@ judge is proposed again, not a try; the bridge's. `CLOSURE_CLEARS_HUBS_SINCE`: t
 downed vehicle leaves the geofence buffer and 20 m clear of every hub's landing zone; the bridge's.
 `NOGO_BUFFER_PLAN_SINCE`: a leg passing within the geofence's buffer of a no-go area is planned
 round it, as one crossing it is; the engine's (replayed from the logged plan inputs).
+
+Rules 29 (2026-12-06, disruptions.md section 8.10), one named constant for each part.
+`AGROUND_TOW_SINCE`: the `aground` card, and a boat's `spoof_suspected` card, offer `tow`, a tow
+boat that brings the boat afloat to its dock `TOW_S` (1,800 s) later; the bridge's, its control
+logged as `operator.action` `alert.tow`, a marker (`operator.action.action alert.tow`) that
+replay finds under an older header.
+
 Replay
 flags a log whose version is older than a
 marker it contains (an event that

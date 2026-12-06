@@ -948,3 +948,24 @@ alert in its detail), and a pattern's control names the pattern (`incident.<cont
 `alert` record of phase `cleared` says why (`why`): what withdrew it, when that said so (the
 person's control, automation's clearing of a parcel no longer at risk, a recall), else what its
 kind implies.
+
+### 8.10 Rules 29: a tow, and what a closure and a turn-down leave behind (2026-12-06)
+
+Decision rules 29 closes loops rules 28 left open; each part has its own named constant
+(rules-versioning.md) and is the bridge's unless it says so.
+
+**A boat aground can be brought in** (`AGROUND_TOW_SINCE`; the officer-chain audit's A2). Under
+rules 28 the `aground` card offered no control: a boat stayed aground until the tide floated it,
+and fault-gnss-spoof's brief said the console could not send a crew or a tow. The `aground` card,
+and a boat's `spoof_suspected` card (a boat whose position cannot be trusted is safest brought in
+by a crew that can see it), now offer `tow` ("Call a tow to bring <callsign> to its dock (about
+30 min)", `POST /api/alerts/{id}/tow`, no body), logged as `operator.action` `alert.tow`. A tow
+boat reaches it `TOW_S` (1,800 s) later and brings it, with what it carries, afloat to its dock:
+the stand-in is set down there disarmed, afloat and with its position trusted (a truth record of
+type `tow`, phase `towed`). The time is a judgement (BoatUS and Sea Tow publish no response time;
+anywhere from 15 to 60 minutes in a harbour is plausible); the price is sim/costs.toml's
+`[aground]` tow. The bridge says it with a `vehicle` delivery event (`action` `tow`, phase
+`called` and `done`), and tells the stand-in with its own message (MAV_CMD_USER_1, param1 1),
+as the inspection's power-cycle is: no autopilot has such a command. Once a tow is on its way
+the card offers "Seen" only, and a second call is refused. A run that ends before the tow arrives
+(fault-gnss-spoof grounds its boat at 1,140 s of 1,800 s) leaves the boat where it is.

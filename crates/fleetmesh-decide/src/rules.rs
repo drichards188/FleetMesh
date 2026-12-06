@@ -289,7 +289,7 @@ pub enum UnknownEndurance {
 /// with the rules it was produced under. `run.started` records it. FleetMesh starts at 1;
 /// new behaviour is gated on a named `*_SINCE` constant set to the version that adds it
 /// (never a literal), and replay is taught the same gate in the same change.
-pub const RULES_VERSION: u32 = SILENT_SIGNALS_SINCE;
+pub const RULES_VERSION: u32 = AGROUND_TOW_SINCE;
 
 /// Rules 2: delivery points are approved ahead of time and a person is asked only about an
 /// exception (docs/DECISIONS.md, 2026-11-25, "Routine deliveries need no person"). A drop zone
@@ -960,6 +960,16 @@ pub const CLOSURE_CLEARS_HUBS_SINCE: u32 = 28;
 /// excepted (a drop within the buffer no route can help). The engine's.
 pub const NOGO_BUFFER_PLAN_SINCE: u32 = 28;
 
+/// Rules 29: a boat aground, or a boat whose position cannot be trusted, may be brought in by a
+/// tow. Under rules 28 an `aground` card offered no control at all (the officer-chain audit's A2: a
+/// happening no control of the person's changes): a boat stayed aground until the tide floated it,
+/// and fault-gnss-spoof's brief said the console could not send a crew or a tow. From rules 29
+/// the `aground` card, and a surface vessel's `spoof_suspected` card, offer `tow`
+/// (`POST /api/alerts/{id}/tow`, logged as `operator.action` `alert.tow`): a tow boat reaches it
+/// `TOW_S` later (the bridge's, a judgement) and brings it, with what it carries, afloat to its
+/// dock. The bridge's (what a card offers, and the tow's word to the stand-ins when it is done).
+pub const AGROUND_TOW_SINCE: u32 = 29;
+
 /// Rules 28: how far from the order's points a visibility sample still counts, m: the weather
 /// grid's spacing (sim/scenarios' `[terrain]`, about a kilometre), so the cell an order crosses is
 /// read and no other.
@@ -1016,6 +1026,7 @@ pub const RULES_MARKERS: &[(u32, &str)] = &[
     (OFFICER_ADVISES_SINCE, "policy.officer.wake"),
     (OFFICER_ADVISES_SINCE, "triage.routed.route.advise"),
     (COURIER_TIMES_SINCE, "policy.couriers"),
+    (AGROUND_TOW_SINCE, "operator.action.action alert.tow"),
 ];
 
 /// The newest decision rules this build can decide under and replay: [`RULES_VERSION`] itself,
@@ -1319,6 +1330,12 @@ impl RulesConfig {
     /// ([`NOGO_BUFFER_PLAN_SINCE`]).
     pub fn nogo_buffer_plan(&self) -> bool {
         self.at_least(NOGO_BUFFER_PLAN_SINCE)
+    }
+
+    /// Rules 29: whether a boat aground, or one whose position cannot be trusted, may be brought
+    /// in by a tow ([`AGROUND_TOW_SINCE`]).
+    pub fn aground_tow(&self) -> bool {
+        self.at_least(AGROUND_TOW_SINCE)
     }
 }
 

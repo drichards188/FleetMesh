@@ -136,3 +136,51 @@ async fn the_record_names_the_card_says_why_an_alert_cleared_and_keeps_each_vehi
     assert!(["release", "airframe_batch", "pack_batch"].iter().all(|k| nine.get(*k).is_some()), "{nine}");
     r.replays();
 }
+
+/// Rules 29 (`AGROUND_TOW_SINCE`): a boat aground, or a boat whose position is suspect, may be
+/// brought in by a tow: the card offers `tow` while none is on its way, the call is the person's
+/// action naming the alert, and once the tow's time is done the boat is brought to its dock. Under
+/// rules 28 an aground card offered no control.
+#[tokio::test(start_paused = true)]
+async fn from_rules_29_a_boat_aground_or_adrift_is_brought_in_by_a_tow() {
+    use crate::decision::tow::TOW_S;
+    let events = |r: &Rig, phase: &str| {
+        r.log
+            .text()
+            .lines()
+            .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+            .filter(|e| e["type"] == "delivery.event" && e["data"]["action"] == "tow" && e["data"]["phase"] == phase)
+            .count()
+    };
+    let old = super::lost_link::rig_rules(fleetmesh_decide::AGROUND_TOW_SINCE - 1);
+    old.vehicle(5, Firmware::Rover, "delivery_boat", SEA);
+    sleep(Duration::from_millis(500)).await;
+    old.d.raise("aground:5".into(), issue("aground", "5"));
+    assert!(!controls(&old, "aground:5").contains(&"tow".to_string()), "rules 28: no tow");
+    assert!(old.d.alert_control(&op1(), "aground:5", "tow", ControlBody::default()).await.is_err());
+    let r = rig();
+    r.vehicle(5, Firmware::Rover, "delivery_boat", SEA);
+    r.vehicle(6, Firmware::Rover, "delivery_boat", SEA);
+    r.vehicle(8, Firmware::Copter, "delivery_drone", HUB);
+    sleep(Duration::from_millis(500)).await;
+    r.d.raise("aground:5".into(), issue("aground", "5"));
+    r.d.raise("spoof_suspected:6".into(), issue("spoof_suspected", "6"));
+    r.d.raise("spoof_suspected:8".into(), issue("spoof_suspected", "8"));
+    assert_eq!(controls(&r, "aground:5"), ["tow", "ack"]);
+    assert_eq!(controls(&r, "spoof_suspected:6"), ["hold", "tow", "ack"], "a boat adrift may be brought in by hand");
+    assert_eq!(controls(&r, "spoof_suspected:8"), ["hold", "ack"], "a tow brings in boats only");
+    let out = r.d.alert_control(&op1(), "aground:5", "tow", ControlBody::default()).await.expect("a tow called");
+    assert_eq!(out["due_in_s"], TOW_S);
+    assert_eq!((actions(&r, "alert.tow"), events(&r, "called")), (1, 1));
+    assert_eq!(controls(&r, "aground:5"), ["ack"], "not offered again while one is on its way");
+    assert!(r.d.alert_control(&op1(), "aground:5", "tow", ControlBody::default()).await.is_err());
+    // the tow's time: not yet, then done
+    r.clock.advance_ms(i64::from(TOW_S) * 1000 - 1_000);
+    r.d.step_tows();
+    assert_eq!(events(&r, "done"), 0);
+    r.clock.advance_ms(1_000);
+    r.d.step_tows();
+    assert_eq!(events(&r, "done"), 1, "the tow brings it to its dock");
+    assert!(r.d.rt().controls.tows.is_empty());
+    r.replays();
+}

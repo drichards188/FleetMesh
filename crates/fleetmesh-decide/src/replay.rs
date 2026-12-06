@@ -2581,6 +2581,18 @@ fn replay_inner<S: AsRef<str>>(
                 let passkey_rules = policy.is_some();
                 let run_auth = r.auth;
                 // rules 10: an assertion goes with a passkey login or step-up, and only there
+                // rules 29: a tow called from a card, a control rules 28 did not have
+                let logged_rules = crate::rules::RulesConfig { rules_version: r.rules_version, ..Default::default() };
+                if action == "alert.tow" && !logged_rules.aground_tow() {
+                    bad(
+                        &mut r,
+                        e,
+                        None,
+                        "a field newer than the log's rules version (rules markers)",
+                        "operator.action.action alert.tow".into(),
+                        format!("absent before rules {}", crate::rules::AGROUND_TOW_SINCE),
+                    );
+                }
                 let passkey_act = matches!(action.as_str(), "session.opened" | "step_up") && *auth == Some(AuthMethod::Passkey);
                 if proof.is_some() != passkey_act {
                     bad(

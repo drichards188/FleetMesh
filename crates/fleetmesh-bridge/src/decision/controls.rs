@@ -149,6 +149,9 @@ pub struct ControlsState {
     /// vehicles a person keeps stopped, their position suspect.
     pub expired_plays: BTreeMap<String, Play>,
     pub spoof_held: BTreeSet<DUid>,
+    /// Rules 29: the tows on their way: when each brings its boat in (the engine's ms), and the
+    /// alert it was called from.
+    pub tows: BTreeMap<DUid, (i64, String)>,
 }
 
 /// Rules 26: the notional pack every platform here carries (crates/fleetmesh-standins battery.rs,
@@ -1304,6 +1307,12 @@ impl Decision {
                 self.publish();
                 Ok(out)
             }
+            // rules 29: a tow brings the boat in (`tow.rs`)
+            ("aground" | "spoof_suspected", "tow") if self.rules.aground_tow() => {
+                let out = self.call_tow(by, id, a.kind, &u, now)?;
+                self.publish();
+                Ok(out)
+            }
             (super::responses::PLAY_EXPIRED, "adopt_again") if r28 => {
                 let Some(p) = self.rt().controls.expired_plays.get(id).cloned() else {
                     return Err(DecisionError::new(404, format!("no expired play {id}")));
@@ -1580,7 +1589,11 @@ impl Decision {
                 } else {
                     out.push(alert_control(&a.id, "hold", "Keep it stopped until you release it".into(), "the dispatcher sends it nothing and its job waits, whatever its fix says meanwhile"));
                 }
+                // rules 29: a boat whose position cannot be trusted may be brought in by hand
+                out.extend(self.tow_control(&a.id, &u));
             }
+            // rules 29: a boat aground may be towed off and brought to its dock
+            "aground" => out.extend(self.tow_control(&a.id, &u)),
             super::responses::PLAY_EXPIRED if self.rules.alert_controls() => {
                 out.push(alert_control(&a.id, "adopt_again", "Adopt it again".into(), "the same play, from now, for its full time again"));
             }
@@ -1634,7 +1647,12 @@ impl Decision {
         }
         // rules 28: a parcel at risk a courier can save is a decision too, as is every alert that
         // offers a control (ALERT_CONTROLS_SINCE)
-        if super::alerts::DECISION_KINDS.contains(&a.kind) || (a.kind == super::signals::AT_RISK && !out.is_empty()) || (self.rules.alert_controls() && !out.is_empty()) {
+        // (rules 29: a boat aground stays one to acknowledge once its tow is on its way)
+        if super::alerts::DECISION_KINDS.contains(&a.kind)
+            || (a.kind == super::signals::AT_RISK && !out.is_empty())
+            || (self.rules.alert_controls() && !out.is_empty())
+            || (a.kind == "aground" && self.rules.aground_tow())
+        {
             let id = if self.rules.silent_signals() { path_segment(&a.id) } else { a.id.clone() };
             out.push(json!({ "id": "ack", "label": "Seen: no action", "why": "you have read it and act no further", "method": "POST", "path": format!("/api/alerts/{id}/ack"), "body": {} }));
         }

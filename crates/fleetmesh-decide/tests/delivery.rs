@@ -2881,6 +2881,30 @@ mod plays {
         assert!(RulesConfig::default().courier_times());
     }
 
+    /// Rules 29 (AGROUND_TOW_SINCE) is the bridge's: a tow called from a card is a person's
+    /// `operator.action` `alert.tow`, which a log under rules 29 replays clean and a rules 28 header
+    /// is found out by.
+    #[test]
+    fn rules_29_takes_a_tow_from_a_card_and_its_marker_finds_an_older_header() {
+        let mut r = Rig::new();
+        let s = r.engine.open_operator_session(OperatorId::new("op-1")).expect("session");
+        r.engine
+            .record_operator_action(s.authority(), "alert.tow", r#"{"alert":"aground:3","kind":"aground","control":"tow","uid":"3"}"#)
+            .expect("recorded");
+        r.replays();
+        assert!(RulesConfig::default().aground_tow());
+        assert!(!RulesConfig { rules_version: fleetmesh_decide::AGROUND_TOW_SINCE - 1, ..RulesConfig::default() }.aground_tow());
+        let text = r.log.text().replacen(
+            &format!("\"rules_version\":{}", fleetmesh_decide::RULES_VERSION),
+            &format!("\"rules_version\":{}", fleetmesh_decide::AGROUND_TOW_SINCE - 1),
+            1,
+        );
+        let rep = super::replay_any(&text);
+        assert!(rep.mismatches.iter().any(|m| m.logged == "operator.action.action alert.tow"), "{:?}", rep.mismatches);
+        let markers: Vec<_> = rep.mismatches.iter().filter(|m| m.what.contains("rules markers")).collect();
+        assert_eq!(markers.len(), 1, "only the tow's marker: {markers:?}");
+    }
+
     /// Rules 28 (DOWN_EVIDENCE_SINCE) is the bridge's, logged by value (a `down` event's `cause`
     /// and `over_people`): the engine's own decisions do not change, so a log under it replays clean;
     /// the default rules read the evidence, rules 27 did not.
@@ -2890,7 +2914,9 @@ mod plays {
         p.rules.rules_version = fleetmesh_decide::DOWN_EVIDENCE_SINCE;
         let mut r = Rig::with_policy(p);
         r.agent(deliver());
-        r.replays();
+        // a rules 28 log, replayed under its own rules (rules 29 is the default since)
+        let rep = super::replay_any(&r.log.text());
+        assert!(rep.ok(), "{:?}", rep.mismatches);
         assert!(RulesConfig::default().down_evidence());
         assert!(!RulesConfig { rules_version: fleetmesh_decide::DOWN_EVIDENCE_SINCE - 1, ..RulesConfig::default() }.down_evidence());
         // OWN_IN_GAPS_SINCE is the bridge's too (the traffic picture it builds is logged by value)

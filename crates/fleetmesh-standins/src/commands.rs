@@ -335,6 +335,17 @@ fn command(v: &mut Vehicle, from: (u8, u8), c: Cmd) {
                 MavResult::MAV_RESULT_ACCEPTED
             }
         }
+        // param1 1: a tow brought the boat in (rules 29: the bridge's word when the tow a person
+        // called is done; no autopilot has it). A surface vessel is put afloat at its home dock,
+        // disarmed, what it carries aboard (vehicle.rs `towed_in`); anything else refuses it
+        MAV_CMD_USER_1 => {
+            if c.p[0] != 1.0 {
+                MavResult::MAV_RESULT_UNSUPPORTED
+            } else {
+                let now = v.now();
+                if v.towed_in(now) { MavResult::MAV_RESULT_ACCEPTED } else { MavResult::MAV_RESULT_UNSUPPORTED }
+            }
+        }
         MAV_CMD_BATTERY_RESET => {
             v.reset_battery();
             MavResult::MAV_RESULT_ACCEPTED

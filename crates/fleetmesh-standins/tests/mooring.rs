@@ -110,3 +110,53 @@ async fn a_moored_hull_stays_until_it_casts_off() {
     run(&mut tied, 30.0);
     assert!(moved_m(&tied) - at > 20.0, "after casting off it drifts: {} m", moved_m(&tied) - at);
 }
+
+fn sample(depth_m: f64) -> Sample {
+    Sample {
+        lat: HOME.0,
+        lon: HOME.1,
+        elevation_m: Some(-depth_m),
+        water_level_m: Some(0.0),
+        water_depth_m: Some(depth_m),
+        current_east: Some(1.0),
+        current_north: Some(0.0),
+        wind_east: None,
+        wind_north: None,
+    }
+}
+
+/// Rules 29: a tow the person called brings a boat in (the bridge's word, MAV_CMD_USER_1 param1 1,
+/// when the tow's time is done): it lies afloat at its dock, disarmed and stopped, and the record
+/// says from where and that it was aground. Any other param1 is not the word.
+#[tokio::test]
+async fn a_tow_brings_a_boat_aground_afloat_to_its_dock() {
+    let sink = std::net::UdpSocket::bind("127.0.0.1:0").expect("bind");
+    let port = sink.local_addr().expect("addr").port();
+    let sock = UdpSocket::bind("127.0.0.1:0").await.expect("bind");
+    sock.connect(("127.0.0.1", port)).await.expect("connect");
+    let slot = Arc::new(Slot::default());
+    slot.put(sample(20.0));
+    let mut v = Vehicle::seeded(boat(false, port), sock, Some(slot.clone()), 1).expect("vehicle");
+    v.link.capture();
+    // it drifts off on the current, then the water shoals under it: aground
+    run(&mut v, 60.0);
+    assert!(moved_m(&v) > 40.0, "drifted {} m", moved_m(&v));
+    slot.put(sample(0.2));
+    run(&mut v, 1.0);
+    assert!(v.st.aground, "0.2 m of water under a 0.5 m draft");
+    v.take_hazard_records();
+    slot.put(sample(20.0));
+    let tow = |p1: f32| {
+        MavMessage::COMMAND_LONG(COMMAND_LONG_DATA { target_system: SYSID, target_component: 1, command: MavCmd::MAV_CMD_USER_1, param1: p1, ..Default::default() })
+    };
+    v.handle(&tow(2.0));
+    assert!(v.st.aground, "only param1 1 is the tow's word");
+    v.handle(&tow(1.0));
+    assert!(!v.st.aground && !v.st.armed && v.st.speed == 0.0);
+    assert!(moved_m(&v) < 1.0, "at its dock: {} m off", moved_m(&v));
+    let recs = v.take_hazard_records();
+    let towed = recs.iter().find(|r| r["phase"] == "towed").expect("the tow's record");
+    assert_eq!(towed["effect"]["was_aground"], true);
+    run(&mut v, 5.0);
+    assert!(!v.st.aground, "afloat at its dock");
+}
