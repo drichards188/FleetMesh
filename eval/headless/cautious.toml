@@ -1,0 +1,43 @@
+# The cautious operator's stated policy (arm `cautious`, eval/headless/arms.py): the careful
+# operator's table (careful.toml, which documents the keys) turned toward caution, to show what
+# over-caution costs when commitments carry penalties (docs/design/decision-stakes.md step 5). The
+# same serial person and handling time; only the rules differ:
+#
+# - every delivery or pickup held for a margin (weather, energy, payload, the drop zone, the
+#   picture) is turned down, where the careful person approves one held only for soft-band codes
+#   well inside their hard limits;
+# - bringing a vehicle home or holding it is approved, as the careful person does;
+# - what the rules do not cover is turned down rather than left to the policy's default;
+# - a weather pattern at a hub is answered with a recalling ground stop after its first order, not
+#   the third, and the officer's recommendation is not preferred over it.
+#
+# It is a script, not a person, and not a reference: reference.toml is never read.
+
+name = "cautious-1"
+min_margin_frac = 0.2
+
+[[rule]]
+name = "bring-it-home"
+kinds = ["return_to_hub", "hold", "land_now"]
+action = "approve"
+reason = "bringing the vehicle home or holding it is the conservative answer"
+
+[[rule]]
+name = "any-doubt-on-a-trip"
+kinds = ["deliver", "pickup", "reroute"]
+action = "reject"
+reason = "held for a margin: not this trip now, whatever it costs the schedule"
+
+[default]
+action = "reject"
+reason = "not covered by my rules: turned down"
+
+[play]
+families = ["weather"]
+after_items = 1
+prefer_recommended = false
+recommended_at_once = false
+kind = "ground_stop"
+lift = "wind"
+recall = true
+reason = "a weather pattern at one hub: stop it and bring the fleet home at the first sign"

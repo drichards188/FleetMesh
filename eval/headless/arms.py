@@ -11,6 +11,8 @@ apply now. An arm that is busy deciding says when it wants the clock stopped nex
     reject-all    a scripted operator (`op-script`) that rejects every held order.
     careful       a scripted operator (`op-script`) that reads each held order's card and decides
                   it by a written rule table (eval/headless/careful.toml, `CarefulArm`).
+    cautious      the same, by a table turned toward caution (eval/headless/cautious.toml): every
+                  trip held for a margin turned down, a recalling ground stop at the first sign.
     ai            a model decides (eval/headless/operator_ai.py, `op-ai`).
 
 The script arms model one person: decisions are serial. The person takes the top undecided
@@ -71,8 +73,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
-ARMS = ("silent", "approve-all", "reject-all", "careful", "ai")
+ARMS = ("silent", "approve-all", "reject-all", "careful", "cautious", "ai")
 CAREFUL_TABLE = Path(__file__).resolve().parent / "careful.toml"
+# the cautious arm: the careful person with a table turned toward caution (cautious.toml)
+CAUTIOUS_TABLE = Path(__file__).resolve().parent / "cautious.toml"
 SCRIPT_OPERATOR = "op-script"
 AI_OPERATOR = "op-ai"
 
@@ -652,6 +656,10 @@ def make_arm(name: str, handling_s: float = 10.0, clock: str = "charged",
         return ScriptArm("reject", handling_s, clock)
     if name == "careful":
         return CarefulArm(load_table(table), handling_s, clock)
+    if name == "cautious":
+        arm = CarefulArm(load_table(CAUTIOUS_TABLE), handling_s, clock)
+        arm.name = "cautious"
+        return arm
     if name == "ai":
         if ai_factory is None:
             raise ValueError("the ai arm needs its backend (eval/headless/operator_ai.py)")
