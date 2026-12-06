@@ -1,7 +1,7 @@
 {
  "type": "FeatureCollection",
  "name": "harbour-city",
- "description": "Illustrative areas for the harbour-city scenario.",
+ "description": "Illustrative areas for the harbour-city scenarios. A timed restriction is read on the scenario clock, so each is dated to the hour of the scenarios that meet it: the street fair from 1 to 31 minutes into harbour-city and harbour-city-day (15 June 2026, 15:00 UTC), the evening concert from 1 to 31 minutes into harbour-city-marine-layer (15 June 2026, 03:00 UTC).",
  "features": [
   {
    "type": "Feature",
@@ -81,6 +81,43 @@
     "kind": "restricted",
     "valid_from": "2026-06-15T15:01:00Z",
     "valid_until": "2026-06-15T15:31:00Z"
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       -122.44400134525775,
+       37.80422371541502
+      ],
+      [
+       -122.43899865474226,
+       37.80422371541502
+      ],
+      [
+       -122.43899865474226,
+       37.808176284584974
+      ],
+      [
+       -122.44400134525775,
+       37.808176284584974
+      ],
+      [
+       -122.44400134525775,
+       37.80422371541502
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "id": "concert",
+    "name": "Evening concert on Marina Green",
+    "kind": "restricted",
+    "valid_from": "2026-06-15T03:01:00Z",
+    "valid_until": "2026-06-15T03:31:00Z"
    },
    "geometry": {
     "type": "Polygon",

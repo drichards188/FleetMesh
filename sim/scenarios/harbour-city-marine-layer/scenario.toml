@@ -1,13 +1,19 @@
 name = "harbour-city-marine-layer"
 title = "Harbour city: the marine layer comes in"
 tidewater = "golden-gate-weather"
-# 10:00 on Sunday 14 June 2026 (Pacific), the hour harbour-city ran until 2026-12-06. The archive
-# (HRRR, Open-Meteo) has the fog bank coming in over the Bay north of the Marina and Pier 39: 12.2 km
-# visibility at 17:00 UTC, 0.2 km at 18:00, and back to 12.2 km by 19:00. The weather rule reads
-# visibility at any fresh sample (the hubs, the drop points of open parcels and the vehicles), so
-# every drone order is held for marginal visibility from about 21 minutes in (below 8,047 m, 5
-# statute miles) and refused from about 37 (below 4,828 m, 3 statute miles, 14 CFR 107.51).
-at = "2026-06-14T17:00:00Z"
+# 20:00 on Sunday 14 June 2026 (Pacific). The archive (HRRR, Open-Meteo; the weather rule reads the
+# nearest of its 4 km grid points) has the marine layer coming in over the waterfront that evening:
+# at the grid point every hub and city drop point reads (37.807 N, 122.425 W) visibility is 12.9 km
+# at 03:00 UTC (cloud 44%), 0.2 km at 04:00 (cloud 100%) and 13.3 km at 05:00 (cloud 14%), linear
+# between. So it falls under the drones' soft limit (8,047 m, 5 statute miles) about 23 minutes in,
+# under their hard limit (4,828 m, 3 statute miles, 14 CFR 107.51) about 38 minutes in and under
+# 1,500 m (where the world's fog low-strike hazard starts, sim/world-hazards.toml) about 54 minutes
+# in; it lifts back over the hard limit about 81 minutes in and the soft about 96, in the drain. The
+# Presidio's point (37.807 N, 122.470 W) does the same; the Bay's to the north (37.843 N, 122.425
+# W) fogs at 04:00 and stays fogged into the morning; Sausalito's and Angel Island's stay clear.
+# Until 2026-12-06 this scenario ran at 17:00 UTC on 14 June, when the archive's fog lay only over
+# the Bay's grid point, which no hub or drop point reads: no order met it.
+at = "2026-06-15T03:00:00Z"
 rate = 1
 duration_s = 3600
 seed = 11
@@ -23,19 +29,20 @@ policy = "sim/policy.toml"
 # the main menu (eval/launcher.py): where it is listed, and what it says
 order = 5
 brief = """
-Harbour city's normal hour (the same two hubs, 54 vehicles, about a hundred parcels and the same set pieces) on a June morning when the marine layer comes in over the Bay. Twenty minutes in, the visibility falls below the drones' marginal limit of 5 statute miles, and every drone order waits for a person's word or the policy's default; from about 37 minutes it is below the 3-mile hard limit and nothing flies until it lifts, after the hour.
+Harbour city's normal hour (the same two hubs, 54 vehicles, about a hundred parcels and the same set pieces) on a Sunday evening in June when the marine layer comes in over the waterfront, as the archived HRRR weather for that evening has it. About 23 minutes in, the visibility at both drone hubs and every city drop point falls below the drones' marginal limit of 5 statute miles: each drone order waits for a person's word or the policy's default, or a play for the pattern. About 38 minutes in it is below the 3-mile hard limit (14 CFR 107.51): no drone may take off, each hub's weather card asks what to do with the drones still out and the parcels waiting, and new orders wait up to ten minutes for the weather. It is thickest (200 m) at the end of the order hour and lifts back over the hard limit about 81 minutes in, in the drain; the backlog then goes. Sausalito and Angel Island stay clear; cars and boats are not limited by visibility.
 
-Here the weather, not the fleet, is what makes parcels late: harbour-city on a clear morning is the comparison.
+Here the weather, not the fleet, is what makes parcels late: harbour-city on a clear morning is the comparison. A stop lasts about 45 minutes, longer than a courier takes (some 30 minutes for a city trip, collection included), so handing parcels to couriers is a real choice here.
 
 The question it asks: when the conditions close in across the whole area, does the person make one decision for the pattern or a hundred for its orders, and what does each cost?
 """
 
 [summary]
-headline = "Harbour city's hour as fog comes in: every drone order held for visibility, then refused"
+headline = "Harbour city's evening as the marine layer comes in: drone orders held for visibility, then stopped until it lifts"
 bullets = [
-  "From about 21 min: visibility below the marginal limit (5 statute miles) across the area",
-  "From about 37 min: below the hard limit (3 statute miles); departures stop until it lifts",
-  "The street fair, the crowd, the link and GNSS set pieces as in harbour-city",
+  "About 23 min: visibility at the hubs and city drop points below the marginal limit (5 statute miles)",
+  "About 38 min: below the hard limit (3 statute miles); hub_weather at both drone hubs: bring those out home, send what waits by courier",
+  "About 81 min (in the drain): back over the hard limit; the stop lifts and the backlog drains",
+  "1 to 31 min: an evening concert closes Marina Green; the crowd, the link and GNSS set pieces as in harbour-city",
   "Real tide at the boat docks, real wind over the water",
 ]
 

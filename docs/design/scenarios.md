@@ -26,8 +26,9 @@ spring tides 13 to 16 June 2026, SFBOFS currents, HRRR wind; 37.77 to 37.88 N, 1
 123.60 to 121.75 W). Real coordinates in San Francisco are used throughout; they are rough and must
 be confirmed with `tidewater probe` (boats in water, cars on land, drop zones where a vehicle can
 actually be). The default scenario clock is `FLEETMESH_AT=2026-06-14T17:00:00Z` (10:00 local), at 1x;
-harbour-city and harbour-city-day run on 15 June at 15:00 UTC (a clear morning), the marine layer's
-hour on 14 June is harbour-city-marine-layer.
+harbour-city and harbour-city-day run on 15 June at 15:00 UTC (a clear morning);
+harbour-city-marine-layer runs at 03:00 UTC that day (20:00 on 14 June local), when the archive's
+marine layer comes in over the waterfront.
 
 The existing example files `sim/areas/golden-gate.geojson` (an approved area and two no-go areas)
 and `sim/fleets/delivery-demo.toml` (8 vehicles) are starting points. Scenario files go in
@@ -85,16 +86,21 @@ the doorsteps and kerbs start unconfirmed.
 bands at their defaults.
 
 **Clock.** 15 June 2026, 15:00 UTC (08:00 local): a clear morning (visibility over 12 km, gusts
-to 8 m/s). Until 2026-12-06 it was 14 June at 17:00 UTC, the marine layer's hour, whose visibility
-fell under the soft limit 21 minutes in and under the hard limit 37 minutes in: that hour is now
-its own scenario, **harbour-city-marine-layer** (the same fleet, places and demand), so the
-ordinary hour is ordinary and the lateness that trouble causes is measured where trouble is.
+to 8 m/s). Until 2026-12-06 it was 14 June at 17:00 UTC. The fog is its own scenario,
+**harbour-city-marine-layer** (the same fleet, places, demand and set pieces), so the ordinary hour
+is ordinary and the lateness that trouble causes is measured where trouble is. From 2026-12-07 it
+runs at 03:00 UTC on 15 June, when the archive (HRRR; the rules read its nearest 4 km grid point)
+fogs the point every hub and city drop point reads: visibility 12.9 km at the start, 0.2 km an
+hour later, 13.3 km two hours later, so it falls under the drones' soft limit about 23 minutes in
+and under the hard limit about 38 minutes in (both drone hubs raise `hub_weather`), and lifts back
+over the hard limit about 81 minutes in, in the drain. Before, it ran at 14 June 17:00 UTC, whose
+fog lay only over the Bay's grid point north of every hub and drop point: no order met it.
 
 **Scripted events** (`at_s` from the start; the first a minute in, so a run starts on something):
 
 | at | event | effect |
 | --- | --- | --- |
-| 60 s | the street fair: a `restricted` area over Marina Green in `areas/harbour-city.geojson`, valid 15:01 to 15:31 UTC on 15 June | routes crossing it are refused `GEOFENCE_RESTRICTED` and need a way round. Until 2026-12-07 it was dated 14 June, a day neither hour that reads it runs on, and no check met it |
+| 60 s | the street fair: a `restricted` area over Marina Green in `areas/harbour-city.geojson`, valid 15:01 to 15:31 UTC on 15 June (the marine layer's hour has an evening concert there, 03:01 to 03:31 UTC) | routes crossing it are refused `GEOFENCE_RESTRICTED` and need a way round. Until 2026-12-07 it was dated 14 June, a day neither hour that reads it runs on, and no check met it |
 | 360 s | `dropzone.occupied` at dz-fort-mason-3 (a crowd), 240 s | a delivery to that zone finds it occupied |
 | 660 s | cellular congestion, circle 1.2 km around Pier 39, extra loss 5%, 40 ms, 600 s | link degraded for vehicles there; some drones fail over to LOS |
 | 960 s | tower outage: Fort Mason tower `cut` for 300 s | vehicles near it lose cellular; failover to the backup |
