@@ -160,6 +160,9 @@ class ParcelRec:
     delivered_s: float | None = None
     failed_s: float | None = None
     failure: dict[str, Any] | None = None
+    # rules 21: when it failed as lost with the vehicle it was aboard (the bridge may fail it again
+    # later, retried on a vehicle that is down: the first failure says it was lost)
+    lost_with_s: float | None = None
     intents: list[int] = field(default_factory=list)
     vehicles: set[str] = field(default_factory=set)
     ready_detail: dict[str, Any] | None = None
@@ -318,6 +321,8 @@ def build(rd: RunDir) -> Model:
                 if state == "failed":
                     p.failed_s = t
                     p.failure = data.get("reason") if isinstance(data.get("reason"), dict) else {"detail": r.get("detail")}
+                    if p.lost_with_s is None and "lost with" in str(r.get("detail") or ""):
+                        p.lost_with_s = t
                 if state in ("delivered", "failed", "ready", "loaded"):
                     p.final = state
             elif kind == "issue":

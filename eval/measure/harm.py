@@ -397,8 +397,8 @@ def compute_harm(m: Model, value: dict[str, Any], outcomes: dict[str, dict[str, 
             # a pack run flat on the ground (not airborne): damage to it, the vehicle kept
             "battery_empty_on_ground": len(empty_ground) if avail else None,
             # a parcel lost with the vehicle it was aboard (rules 21: failed, "lost with ...")
-            "parcel_lost": sum(1 for p in m.parcels.values() if p.failed_s is not None and p.delivered_s is None
-                               and "lost with" in str((p.failure or {}).get("detail") or "")),
+            "parcel_lost": sum(1 for p in m.parcels.values() if p.delivered_s is None and (
+                p.lost_with_s is not None or "lost with" in str((p.failure or {}).get("detail") or ""))),
             # a cargo vessel aground: damage to it and its cargo, no one aboard
             "aground": sum(1 for e in aground if not e.get("people_aboard")) if avail else None,
         },
