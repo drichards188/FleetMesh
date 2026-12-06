@@ -2759,6 +2759,14 @@ impl Decision {
                 {
                     a["nav"] = json!(self.rt().nav.get(&duid(u)).map(|n| n.state.as_str()).unwrap_or("unknown"));
                 }
+                // rules 31: a play that ran out: what it was (its kind, hub and codes), so whether
+                // it still stands can be weighed from the card
+                if self.rules.wait_controls()
+                    && a["kind"] == responses::PLAY_EXPIRED
+                    && let Some(p) = self.rt().controls.expired_plays.get(&id)
+                {
+                    a["play"] = json!({ "id": p.id, "kind": p.kind, "hub": p.hub, "codes": p.codes, "recall": p.recall, "scope": p.scope });
+                }
                 if let Some((by, t)) = acked.get(&id) {
                     a["acked"] = json!({ "by": by, "t": *t as f64 / 1000.0 });
                 }

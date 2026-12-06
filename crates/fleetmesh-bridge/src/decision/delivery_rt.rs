@@ -1314,12 +1314,12 @@ pub struct Runtime {
     /// When the navigation monitor last put a boat left drifting in HOLD back on station (ms).
     station_asked: BTreeMap<DUid, i64>,
     /// Rules 19: each of our vessels' dead reckoning against its reported track.
-    vessel_dr: BTreeMap<DUid, super::vessel_watch::DeadReckoning>,
+    pub(super) vessel_dr: BTreeMap<DUid, super::vessel_watch::DeadReckoning>,
     /// Rules 19: since when a vessel's echo sounder and the chart have been apart (ms).
-    depth_apart_since: BTreeMap<DUid, i64>,
+    pub(super) depth_apart_since: BTreeMap<DUid, i64>,
     /// Rules 19: the stop the navigation monitor ordered for a vessel whose position its own
     /// sensors contradict (the order, ms), while it lasts.
-    suspect_stops: BTreeMap<DUid, (Option<IntentId>, i64)>,
+    pub(super) suspect_stops: BTreeMap<DUid, (Option<IntentId>, i64)>,
     pub delivered: u32,
     /// The hubs that report themselves out (a hub outage, [`super::disruptions`]): hub to the
     /// fault that put it out, while it is.
@@ -3183,7 +3183,7 @@ impl Decision {
     /// The depth of the water at `uid`'s position when it is a boat aground there: the fresh tide
     /// and depth samples within `FLOOD_NEAR_M` of where it is (those the weather rule reads for
     /// it) give less than its draft plus the hard keel clearance (the rule's `TIDE_AGROUND`).
-    fn aground_depth(&self, uid: &DUid, world: &fleetmesh_decide::WorldSnapshot) -> Option<(f64, f64)> {
+    pub(super) fn aground_depth(&self, uid: &DUid, world: &fleetmesh_decide::WorldSnapshot) -> Option<(f64, f64)> {
         let v = world.vehicles.get(uid)?;
         let platform = v.platform.as_ref()?;
         if platform.domain != fleetmesh_decide::Domain::Surface {
@@ -3218,6 +3218,8 @@ impl Decision {
     /// is (an order would be refused `TIDE_AGROUND`, or a return dispatched that it cannot sail),
     /// and the person hears of it once, while it lasts. Whether it floats again is the tide's.
     fn keep_aground_issue(&self, uid: &DUid, depth: f64, draft: f64, now: Time) {
+        // rules 31: logged with the water under it, for the measure (tow.rs)
+        self.note_aground(uid, depth, draft, now);
         let a = self.auto();
         let parcel = self.rt().jobs.get(uid).and_then(|j| j.parcel.clone());
         let keel = self.rules.delivery_rules().weather.keel_hard_m;

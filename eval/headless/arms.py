@@ -412,7 +412,9 @@ CAREFUL_ACTIONS = ("approve", "reject", "leave")
 # offers, in order; `a|b`: the first of them it offers), `follow` (take the control the officer
 # recommended for it), `ack`.
 ALERT_KEYS = {"name", "kinds", "causes", "nav", "relook_s", "controls", "follow", "ack", "reason", "longer_than_s",
-              "severities", "open_for_s", "again_when_open_s"}
+              "severities", "open_for_s", "again_when_open_s", "play_kinds"}
+# 2026-12-07 (decision rules 31): `play_kinds` (a `play_expired` alert's play is of one of these
+# kinds: the card names it, `play.kind`).
 # 2026-12-07: `severities` (the alert's severity is one of these: a parcel at risk is high when its
 # lateness is a harm, medium when only a courier still makes it); `open_for_s` (the alert has stood
 # at least this long, s, or "courier": as long as a ground courier takes, read from the card's
@@ -468,7 +470,7 @@ def load_table(path: Path | str | None = None) -> dict:
             raise TableError(f"{path}: alert rule {i} ({r.get('name')}): unknown key(s) {sorted(bad)}")
         if not r.get("name") or not str(r.get("reason") or "").strip():
             raise TableError(f"{path}: alert rule {i} needs a name and a reason")
-        for k in ("kinds", "causes", "nav", "controls", "severities"):
+        for k in ("kinds", "causes", "nav", "controls", "severities", "play_kinds"):
             if k in r and not (isinstance(r[k], list) and all(isinstance(x, str) for x in r[k])):
                 raise TableError(f"{path}: alert rule {r['name']}: {k} is a list of strings")
         for k in ("open_for_s", "again_when_open_s"):
@@ -655,6 +657,8 @@ def alert_rule(alert: dict, table: dict, advised: bool = True, now_epoch: float 
         if "causes" in r and alert.get("cause") not in r["causes"]:
             continue
         if "severities" in r and alert.get("severity") not in r["severities"]:
+            continue
+        if "play_kinds" in r and (alert.get("play") or {}).get("kind") not in r["play_kinds"]:
             continue
         # a hub out for longer than this by its own estimate (none given: longer)
         if "longer_than_s" in r and isinstance(alert.get("restore_in_s"), (int, float)) \

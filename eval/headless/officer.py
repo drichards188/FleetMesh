@@ -42,8 +42,9 @@ person does with a card: it posts no situation summary (no script reads it); it 
 detail, so every escalation it makes without a rule is "Not read:" (the follower then decides by
 its own careful rules, as with no stance); it settles every notice the policy lets it settle
 without weighing whether the facts can be trusted (the prompt's fourth test; its kind list says
-the same notices are the officer's); on a `play_expired` it gives "Not read:" advice, where the
-prompt asks whether what the play guarded against still stands; it recommends a failed return be
+the same notices are the officer's); on a `play_expired` it judges what the play guarded against
+by the play's kind alone (a stand-down or closure again, a ground stop or limits play again only at
+a hub still gusty), where the prompt asks whether it still stands; it recommends a failed return be
 landed where it is (`[land]`) and a suspect fix be held (`[hold]`), stances the prompt leaves to
 the officer; and for weather past a limit it recommends the ground stop and names the courier
 condition in its line, but does not come back to recommend the couriers once the weather has
@@ -172,7 +173,7 @@ FAKE_RECOMMEND_PATTERN = "{line}: part of pattern {incident}{play} (fake officer
 FAKE_PLAY_WHY = "{why}\n- fake officer: its play table ({table}) for a {family} pattern, from the cards' facts alone"
 FAKE_TURNED_DOWN = ("fake officer: held only for {codes}, which the policy lets it turn down; not flying is the "
                     "conservative answer and the parcel is offered again later")
-FAKE_FAILED_URGENT = "Order again: {parcel} is {what} and its delivery failed (fake officer)"
+FAKE_FAILED_URGENT = "Order again: {parcel} is {what} and its delivery failed [order_again] (fake officer)"
 # rules 28: advice on an item that is the person's already (the note the bridge asks for beside it)
 FAKE_ADVICE_NOTE = "fake officer: the person's already (the policy keeps it for them); this is its advice"
 # rules 28: a parcel about to miss its commitment that a courier can still save, when the stake is
@@ -239,6 +240,19 @@ FAKE_ALERT_RULES: tuple[dict, ...] = (
     # rules 29: a boat aground is brought to its dock by a tow (about 30 minutes)
     {"kinds": ("aground",), "controls": ("tow",),
      "line": "Call a tow: aground, it stays there until the tide floats it"},
+    # rules 31: the waiting cards' controls (agents/watch/prompt.md), and a play that ran out: a
+    # stand-down or closure again (what it guards against stays until dealt with), a ground stop or
+    # limits play again only at a hub still gusty; otherwise seen
+    {"kinds": ("nav_wait",), "controls": ("land|tow",),
+     "line": "Land it where it is (a boat: a tow): it has waited too long for its navigation"},
+    {"kinds": ("may_be_running",), "controls": ("home",),
+     "line": "Bring it home once it is heard: nothing confirmed the order it may be running"},
+    {"kinds": ("play_expired",), "play_kinds": ("stand_down", "closure"), "controls": ("adopt_again",),
+     "line": "Adopt it again: its time ran out, not what it guards against"},
+    {"kinds": ("play_expired",), "play_kinds": ("ground_stop", "limits"), "in_gusts": True,
+     "controls": ("adopt_again",), "line": "Adopt it again: the gusts at its hub are still past the soft limit"},
+    {"kinds": ("play_expired",), "controls": (),
+     "line": "Mark it seen: what it guarded against has cleared; the patterns raise it again if not"},
 )
 FAKE_ALERT_WHY = "{line}\n- fake officer: its rule for {kind} alerts, from the alert's facts alone"
 
@@ -288,7 +302,10 @@ def fake_alert_rule(alert: dict, gusty: set[str] | frozenset[str] = frozenset())
             continue
         if "causes" in r and alert.get("cause") not in r["causes"]:
             continue
-        if r.get("in_gusts") and alert_hub(alert) not in gusty:
+        play = alert.get("play") if isinstance(alert.get("play"), dict) else {}
+        if "play_kinds" in r and play.get("kind") not in r["play_kinds"]:
+            continue
+        if r.get("in_gusts") and (alert_hub(alert) or play.get("hub")) not in gusty:
             continue
         # a hub out longer than this by its own estimate (none given: longer)
         est = alert.get("restore_in_s")

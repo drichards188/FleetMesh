@@ -275,6 +275,36 @@ controls = ["courier"]
 ack = true
 reason = "its lateness is a harm and a courier still makes it in time: send it by courier"
 
+# Decision rules 31: a vehicle that has waited long for its navigation: an aircraft landed where it
+# is (hovering on its pack meanwhile, its fix not trusted to fly it home), a boat towed in.
+[[alert]]
+name = "navigation-wait-too-long"
+kinds = ["nav_wait"]
+controls = ["land|tow"]
+ack = true
+reason = "it has waited too long for its navigation to be trusted: down where it is (a boat: a tow) rather than on its pack until it fails"
+
+# Decision rules 31: a vehicle that may be running an order nothing confirmed, out of contact: home,
+# sent as soon as it is heard (what it may be running is unknown; home is the safe answer).
+[[alert]]
+name = "running-unconfirmed"
+kinds = ["may_be_running"]
+controls = ["home"]
+ack = true
+reason = "nothing confirmed what it is doing: bring it home once it is heard"
+
+# Decision rules 31: a play that ran out of time: a stand-down or a closure guards against
+# something that stays until it is dealt with (vehicles not yet inspected, a hazard where it came
+# down), so it is adopted again; a ground stop or limits play whose conditions may have cleared is
+# left to the patterns (they raise it again if the weather still stands).
+[[alert]]
+name = "protective-play-ran-out"
+kinds = ["play_expired"]
+play_kinds = ["stand_down", "closure"]
+controls = ["adopt_again"]
+ack = true
+reason = "its time ran out, not its reason: adopt it again until its vehicles are inspected or the hazard is gone"
+
 [alert_default]
 ack = true
 reason = "read it: none of my rules asks more of me"

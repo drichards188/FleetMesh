@@ -342,7 +342,12 @@ it is released, and with none in stock it waits stood down; the bridge's. `WEATH
 an aircraft in the air whose delivery a play withdrew comes home with its parcel at once (not a
 try, offered again once the play lets it go) instead of waiting in the air for the play, and a
 ground stop in force hides the card's only where it recalls too or the card's does not; the
-bridge's.
+bridge's. `WAIT_CONTROLS_SINCE`: `nav_wait` offers an aircraft's `land` or a boat's `tow`,
+`may_be_running` offers `home` (and an aircraft's `land`), sent once the vehicle is heard; a
+`play_expired` card names its play (`play`); a tow done starts the boat's dead reckoning again at its
+dock and lifts a stop its cross-check put on it; a boat aground, the tow called, the tow reaching it
+and its refloating (by the tow or the tide) are `disruption` events carrying the water under its
+keel and the tide; the bridge's.
 
 Replay
 flags a log whose version is older than a

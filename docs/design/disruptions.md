@@ -1218,3 +1218,19 @@ again every 30 s and refused each time for the gust at its drop, until its energ
 nine to eleven minutes later. Now that aircraft comes home with its parcel at once (a `recalled`
 event with `aloft`; not a try, the parcel offered again once the play lets it go), and a stop in
 force hides the card's only where it recalls as well, so the person can still bring the rest in.
+
+**A card that says "do it yourself" offers the control that does it** (`WAIT_CONTROLS_SINCE`). A
+vehicle that has waited minutes for its navigation (`nav_wait`) told the person to order a return
+or a landing themselves, and one that may be running an order nothing confirmed (`may_be_running`)
+offered only an acknowledgement. Now the first offers an aircraft's landing where it is (the
+person's land-now order) or a boat's tow, and the second its return, sent once it is heard, and an
+aircraft's landing. A play that ran out names itself on its card (`play`: kind, hub, codes, scope),
+so whether to adopt it again can be weighed there. A tow put the boat at its dock in one jump, which
+its own dead reckoning read as a spoofed receiver, so a boat towed in was stopped as spoofed: now
+the tow starts its reckoning again at the dock and lifts that stop (a person's own hold stays
+theirs). For the measure to weigh a tow against the tide, a boat aground is logged when it grounds
+and every five minutes while it stays (`disruption`, phases `aground` and `aground_depth`), and its
+tow called (`tow_called`), the tow reaching it (`tow`) and its refloating (`refloated`, `by` the tow
+or the tide), each with how long it has been aground, the depth of water and the tide where it lies,
+its draft and what is under its keel. In this model the tow reaches the boat and takes it off at one
+time, `TOW_S` after the call.

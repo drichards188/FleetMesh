@@ -144,6 +144,10 @@ pub struct ControlsState {
     /// told they wait for one (none in stock at their hub).
     pub pack_plays: BTreeMap<u64, String>,
     pub pack_wait_said: BTreeSet<DUid>,
+    /// Rules 31 ([`fleetmesh_decide::WAIT_CONTROLS_SINCE`]): each boat aground (since when, and when
+    /// the water under it was last logged, ms) and when they were last looked at to see one float.
+    pub aground_since: BTreeMap<DUid, (i64, i64)>,
+    pub aground_look_ms: i64,
     /// Rules 28: the parcels raised at risk of missing their commitment, and when they were last
     /// looked at (ms).
     pub at_risk: BTreeMap<String, super::signals::AtRisk>,
@@ -1426,6 +1430,17 @@ impl Decision {
                 self.publish();
                 Ok(out)
             }
+            // rules 31: a vehicle waiting for its navigation, or that may be running an order
+            ("nav_wait", "land") | ("may_be_running", "land" | "home") if self.rules.wait_controls() => {
+                let out = self.land_or_home(by, id, a.kind, &u, control, now).await?;
+                self.publish();
+                Ok(out)
+            }
+            ("nav_wait", "tow") if self.rules.wait_controls() => {
+                let out = self.call_tow(by, id, a.kind, &u, now)?;
+                self.publish();
+                Ok(out)
+            }
             ("spoof_suspected", "hold" | "release") if r28 => {
                 let out = self.spoof_control(by, id, &u, control, now)?;
                 self.publish();
@@ -1769,6 +1784,22 @@ impl Decision {
             }
             // rules 29: a boat aground may be towed off and brought to its dock
             "aground" => out.extend(self.tow_control(&a.id, &u)),
+            // rules 31: a vehicle waiting for its navigation: an aircraft landed where it is, a
+            // boat towed in; one that may be running an order nothing confirmed: its return (or
+            // its landing), sent once it is heard
+            "nav_wait" if self.rules.wait_controls() => {
+                if self.is_boat(&u) {
+                    out.extend(self.tow_control(&a.id, &u));
+                } else {
+                    out.push(alert_control(&a.id, "land", "Land it where it is".into(), "your own land-now order, decided as any order is (a landing away from a hub is yours to authorise); it does not wait for its navigation"));
+                }
+            }
+            "may_be_running" if self.rules.wait_controls() && a.uid != 0 => {
+                out.push(alert_control(&a.id, "home", "Bring it home".into(), "the dispatcher proposes its return to a hub, sent as soon as it is heard (an order it may be running is replaced)"));
+                if !self.is_boat(&u) {
+                    out.push(alert_control(&a.id, "land", "Land it where it is".into(), "your own land-now order, sent as soon as it is heard (a landing away from a hub is yours to authorise)"));
+                }
+            }
             super::responses::PLAY_EXPIRED if self.rules.alert_controls() => {
                 out.push(alert_control(&a.id, "adopt_again", "Adopt it again".into(), "the same play, from now, for its full time again"));
             }

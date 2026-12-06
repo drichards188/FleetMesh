@@ -3010,6 +3010,9 @@ mod plays {
     // WEATHER_HOME_SINCE is the bridge's: no aircraft hovers for a play
     assert!(RulesConfig::default().weather_home());
     assert!(!RulesConfig { rules_version: fleetmesh_decide::WEATHER_HOME_SINCE - 1, ..RulesConfig::default() }.weather_home());
+    // WAIT_CONTROLS_SINCE is the bridge's: the waiting cards offer their controls
+    assert!(RulesConfig::default().wait_controls());
+    assert!(!RulesConfig { rules_version: fleetmesh_decide::WAIT_CONTROLS_SINCE - 1, ..RulesConfig::default() }.wait_controls());
     // RETURN_EXPIRED_AGAIN_SINCE is the bridge's: a return left unanswered is proposed again
         assert!(RulesConfig::default().return_expired_again());
         assert!(!RulesConfig { rules_version: fleetmesh_decide::RETURN_EXPIRED_AGAIN_SINCE - 1, ..RulesConfig::default() }.return_expired_again());

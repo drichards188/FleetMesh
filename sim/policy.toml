@@ -230,15 +230,19 @@ severity = []
 # - return_failed removed: automation has stopped trying to bring the vehicle home, and where it
 #   goes now is the person's (it is one of the bridge's decision alerts, alerts.rs DECISION_KINDS).
 # Kept for the person (passed on with the officer's advice): may_be_running, spoof_suspected,
-# aground, nav_wait, traffic_picture_degraded, traffic_broadcast_disagrees, path_crosses_land and
-# the decision alerts (restriction_ahead, landed_away, hub_weather, pack_suspect).
+# aground, nav_wait, path_crosses_land and the decision alerts (restriction_ahead, landed_away,
+# hub_weather, pack_suspect). From rules 31 nav_wait and may_be_running offer the control that
+# answers them (a landing, a tow, a return).
+# 2026-12-07 (rules 31): traffic_picture_degraded and traffic_broadcast_disagrees added: automation
+# already keeps the wider spacing for a picture it cannot trust, and the card offers the person
+# nothing to do (audit 2, finding 6), so they are notices the officer settles.
 # 2026-12-06 (rules 28): parcel_at_risk added: a parcel about to miss its commitment; the officer
 # settles one nothing can help (its card offers no control) and passes on one a courier can save
 # when its stake is worth one (agents/watch/prompt.md).
 [officer.handle]
 alerts = ["drop_not_clear", "delivery_failed", "parcel_no_vehicle", "zone_not_approved", "fleet_conflict", "return_held", "traffic_conflict",
           "lost_link", "not_moving", "left_task", "task_failed", "ack_timeout", "traffic_noncooperative_near", "nav_monitor", "hold_energy",
-          "parcel_at_risk"]
+          "parcel_at_risk", "traffic_picture_degraded", "traffic_broadcast_disagrees"]
 # the dispatcher's held pickups and deliveries it may turn down, when every holding code is one of
 # these, or from rules 23 our own spacing beside one of them (SEP_HUB_ZONE, SEP_MARGINAL,
 # SEP_ROUTE_CONFLICT: TURN_DOWN_SPACING_SINCE, which automation keeps whatever the order; never

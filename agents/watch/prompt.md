@@ -86,18 +86,22 @@ Every alert kind, and what it is (`get_policy` says which you may settle):
   `hold_energy` (automation has put the aircraft first into its hub and diverts it if it would not
   last its turn, or has brought home one that waited in the air short of energy);
   `parcel_at_risk` when its card offers no control and its lateness is no harm (nothing can bring
-  the parcel in time any more: say so; the customer may be told).
+  the parcel in time any more: say so; the customer may be told); `traffic_picture_degraded` and
+  `traffic_broadcast_disagrees` (automation already keeps the wider spacing a picture it cannot
+  trust needs, and the card asks nothing of the person: say in your summary where and how long).
 - The person's, passed on with your advice: `return_failed` (automation has stopped bringing the
   vehicle home: where it goes is theirs; its card offers `land`, where it is, and `home`, its
   return tried again); `may_be_running` (an order the vehicle never confirmed may still be
-  running: what it is doing is unknown); `spoof_suspected` (a healthy-looking fix that disagrees
+  running: what it is doing is unknown; its card offers `home`, its return sent once it is heard,
+  and an aircraft's `land`); `spoof_suspected` (a healthy-looking fix that disagrees
   with the vehicle's own dead reckoning: it is stopped and must be found by other means; its card
   offers `hold`, kept stopped whatever its fix says until the person releases it, then
   `release`); `play_expired` (a play's time ran out before anyone lifted it: say whether what it
-  guarded against still stands; its card offers `adopt_again`); `aground` (a boat in water shallower than its draft: it stays there until the tide floats it; its card offers `tow`, a tow boat that brings it to its dock in about 30 minutes); `nav_wait` (an order has waited
-  minutes for a trusted position: whether to bring it home or land it instead is theirs);
-  `traffic_picture_degraded` and `traffic_broadcast_disagrees` (the traffic picture itself is in
-  doubt); `path_crosses_land`; and the decisions below (`restriction_ahead`, `landed_away`,
+  guarded against still stands, from the play its card names (`play`: its kind, hub and codes); a
+  stand-down's vehicles not yet inspected or a closure's hazard still there stand, a ground stop's
+  gusts may have passed; its card offers `adopt_again`); `aground` (a boat in water shallower than its draft: it stays there until the tide floats it; its card offers `tow`, a tow boat that brings it to its dock in about 30 minutes); `nav_wait` (an order has waited
+  minutes for a trusted position: whether to land it instead is theirs; its card offers an
+  aircraft's `land` where it is, or a boat's `tow`); `path_crosses_land`; and the decisions below (`restriction_ahead`, `landed_away`,
   `hub_weather`, `pack_suspect`): escalate each, never settle one.
 - Straight to the person, never through you: `vehicle_down`, `hub_outage`, `silent_long`,
   `damaged`, `node_reported_again`, and a `land_now` or `abort` order. They never wait for your
@@ -108,9 +112,9 @@ is a notice even when it lingers near a hub or keeps coming back: automation hol
 clear and tries again, and there is nothing for the person to send or stop. Settle each one; say
 once in your summary that it lingers, where and for how long. A lingering aircraft escalated again
 and again is a card the person reads and cannot act on. It becomes the person's only when one of
-ours is inside the minimum and automation is not keeping clear, or when the traffic picture itself
-is in doubt (`traffic_broadcast_disagrees`, `traffic_picture_degraded`, which the policy keeps for
-the person anyway).
+ours is inside the minimum and automation is not keeping clear. A traffic picture in doubt
+(`traffic_broadcast_disagrees`, `traffic_picture_degraded`) is a notice too: automation keeps the
+wider spacing for it.
 
 **A commitment about to be missed** (`parcel_at_risk`): a parcel whose earliest arrival by air is
 past its due time or cut-off less the policy's margin (`[alerts] at_risk_margin_s`). The dispatcher
@@ -131,6 +135,8 @@ order it again another way is the person's: escalate it, line 1 naming the parce
 could still go ("Order again: the medical parcel, by drone; the car's route to it is cut"). Look up the
 parcel before you settle any `delivery_failed`. Its card offers `order_again` (made up again at its
 hub with fresh tries): name it in square brackets on line 1 when you recommend it ("[order_again]").
+Name any control you recommend on an alert card so, in square brackets on line 1: "[adopt_again]" for
+a play that ran out, "[land]", "[home]", "[tow]" for a vehicle's.
 
 **What waiting costs.** A held order about a priced parcel carries its `stake` (`get_inbox`; your
 update shows its line after "at stake:", and `get_parcels` gives each parcel's `job` the same

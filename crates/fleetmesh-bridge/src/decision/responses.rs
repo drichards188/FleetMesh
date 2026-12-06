@@ -146,17 +146,30 @@ impl Decision {
     /// land-now order, decided as any order is) or sent home again (`home`: the dispatcher proposes
     /// its return afresh).
     pub(super) async fn after_return_failed(&self, by: &Actor, alert: &str, uid: &DUid, control: &str, now: Time) -> Result<Value, DecisionError> {
+        self.land_or_home(by, alert, "return_failed", uid, control, now).await
+    }
+
+    /// Rules 28 (`return_failed`), rules 31 ([`fleetmesh_decide::WAIT_CONTROLS_SINCE`]: `nav_wait`,
+    /// `may_be_running`): the vehicle an alert of `kind` is about landed where it is (`land`: the
+    /// person's own land-now order) or brought home (`home`: the dispatcher proposes its return
+    /// afresh, with what it carries; one not heard is sent once it is).
+    pub(super) async fn land_or_home(&self, by: &Actor, alert: &str, kind: &str, uid: &DUid, control: &str, now: Time) -> Result<Value, DecisionError> {
         let Some(b) = bridge_uid(uid) else { return Err(DecisionError::new(404, format!("no vehicle {uid}"))) };
-        let detail = json!({ "alert": alert, "kind": "return_failed", "control": control, "uid": uid.as_str() }).to_string();
+        let detail = json!({ "alert": alert, "kind": kind, "control": control, "uid": uid.as_str() }).to_string();
         self.record_action(by, &format!("alert.{control}"), &detail)?;
         self.rt().issues.remove(alert);
+        let why = match kind {
+            "nav_wait" => "it waits for its navigation",
+            "may_be_running" => "it may be running an order nothing confirmed",
+            _ => "its return failed",
+        };
         if control == "land" {
             let req = IntentRequest {
                 task: "land_now".into(),
                 uids: vec![b],
                 params: Default::default(),
                 constraints: Default::default(),
-                rationale: Some(format!("{}: land {} where it is: its return failed ({alert})", by.operator(), self.callsign_of(uid))),
+                rationale: Some(format!("{}: land {} where it is: {why} ({alert})", by.operator(), self.callsign_of(uid))),
                 group: None,
             };
             let out = self.submit(by, req).await?;

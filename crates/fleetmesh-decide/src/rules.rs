@@ -1205,6 +1205,20 @@ pub const PACK_SWAP_SINCE: u32 = 31;
 /// card's does not. The bridge's.
 pub const WEATHER_HOME_SINCE: u32 = 31;
 
+/// Rules 31: the cards that said "do it yourself" offer the control that does it, and a tow ends
+/// cleanly. Rules 28 to 30 told the person of a vehicle waiting for its navigation (`nav_wait`) to
+/// order a return or a landing themselves, and of one that may be running an order nothing
+/// confirmed (`may_be_running`), with only an acknowledgement on either card; a tow put the boat at
+/// its dock, a jump its dead reckoning then read as a spoofed receiver, so a boat towed in was
+/// stopped as spoofed (audit 2, finding 6). From rules 31 `nav_wait` offers an aircraft's landing
+/// where it is (the person's land-now order) or a boat's tow, `may_be_running` its return (and an
+/// aircraft's landing), sent once it is heard; a tow done starts the boat's dead reckoning again at
+/// its dock and lifts a stop the cross-check put on it; and a boat aground, its tow called, its tow
+/// arrived and its refloating (by the tow or the tide) are logged with the water under its keel
+/// (`disruption` events, phases `aground`, `aground_depth`, `tow_called`, `tow`, `refloated`). The
+/// bridge's.
+pub const WAIT_CONTROLS_SINCE: u32 = 31;
+
 /// Rules 28: how far from the order's points a visibility sample still counts, m: the weather
 /// grid's spacing (sim/scenarios' `[terrain]`, about a kilometre), so the cell an order crosses is
 /// read and no other.
@@ -1679,6 +1693,12 @@ impl RulesConfig {
     /// ([`WEATHER_HOME_SINCE`]).
     pub fn weather_home(&self) -> bool {
         self.at_least(WEATHER_HOME_SINCE)
+    }
+
+    /// Rules 31: whether the waiting cards offer their controls and a tow ends cleanly, logged
+    /// ([`WAIT_CONTROLS_SINCE`]).
+    pub fn wait_controls(&self) -> bool {
+        self.at_least(WAIT_CONTROLS_SINCE)
     }
 }
 
