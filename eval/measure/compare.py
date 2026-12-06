@@ -179,8 +179,9 @@ HEADLINE: list[tuple[str, str, Callable[[dict[str, Any]], Any], bool | None]] = 
     ("ground_stops_recommended_by_officer", "ground stops the officer recommended",
      lambda m: _g(m, "shortfall", "ground_stops", "recommended_by_officer"), None),
     # commitments, what decisions cost the schedule and the vehicles lost (METRICS.md sections 2.7,
-    # 2.8 and 8.5). Harm is not priced: read every money row beside the tier 1 and 2 rows above.
-    # Penalties are on their own lines, never inside the schedule
+    # 2.8 and 8.5). Harm to people is priced from measure-12 (the risk rows below, every input a
+    # judgement or a source in sim/costs.toml); read the money rows beside the tier 1 and 2 counts
+    # above all the same. Penalties are on their own lines, never inside the schedule
     ("penalties_usd", "penalties for commitments, $ in the run", lambda m: _g(m, "shortfall", "penalties", "usd"), False),
     ("penalties_share", "penalties for commitments, share of the value due",
      lambda m: _g(m, "shortfall", "penalties", "share_of_value_due"), False),

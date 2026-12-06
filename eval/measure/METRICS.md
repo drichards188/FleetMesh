@@ -1505,8 +1505,9 @@ an error.
   8.5): net value per run-hour and net capture, penalties per run-hour, missed and late, and by
   section 2.4's cause, the value and penalties lost to rejections and waiting for a person and
   while a ground stop held its hub, vehicles lost with their replacement and retrieval and the
-  deliveries forgone while they were out, and net margin per run-hour. Harm is not priced: the
-  money rows are read beside the tier 1 and 2 rows, and nothing in compare ranks groups by money.
+  deliveries forgone while they were out, and net margin per run-hour. Harm was not priced then
+  (measure-12 priced it: section 8.6); the money rows are read beside the tier 1 and 2 rows all the
+  same, and nothing in compare ranks groups by money.
 - **measure-12's rows**: margin and net margin per hour of orders (the `*_per_run_hour_usd` rows
   renamed), value per paid operator-hour; the one decision-cost figure with its least and most
   (`decision_cost_usd`, replacing `lost_to_decisions_usd`); orders declined at intake and their
@@ -1613,9 +1614,11 @@ value and net capture, then straight after them tier 1 (with and without the con
 tier 2 harm and failed parcels, then the value and penalties lost to rejections and waiting for a
 person and while a ground stop held its hub, the vehicles lost and their cost, and net margin, in
 the arms' order and never sorted by money:
-harm is not priced, so on net value alone the arm that approves everything would lead. The
-paired lines add net value; the cost table adds net margin; "what this does and does not show"
-says that harm is not priced and the penalties are partly judgements (sim/prices.toml marks which).
+net value leaves harm out, so on net value alone the arm that approves everything would lead; the
+bottom line (section 8.6) prices it, from judged inputs. The paired lines add net value; the cost
+table adds net margin; "what this does and does not show" says that net value leaves harm out, that
+the bottom line's harm rests on judgements (sim/costs.toml marks which) and that the penalties are
+partly judgements (sim/prices.toml marks which).
 Where the runs' header names a
 disruption (`disruption_regime`: a string, or its `type`, `id` or `name`), each (scenario,
 disruption) is a section of its own, so the page groups runs by the fault injected. A run whose
