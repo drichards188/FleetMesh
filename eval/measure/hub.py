@@ -11,9 +11,7 @@ from typing import Any
 
 from .activity import judge, sample_t
 from .model import Model
-from .scenario import haversine_m
-
-NEAR_HUB_M = 30.0                # beyond a hub's radius, still "at the hub" (as harm.py)
+from .scenario import hub_at
 FLEET_CODES = ("SEP_ROUTE_CONFLICT", "SEP_MARGINAL", "SEP_HUB_ZONE")    # the bridge's fleet sequencing codes
 HOLD_ENERGY_SOURCE = ("battery: the hold events' battery_pct at its start and end (the simulator's battery "
                       "model, which draws 0.85 of cruise in a hover); kWh: the time held x the platform's "
@@ -25,10 +23,8 @@ def _r(x: float | None, n: int = 1) -> float | None:
 
 
 def _hub_of(lat: float, lon: float, hubs: list[dict[str, Any]]) -> str | None:
-    for h in hubs:
-        if haversine_m(lat, lon, h["lat"], h["lon"]) <= h["radius_m"] + NEAR_HUB_M:
-            return h["id"]
-    return None
+    """The hub a point is at: measure-15's one definition (scenario.py `hub_at`, the bridge's)."""
+    return hub_at(lat, lon, hubs)
 
 
 def _stats(xs: list[float]) -> dict[str, Any]:

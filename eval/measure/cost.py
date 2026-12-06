@@ -92,8 +92,10 @@ def vehicle_losses(m: Model, outcomes: dict[str, dict[str, Any]], tr: dict[str, 
                 by_uid.setdefault(str(e["uid"]), []).append(e["t"])
     events = []
     # measure-14: a landing within a hub's landing zone (its radius and NEAR_HUB_M, the bridge's own
-    # bound from decision rules 30, LANDED_AWAY_ANY_SINCE) is at the hub: no crew goes out for it
-    from .harm import NEAR_HUB_M, _near
+    # bound from decision rules 30, LANDED_AWAY_ANY_SINCE) is at the hub: no crew goes out for it.
+    # measure-15: harm.py decides it once (`landed_at_hub`, the world's place first, scenario.py
+    # `hub_at`); here only the hub is named
+    from .scenario import hub_at
     hub_places = (tr or {}).get("hub_places") or []
     for e in down.get("vehicles") or []:
         uid = str(e.get("uid"))
@@ -103,7 +105,16 @@ def vehicle_losses(m: Model, outcomes: dict[str, dict[str, Any]], tr: dict[str, 
         cap = _num((plat_costs.get(plat) or {}).get("capital_usd")) if plat else None
         left_h = max(0.0, m.end_s - t) / 3600.0
         replacement = repair = None
-        if outcome == "false_down":
+        if outcome == "landed_at_hub":
+            # measure-15: its failsafe landed it inside its hub's landing zone (harm.py `off_hub_of`):
+            # home, as the bridge treats it; no crew goes, it is out only until it flies again
+            flew = e.get("flew_on_s")
+            out_h = max(0.0, float(flew) - t) / 3600.0 if flew is not None else 0.0
+            retrieval = 0.0
+            replacement = 0.0
+            at = e.get("at")
+            e = {**e, "at_hub": hub_at(float(at[0]), float(at[1]), hub_places) if at and hub_places else None}
+        elif outcome == "false_down":
             # measure-12: the truth says it never came down: no airframe lost, an inspection before it
             # flies again ([false_down]); out until it flew again, else to the end
             flew = e.get("flew_on_s")
@@ -124,11 +135,11 @@ def vehicle_losses(m: Model, outcomes: dict[str, dict[str, Any]], tr: dict[str, 
                 out_h = max(0.0, float(back) - t) / 3600.0
             else:
                 out_h = left_h if away_h is None else min(left_h, away_h)
-            at = e.get("at")
-            at_hub = _near(at[0], at[1], hub_places, NEAR_HUB_M) if at and hub_places else None
-            retrieval = 0.0 if flown_on or at_hub else (worker(crew_h) if crew_h is not None else None)
+            # measure-15: off a hub by harm.py's one judgement (one within a landing zone is
+            # `landed_at_hub`, above), so a crew goes unless it flew on
+            retrieval = 0.0 if flown_on else (worker(crew_h) if crew_h is not None else None)
             replacement = 0.0
-            e = {**e, "at_hub": at_hub}
+            e = {**e, "at_hub": None}
         elif outcome == "repaired":
             # under its parachute: inspected and repaired (sim/costs.toml [parachute])
             out_h = left_h if chute_out_h is None else min(left_h, chute_out_h)
@@ -146,7 +157,7 @@ def vehicle_losses(m: Model, outcomes: dict[str, dict[str, Any]], tr: dict[str, 
         tot_e = None if any(v is None for v in parts) else round(sum(parts), 2)
         events.append({"uid": uid, "platform": plat, "t_s": round(t, 1), "how": e.get("how"), "outcome": outcome,
                        "sources": e.get("sources"), "at": e.get("at"), "over_people": e.get("over_people"),
-                       # measure-14: the hub whose landing zone a landing away is in (no crew), or None
+                       # measure-14: the hub whose landing zone it came down in (measure-15: landed_at_hub), or None
                        "at_hub": e.get("at_hub"),
                        # measure-12: what brought it down and that hazard's compression; the money at the
                        # real rate is the realised total divided by it (METRICS.md 8.6)
@@ -178,7 +189,7 @@ def vehicle_losses(m: Model, outcomes: dict[str, dict[str, Any]], tr: dict[str, 
             "landed_away": sum(1 for x in events if x["outcome"] == "landed_away"),
             # measure-12: grounded on a bridge's reading the truth denies; priced as an inspection
             "false_downs": sum(1 for x in events if x["outcome"] == "false_down"),
-            "by_outcome": {k: by(k) for k in ("written_off", "repaired", "landed_away", "false_down")},
+            "by_outcome": {k: by(k) for k in ("written_off", "repaired", "landed_away", "landed_at_hub", "false_down")},
             # measure-12: the realised total at the real rate (each event's divided by its hazard's
             # compression), and the events a compressed hazard brought down
             "real_rate_usd": None if any(v is None for v in real) else round(sum(real), 2),

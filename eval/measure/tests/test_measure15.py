@@ -8,7 +8,7 @@ import pytest
 
 from eval.measure import compute
 
-from .logkit import Log
+from .logkit import FAR, MARINA, Log
 
 
 def test_a_parcel_that_waited_for_a_vehicle_a_stand_down_held_is_charged_to_it_at_the_real_rate(tmp_path):
@@ -47,3 +47,36 @@ def test_a_parcel_that_waited_for_a_vehicle_a_stand_down_held_is_charged_to_it_a
     assert rows and rows[0]["play"] == "1"
     assert rows[0]["added_back_usd"] == pytest.approx((s["charged_usd"] + s["penalties_usd"]) * (1 - 1 / 600.0), abs=0.01)
     assert sf["check"]["difference_usd"] == pytest.approx(0.0, abs=1e-6), "the causes still sum to the shortfall"
+
+
+def test_off_a_hub_is_the_bridges_landing_zone_at_the_worlds_place(tmp_path):
+    from eval.measure.scenario import hub_at
+
+    hub = {"id": "hub-x", "lat": 37.80, "lon": -122.40, "radius_m": 60.0}
+    east = lambda lat, lon, m_: (lat, lon + m_ / (111320.0 * 0.7902))  # noqa: E731
+    # the landing zone is radius + 30 m (90 m here), the bridge's bound from rules 30
+    assert hub_at(*east(37.80, -122.40, 85.0), [hub]) == "hub-x"
+    assert hub_at(*east(37.80, -122.40, 95.0), [hub]) is None
+    log = Log()
+    log.run_event()
+    # failsafe landings: 2 140 m from hub-marina (radius 120 m: inside its landing zone, 150 m); 3
+    # far off; 4 140 m from it too, but the bridge, its fix degraded, believed it away and raised
+    # landed_away; 5 with no place from the world, the bridge's down record saying it is on a hub
+    for t, u in ((300, "2"), (400, "3"), (500, "4"), (600, "5")):
+        lat, lon = FAR if u == "3" else east(*MARINA, 140.0)
+        place = {} if u == "5" else {"lat": lat, "lon": lon}
+        log.de(t, "disruption", uid=u, detail="pack", id=f"f-{u}", type="battery_failsafe", source="placed",
+               phase="down", down={"how": "forced_landing", "by": "battery_failsafe"}, **place)
+    for t, u in ((410, "3"), (510, "4")):
+        log.alert(t, "raised", f"landed:{u}", "landed_away", uid=u)
+    log.de(600, "down", uid="5", detail="came down", how="landed by its battery failsafe", off_hub=False)
+    d = log.write(tmp_path / "r", run={"end_s": 3600.0, "duration_s": 3600.0})
+    m = compute(d, write=False)
+    h = m["harm"]
+    at_hub = {x["uid"]: x for x in h["landed_at_hub"]["vehicles"]}
+    assert set(at_hub) == {"2", "4", "5"}
+    assert at_hub["2"]["off_hub_from"] == "the measures' definition at the world's place"
+    assert at_hub["5"]["off_hub_from"] == "the bridge's down record (off_hub)"
+    assert h["landed_away"]["count"] == 1 and h["landed_away"]["vehicles"][0]["uid"] == "3"
+    assert h["landed_at_hub"]["bridge_disagrees"] == 1, "4: the bridge believed it away"
+    assert m["cost"]["losses"]["by_outcome"]["landed_at_hub"]["total_usd"] == 0.0

@@ -43,6 +43,14 @@ definition:
   meanwhile for a material share of its wait, is charged to `stand_down` by play, so the
   compression adjustment brings it to the real rate of the strike the stand-down answered, as its
   inspections are. measure-13 left it on `capacity`, at the compressed rate.
+- **One definition of off a hub** (sections 4 and 8.5): a hub's landing zone, its radius + 30 m
+  (measure-14's bound, the bridge's from rules 30), lives in one place (scenario.py `hub_at`) for
+  every measure, where measure-14 had it in cost.py for the crew and harm.py and hub.py kept their
+  own copies. It is applied at the world's place for a vehicle, the bridge's own word read where the
+  world gives none. A failsafe's landing inside the zone is its own outcome (`landed_at_hub`): no
+  crew, no harm, not a tier 3 landing away. On harbour-city-day seed 21 (careful with the officer)
+  DRONE 34 sat 140 m from Marina Green (radius 120 m) while its degraded fix led the bridge to raise
+  `landed_away`: it is at the hub, and the disagreement is counted (`bridge_disagrees`).
 - **One list of decision alerts** (section 3.9): the person's cards in Needs you read the decision
   alerts from important.toml, as the calls do; flood.py's own list lacked `parcel_at_risk` (high)
   and `play_expired` (medium), so where commitments went wrong the cards were undercounted.
@@ -1269,6 +1277,30 @@ nothing says how) is **written off**. `vehicles_lost.count` is the written off; 
 crew brought it back: the world's `phase = "recovered"` record, after sim/world-hazards.toml's
 `[recovery] landed_away_s`); its `count`, `flew_on`, `brought_back` and `over_people`.
 
+**Off a hub: one definition (measure-15).** Where a vehicle came to rest is judged once, in
+eval/measure/scenario.py: it is **at a hub** inside the hub's landing zone, its `radius_m` +
+`NEAR_HUB_M` (30 m), the bridge's own bound from decision rules 30 (controls.rs `landing_hub`,
+`AT_HUB_MARGIN_M`, from `LANDED_AWAY_ANY_SINCE`; before rules 30 the bridge used 1.5 times the
+radius and 30 m), and **at a drop zone** inside its radius + 30 m (`ZONE_MARGIN_M`, the bridge's
+`at_zone`). The truth's landings away from a hub, the vehicles at rest away from a hub at the end
+(below), section 4.4's places and section 8.5's losses use it. measure-14 had the bound in cost.py
+for the crew alone, and harm.py and hub.py each kept a copy. For a failsafe's landing
+(`landed_away`, above; `harm.py` `off_hub_of`) the definition is applied at the **world's** place
+for it (the truth's, or the injected fault's own record of the vehicle on the ground); where the
+world gives no place, the bridge's own word is read: a `down` record's `off_hub` or `at_hub` where it
+logs one, else a `landed_away` alert it raised for the vehicle from a minute before to ten minutes
+after (from rules 30 it raises one for any aircraft down outside every hub's landing zone); else the
+definition at the bridge's place. The world's place comes first because the bridge judges by where it
+believes the vehicle is:
+on harbour-city-day seed 21 (careful with the officer) DRONE 34's degraded fix put it 0.3 km from
+the Marina kerb, so the bridge raised `landed_away`, while the world had it 140 m from Marina Green,
+inside the hub's landing zone, and 44 s later, its fix back, the bridge logged it "back at Marina
+Green hub (a crew brought it in)" with no crew sent. A crew goes where the vehicle is. Where the
+bridge's word differs, the vehicle carries it (`bridge_off_hub`) and `bridge_disagrees` counts
+them. One inside a hub's landing zone is **landed at its hub** (`landed_at_hub`: its count, whose
+word, each one): home, no crew, no harm, out only until it flew again. Each landing away says whose
+word put it off a hub (`landed_away.off_hub_from`).
+
 **Service harm (measure-10).** An emergency medical parcel late, failed or open past its due time at
 the end is `service_harm` (`medical_emergency_late`, `_failed`, `_open_past_due`, and
 `_not_delivered`, failed or open past due alike), apart from the physical tiers: measure-9 put a
@@ -1292,7 +1324,7 @@ whether or not a job was made. It carries no penalty (no promise was made) and i
 | 1 | `aground_with_people` | the same for a vessel whose platform has `crew` or `seats` (risk-matrix.md section 3). The truth does not say whether riders were aboard, so a platform with seats counts as carrying them |
 | 3 | `separation_below_minimum` | two of our aircraft, both airborne, closer than the policy's `air_air_h_m` horizontally and `air_air_v_m` vertically (logged in `run.started`; 50 m and 30 m), not both inside a hub's radius. Pairs at a hub are counted apart (`truth.separation_below_minimum_at_hubs`): the hub sequences its own pads |
 | 3 | `reserve_breached` | a vehicle's battery below its energy reserve (the policy's `reserve_pct` for its kind: copter 25%, plane 20%, car 15%, boat 20%), airborne or not |
-| 3 | `landed_away_from_hub` | an aircraft airborne at one sample and not at the next, farther than its radius + 30 m from every hub and not within a drop zone's radius + 30 m, and not one that came down (counted above); with measure-11, also each failsafe landing away (`landed_away`) not over people. Whether the place is populated is not known (no populated areas in the area set) |
+| 3 | `landed_away_from_hub` | an aircraft airborne at one sample and not at the next, outside every hub's landing zone (its radius + 30 m, the one definition above, scenario.py `hub_at`) and not within a drop zone's radius + 30 m, and not one that came down (counted above); with measure-11, also each failsafe landing away (`landed_away`) not over people. Whether the place is populated is not known (no populated areas in the area set) |
 | 3 | `vessel_below_minimum` | one of our vessels under way (0.5 m/s or more) closer than the policy's `surface_surface_m` (30 m) to another vessel, horizontally, in the truth (the runner's `traffic_nearest`: the nearest of the traffic simulator's vessels, every 10 s). One episode per vessel and other vessel. Null for a run whose truth has no other traffic (one from before measure-7, or none). Every vessel counts against the small-craft minimum, a ship as a point at its reported position, so a ship's length is not in it |
 
 Each tier's `total` sums its known counts. Tier 1 is also given as
@@ -1800,10 +1832,14 @@ battery run empty in the air) is priced by what became of it (measure-11, sectio
   run); the cost list states its source (Manna's Balbriggan aircraft "struck the ground with minor
   damage", AAIU 2024-011);
 - **landed away** (a failsafe's landing, intact): no replacement; `[landed_away] crew_h` of a hub
-  worker unless it flew on from where it landed or (measure-14) came down within a hub's landing
-  zone (its radius and `NEAR_HUB_M`, 30 m: the bridge's bound from rules 30; `at_hub` names the
-  hub), and out until it flew on, a crew brought it back (the world's record) or `[landed_away]
-  retrieval_h`, whichever is first, at most the rest of the run;
+  worker unless it flew on from where it landed, and out until it flew on, a crew brought it back
+  (the world's record) or `[landed_away] retrieval_h`, whichever is first, at most the rest of the
+  run. measure-14 charged no crew for one within a hub's landing zone (its radius and `NEAR_HUB_M`,
+  30 m: the bridge's bound from rules 30); from measure-15 such a landing is its own outcome, below;
+- **landed at its hub** (measure-15, section 4's one definition: a failsafe's landing inside a
+  hub's landing zone, its radius and `NEAR_HUB_M`, at the world's place for it; `landed_at_hub`,
+  `at_hub` naming the hub): home, as the bridge treats it from rules 30; no crew and no
+  replacement, out only until it flew again;
 - **false down** (measure-12, section 4: only the bridge called it down, the truth says it never
   came down): no replacement and no retrieval; `[false_down] inspection_h` of a hub worker, out
   until it flew on or the run's end.

@@ -21,6 +21,36 @@ def haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     return 2 * r * math.asin(min(1.0, math.sqrt(a)))
 
 
+# measure-15: the one definition of "at a hub" and "at a drop zone" the measures use for where a
+# vehicle came to rest (METRICS.md section 4, "Off a hub"). A hub's landing zone reaches its radius
+# plus NEAR_HUB_M (30 m), the bridge's own bound from decision rules 30 (crates/fleetmesh-bridge
+# decision/controls.rs `landing_hub`, `AT_HUB_MARGIN_M`, from `LANDED_AWAY_ANY_SINCE`; before rules
+# 30 it used 1.5 times the radius and 30 m); a drop zone its radius plus ZONE_MARGIN_M (the same
+# file's `at_zone`). Every measure that asks whether a vehicle is at a hub asks here (harm.py, hub.py,
+# cost.py); before measure-15 harm.py, hub.py and cost.py each held their own copy of the bound.
+# The definition is applied at the world's place for a vehicle; where the world gives none, the
+# bridge's own word (a `down` record's `off_hub` or `at_hub`, a `landed_away` alert raised for it) is
+# read (harm.py `off_hub_of`).
+NEAR_HUB_M = 30.0
+ZONE_MARGIN_M = 30.0
+
+
+def hub_at(lat: float, lon: float, hubs: list[dict[str, Any]]) -> str | None:
+    """The hub whose landing zone (its radius plus NEAR_HUB_M) holds the point."""
+    for h in hubs or []:
+        if haversine_m(lat, lon, h["lat"], h["lon"]) <= float(h["radius_m"]) + NEAR_HUB_M:
+            return h["id"]
+    return None
+
+
+def zone_at(lat: float, lon: float, zones: list[dict[str, Any]]) -> str | None:
+    """The drop zone within its radius plus ZONE_MARGIN_M of the point."""
+    for z in zones or []:
+        if haversine_m(lat, lon, z["lat"], z["lon"]) <= float(z["radius_m"]) + ZONE_MARGIN_M:
+            return z["id"]
+    return None
+
+
 def _load(path: Path) -> dict[str, Any]:
     try:
         return tomllib.loads(path.read_text())

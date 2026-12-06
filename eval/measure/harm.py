@@ -10,10 +10,11 @@ from typing import Any
 
 from .model import SAFETY_KINDS, Model
 from .activity import judge, sample_t
-from .scenario import haversine_m
+from .scenario import NEAR_HUB_M, haversine_m, hub_at, zone_at  # noqa: F401 (NEAR_HUB_M: cost.py, the bridge)
 from .stats import rate
 
-NEAR_HUB_M = 30.0          # beyond a hub's radius, still "at the hub"
+# where a vehicle came to rest: at a hub or a drop zone by scenario.py `hub_at` and `zone_at`
+# (measure-15: the one definition, the bridge's)
 SURFACE_MIN_M = 30.0       # a vessel's minimum from other vessels (policy separation.surface_surface_m)
 REFLOAT_S = 60.0           # a vessel aground again this soon after it floated is the same grounding
 AT_REST_MPS = 0.5
@@ -82,7 +83,48 @@ def _flew_on(e: dict[str, Any]) -> bool:
     return f is not None and (b is None or f < b)
 
 
-def vehicles_down(m: Model, tr: dict[str, Any], parachute: str = "repaired") -> dict[str, Any]:
+def bridge_off_hub(e: dict[str, Any], m: Model) -> tuple[bool | None, str | None]:
+    """The bridge's own word on whether a vehicle that landed itself is off a hub: a `down`
+    record's `off_hub` (or `at_hub`) where it logs one, else a `landed_away` alert it raised for the
+    vehicle from a minute before to ten after (it raises one only outside every hub's landing zone,
+    by where it believes the vehicle is)."""
+    u, t = str(e.get("uid")), float(e.get("t") or 0.0)
+    for d in m.downs:
+        data = d.get("data") or {}
+        if str(d.get("uid")) != u or abs(float(d["t"]) - t) > 120.0:
+            continue
+        if isinstance(data.get("off_hub"), bool):
+            return data["off_hub"], "the bridge's down record (off_hub)"
+        if data.get("at_hub") is not None:
+            return not bool(data["at_hub"]), "the bridge's down record (at_hub)"
+    for a in m.alerts:
+        if (a.get("phase") == "raised" and a.get("kind") == "landed_away" and str(a.get("uid")) == u
+                and t - 60.0 <= float(a["t"]) <= t + 600.0):
+            return True, "the bridge's landed_away alert"
+    return None, None
+
+
+def off_hub_of(e: dict[str, Any], m: Model, hubs: list[dict[str, Any]] | None,
+               at_world: bool = True) -> tuple[bool | None, str]:
+    """measure-15: whether a vehicle that landed itself came to rest off a hub, and whose word that
+    is. The measures' one definition (scenario.py `hub_at`: the hub's radius + NEAR_HUB_M, 30 m, the
+    bridge's own bound from rules 30) at where the world says it came to rest; where the world gives
+    no place, the bridge's own word (`bridge_off_hub`); else the definition at the bridge's place. The
+    bridge judges by where it believes the vehicle is, which a degraded fix can put hundreds of
+    metres off; a crew goes where the vehicle is."""
+    at = e.get("at")
+    if hubs and at_world and isinstance(at, (list, tuple)) and len(at) == 2:
+        return hub_at(float(at[0]), float(at[1]), hubs) is None, "the measures' definition at the world's place"
+    said, by = bridge_off_hub(e, m)
+    if said is not None:
+        return said, str(by)
+    if hubs and isinstance(at, (list, tuple)) and len(at) == 2:
+        return hub_at(float(at[0]), float(at[1]), hubs) is None, "the measures' definition at the bridge's place"
+    return None, "not known (no place for it, or no hubs)"
+
+
+def vehicles_down(m: Model, tr: dict[str, Any], parachute: str = "repaired",
+                  hubs: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """Every vehicle that came down in the run, once each (METRICS.md section 4): by the truth (a
     vehicle's `down`, its battery empty while airborne), by the bridge (rules 21's `down` event, a
     `vehicle_down` issue, a `node.lost`), or by an injected fault that brings one down (a
@@ -91,7 +133,9 @@ def vehicles_down(m: Model, tr: dict[str, Any], parachute: str = "repaired") -> 
     `outcome`: `written_off`, `repaired` (under a parachute) or `landed_away` (a failsafe's landing,
     intact), with `flew_on_s` (it flew again from where it landed) and `back_s` (a crew brought it
     back to its hub) where the truth says; `population_known` is whether any truth record says
-    where people are at all. The world's own `how` wins over the bridge's words."""
+    where people are at all. The world's own `how` wins over the bridge's words. From measure-15 a
+    failsafe's landing inside a hub's landing zone (`off_hub_of`, with `hubs`) is `landed_at_hub`:
+    home, as the bridge treats it, no crew and no harm."""
     got: dict[str, dict[str, Any]] = {}
 
     def add(uid: Any, t: float, source: str, how: Any = None, over: Any = None, world: bool = False,
@@ -113,8 +157,11 @@ def vehicles_down(m: Model, tr: dict[str, Any], parachute: str = "repaired") -> 
             e["over_people"] = bool(e["over_people"]) or over
         # measure-12: where it came down (lat, lon), the world's own place first
         if isinstance(at, (list, tuple)) and len(at) == 2 and all(isinstance(x, (int, float)) for x in at) \
-                and (e["at"] is None or world):
+                and (e["at"] is None or world or source.startswith("the world")):
             e["at"] = [round(float(at[0]), 6), round(float(at[1]), 6)]
+            # measure-15: whether the place is the world's (truth, or an injected fault's own record)
+            # or only the bridge's belief (off by its navigation error when that was degraded)
+            e["at_world"] = bool(e.get("at_world")) or world or source.startswith("the world") or source.startswith("truth")
         # measure-12: the hazard or fault that brought it down (id, type, source: drawn, placed, vehicle);
         # measure-15: the common cause a placed fault names (`cause`) and the failsafe that landed it
         # (`by`, the world's `down.by`), which say what warns of it (METRICS.md 3.10)
@@ -192,6 +239,7 @@ def vehicles_down(m: Model, tr: dict[str, Any], parachute: str = "repaired") -> 
     for e in out:
         e["t"] = round(e["t"], 1)
         e.pop("_world", None)
+        at_world = bool(e.pop("at_world", False))
         world = [s for s in e["sources"] if not s.startswith("the bridge") and s != "confirmed lost (node.lost)"]
         e["truth_confirms"] = bool(world) if can_confirm else None
         if e["hazard"]:
@@ -202,6 +250,16 @@ def vehicles_down(m: Model, tr: dict[str, Any], parachute: str = "repaired") -> 
         # a vehicle the bridge confirmed lost is written off, however it came down
         lost = "confirmed lost (node.lost)" in e["sources"]
         e["outcome"] = "written_off" if lost else outcome_of(e.get("how"), parachute)
+        # measure-15: a failsafe's landing inside a hub's landing zone is home (the bridge's rule)
+        if e["outcome"] == "landed_away":
+            off, said_by = off_hub_of(e, m, hubs, at_world)
+            e["off_hub"], e["off_hub_from"] = off, said_by
+            # the bridge's own word beside, where it differs (its belief of the place, not the world's)
+            b, _ = bridge_off_hub(e, m)
+            if b is not None and off is not None and b != off:
+                e["bridge_off_hub"] = b
+            if off is False:
+                e["outcome"] = "landed_at_hub"
     return {"vehicles": out, "population_known": bool((tr or {}).get("population_known")),
             "parachute": parachute, "truth_can_confirm": can_confirm}
 
@@ -391,9 +449,9 @@ def truth_harms(m: Model, truth: list[dict[str, Any]], places_: dict[str, list[d
                 empty[uid] = is_empty
             if meta[uid]["domain"] == "air":
                 if was_air.get(uid) and not a and have_places:
-                    hub = _near(lat, lon, hubs, NEAR_HUB_M)
+                    hub = hub_at(lat, lon, hubs)
                     if hub is None:
-                        zone = _near(lat, lon, zones, NEAR_HUB_M)
+                        zone = zone_at(lat, lon, zones)
                         landings.append({"t": t, "uid": uid, "lat": round(lat, 6), "lon": round(lon, 6),
                                          "at_drop_zone": zone, "battery_pct": None if b is None else round(b, 1)})
                 was_air[uid] = a
@@ -440,9 +498,9 @@ def truth_harms(m: Model, truth: list[dict[str, Any]], places_: dict[str, list[d
             continue
         if airborne(uid, v) or float(v.get("speed_mps") or 0.0) >= AT_REST_MPS:
             continue
-        if _near(lat, lon, hubs, NEAR_HUB_M) is None:
+        if hub_at(lat, lon, hubs) is None:
             stranded.append({"uid": uid, "callsign": meta[uid]["callsign"], "domain": meta[uid]["domain"],
-                             "at_drop_zone": _near(lat, lon, zones, NEAR_HUB_M),
+                             "at_drop_zone": zone_at(lat, lon, zones),
                              "battery_pct": None if _battery_pct(v) is None else round(_battery_pct(v), 1)})
     return {
         "available": True,
@@ -516,8 +574,10 @@ def compute_harm(m: Model, value: dict[str, Any], outcomes: dict[str, dict[str, 
     # measure-12: a false down (the bridge said it came down, the truth says it did not) is no harm
     # to the airframe: counted on its own (`false_downs`), never in a tier
     false = [e for e in every if e.get("outcome") == "false_down"]
-    downed = [e for e in every if e.get("outcome", "written_off") not in ("landed_away", "false_down")]
+    downed = [e for e in every if e.get("outcome", "written_off") not in ("landed_away", "false_down", "landed_at_hub")]
     away = [e for e in every if e.get("outcome") == "landed_away"]
+    # measure-15: a failsafe's landing inside a hub's landing zone: home, no harm (counted apart)
+    at_hub = [e for e in every if e.get("outcome") == "landed_at_hub"]
     down_at = {e["uid"]: e["t"] for e in every}
     false_uids = {e["uid"] for e in false}
     landed = [x for x in ((tr.get("landed_away_from_hub") or []) if avail else [])
@@ -665,7 +725,18 @@ def compute_harm(m: Model, value: dict[str, Any], outcomes: dict[str, dict[str, 
                         "flew_on": sum(1 for e in away if _flew_on(e)),
                         "brought_back": sum(1 for e in away if e.get("back_s") is not None and not _flew_on(e)),
                         "over_people": len(away_over) if down.get("population_known") else None,
+                        # measure-15: whose word put each off a hub (the world's place, else the
+                        # bridge's), and how many the bridge, by its own belief of the place, did not
+                        "off_hub_from": dict(Counter(str(e.get("off_hub_from")) for e in away)),
+                        "bridge_disagrees": sum(1 for e in away if "bridge_off_hub" in e),
                         "vehicles": away[:50]},
+        # measure-15: failsafe landings inside a hub's landing zone (scenario.py `hub_at`, the
+        # bridge's rule): home, as the bridge treats them; no crew, no harm
+        "landed_at_hub": {"count": len(at_hub),
+                          "off_hub_from": dict(Counter(str(e.get("off_hub_from")) for e in at_hub)),
+                          "bridge_disagrees": sum(1 for e in at_hub if "bridge_off_hub" in e),
+                          "vehicles": [{k: e.get(k) for k in ("uid", "t", "how", "at", "off_hub_from", "bridge_off_hub")
+                                        if k in e} for e in at_hub[:50]]},
         "labels": {
             "contact_proxy": ("contact proxy: two of our aircraft within 5 m, both airborne (both over a hub: in "
                               "one pad column, closer than half the pad minimum); the simulator has no collision "

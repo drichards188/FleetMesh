@@ -243,7 +243,8 @@ def compute_dir(rd: RunDir, costs_path: Path | None = None) -> dict[str, Any]:
     tr = truth_harms(m, rd.truth, pl, platforms)
     costs, sha, why = load_costs(costs_path)
     # what becomes of an aircraft that came down under its parachute is the cost list's (measure-11)
-    down = vehicles_down(m, tr, str(((costs or {}).get("parachute") or {}).get("outcome") or "repaired"))
+    down = vehicles_down(m, tr, str(((costs or {}).get("parachute") or {}).get("outcome") or "repaired"),
+                         hubs=pl.get("hubs") or [])
     harm = compute_harm(m, value, outcomes, tr, n_veh, over["quality"]["decisions_by_operator"],
                         over["quality"].get("approvals_in_flagged_streaks"), down)
     impacts = decision_impacts(m, outcomes, decisions, harm.get("events") or {})

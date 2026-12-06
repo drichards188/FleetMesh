@@ -462,7 +462,7 @@ def _harm_index(m: Model, tr: dict[str, Any], outcomes: dict[str, dict[str, Any]
     # (measure-11: by what became of it; one landed away intact is tier 3, tier 2 over people)
     for e in every:
         oc = e.get("outcome", "written_off")
-        if oc == "false_down":
+        if oc in ("false_down", "landed_at_hub"):
             continue
         if oc == "landed_away":
             add(e["uid"], e["t"], "landed_away_over_people" if e.get("over_people") else "landed_away_from_hub",
