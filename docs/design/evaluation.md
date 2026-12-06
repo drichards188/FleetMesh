@@ -154,10 +154,11 @@ never the value of the goods. Goods value (a parcel by courier about $43 a kg, a
 cells $226, a container perhaps $109,000) only sizes a loss when one is counted as a harm, and
 harms are never subtracted from value.
 
-Each job (a parcel, a load, a container, a passenger trip) gets its price, class, due time and
-decay when it is created, and the creation event logs them by value, so replay computes value
-without the price list. Value is measurement only: the dispatcher does not rank by it. Ranking by
-value would change behaviour and would be gated as a rule (rules-versioning.md).
+Each job (a parcel, a load, a container, a passenger trip) gets its price, class, due time,
+decay and commitment when it is created, and the creation event logs them by value, so replay
+computes value without the price list. Value is measurement only, with one exception gated as a
+rule: from rules 22 the dispatcher reads a commitment's cut-off and stake to place a parcel near its
+cut-off before the rest (dispatch.md, "Commitments"). It does not rank by price.
 
 ### 4.2 The notional price list, last mile
 
@@ -173,6 +174,15 @@ drone, robot or van changes the cost.
 
 `dispatch.md`'s parcel already has a priority (0 to 3) and a deadline; the class maps onto them
 (standard 1, urgent 2, medical 3) and the due time is the deadline.
+
+**Commitments (prices 2026-12-05).** Each class carries a service commitment charged beside its
+decay: what lateness costs a minute up to a cap, and what a miss costs (a failed parcel, one open
+past a cut-off, one later than its limit) on top of the refund, which is the price not earned. Two
+classes are added, drawn by a scenario as a share of its parcels: a **connection** to another
+carrier or a boat's sailing (its value void past the cut-off and a rebooking charged) and a
+**booked window** (refunded once delivered more than 60 s after the window, as FedEx's money-back
+guarantee). delivery-orders.md section 13 gives every figure and its source; most penalties are
+judgements, since no delivery operator publishes its contract penalties.
 
 ### 4.3 Other modes
 
@@ -218,6 +228,18 @@ truck $2.27, deep sea $0.70; P, high). So:
   allowed safely (attention-cost.md section 4.5).
 - **Value at stake per decision**: the value of the jobs a decision affects plus the delay cost it
   exposes. It weights decisions (attention-cost.md, open question 6).
+- **Earned, penalties and net**: the value earned is the decayed price as above; the commitments'
+  penalties are reported beside it, by kind (lateness, missed) and by cause; net value is earned
+  less penalties. Penalties are notional money paid out, not harm: harms stay apart and unpriced
+  (section 5). A run made under an earlier price list carries no commitments and its net equals
+  its earned value.
+- **What decisions cost the schedule**: the value lost and penalties charged to rejections, to
+  waiting for a person, and to each ground stop while it was in force, beside the run's harms and
+  the approvals a harm followed, so over-caution shows as plainly as recklessness. What a rejection
+  or a stop avoided needs the truth check and is not claimed (METRICS.md 2.8).
+- **Capacity lost**: a vehicle lost in a run stays out for the rest of it; its replacement and
+  retrieval are costed apart from operating cost, and the deliveries its hours out could have made
+  at its own pace are the knock-on's upper bound (METRICS.md 8.5).
 
 Industry benchmarks to set beside it, all rough: a truck driver earns the carrier about $100 an
 hour in revenue excluding fuel (ATRI, S, medium); Manna's claim of 20 deliveries an hour per

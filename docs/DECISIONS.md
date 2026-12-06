@@ -1237,3 +1237,98 @@ What it does not do, each measured or seen in the runs:
   boat's. A walk slower than 0.3 m/s is not seen, and aircraft and ground vehicles have no second
   source.
 - **The return against the current and the reroute round the shoal** still do not come in any run.
+
+## 2026-12-05: Commitments with penalties, and decisions that cost the schedule (rules 22)
+
+The first results (docs/results-2026-12-05.md) showed that a missed or late decision cost almost
+nothing: held items unanswered rose from 0% to 42% between one and eight sites while capture fell
+only from 0.88 to 0.79, because an expired hold's parcel was reassigned or went late at a gentle
+decay. Real logistics runs to commitments whose lateness and failure have contractual costs, and
+over-caution loses the schedule as surely as recklessness loses vehicles. Steps 3, 5 and 7 of
+docs/design/decision-stakes.md, as built:
+
+- **Commitments, as data.** `sim/prices.toml` (version 2026-12-05) gives each class a commitment:
+  same-hour delivery a lateness credit to a $5 cap (Uber One's credit for any lateness past its
+  latest estimate), urgent food $5 from the first minute, a time-critical medical parcel $1 a
+  minute to $20 and $50 for a miss, and two new classes: a connection (value void past the
+  cut-off, a $15 rebooking) and a booked window (refunded 61 s late, as FedEx's money-back
+  guarantee). Each figure is sourced in the file or marked a judgement; most penalties are
+  judgements, since no operator publishes its contract penalties. A scenario's `[demand.commitments]`
+  draws a share of its parcels as connections or booked windows from a stream of the seed of their
+  own, so the parcels themselves are unchanged (delivery-orders.md section 13).
+- **The value measure charges them** (METRICS.md 2.7): earned value as before, penalties (missed,
+  late) by cause, net value. A job logged with no commitment is charged nothing, so every earlier
+  run measures as it did. **What decisions cost** (2.8): the value and penalties charged to
+  rejections and to waiting for a person, and each ground stop's late and missed jobs at its hub,
+  beside the run's harms and the approvals a harm followed. What a rejection avoided is not
+  claimed: it needs the truth check.
+- **The dispatcher knows the stakes (rules 22, `COMMITMENTS_SINCE`).** After the priority 3
+  parcels, a parcel within 900 s of a cut-off not yet passed is placed first, nearest first; the
+  hub's next departure goes to it; and a departure on its stands held both for the hub's turn and
+  for a person waits its turn before the person is asked, so the approval clock no longer runs
+  while it waits (bd fleetmesh-zn2). Only the order changes: every fit and check is as before. The
+  assigner's input logs the cut-off and stake; replay re-runs it under the log's rules.
+- **The cards show what waiting costs.** Each held order about a priced parcel carries `stake` in
+  the Inbox and MCP `get_inbox` (its commitment, minutes left, price, lateness and miss charges),
+  `get_parcels` gives every parcel's, and the console's card shows the line under the officer's.
+- **Consequences that persist.** A vehicle whose battery runs empty in the air comes down and
+  never flies again in the simulator; the dispatcher never offers it work. The cost measure now
+  charges its replacement (its platform's capital) and retrieval (`sim/costs.toml [loss]`,
+  judgements), counts its hours out, and the deliveries it would have made in them at its own pace
+  (METRICS.md 8.5). Packs are finite already (a swap takes a charged pack, which recharges in
+  `charge_s`; a hub with none makes swaps wait); pads are not a capacity (each vehicle has its own
+  stand, and `pads` only places visitor pads); no hub closes during a run, and spare vehicles are
+  not modelled.
+- **A cautious operator** (`--arm cautious`, eval/headless/cautious.toml): the careful person
+  turning down every trip held for a margin and calling a recalling ground stop at the first sign.
+- **A set piece** (`wind-event-stakes`): a connection and a medical parcel fall due as the gusts
+  ease, after the drop zones may be flown again but before a ground stop lifts by itself.
+
+Measured on harbour-city, one site, seeds 11 to 13, means of three: before is main's binary (rules
+19) with the 2026-12 price list, after is rules 22 with the 2026-12-05 list; both measured by this
+measure (before has no commitments, so its net is its earned value). Dollars per run (an hour).
+
+| arm | before: earned | capture | failed | tier 1 / 2 | after: earned | penalties | net | capture | net capture | failed | tier 1 / 2 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| silent | 871 | 0.838 | 9.3 | 0.7 / 0.0 | 774 | 142 | 632 | 0.814 | 0.663 | 6.7 | 1.0 / 0.7 |
+| approve-all | 969 | 0.889 | 6.0 | 0.0 / 0.3 | 957 | 112 | 845 | 0.883 | 0.782 | 5.7 | 1.0 / 0.0 |
+| careful | 843 | 0.832 | 7.0 | 1.0 / 0.0 | 860 | 135 | 725 | 0.850 | 0.719 | 6.7 | 0.7 / 0.3 |
+| cautious | 864 | 0.820 | 9.7 | 1.3 / 0.3 | 913 | 159 | 754 | 0.832 | 0.689 | 8.3 | 1.3 / 0.3 |
+
+- **Decisions now move net value.** Before, the four arms' value lay within $126 of each other
+  (careful $843 to approve-all $969) and the silent arm was second best. After, net value spreads
+  over $213 (silent $632 to approve-all $845): unanswered holds now cost the silent arm $142 of
+  penalties beside its lost value, and it is clearly last. Approve-all leads by $91 to $120 over the
+  arms that read the cards. Careful and cautious are not separable on three seeds (net $725 and
+  $754; seed by seed +10, +98 and -21 for cautious), though cautious pays the most penalties ($159)
+  and the most lost to its own decisions ($128 against careful's $43, all to its rejections).
+- **The departure fix (zn2).** Before, 66 of approve-all's 145 held delivery cards (careful 47 of
+  87, cautious 36 of 70) were also waiting their hub's turn; after, 7 of 139 (boats at their dock
+  with ships about, and vehicles under way), 0 of 43 and 1 of 40. The silent arm's failed parcels
+  fell from 9.3 to 6.7 a run.
+- **The set piece**, one run each: penalties $367 (approve-all, which flew the blood on time and
+  missed the ferry when its drone's margin went thin), $368 (careful, whose ground stop kept the
+  ferry from reaching it and which left the blood's held delivery to expire), $418 (cautious) and
+  $433 (silent); net -$150, -$163, -$268 and -$301. There the cautious arm scores almost as badly as
+  nobody answering.
+- **Rules 19 logs replay exactly** under this build (`--rules 19`, two of the before runs), and a
+  rules 22 log replays as it is.
+
+What it does not do, and what got worse:
+
+- **Recklessness is still free in money.** Harms stay unpriced beside value, and approve-all had
+  no more tier 1 or 2 harm than the others in these runs, so it now leads on net value by more than
+  it led on value. Whether to weigh a harm against penalties is the maintainer's decision, not the
+  measure's.
+- **wind-event's net is negative.** Its wind leaves most of the hour's demand open past due; with
+  commitments a careful-arm run earned $339 and was charged $550 (six medical parcels missed at
+  $50). That is what the schedule says the wind cost, and it dwarfs what any decision moved there.
+- **The before and after differ in three things at once**: the dispatcher (rules 22), the classes
+  and prices drawn, and the measure. The after's earned value is lower for the silent arm partly
+  because connections and booked windows void their value when late, not only because of rules 22.
+- **A ground stop's cost is coarse.** It counts every job from the hub due or ordered during the
+  stop that ended late or missed, some of which the weather would have made late anyway.
+- **The lateness charges barely bite in harbour-city**: few deliveries there are late without
+  being missed; the penalties are mostly misses.
+- **Not measured here:** more seeds, more sites, the officer arms, coastal-boat and wind-event
+  before and after; the commitment horizon (900 s) and every penalty figure are first drafts.

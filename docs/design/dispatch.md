@@ -333,6 +333,42 @@ held behind the released departures and one ran empty in every run with the stop
   the one short soonest first, so the departures released at once wait where they meet those
   returns' ways in. Logged (`release` delivery events, start and end).
 
+**Commitments (rules 22, 2026-12-05, `COMMITMENTS_SINCE`; decision-stakes.md steps 3 and 5).** A
+parcel's job carries a commitment from its class in the price list (delivery-orders.md section 13):
+a same-hour delivery's lateness credit, a connection's cut-off (the value void past it, a rebooking
+charged), a booked window's end (refunded 60 s late), a medical parcel's deadline. Until rules 22
+the price list was measurement only and the dispatcher placed parcels by priority, then due time,
+then id. From rules 22 the dispatcher knows the stakes, and only the order things are done in
+changes; every fit, margin and check is as before, so nothing goes where it would not have gone:
+
+- *The assigner's order.* Each open parcel whose class has a cut-off carries it and its stake (its
+  price and the class's charge for a miss) in the assigner's input (`OpenParcel::cutoff`,
+  `stake_usd`, logged with the plan; replay re-runs the assigner on them). After the priority 3
+  parcels (first, as before), the parcels within the commitment horizon of a cut-off not yet
+  passed come first, nearest it first and the larger stake on a tie; then the rest as before. The
+  horizon is `[dispatch] commit_horizon_s`, else `COMMIT_HORIZON_S` (900 s, a first-draft planning
+  figure: about two drone trips of the scenarios' few kilometres). A cut-off already passed gives
+  no precedence: there is nothing left to save but the lateness credit. The one arrival a plan
+  offers each drop zone goes in the same order.
+- *The hub's next departure.* The deliveries the dispatcher tries again in one step are tried
+  nearest cut-off first (a medical parcel before them, then by vehicle as before), so when the
+  hub's sequencing lets one go, it is the one with the most at stake.
+- *A departure waits its turn before a person is asked (bd fleetmesh-zn2).* A loaded vehicle on its
+  hub's stands whose delivery is held both for the hub's sequencing (`SEP_HUB_ZONE`,
+  `SEP_MARGINAL`) and for a person (a thin energy margin, the gust at the zone, visibility) waits
+  its turn as any sequenced departure does, and the person is asked once the hub lets it go. Under
+  rules 19 the order went to the Inbox at once; its approval clock ran while it waited behind the
+  returns put first for their energy, and in the silent arms such orders expired (failed parcels
+  rose from 8.7 to 10.0 a run at one site under rules 18).
+- *What waiting costs, shown.* A held order's card (`/api/inbox`, MCP `get_inbox`) carries `stake`:
+  the parcel's class and commitment, the minutes to its due time or cut-off, its price and what
+  lateness and a miss cost; `get_parcels` gives the same for every parcel (`job`). A view: nothing
+  decides by it.
+
+What it does not do: it does not decline or defer a parcel because its commitment is already lost,
+it does not move a vehicle from one hub to another for a cut-off, and it does not weigh a stake
+against a risk; a person or the officer weighs that on the card.
+
 ## 5. What is deterministic and logged
 
 `assign` is deterministic: all sorting is stable, ties break by id, no randomness, no wall clock,

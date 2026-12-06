@@ -565,3 +565,48 @@ the bridge's decision layer. Where it differs from the draft above:
   hold band (heaviest first, each group its own logged plan; none free: all); the task layer's
   NOT MOVING watch counts a climb or a descent as moving.
 
+
+## 13. Commitments and what waiting costs (rules 22, 2026-12-05)
+
+Real logistics runs to a schedule of commitments: a connection leaves at its cut-off with the
+parcel or without it, a booked window is refunded when it is missed, a medical parcel late is a
+harm, and an ordinary same-hour delivery late earns the customer a credit. Before this a held order
+that expired, or a rejection, cost its parcel a gentle decay at most, so the decisions this project
+studies cost nothing on the schedule (docs/results-2026-12-05.md, decision-stakes.md).
+
+**What a commitment is.** Each class of `sim/prices.toml` (version 2026-12-05) may carry one: its
+name, whether its due time is a cut-off, a lateness charge a minute up to a cap, and a charge for a
+miss (a failed parcel, one open past a cut-off, or one later than `miss_after_s`), beside the
+refund, which is the price not earned. Every figure is sourced in the file or marked a judgement:
+
+| class | commitment | due | lateness | a miss | source |
+| --- | --- | --- | --- | --- | --- |
+| standard | same-hour | 60 min, or the scenario's | 10 cents a minute, to $5 | $5 | the $5 cap is Uber One's credit for any lateness past its latest estimate (Uber, 2021, P, medium; reported withdrawn 2024, S); the rate and the miss judgements |
+| urgent (food) | same-hour | 30 min | $5 from the first minute | $10 | Uber One's $5 (food deliveries); the miss a judgement of the operator's share of a whole refunded order |
+| medical, emergency | time critical, a cut-off | 30 min | $1 a minute, to $20 | $50 | judgements; a late delivery is also a harm, never priced |
+| connection | a cut-off | 40 min, or the scenario's | value void one second late | $15 rebooking | judgements |
+| booked window | a cut-off (the window's end) | 45 min, or the scenario's | refunded 61 s late | $5 second attempt | the 60 s refund is FedEx's money-back guarantee (FedEx Service Guide, P, high; suspended for most U.S. services since 2020); the rest judgements |
+
+**Where it comes from.** A scenario's `[demand.commitments]` draws a share of its parcels below
+priority 3 as `connection` or `booked_window` with their own due times, from a stream of the seed of
+their own (the parcels' times, hubs, zones, masses and priorities are the same draws as without
+them), optionally only at some hubs (a boat dock's parcels an hour across the Bay are no
+connection). A `[[parcel]]` may name its class (`service`). The job event logs the commitment by
+value.
+
+**What it changes.** From rules 22 the dispatcher places a parcel near its cut-off before the rest
+and gives the hub's next departure to it, and a departure held both for its hub's turn and for a
+person is asked once its turn comes (dispatch.md, "Commitments"). Nothing else decides by it: no
+check, threshold or policy.
+
+**What the person and the officer see.** Each held order about a priced parcel carries `stake` in
+the Inbox (`/api/inbox`, MCP `get_inbox`): the class and its commitment, `minutes_left` to its due
+time or cut-off (negative when late), the price, the lateness charge and its cap, the lateness
+charged so far, the charge for a miss, the stake (price and miss) and whether late is a harm, and a
+line in words ("connection: 12 min to its cut-off; $6.80 at stake, $15.00 more if it is missed").
+The console's decision card shows that line under the officer's. `get_parcels` gives each parcel's
+`job` the same way. What waiting costs is then on the card beside why the order was held, so a
+person or the officer can weigh a schedule against a margin.
+
+**How it is measured.** eval/measure/METRICS.md sections 2.7 (penalties and net value) and 2.8
+(what decisions cost the schedule, beside the harm on the other side).
