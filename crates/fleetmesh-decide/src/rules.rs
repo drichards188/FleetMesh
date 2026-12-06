@@ -851,6 +851,16 @@ pub const COURIER_TIMES_SINCE: u32 = 28;
 /// alerts, each triaged and counted again. The bridge's, logged by value.
 pub const REPEAT_DAMPING_SINCE: u32 = 28;
 
+/// Rules 28: our own drone in a link gap is not traffic (the audit's B1, the "ghost" non-cooperative
+/// tracks). The tracker drops sensors' detections of our own vehicles against where the bridge
+/// knows them, if that is under five seconds old; in a link gap the bridge's last position grew
+/// older, so the drone itself, seen by another's detect-and-avoid, became a track that broadcasts
+/// nothing, 7 to 20 m from it, raised as `traffic_noncooperative_near` and kept clear of. From
+/// rules 28 a vehicle not heard for a while is given to the tracker where it was last heard and
+/// where its last velocity would have taken it, both stamped now, for up to two minutes. The
+/// bridge's; the picture it builds is logged by value with each decision.
+pub const OWN_IN_GAPS_SINCE: u32 = 28;
+
 
 /// The fields each rules version added to what a log carries: (the version that added it, where
 /// it is). Replay flags a log whose `run.started` claims an older version but that carries one of
@@ -1145,6 +1155,12 @@ impl RulesConfig {
     /// Rules 28: whether a flapping picture or fleet wait stays one alert ([`REPEAT_DAMPING_SINCE`]).
     pub fn repeat_damping(&self) -> bool {
         self.at_least(REPEAT_DAMPING_SINCE)
+    }
+
+    /// Rules 28: whether our own vehicle in a link gap is kept out of the traffic picture
+    /// ([`OWN_IN_GAPS_SINCE`]).
+    pub fn own_in_gaps(&self) -> bool {
+        self.at_least(OWN_IN_GAPS_SINCE)
     }
 }
 

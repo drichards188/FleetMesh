@@ -251,7 +251,9 @@ it reads any. `COURIER_TIMES_SINCE`: a courier and a van take the policy's `[cou
 a waiting parcel's earliest arrival reads its hub's queue, and the courier and van records carry
 their times and trips; the section is dropped under older rules and found by its marker
 (`policy.couriers`). `REPEAT_DAMPING_SINCE`: a degraded picture and a fleet wait stay one alert
-until quiet for `[alerts] repeat_quiet_s`; the bridge's.
+until quiet for `[alerts] repeat_quiet_s`; the bridge's. `OWN_IN_GAPS_SINCE`: an own vehicle not
+heard for 4 s to 2 min is given to the tracker where it was last heard and where its last velocity
+would have taken it, so its own detections are not non-cooperative traffic; the bridge's.
 Replay
 flags a log whose version is older than a
 marker it contains (an event that

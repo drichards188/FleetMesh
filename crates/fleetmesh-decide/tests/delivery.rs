@@ -2839,6 +2839,9 @@ mod plays {
         r.replays();
         assert!(RulesConfig::default().down_evidence());
         assert!(!RulesConfig { rules_version: fleetmesh_decide::DOWN_EVIDENCE_SINCE - 1, ..RulesConfig::default() }.down_evidence());
+        // OWN_IN_GAPS_SINCE is the bridge's too (the traffic picture it builds is logged by value)
+        assert!(RulesConfig::default().own_in_gaps());
+        assert!(!RulesConfig { rules_version: fleetmesh_decide::OWN_IN_GAPS_SINCE - 1, ..RulesConfig::default() }.own_in_gaps());
     }
 
     /// Rules 28 (SILENT_SIGNALS_SINCE): the bridge's signals for what went silent; the policy logs

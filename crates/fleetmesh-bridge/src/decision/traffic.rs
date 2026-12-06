@@ -33,6 +33,12 @@ use fleetmesh_tracker::{AltRef, Config, OwnFleet, OwnVehicle, SensorSite, Track,
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
+/// Rules 28 ([`fleetmesh_decide::OWN_IN_GAPS_SINCE`]): an own vehicle whose position is at least
+/// this old, s (under the tracker's own five seconds), and at most `OWN_GAP_MAX_S`, is given to the
+/// tracker where it was last heard and where its last velocity would have taken it, both now.
+const OWN_STALE_S: f64 = 4.0;
+const OWN_GAP_MAX_S: f64 = 120.0;
+
 /// The geoid height on San Francisco Bay (EGM96), m: Remote ID's ellipsoid heights to mean sea
 /// level. The simulator's world says the same (`[world] geoid_n_m` in sim/traffic.toml; a test
 /// holds the two together).
@@ -730,17 +736,32 @@ impl super::Decision {
         let mut own = Vec::new();
         let mut ops: Vec<LonLat> = self.places.hubs.values().map(|h| h.at()).collect();
         let mut fleet = OwnFleet::default();
+        let gaps = self.rules.own_in_gaps();
         for cell in self.world.vehicles() {
             cell.read(|v| {
                 if let Some((lat, lon)) = v.pos {
                     let seen = v.seen.position.unwrap_or(wall);
-                    own.push(OwnVehicle {
-                        uid: cell.uid.to_string(),
-                        t: scen - ((wall - seen) * 1000.0) as i64,
-                        lat,
-                        lon,
-                        alt_m: v.alt_msl.or(v.alt_rel).unwrap_or(0.0),
-                    });
+                    let gap_s = wall - seen;
+                    let alt_m = v.alt_msl.or(v.alt_rel).unwrap_or(0.0);
+                    if gaps && (OWN_STALE_S..=OWN_GAP_MAX_S).contains(&gap_s) {
+                        // rules 28: not heard for a while: where it was last heard and where its
+                        // last velocity would have taken it, both now, so its own detections are
+                        // not traffic
+                        let [ve, vn] = v.vel_en.unwrap_or([0.0, 0.0]);
+                        let dlat = vn * gap_s / 111_320.0;
+                        let dlon = ve * gap_s / (111_320.0 * lat.to_radians().cos().max(0.01));
+                        for (la, lo) in [(lat, lon), (lat + dlat, lon + dlon)] {
+                            own.push(OwnVehicle { uid: cell.uid.to_string(), t: scen, lat: la, lon: lo, alt_m });
+                        }
+                    } else {
+                        own.push(OwnVehicle {
+                            uid: cell.uid.to_string(),
+                            t: scen - (gap_s * 1000.0) as i64,
+                            lat,
+                            lon,
+                            alt_m,
+                        });
+                    }
                     ops.push(LonLat::new(lon, lat));
                 }
                 // the fleet's own broadcast identities, where its manifest names them

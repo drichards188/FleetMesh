@@ -821,6 +821,17 @@ B7). A degraded traffic picture (`traffic_picture_degraded`) and a fleet wait (`
 (600 s, a judgement); under rules 27 they went 20 or 30 s after it and came back as new alerts,
 each triaged and counted again.
 
+**Our own drone in a link gap is not traffic** (`OWN_IN_GAPS_SINCE`; the audit's B1, the "ghost"
+non-cooperative tracks). The cause was the bridge's: the tracker drops sensors' detections of our
+own vehicles against where the bridge knows them, if that is under five seconds old, and in a
+link gap the bridge's last position grew older, so the drone itself, seen by another's
+detect-and-avoid, became a track that broadcasts nothing. In harbour-city-day seed 21 (rules 27's
+tracking) every non-cooperative track raised within 20 m of one of ours (5 of 24, at 7 to 20 m)
+came during that drone's lost link, raised some 15 to 20 s after the link went. From rules 28 a
+vehicle not heard for 4 s to 2 min is given to the tracker where it was last heard and where its
+last velocity would have taken it, both stamped now. A real aircraft within the tracker's own
+gate of a silent drone's last position is dropped with it for those two minutes: a judgement.
+
 **What the record keeps** (the audit's logging asks; the record only, deciding nothing). The fleet
 identity beside the audit log (`<log>.fleet.json`) carries `release`, `airframe_batch` and
 `pack_batch` for every vehicle in the fleet file (null where the file names none: a scenario
