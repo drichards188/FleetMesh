@@ -87,6 +87,10 @@ pub struct Vehicle {
     pub yaw_rate: f64,
     /// came down without power
     pub crashed: bool,
+    /// What every pack of the lot it carries truly holds of its rating, where a placed fault made
+    /// the lot weak (`pack_batch`): a swap fits another pack of the same lot (2026-12-06; until
+    /// then a swap made the weakness vanish)
+    pub lot_health: Option<f64>,
     /// The disruptions that live in it (hazard.rs): its draws from the scenario's seed, the faults
     /// placed on it, the obstacles it can strike; None: nothing can.
     pub hazards: Option<Box<crate::hazard::VehicleHazards>>,
@@ -240,6 +244,7 @@ impl Vehicle {
             rx,
             yaw_rate: 0.0,
             crashed: false,
+            lot_health: None,
             hazards: None,
             down_pending: None,
             forced: None,
@@ -610,9 +615,13 @@ impl Vehicle {
         }
     }
 
-    /// MAV_CMD_BATTERY_RESET: the pack is replaced (a hub's swap): full again.
+    /// MAV_CMD_BATTERY_RESET: the pack is replaced (a hub's swap): full again, of the health of its
+    /// lot (a lot made weak by a placed fault stays weak: the hub fits another pack of it).
     pub fn reset_battery(&mut self) {
         self.battery = Battery::default();
+        if let Some(h) = self.lot_health {
+            self.battery.health = h.clamp(0.0, 1.0);
+        }
     }
 
     /// Whether it flies (a copter, a plane, an airship): its disruptions act in the air.
@@ -695,6 +704,9 @@ impl Vehicle {
                         // `health` of it. Neither leaves it holding less than it has given; two
                         // placed on one pack (its own and its cell lot's) leave the weaker
                         let hv = o.draw(health);
+                        if o.source == "placed" && self.hazards.as_ref().is_some_and(|h| h.of_pack_lot(&o.id)) {
+                            self.lot_health = Some(self.lot_health.map_or(hv, |l| l.min(hv)));
+                        }
                         let cap = self.capacity_mah();
                         if cap > 0.0 {
                             let used = self.battery.consumed_mah / cap;
@@ -904,7 +916,7 @@ impl Vehicle {
     }
 
     /// A crew brought it back from where it landed: it stands at its home, disarmed, on a fresh
-    /// pack (the same make: a weak pack's health stays the pack batch's), its gripper open (what
+    /// pack (of its lot: a lot made weak stays weak, a single weak pack does not), its gripper open (what
     /// it carried is back at the hub with it), its navigation filter at its home; the record
     /// (`phase = "recovered"`) says when and from where. What the C2 sees: a vehicle on the ground
     /// that is suddenly at its hub with a full pack, as after a crew carried it in.
@@ -928,9 +940,9 @@ impl Vehicle {
         self.nav.err_n = 0.0;
         self.nav.err_e = 0.0;
         self.ground_pin = None;
-        self.battery.consumed_mah = 0.0;
-        self.battery.current_a = 0.0;
-        self.battery.level = crate::battery::Level::Ok;
+        // a fresh pack as a swap fits one: of its lot's health (2026-12-06: a lot made weak stays
+        // weak, a single weak pack is left with the crew)
+        self.reset_battery();
         self.gripper = None;
         self.forced = None;
         self.streams.once.push(HOME_POSITION_DATA::ID);

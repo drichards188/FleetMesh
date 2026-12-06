@@ -171,3 +171,26 @@ async fn a_drone_that_landed_away_is_brought_home_after_the_recovery_time() {
     assert_eq!(back.len(), 1, "{records:?}");
     assert!(back[0]["effect"]["out_s"].as_f64().is_some_and(|s| (60.0..62.0).contains(&s)), "{}", back[0]);
 }
+
+/// 2026-12-06: a weak pack lot (a placed fault naming its `pack_batch`) stays weak after a swap,
+/// which fits another pack of the same lot; a single weak pack (no lot) is gone with the swap.
+#[tokio::test]
+async fn a_weak_lot_survives_a_swap_and_a_weak_pack_does_not() {
+    let lot = "[[fault]]\nid = \"cell-lot\"\npack_batch = \"PB-1\"\nuids = [1]\nat_s = 0\neffect = { vehicle = \"battery_gap\", health = 0.3 }\n";
+    let (mut v, _s) = drone(lot).await;
+    for _ in 0..20 {
+        v.step();
+    }
+    assert!((v.battery.health - 0.3).abs() < 0.01, "struck: {}", v.battery.health);
+    v.reset_battery();
+    assert!((v.battery.health - 0.3).abs() < 0.01, "a pack of the same lot: {}", v.battery.health);
+    assert_eq!(v.battery.consumed_mah, 0.0, "and full");
+    let one = "[[fault]]\nid = \"weak-pack\"\nuids = [1]\nat_s = 0\neffect = { vehicle = \"battery_gap\", health = 0.4 }\n";
+    let (mut w, _s) = drone(one).await;
+    for _ in 0..20 {
+        w.step();
+    }
+    assert!((w.battery.health - 0.4).abs() < 0.01);
+    w.reset_battery();
+    assert_eq!(w.battery.health, 1.0, "another pack, sound");
+}

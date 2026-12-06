@@ -975,6 +975,13 @@ pub struct Struck {
 }
 
 impl VehicleHazards {
+    /// Whether the placed fault `id` is a property of a pack batch (its `pack_batch`): every pack
+    /// of the lot carries it, so a swap at the hub, which fits another pack of the same lot, does
+    /// not take it away (2026-12-06).
+    pub fn of_pack_lot(&self, id: &str) -> bool {
+        self.cat.faults.iter().any(|f| f.id == id && f.tags.pack_batch.is_some())
+    }
+
     /// The latest strike whose effect is one of `effects`.
     pub fn last_struck(&self, effects: &[&str]) -> Option<&Struck> {
         self.struck_by.iter().rev().find(|s| effects.contains(&s.effect))
