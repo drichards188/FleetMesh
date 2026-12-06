@@ -1,0 +1,18 @@
+# The double-load slice of the light re-measurement (2026-12-07): harbour-city-day at four sites
+# and twice the vehicles and demand, where the lone careful person is 71 to 73% busy and 51 to 76
+# held orders expire unanswered (the table is in officer-remeasure-light-saturated.toml). Two
+# held-out seeds and three arms only, because each run takes 60 to 90 minutes: enough to say
+# whether the officer's relief shows at this load, not enough for an interval. At this load the
+# hubs' own capacity binds in every arm too.
+out = "logs/headless/batches/officer-remeasure-light"
+scenarios = ["harbour-city-day"]
+seeds = "31-32"
+scales = [2.0]
+sites = [4]
+arms = ["careful", "careless", "careful+fake-officer"]
+parallel = 6
+parallel_sites = 32
+baseline = "base/careful"
+
+[[variant]]
+name = "base"

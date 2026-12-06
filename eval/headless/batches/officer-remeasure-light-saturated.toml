@@ -33,14 +33,20 @@
 # Size: 4 scenarios x 6 seeds x 5 arms = 120 runs of four sites at scale 2. Each took 60 to 90
 # minutes on a loaded machine (2026-12-07): about 15 to 20 hours at eight at a time. A run leaves
 # about 3 GB of raw logs, gzipped when it ends.
+#
+# Trimmed 2026-12-07 to keep the re-measurement light: this config now runs only wind-event at four
+# sites and scale 1, the smallest load where the lone person is saturated (75 to 80% busy, 88 to 91
+# held orders expired, $182 to $256 charged to waiting for them) and a run takes minutes, not an
+# hour. 6 seeds x 5 arms = 30 runs. The double load on harbour-city-day is two seeds in
+# officer-remeasure-light-double.toml. The full 120-run cell above was not run.
 out = "logs/headless/batches/officer-remeasure-light"
-scenarios = ["harbour-city", "harbour-city-marine-layer", "harbour-city-day", "wind-event"]
+scenarios = ["wind-event"]
 seeds = "31-36"
-scales = [2.0]
+scales = [1.0]
 sites = [4]
 arms = ["careful", "careless", "silent", "careful+fake-officer", "careful+fake-instant-officer"]
 parallel = 8
-parallel_sites = 32
+parallel_sites = 16
 baseline = "base/careful"
 
 [[variant]]
