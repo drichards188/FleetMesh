@@ -21,7 +21,10 @@ to = "dz-wind-02"
 mass_kg = 1.0
 aboard = "DRONE 1"
 progress = 0.25
-due_s = 240
+# due 10 minutes in, as an ordinary same-hour parcel half done (2026-12-06: 240 s, and the second's
+# 150 s, 30 s after it was ready, could not be met by any trip to the western kerbs, and with them
+# the run had no drain: every outcome after 300 s went unseen)
+due_s = 600
 
 [[parcel]]
 id = "p-kerb-2"
@@ -29,7 +32,7 @@ from = "hub-crissy"
 to = "dz-wind-02"
 mass_kg = 0.9
 ready_s = 120
-due_s = 150
+due_s = 720
 
 [[hub]]
 id = "hub-crissy"

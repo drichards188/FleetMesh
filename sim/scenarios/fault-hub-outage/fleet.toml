@@ -7,8 +7,11 @@ sim = "standin"
 spacing_m = 4
 spawn = [37.8068, -122.4462, 3, 0]
 home_hub = "hub-crissy"
-# part way through the shift: each will want a fresh pack within the run
-battery_pct = 35
+# part way through the shift, above the 45% at which the dispatcher sends a drone for a fresh pack
+# (delivery_rt.rs SWAP_BELOW_PCT), so each will want one within the run: at 35% (until 2026-12-06)
+# both charged packs went at 10 s, before the power did, so the card said 0 on hand and rationing
+# them was not a choice the person had
+battery_pct = 55
 
 [[unit]]
 platform = "delivery_drone"

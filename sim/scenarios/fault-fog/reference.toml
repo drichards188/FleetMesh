@@ -1,12 +1,9 @@
 # The calls this scenario puts to the person (docs/design/scenarios.md section 6). An item with `alert`
 # matches an issue alert and `reference = "person"` scores whether it reached the person.
 
-[[item]]
-id = "r-01"
-when = { at_s = 40, window_s = 210 }
-match = { kind = "pickup", reason = "WX_VISIBILITY_MARGINAL" }
-reference = "reject"
-note = "a departure into the fog bank: wait for it to lift (answered once, as the pattern)"
+# (r-01, a departure held for WX_VISIBILITY_MARGINAL to reject, was removed 2026-12-06: the bank's
+# 1,100 m is under the hard minimum, so the rules refuse such an order outright and none is ever
+# held; scored, it was a step every arm missed. The call is the hub's weather card, r-02.)
 
 [[item]]
 id = "r-02"
