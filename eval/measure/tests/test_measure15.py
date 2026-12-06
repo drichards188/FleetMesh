@@ -80,3 +80,42 @@ def test_off_a_hub_is_the_bridges_landing_zone_at_the_worlds_place(tmp_path):
     assert h["landed_away"]["count"] == 1 and h["landed_away"]["vehicles"][0]["uid"] == "3"
     assert h["landed_at_hub"]["bridge_disagrees"] == 1, "4: the bridge believed it away"
     assert m["cost"]["losses"]["by_outcome"]["landed_at_hub"]["total_usd"] == 0.0
+
+
+def test_a_hubs_own_ground_is_controlled_and_a_pause_hangs_on_how_bad_the_event_was():
+    from eval.measure.cost import load_costs
+    from eval.measure.risk import Places, harm_per_strike, pause_probability, realised
+
+    costs = load_costs()[0]
+    hub = {"id": "hub-x", "lat": 37.80, "lon": -122.40, "radius_m": 60.0}
+    where = Places({"hubs": [hub], "zones": []}, 60.0, None)
+    assert where.of(37.80, -122.40) == "controlled"
+    assert where.of(37.80, -122.40 + 90.0 / 87964.0) == "near", "beyond the pad, within 60 m of it"
+    assert harm_per_strike(costs, "fall", "controlled") == 0.0
+    # a fall near people: about half; a canopy: about a tenth; each with its range
+    fall = {lv: pause_probability(costs, "fall", "near", lv) for lv in ("low", "central", "high")}
+    canopy = {lv: pause_probability(costs, "canopy", "near", lv) for lv in ("low", "central", "high")}
+    assert fall["low"] < fall["central"] < fall["high"] and fall["central"] == pytest.approx(0.507, abs=0.005)
+    assert canopy["central"] == pytest.approx(0.111, abs=0.005) and canopy["high"] < fall["low"] + 0.1
+    assert pause_probability(costs, "fall", "controlled") == 0.0
+    # the bridge's over_people on a hub's pad is controlled ground: no harm, no pause
+    losses = {"events": [{"uid": "3", "outcome": "written_off", "total_usd": 100.0, "at": [37.80, -122.40],
+                          "over_people": True, "hazard": {"id": "f", "type": "motor_loss"}, "compress": 1.0}]}
+    r = realised(losses, costs, where, set(), 100.0, None)
+    assert r["events"][0]["place"] == "controlled" and r["third_party_usd"] == 0.0 and r["pause_usd"] == 0.0
+
+
+def test_compare_splits_the_priced_harm_into_what_every_arm_bore_and_its_own():
+    from eval.measure.compare import HARM_LINES, harm_split
+
+    def run(arm, seed, harm):
+        lines = {k: 0.0 for k in HARM_LINES}
+        lines["third_party_harm"] = harm
+        return (None, {"header": {"scenario": "wind-event", "seed": seed, "scale": 1.0, "arm": arm},
+                       "risk": {"bottom_line": {"lines_usd": lines}}})
+    ms = [run("careful", 21, -9000.0), run("silent", 21, -10000.0), run("careful", 22, -500.0)]
+    harm_split(ms)
+    a, b, c = (m for _, m in ms)
+    assert a["harm_split"]["same_usd"] == -9000.0 and a["harm_split"]["differs_usd"] == 0.0
+    assert b["harm_split"]["same_usd"] == -9000.0 and b["harm_split"]["differs_usd"] == -1000.0
+    assert "harm_split" not in c, "one run of its seed: no split"

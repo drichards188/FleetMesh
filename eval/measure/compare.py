@@ -243,6 +243,10 @@ HEADLINE: list[tuple[str, str, Callable[[dict[str, Any]], Any], bool | None]] = 
     ("pause_usd", "operations paused after a tier 1 event, expected, $", lambda m: _g(m, "risk", "pause", "usd"), False),
     ("regulatory_usd", "flights into an active restriction, expected penalty, $",
      lambda m: _g(m, "risk", "incursions", "usd"), False),
+    # measure-15: the priced harm split by whether the arms could change it (HARM_LINES; harm_split)
+    ("harm_same_in_every_arm_usd", "priced harm every arm of the seed bore (the least of each harm line over its arms), $",
+     lambda m: _g(m, "harm_split", "same_usd"), None),
+    ("harm_differs_by_arm_usd", "priced harm beyond it (this arm's own), $", lambda m: _g(m, "harm_split", "differs_usd"), True),
     ("bottom_line_usd", "bottom line (net value less operating cost, every priced loss and expected harm), $ in the run",
      lambda m: _g(m, "risk", "bottom_line", "usd"), True),
     ("bottom_line_per_order_hour_usd", "bottom line, $ an hour of orders",
@@ -251,6 +255,33 @@ HEADLINE: list[tuple[str, str, Callable[[dict[str, Any]], Any], bool | None]] = 
        (lambda k: lambda m: _g(m, "risk", "bottom_line", "sensitivity", k, "usd"))(k), True)
       for k, f in PENALTY_SCALES.items() if k != "central"],
 ]
+
+
+# measure-15: the bottom line's lines of priced harm (risk.bottom_line.lines_usd, each 0 or less)
+HARM_LINES = ("vehicles_down_realised", "risk_by_exposure_airframe", "third_party_harm", "pause", "regulatory")
+
+
+def harm_split(ms: list[tuple[Path, dict[str, Any]]]) -> None:
+    """measure-15 (METRICS.md section 6): each run's priced harm split in two, by the runs of its
+    (scenario, seed, scale, sites): the part every one of them bore (for each line of HARM_LINES the
+    least any of them was charged: the weather and the strikes the seed drew, which no arm's
+    decisions removed) and the rest, its own. Set on each run as `harm_split`; none where the seed
+    has one run only."""
+    by: dict[tuple[Any, ...], list[dict[str, Any]]] = defaultdict(list)
+    for _, m in ms:
+        lines = _g(m, "risk", "bottom_line", "lines_usd") or {}
+        if all(_num(lines.get(k)) is not None for k in HARM_LINES):
+            by[_key_pair(m)].append(m)
+    for xs in by.values():
+        if len(xs) < 2:
+            continue
+        floor = {k: max(float(m["risk"]["bottom_line"]["lines_usd"][k]) for m in xs) for k in HARM_LINES}
+        for m in xs:
+            own = {k: float(m["risk"]["bottom_line"]["lines_usd"][k]) for k in HARM_LINES}
+            m["harm_split"] = {"runs": len(xs), "same_usd": round(sum(floor.values()), 2),
+                               "differs_usd": round(sum(own[k] - floor[k] for k in HARM_LINES), 2),
+                               "by_line": {k: {"same_usd": round(floor[k], 2), "differs_usd": round(own[k] - floor[k], 2)}
+                                           for k in HARM_LINES}}
 
 
 def _vehicles_lost(m: dict[str, Any]) -> Any:
@@ -422,6 +453,7 @@ def compare(run_dirs: list[Path | str], baseline: str | None = None, recompute: 
                  "seed": m["header"].get("seed"), "sites": _sites(m), "why": left_out(m)}
                 for p, m in every if left_out(m)]
     ms, dropped = common_seeds([(p, m) for p, m in every if not left_out(m)])
+    harm_split(ms)
     groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for p, m in ms:
         m["_dir"] = str(p)

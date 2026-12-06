@@ -43,6 +43,15 @@ definition:
   meanwhile for a material share of its wait, is charged to `stand_down` by play, so the
   compression adjustment brings it to the real rate of the strike the stand-down answered, as its
   inspections are. measure-13 left it on `capacity`, at the compressed rate.
+- **A hub's own ground is controlled, and a pause hangs on how bad the event was** (section 8.6,
+  sim/costs.toml 2026-12-09): a hub's pad and apron (within its `radius_m`) are SORA's controlled
+  ground, density x `controlled_factor` (0, range 0 to 0.25, a judgement), no tier 1 event and no
+  pause; measure-12 priced the pad as the most crowded place. P(pause) is 1 when anyone is hurt
+  (14 CFR 107.9), else 0.5 for a fall (0.25 to 1) and 0.1 for a canopy descent (0.02 to 0.3), both
+  judgements, where measure-12 charged 1 for every event; the pause's low and high are reported
+  beside it. A place is classed by `floor` of its cell (truncation put cells west of Greenwich half
+  a cell off). compare splits each run's priced harm into the part every arm of its seed bore and
+  its own (section 6).
 - **One definition of off a hub** (sections 4 and 8.5): a hub's landing zone, its radius + 30 m
   (measure-14's bound, the bridge's from rules 30), lives in one place (scenario.py `hub_at`) for
   every measure, where measure-14 had it in cost.py for the crew and harm.py and hub.py kept their
@@ -1521,7 +1530,16 @@ an error.
   its range and the interval over seeds, never as a ranking by one figure.
 - **measure-15's rows**: each class's recall is answered in time (`important_recall_<class>`), and
   a row beside it for seen in time (`important_seen_<class>`); the flood table gives both
-  (`recall_<class>`, `seen_<class>`).
+  (`recall_<class>`, `seen_<class>`). And the priced harm split in two (`harm_split` on each run,
+  compare.py `harm_split`): for each of the bottom line's harm lines (vehicles down as realised, the
+  airframe risk by exposure, harm to people, the pause, the regulatory), the least any run of the
+  same (scenario, seed, scale, sites) was charged is the part **every arm of the seed bore**
+  (`harm_same_in_every_arm_usd`: the weather and the strikes the seed drew, which no arm's decisions
+  removed), and the rest is the run's **own** (`harm_differs_by_arm_usd`). The audit found about 90%
+  of wind-event's judged harm the same in every arm (0.45 expected gust-low-strike falls in 30
+  minutes whatever the person did); a bottom line read without this split ranks arms by the weather.
+  It is a floor, not a model of what was avoidable: an arm that flew less bore less, and the floor
+  is set by the arm that bore least. None where the seed has one run.
 - **Per-parcel counterfactual**: demand is seeded, so a (scenario, seed, scale, sites) has the same parcel
   ids in every run. For each parcel whose order reached the person in at least one run, its fate
   and earnings under each group and what became of its held orders there ("approve: on time
@@ -1753,8 +1771,8 @@ maker publishes a delivery aircraft's price or upkeep.
 | a pack run flat on the ground (8.6) | 25% of a $585 pack: $146.25 | DJI DB2000 $2,340 for 2 kWh (S, medium), so $1.17 a Wh for a 0.5 kWh pack (derived); the share a judgement, range 0 to 1 |
 | goods lost with a vehicle (8.6) | $42.96 a kg, at most $100 | BTS Commodity Flow Survey (S, medium); UPS's default declared value $100 (S, medium) |
 | a failed first attempt (8.6) | $5 for the contact and re-booking | judgement, range $2 to $17 (a 2020 retail survey, vendor-cited, low) |
-| harm to people (8.6) | VSL $14.2 million; MAIS fractions 0.003, 0.047, 0.105, 0.266, 0.593, 1; 0.00719 people a m2 | DOT revised VSL guidance, 2025 base year (P, high); DOT's MAIS fractions as FMCSA applies them (P, high); Census QuickFacts San Francisco 2020 (P, high); the exposed share 0.5, crash area 2 m2, near-place factor 2 and the injuries a person struck suffers are judgements |
-| a pause after a tier 1 event (8.6) | 2 days x 11 h x the schedule's value an hour of orders; 60 days as the long case | Amazon's 2-day Tolleson pause, Oct 2025 (S, medium), and its January to March 2025 pause (S, medium); probability 1 a judgement |
+| harm to people (8.6) | VSL $14.2 million; MAIS fractions 0.003, 0.047, 0.105, 0.266, 0.593, 1; 0.00719 people a m2 | DOT revised VSL guidance, 2025 base year (P, high); DOT's MAIS fractions as FMCSA applies them (P, high); Census QuickFacts San Francisco 2020 (P, high); the exposed share 0.5, crash area 2 m2, near-place factor 2, controlled-ground factor 0 on a hub's own ground (measure-15: range 0 to 0.25; SORA's controlled ground area and 14 CFR 107.39 for the idea, P, high) and the injuries a person struck suffers are judgements |
+| a pause after a tier 1 event (8.6) | 2 days x 11 h x the schedule's value an hour of orders; 60 days as the long case | Amazon's 2-day Tolleson pause, Oct 2025 (S, medium), and its January to March 2025 pause (S, medium); from measure-15 its probability by the event: 1 if anyone is hurt (14 CFR 107.9 makes it reportable, P, high), else a judgement, 0.5 for a fall (0.25 to 1) and 0.1 for a canopy (0.02 to 0.3) |
 | a flight into an active restriction (8.6) | $75,000 x 0.1 | FAA maximum civil penalty for a company, Federal Register 30 Dec 2024 (P, high); the chance it is enforced a judgement, range 0.02 to 0.5 |
 | a hull deductible | not charged | the whole replacement is charged; a deductible on top would count one loss twice (SkyWatch, DJI Enterprise: 5 to 15% of value, S, low) |
 
@@ -1963,14 +1981,20 @@ banks included: fog is computable), `agl_m` (its height above the ground or the 
 and `people_class` (`water` or `land` under it, from the tide over the ground at the hour). Where
 the truth carries `hazard_exposure` for a hazard, its increases are the expected strikes
 (`expected_from` says which way each hazard's were found), each charged to the place under the
-vehicle at that sample. The expected strikes are split by the place each sample was (**water** by
-the truth's `people_class`, else the scenario's land/water grid; **near** within `near_place_m` of
-a hub or a drop point; else **city**) and priced:
+vehicle at that sample. The expected strikes are split by the place each sample was
+(**controlled**, measure-15: within a hub's own `radius_m`, its pad and apron, ground the operator
+controls; **water** by the truth's `people_class`, else the scenario's land/water grid; **near**
+within `near_place_m` of a hub or a drop point; else **city**) and priced:
 
 - the airframe: a fall written off (capital and retrieval), a descent under the parachute repaired
   (`[parachute] repair_share` of capital and retrieval);
 - harm to people, expected (below), for the place;
-- the pause of a tier 1 event for each strike near a hub or drop point.
+- the pause of a tier 1 event for each strike near a hub or drop point (below: its probability by
+  how it comes down).
+
+A place is classed at the centre of its cell of about 50 m; from measure-15 the cell is found by
+`floor`, not by truncation toward zero, which west of Greenwich put a cell's centre half a cell
+outside it.
 
 Each hazard's row gives its rate, compression, basis and range, its exposed and weighted airborne
 hours, the expected strikes (and at the compressed rate, to compare with what struck), the strikes
@@ -1982,13 +2006,15 @@ pack run out in the air, a pack weaker than its gauge whose outcome hangs on the
 navigation failsafe's landing away) is charged as it happened (section 8.5's charge) plus the
 expected harm to people where it came down (a fall or a descent under a canopy; a failsafe's landing
 and a false down strike no one) and a pause when it came down near a hub or drop point (or where the
-bridge flagged people), **each divided by its hazard's compression** (1 for a placed fault or a
+bridge flagged people; from measure-15 never on a hub's own controlled ground, where the bridge's
+`over_people`, true within 60 m of a hub, flagged its pad), **each divided by its hazard's compression** (1 for a placed fault or a
 hazard at its real rate). A down of a hazard priced by exposure is listed in `checks`, charged
 nothing here. `tier_1_events` counts the tier 1 events at the real rate.
 
 **Harm to people, expected (`risk.third_party`).** For one vehicle coming down at a place:
 
-    people per m2 (x near_place_factor near a hub or drop point; 0 over water)
+    people per m2 (x near_place_factor near a hub or drop point; x controlled_factor on a hub's
+                   own ground; 0 over water)
       x exposed share x crash area
       x the sum over severities of P(severity | a person struck) x VSL x DOT's fraction
 
@@ -2002,11 +2028,35 @@ over water. `per_fall_usd`, `per_canopy_usd`, `inputs` and `judgements` give the
 says whether the scenario has a land/water grid (without one everything off a hub or drop point
 counts as city). The truth carries no population layer, so the place classes stand for one.
 
+**A hub's own ground is controlled (measure-15).** measure-12 put a hub's pad among `near` places,
+at twice the city's density, so a drone landing at its own hub flew over the most crowded place in
+the list, and the pad, where most low strikes happen (gusts and fog bite low down, at take-off and
+landing), carried most of the judged harm (audit 2: wind-event bottom lines of -$37.7k to -$66.3k
+against $340 to $960 earned). Within a hub's `radius_m` the density is now `controlled_factor`
+times the city's: 0, a judgement with a range of 0 to 0.25 (a visitor or a customer on the apron).
+JARUS SORA (2.5, 2024) calls an area where the operator assures only involved persons are present a
+"controlled ground area", the lowest ground risk class, and 14 CFR 107.39 sets a person directly
+participating apart from those an operation may not fly over; whether a scenario's hub is fenced so
+is the judgement. The crew's own harm is the operator's, not third-party harm, and is not priced. A
+vehicle down there is no tier 1 event and brings no pause.
+
 **A pause after a tier 1 event (`risk.pause`).** Each tier 1 event (realised at the real rate, or
-expected) is charged `probability` x `days` x the schedule's value an hour of orders x
-`hours_per_day` (2 days x 11 hours: Amazon's Tolleson pause of October 2025); the long case (60
-days, Amazon's pause of early 2025) is given beside it (`per_tier_1_event_long_pause_usd`), not in
-the sum.
+expected) is charged P(pause) x `days` x the schedule's value an hour of orders x `hours_per_day`
+(2 days x 11 hours: Amazon's Tolleson pause of October 2025); the long case (60 days, Amazon's pause
+of early 2025) is given beside it (`per_tier_1_event_long_pause_usd`), not in the sum. From
+measure-15 P(pause) hangs on how bad the event was (measure-12 charged 1 for every event, a canopy
+descent as a fall):
+
+    P = 1 - (1 - p_hurt x probability_if_hurt) x (1 - probability_<fall or canopy>)
+
+where p_hurt is the expected people hurt (density x exposed share x crash area x P(any injury | a
+person struck), about 0.014 for a fall near people). An injury is reportable (14 CFR 107.9) and
+investigated: `probability_if_hurt` 1. With no one hurt, judgements with ranges: a fall 0.5 (0.25 to
+1; it usually damages property past 107.9's $500, and Amazon paused after a crane strike that hurt
+no one), a canopy descent 0.1 (0.02 to 0.3; the designed outcome of a failure, no pause after one
+found to cite). So P is about 0.51 for a fall near people and 0.11 for a canopy. The bottom line takes
+the central; `usd_range` gives the pause at the low and high, `probability_by_kind` and
+`per_tier_1_event_usd_by_kind` each level, and each exposure row `expected_pause_usd_range`.
 
 **Regulatory (`risk.incursions`).** Each vehicle airborne inside a restriction the scenario publishes
 (events.toml `[[fault]]` with a `restriction` effect and a `circle`), from `at_s` + `notice_s` for

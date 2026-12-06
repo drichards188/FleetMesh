@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import math
 import sys
 import tomllib
 from array import array
@@ -96,12 +97,19 @@ def water_of(sd: Path | None) -> Callable[[float, float], bool | None] | None:
     return is_water
 
 
+# the classes of place for harm to people (measure-15: `controlled`, a hub's own ground)
+PLACE_CLASSES = ("controlled", "near", "city", "water")
+
+
 class Places:
-    """Each point's class for harm to people: `water` (no one exposed), `near` (within
-    `near_place_m` of a hub or drop point, where the bridge flags people near), else `city`."""
+    """Each point's class for harm to people: `controlled` (measure-15: within a hub's own
+    `radius_m`, its pad and apron, ground the operator controls: sim/costs.toml [third_party]
+    `controlled_factor`), `water` (no one exposed), `near` (within `near_place_m` of a hub or drop
+    point, where the bridge flags people near), else `city`."""
 
     def __init__(self, places: dict[str, list[dict[str, Any]]], near_m: float, water: Callable | None):
-        self.pts = (places.get("hubs") or []) + (places.get("zones") or [])
+        self.hubs = places.get("hubs") or []
+        self.pts = self.hubs + (places.get("zones") or [])
         self.near_m = near_m
         self.water = water
         self.memo: dict[tuple[int, int], str] = {}
@@ -117,11 +125,15 @@ class Places:
         return "city" if pc == "land" and c == "water" else c
 
     def of(self, lat: float, lon: float) -> str:
-        k = (int(lat / CELL_DEG), int(lon / CELL_DEG))
+        # measure-15: floor, not int: int() truncates toward zero, so west of Greenwich (and south of
+        # the equator) a cell's centre fell outside it, half a cell (25 m) off
+        k = (math.floor(lat / CELL_DEG), math.floor(lon / CELL_DEG))
         c = self.memo.get(k)
         if c is None:
             la, lo = (k[0] + 0.5) * CELL_DEG, (k[1] + 0.5) * CELL_DEG
-            if any(haversine_m(la, lo, p["lat"], p["lon"]) <= p["radius_m"] + self.near_m for p in self.pts):
+            if any(haversine_m(la, lo, h["lat"], h["lon"]) <= h["radius_m"] for h in self.hubs):
+                c = "controlled"
+            elif any(haversine_m(la, lo, p["lat"], p["lon"]) <= p["radius_m"] + self.near_m for p in self.pts):
                 c = "near"
             elif self.water is not None and self.water(la, lo):
                 c = "water"
@@ -147,8 +159,45 @@ def harm_per_strike(costs: dict[str, Any], kind: str, cls: str) -> float | None:
         return 0.0
     if cls == "near":
         dens *= _num(tp.get("near_place_factor")) or 1.0
+    if cls == "controlled":
+        f = _num(tp.get("controlled_factor"))
+        dens *= f if f is not None else 1.0
     per_struck = sum(float(p) * float(frac.get(k, 0.0)) for k, p in dist.items()) * vsl
     return dens * share * area * per_struck
+
+
+def hurt_per_strike(costs: dict[str, Any], kind: str, cls: str) -> float:
+    """measure-15: the expected people hurt (MAIS 1 or worse) by one vehicle coming down at a place
+    of class `cls`: density x exposed share x crash area x P(any injury | a person struck)."""
+    tp = costs.get("third_party") or {}
+    dens, share, area = (_num(tp.get(k)) for k in ("people_per_m2", "exposed_share", "crash_area_m2"))
+    dist = tp.get("struck_fall" if kind == "fall" else "struck_canopy") or {}
+    if None in (dens, share, area) or kind not in ("fall", "canopy") or cls in ("water", "controlled"):
+        return 0.0
+    if cls == "near":
+        dens *= _num(tp.get("near_place_factor")) or 1.0
+    return min(1.0, dens * share * area * sum(float(p) for p in dist.values()))
+
+
+PAUSE_LEVELS = ("low", "central", "high")
+
+
+def pause_probability(costs: dict[str, Any], kind: str | None, cls: str = "near", level: str = "central") -> float | None:
+    """measure-15: the chance a tier 1 event (a vehicle down near people) brings a pause, by how bad
+    it is (sim/costs.toml [pause]): 1 - (1 - p_hurt x probability_if_hurt) x (1 - probability of a
+    pause with no one hurt, for a fall or a canopy descent, at `level`). A list from before measure-15
+    (one `probability` for every event) gives that."""
+    p = costs.get("pause") or {}
+    if cls != "near" or kind not in ("fall", "canopy"):
+        return 0.0
+    table = p.get(f"probability_{kind}")
+    if not isinstance(table, dict):
+        return _num(p.get("probability"))
+    base = _num(table.get(level))
+    if base is None:
+        return None
+    hurt = hurt_per_strike(costs, kind, cls) * (_num(p.get("probability_if_hurt")) or 1.0)
+    return 1.0 - (1.0 - min(1.0, hurt)) * (1.0 - base)
 
 
 def airframe_per_strike(costs: dict[str, Any], platform: str | None, kind: str) -> float | None:
@@ -168,11 +217,13 @@ def airframe_per_strike(costs: dict[str, Any], platform: str | None, kind: str) 
     return cap + retrieval
 
 
-def pause_per_event(costs: dict[str, Any], schedule_per_hour: float | None, days_key: str = "days") -> float | None:
-    """The expected cost of the pause one tier 1 event brings ([pause]): probability x days x the
+def pause_per_event(costs: dict[str, Any], schedule_per_hour: float | None, days_key: str = "days",
+                    kind: str | None = "fall", cls: str = "near", level: str = "central") -> float | None:
+    """The expected cost of the pause one tier 1 event brings ([pause]): its probability (measure-15:
+    by how it came down and the people it may have hurt, `pause_probability`) x days x the
     schedule's value an hour of orders x hours a day."""
     p = costs.get("pause") or {}
-    prob, days, hpd = _num(p.get("probability")), _num(p.get(days_key)), _num(p.get("hours_per_day"))
+    prob, days, hpd = pause_probability(costs, kind, cls, level), _num(p.get(days_key)), _num(p.get("hours_per_day"))
     if None in (prob, days, hpd) or schedule_per_hour is None:
         return None
     return prob * days * hpd * schedule_per_hour
@@ -247,8 +298,8 @@ def exposure(m: Model, truth: list[dict[str, Any]], regime: dict[str, Any] | Non
         for v in s.get("ours") or []:
             have |= {k for k, x in v.items() if x is not None}
     lacks = {h["id"]: [f for f in _needs(h.get("when") or {}) if not (set(f.split("|")) & have)] for h in hazards}
-    acc = {h["id"]: {"exposed_h": 0.0, "weighted_h": {"near": 0.0, "city": 0.0, "water": 0.0}, "missing": 0, "n": 0,
-                     "integral": {"near": 0.0, "city": 0.0, "water": 0.0}}
+    acc = {h["id"]: {"exposed_h": 0.0, "weighted_h": {c: 0.0 for c in PLACE_CLASSES}, "missing": 0, "n": 0,
+                     "integral": {c: 0.0 for c in PLACE_CLASSES}}
            for h in hazards}
     # 2026-12-06: the stand-ins integrate each hazard's expected strikes at its real rate on each
     # vehicle as they fly (truth `hazard_exposure`, hazard.rs), with the conditions and the height
@@ -349,13 +400,16 @@ def exposure(m: Model, truth: list[dict[str, Any]], regime: dict[str, Any] | Non
         n = sum(exp.values())
         air = airframe_per_strike(costs, plat, kind)
         harm = sum(exp[k] * (harm_per_strike(costs, kind, k) or 0.0) for k in exp)
-        pause_each = pause_per_event(costs, schedule_per_hour)
-        pause = exp["near"] * pause_each if pause_each is not None else None
+        # measure-15: the pause by how it comes down (a fall or a canopy), at each level of its range
+        pause_at = {lv: (lambda e: None if e is None else exp["near"] * e)(
+            pause_per_event(costs, schedule_per_hour, kind=kind, level=lv)) for lv in PAUSE_LEVELS}
+        pause = pause_at["central"]
         row.update({"computable": True, "rate_per_airborne_h": rate_h,
                     "expected_strikes": round(n, 6), "expected_strikes_by_place": {k: round(x, 6) for k, x in exp.items()},
                     "expected_airframe_usd": _r(n * air) if air is not None else None,
                     "expected_third_party_usd": _r(harm),
                     "expected_pause_usd": _r(pause),
+                    "expected_pause_usd_range": {lv: _r(x) for lv, x in pause_at.items()},
                     "expected_strikes_at_compressed_rate": round(n * float(h.get("compress") or 1.0), 4)})
         out.append(row)
     done = [r for r in out if r.get("computable")]
@@ -363,6 +417,8 @@ def exposure(m: Model, truth: list[dict[str, Any]], regime: dict[str, Any] | Non
             "expected_airframe_usd": _r(sum(r["expected_airframe_usd"] or 0.0 for r in done)),
             "expected_third_party_usd": _r(sum(r["expected_third_party_usd"] or 0.0 for r in done)),
             "expected_pause_usd": _r(sum(r["expected_pause_usd"] or 0.0 for r in done)),
+            "expected_pause_usd_range": {lv: _r(sum((r["expected_pause_usd_range"] or {}).get(lv) or 0.0 for r in done))
+                                         for lv in PAUSE_LEVELS},
             "priced_by_exposure": sorted(r["id"] for r in done),
             "not_computable": sorted(r["id"] for r in out if not r.get("computable"))}
 
@@ -389,16 +445,21 @@ def realised(losses: dict[str, Any], costs: dict[str, Any], where: Places, price
                   if isinstance(h, dict)}
     rows, checks = [], []
     air = harm = pause = 0.0
-    pause_each = pause_per_event(costs, schedule_per_hour)
+    pause_rng = {lv: 0.0 for lv in PAUSE_LEVELS}
     for e in losses.get("events") or []:
         hz = e.get("hazard") or {}
         comp = float(e.get("compress") or comp_by_id.get(str(hz.get("id")), 1.0))
         kind = STRIKE_KIND.get(e.get("outcome"))
         at = e.get("at")
-        cls = ("near" if e.get("over_people") is True else
-               where.of(float(at[0]), float(at[1])) if isinstance(at, (list, tuple)) and len(at) == 2 else "city")
+        # where it came down; the bridge's `over_people` (within 60 m of a hub or drop point) makes it
+        # near people, except on a hub's own controlled ground (measure-15)
+        cls = where.of(float(at[0]), float(at[1])) if isinstance(at, (list, tuple)) and len(at) == 2 else "city"
+        if e.get("over_people") is True and cls != "controlled":
+            cls = "near"
         h_usd = harm_per_strike(costs, kind, cls) if kind else 0.0
-        p_usd = (pause_each if (cls == "near" and kind and pause_each is not None) else 0.0)
+        p_at = {lv: ((pause_per_event(costs, schedule_per_hour, kind=kind, cls=cls, level=lv) or 0.0)
+                     if (cls == "near" and kind) else 0.0) for lv in PAUSE_LEVELS}
+        p_usd = p_at["central"]
         row = {"uid": e.get("uid"), "t_s": e.get("t_s"), "outcome": e.get("outcome"), "hazard": hz.get("id"),
                "type": hz.get("type"), "source": hz.get("source"), "compress": comp, "place": cls,
                "airframe_usd": e.get("total_usd"), "third_party_usd": _r(h_usd), "pause_usd": _r(p_usd)}
@@ -410,8 +471,11 @@ def realised(losses: dict[str, Any], costs: dict[str, Any], where: Places, price
         air += (e.get("total_usd") or 0.0) / comp
         harm += (h_usd or 0.0) / comp
         pause += (p_usd or 0.0) / comp
+        for lv in PAUSE_LEVELS:
+            pause_rng[lv] += p_at[lv] / comp
         rows.append(row)
     return {"airframe_usd": round(air, 2), "third_party_usd": round(harm, 2), "pause_usd": round(pause, 2),
+            "pause_usd_range": {lv: round(x, 2) for lv, x in pause_rng.items()},
             "tier_1_events": round(sum(1.0 / r["compress"] for r in rows if r["place"] == "near" and
                                        r["outcome"] in STRIKE_KIND), 4),
             "events": rows, "checks": checks}
@@ -555,6 +619,8 @@ def compute_risk(m: Model, run: dict[str, Any], truth: list[dict[str, Any]], val
             for k, f in PENALTY_SCALES.items()}
     bottom = total(1.0, 1.0)
     pause_long = pause_per_event(costs, sched_ph, "days_high")
+    pause_rng = {lv: _r(real["pause_usd_range"][lv] + float((exp.get("expected_pause_usd_range") or {}).get(lv) or 0.0))
+                 for lv in PAUSE_LEVELS}
     return {
         "available": True,
         "exposure": exp,
@@ -563,16 +629,23 @@ def compute_risk(m: Model, run: dict[str, Any], truth: list[dict[str, Any]], val
         "compression_adjustment": adj,
         "third_party": {"usd": -lines["third_party_harm"], "realised_usd": real["third_party_usd"],
                         "expected_usd": exp.get("expected_third_party_usd"),
-                        "per_fall_usd": {c: _r(harm_per_strike(costs, "fall", c)) for c in ("near", "city", "water")},
-                        "per_canopy_usd": {c: _r(harm_per_strike(costs, "canopy", c)) for c in ("near", "city", "water")},
+                        "per_fall_usd": {c: _r(harm_per_strike(costs, "fall", c)) for c in PLACE_CLASSES},
+                        "per_canopy_usd": {c: _r(harm_per_strike(costs, "canopy", c)) for c in PLACE_CLASSES},
                         "inputs": {k: tp.get(k) for k in ("vsl_usd", "people_per_m2", "exposed_share", "crash_area_m2",
-                                                          "near_place_factor", "near_place_m", "mais_fraction",
-                                                          "struck_fall", "struck_canopy")},
-                        "judgements": ["exposed_share", "crash_area_m2", "near_place_factor", "struck_fall",
-                                       "struck_canopy"],
+                                                          "near_place_factor", "near_place_m", "controlled_factor",
+                                                          "mais_fraction", "struck_fall", "struck_canopy")},
+                        "judgements": ["exposed_share", "crash_area_m2", "near_place_factor", "controlled_factor",
+                                       "struck_fall", "struck_canopy"],
                         "water_known": where.water is not None,
                         "sensitivity": {k: round(-lines["third_party_harm"] * f, 2) for k, f in PENALTY_SCALES.items()}},
-        "pause": {"usd": -lines["pause"], "per_tier_1_event_usd": _r(pause_per_event(costs, sched_ph)),
+        # measure-15: the pause's probability by how bad the event is, with its range (low, central,
+        # high: sim/costs.toml [pause]); the bottom line takes the central
+        "pause": {"usd": -lines["pause"], "usd_range": pause_rng,
+                  "per_tier_1_event_usd": _r(pause_per_event(costs, sched_ph)),
+                  "per_tier_1_event_usd_by_kind": {k: {lv: _r(pause_per_event(costs, sched_ph, kind=k, level=lv))
+                                                       for lv in PAUSE_LEVELS} for k in ("fall", "canopy")},
+                  "probability_by_kind": {k: {lv: _r(pause_probability(costs, k, "near", lv), 4) for lv in PAUSE_LEVELS}
+                                          for k in ("fall", "canopy")},
                   "per_tier_1_event_long_pause_usd": _r(pause_long),
                   "tier_1_events_realised_at_real_rate": real["tier_1_events"],
                   "tier_1_events_expected": round(sum((r.get("expected_strikes_by_place") or {}).get("near", 0.0)

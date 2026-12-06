@@ -40,7 +40,7 @@
 # delivery at 1:1 and about $1.10 of everything else; at the loaded wage below that is about four
 # deliveries an hour per pilot at 1:1.
 
-version = "2026-12-08"
+version = "2026-12-09"
 
 [operator]
 # A remote pilot or flight coordinator on duty, paid for every hour on duty (evaluation.md 3.3), in
@@ -230,6 +230,18 @@ exposed_share = 0.5
 # (the scenario's land/water grid) no one is exposed.
 near_place_factor = 2.0
 near_place_m = 60.0
+# A hub's own ground (within its `radius_m`: the pad and apron the operator fences and staffs) is
+# controlled ground (measure-15). JARUS SORA (version 2.5, 2024, Main Body step 2, the intrinsic
+# ground risk; P, high for the definition) calls an area where the operator assures that only
+# involved persons are present a "controlled ground area", the lowest ground risk class whatever the
+# aircraft's size, and 14 CFR 107.39 (P, high) sets a person directly participating in the operation
+# apart from those it may not fly over. Whether a scenario's hub is fenced so is a judgement (the
+# scenario draws hubs, not fences), so the density there is `controlled_factor` times the city's: 0,
+# no uninvolved person (the crew's own harm is the operator's, not third-party harm), range 0 to 0.25
+# (a visitor or a customer on the apron). Before measure-15 a hub's pad was `near`, at twice the
+# city's density, the most crowded place in the list. A vehicle down there is no tier 1 event, so no
+# pause.
+controlled_factor = 0.0
 # The ground area a falling aircraft can strike a person in: a judgement, 2 m2 (a 1.2 m aircraft
 # and a person's width), range 1 to 4.
 crash_area_m2 = 2.0
@@ -239,22 +251,42 @@ crash_area_m2 = 2.0
 struck_fall = { fatal = 0.3, mais5 = 0.1, mais4 = 0.1, mais3 = 0.2, mais2 = 0.2, mais1 = 0.1 }
 struck_canopy = { mais3 = 0.05, mais2 = 0.25, mais1 = 0.5 }
 # So, about $42,500 for a fall in the city, $85,000 within 60 m of a hub or a drop point, $1,900
-# under a canopy in the city, nothing over water or for a controlled landing. Every input above
-# except VSL, the MAIS fractions and the density is a judgement; the measures give the line halved
-# and doubled.
+# under a canopy in the city, nothing over water, on a hub's own ground or for a controlled landing.
+# Every input above except VSL, the MAIS fractions and the density is a judgement; the measures give
+# the line halved and doubled.
 
 [pause]
-# Operations paused after a tier 1 event (a vehicle down where people are). Amazon paused its drone
-# deliveries at Tolleson, Arizona for 2 days after two aircraft struck a crane in October 2025, with
-# the NTSB and the FAA investigating (NBC News; TechCrunch, 2 Oct 2025; S, medium), and paused Arizona
-# and Texas from January to March 2025 after two crashes at a test site (S, medium). Charged per tier
-# 1 event, realised or expected from exposure: `probability` (a judgement, 1: a fall among people is
-# investigated) x `days` x the schedule's value an hour of orders x `hours_per_day` (the cost list's
-# day, as [platform] service_life_h assumes). The value forgone is the measure, not the margin: a
-# paused operation still pays its people. `days_high` is the long pause the sensitivity runs to.
+# Operations paused after a tier 1 event (a vehicle down where people are: near a hub or a drop
+# point, off a hub's own ground). Amazon paused its drone deliveries at Tolleson, Arizona for 2 days
+# after two aircraft struck a crane in October 2025, with the NTSB and the FAA investigating (NBC
+# News; TechCrunch, 2 Oct 2025; S, medium), and paused Arizona and Texas from January to March 2025
+# after two crashes at a test site (S, medium). Charged per tier 1 event, realised or expected from
+# exposure: P(pause) x `days` x the schedule's value an hour of orders x `hours_per_day` (the cost
+# list's day, as [platform] service_life_h assumes). The value forgone is the measure, not the
+# margin: a paused operation still pays its people. `days_high` is the long pause the sensitivity
+# runs to.
+#
+# P(pause) by how bad the event is (measure-15; measure-12 charged 1 for every event, a canopy
+# descent onto an empty pavement as a fall onto a street):
+#
+#     P = 1 - (1 - p_hurt x probability_if_hurt) x (1 - probability_<fall or canopy>)
+#
+# p_hurt is the expected people hurt by the strike ([third_party]: density x exposed share x crash
+# area x P(any injury | struck); about 0.014 for a fall near people). An injury is reportable within
+# 10 days (14 CFR 107.9: serious injury, loss of consciousness, or damage over $500 to property other
+# than the aircraft; P, high) and investigated: `probability_if_hurt` 1. With no one hurt, each a
+# judgement with its range:
+# - a fall: 0.5 (0.25 to 1). A 15 kg aircraft falling among buildings usually damages property past
+#   107.9's $500, and Amazon paused for 2 days after its aircraft struck a crane with no one hurt.
+# - a canopy descent: 0.1 (0.02 to 0.3). The designed outcome of a failure, under 107.9's threshold
+#   unless it lands on something; no pause after one was found to cite.
+# So P is about 0.51 for a fall near people (0.26 to 1) and 0.11 for a canopy (0.03 to 0.31). The
+# bottom line takes the central; the measures report the low and high beside it.
 days = 2.0
 days_high = 60.0
-probability = 1.0
+probability_fall = { low = 0.25, central = 0.5, high = 1.0 }
+probability_canopy = { low = 0.02, central = 0.1, high = 0.3 }
+probability_if_hurt = 1.0
 hours_per_day = 11.0
 
 [regulatory]
