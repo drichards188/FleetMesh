@@ -60,7 +60,9 @@ def test_silent_run(runs):
     assert c["total_usd"] > 0 and 0 < c["operator_share_of_cost"] < 1
     # tier 1 with and without the contact proxy
     t1 = m["harm"]["harms"]["tier_1"]
-    assert (t1["total"]["count"], t1["total_without_contact_proxy"]["count"]) == (6, 3)
+    assert (t1["total"]["count"], t1["total_without_contact_proxy"]["count"]) == (3, 0)
+    # the medical parcels not delivered are service harm now, apart from the physical tiers
+    assert m["harm"]["service_harm"]["medical_emergency_failed"]["count"] == 3
     # nobody answered: the queueing prediction is for a 10 s default, beside an all-unanswered queue
     q = m["queue"]
     assert q["inputs"]["arrival_rate_per_h"] == pytest.approx(19.0)

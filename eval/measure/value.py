@@ -8,7 +8,8 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from typing import Any
 
-from .model import GOING, Intent, Job, Model, ParcelRec, operators_of
+from .knobs import PENALTY_SCALES
+from .model import GOING, SHORT_RUN_NOTE, Intent, Job, Model, ParcelRec, operators_of
 from .stats import decay_factor, summary
 
 # value lost, by cause (METRICS.md 2.4), in report order
@@ -239,11 +240,13 @@ def job_outcome(m: Model, job: Job) -> dict[str, Any]:
 def compute_value(m: Model, run: dict[str, Any]) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
     """The value section and each job's outcome (by parcel id)."""
     operators, op_note = operators_of(run)
-    op_hours = operators * m.end_s / 3600.0
+    # per operator-hour as per hour (METRICS.md section 1): over the hours of orders (a drained
+    # run's window), and never for a run with less than an hour of orders
+    op_hours = 0.0 if m.short else operators * m.rate_s / 3600.0
     if not m.jobs:
         reason = ("the log has no `job` events (the binary predates them, or it ran without a price "
                   "list): no price, class or due time is known, so no value is computed")
-        return {"available": False, "reason": reason, "operator_hours": round(op_hours, 4)}, {}
+        return {"available": False, "reason": reason, "operator_hours": round(operators * m.end_s / 3600.0, 4)}, {}
 
     held_parcels = {i.parcel for i in m.items if i.cls == "held" and i.parcel and i.reached_s is not None}
     outcomes = {j.parcel: job_outcome(m, j) for j in m.jobs.values()}
@@ -251,15 +254,18 @@ def compute_value(m: Model, run: dict[str, Any]) -> tuple[dict[str, Any], dict[s
         o["reached_person"] = pid in held_parcels
 
     modes = sorted({o["mode"] for o in outcomes.values()})
-    out: dict[str, Any] = {"available": True, "operators": operators, "operator_hours": round(op_hours, 4),
+    out: dict[str, Any] = {"available": True, "operators": operators,
+                           "operator_hours": round(operators * m.end_s / 3600.0, 4),
+                           "rate_hours": round(m.rate_s / 3600.0, 4), "short_run": m.short,
                            "synthetic_jobs": any(j.synthetic for j in m.jobs.values()), "by_mode": {}}
+    if m.short:
+        out["per_hour_note"] = SHORT_RUN_NOTE
     if op_note:
         out["note"] = op_note
     for mode in modes:
         os_ = [o for o in outcomes.values() if o["mode"] == mode]
         out["by_mode"][mode] = _mode_value(os_, op_hours, m)
-        out["by_mode"][mode]["value_per_hour_usd"] = (round(out["by_mode"][mode]["value_earned_usd"] / (m.end_s / 3600.0), 2)
-                                                      if m.end_s > 0 else None)
+        out["by_mode"][mode]["value_per_hour_usd"] = m.per_hour(out["by_mode"][mode]["value_earned_usd"])
     # the headline is per mode (evaluation.md 4.4); with one mode it is that mode's
     if len(modes) == 1:
         out.update({k: v for k, v in out["by_mode"][modes[0]].items()})
@@ -269,14 +275,21 @@ def compute_value(m: Model, run: dict[str, Any]) -> tuple[dict[str, Any], dict[s
         out["value_offered_usd"] = round(tot_off, 2)
         out["value_earned_usd"] = round(tot_earn, 2)
         out["value_per_operator_hour_usd"] = round(tot_earn / op_hours, 2) if op_hours > 0 else None
-        out["value_per_hour_usd"] = round(tot_earn / (m.end_s / 3600.0), 2) if m.end_s > 0 else None
+        out["value_per_hour_usd"] = m.per_hour(tot_earn)
         out["capture_ratio"] = round(tot_earn / tot_off, 4) if tot_off > 0 else None
         tot_pen = sum(o["penalty"] for o in outcomes.values() if o["offered"])
         out["penalties_usd"] = round(tot_pen, 2)
         out["net_value_usd"] = round(tot_earn - tot_pen, 2)
-        out["net_value_per_hour_usd"] = round((tot_earn - tot_pen) / (m.end_s / 3600.0), 2) if m.end_s > 0 else None
+        out["net_value_per_hour_usd"] = m.per_hour(tot_earn - tot_pen)
         out["net_value_per_operator_hour_usd"] = round((tot_earn - tot_pen) / op_hours, 2) if op_hours > 0 else None
     out["commitments_logged"] = any(j.commitment for j in m.jobs.values())
+    # the net value under the penalty list scaled low, as set and high (knobs.PENALTY_SCALES): the
+    # same logs, no new runs; a penalty is linear in its list, so net = earned - scale x penalties
+    earned, pens = float(out.get("value_earned_usd") or 0.0), float(out.get("penalties_usd") or 0.0)
+    out["penalty_sensitivity"] = {k: {"scale": f, "penalties_usd": round(f * pens, 2),
+                                      "net_value_usd": round(earned - f * pens, 2),
+                                      "net_value_per_hour_usd": m.per_hour(earned - f * pens)}
+                                  for k, f in PENALTY_SCALES.items()}
     out["lost_to_decisions"] = lost_to_decisions(m, outcomes)
     return out, outcomes
 
@@ -317,7 +330,6 @@ def _mode_value(os_: list[dict[str, Any]], op_hours: float, m: Model) -> dict[st
         for k, v in o["penalty_by_cause"].items():
             pens[k] += v
     v_pen = sum(o["penalty"] for o in offered)
-    hours = m.end_s / 3600.0
     by_commit: dict[str, dict[str, Any]] = {}
     for o in os_:
         name = o["commitment"] or "none"
@@ -371,7 +383,7 @@ def _mode_value(os_: list[dict[str, Any]], op_hours: float, m: Model) -> dict[st
                                   for k in ("late", "missed")},
         "penalties_by_cause_usd": {k: round(pens.get(k, 0.0), 2) for k in CAUSES},
         "net_value_usd": round(v_earn - v_pen, 2),
-        "net_value_per_hour_usd": round((v_earn - v_pen) / hours, 2) if hours > 0 else None,
+        "net_value_per_hour_usd": m.per_hour(v_earn - v_pen),
         "net_value_per_operator_hour_usd": round((v_earn - v_pen) / op_hours, 2) if op_hours > 0 else None,
         "net_capture_ratio": round((v_earn - v_pen) / v_off, 4) if v_off > 0 else None,
         "jobs_by_commitment": dict(sorted(by_commit.items())),
@@ -456,7 +468,7 @@ def harm_beside(value: dict[str, Any], harm: dict[str, Any], impacts: dict[str, 
     t2 = ((h.get("tier_2") or {}).get("total") or {}).get("count")
     rows = impacts.get("items") or []
     harm_kinds = ("separation_below_minimum", "contact_proxy", "reserve_breached", "battery_empty",
-                  "landed_away_from_hub", "aground", "vessel_near_traffic")
+                  "landed_away_from_hub", "aground", "vessel_near_traffic", "vehicle_down")
     approved = [r for r in rows if r.get("action") in ("approve", "went_on")]
     harmed = [r for r in approved if any(str(a).split(":")[-1] in harm_kinds for a in r.get("after") or [])]
     return {"harms_tier_1": t1, "harms_tier_2": t2,

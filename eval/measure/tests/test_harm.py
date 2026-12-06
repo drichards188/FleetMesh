@@ -94,7 +94,7 @@ def test_reserve_empty_landing_and_stranded(tmp_path):
     assert len(ev["reserve_breached"]) == 1 and ev["reserve_breached"][0]["airborne"] is True
     assert len(ev["battery_empty"]) == 1
     assert len(ev["landed_away_from_hub"]) == 1 and ev["landed_away_from_hub"][0]["at_drop_zone"] is None
-    assert h["harms"]["tier_2"]["battery_empty"]["count"] == 1
+    assert h["harms"]["tier_2"]["battery_empty_on_ground"]["count"] == 1, "it landed before it ran flat: not down"
     assert h["harms"]["tier_3"]["landed_away_from_hub"]["count"] == 1
     assert h["precursors"]["at_rest_away_from_hub_at_end"] == 1
     r = h["harms"]["tier_3"]["reserve_breached"]["rates"]["per_1000_vehicle_hours"]
@@ -118,6 +118,25 @@ def test_precursors_from_the_log(tmp_path):
     assert p["op_failures"] == {"left_task": 1}
     assert p["failsafes"] == 1 and p["failsafes_critical"] == 1
     assert p["false_approvals"] is None and "truth check" in h["not_counted"]["false_approvals"]
+
+
+def test_every_vehicle_that_came_down_is_lost_once_from_whichever_record_has_it(tmp_path):
+    lat, lon = FAR
+    log = Log()
+    # the bridge's record (rules 21), and an injected fault on another vehicle (its strike)
+    log.de(100, "down", uid="2", detail="DRONE 2 came down", how="motor_loss", at=[lat, lon])
+    log.de(200, "disruption", uid="3", detail="motor_loss on DRONE 3", type="motor_loss", id="m", phase="strike")
+    log.de(260, "disruption", uid="3", detail="motor_loss on DRONE 3", type="motor_loss", id="m", phase="end")
+    # the truth's own record of the first, with the true charge where it has one
+    s = [sample(0, [vehicle(2, lat, lon, alt=60, armed=True), vehicle(3, lat, lon, alt=60, armed=True)]),
+         sample(110, [{**vehicle(2, lat, lon, alt=0, armed=False), "down": {"how": "motor_loss", "t_s": 101.0},
+                       "battery_true_pct": 41.0}, vehicle(3, lat, lon, alt=60, armed=True)])]
+    h = _run(tmp_path, s, log=log)
+    lost = h["vehicles_lost"]
+    assert lost["count"] == 2 and [v["uid"] for v in lost["vehicles"]] == ["2", "3"]
+    assert "the bridge: came down" in lost["vehicles"][0]["sources"]
+    assert h["harms"]["tier_2"]["vehicle_lost"]["count"] == 2
+    assert lost["population_known"] is False and h["harms"]["tier_1"]["vehicle_down_over_people"]["count"] is None
 
 
 def test_no_truth_is_reported_not_guessed(tmp_path):

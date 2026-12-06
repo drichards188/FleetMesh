@@ -3,13 +3,15 @@
     python -m eval.measure expert <batch dir> [...] --html expert.html
 
 For each scenario of a batch, as the fleet grows (by sites, and by scale where a batch has it):
-throughput (value earned an hour, capture), risk (tier 1 and tier 2 harm, failed parcels) and the
-person's load (cards reaching Needs you an hour, pattern cards and single items apart, the most in
-five minutes, held items unanswered at their deadline, important-call recall with every miss
-listed), the person alone beside the person with each officer, each the mean over seeds with its
-range; each officer against the person alone seed by seed (the same scenario, size and seed); what
-the officer cost beside the operator's cost and the margin; what the page does and does not show;
-and what is needed to run it again. Each chart is titled with what it shows, in numbers.
+where the schedule (the value due) went, the part an officer is compared on (a person, a decision,
+a ground stop) as a range with the stops beside it, the penalties on their own line under three
+penalty lists, risk (tier 1 and 2 harm, vehicles lost, service harm) and the person's load (cards
+reaching Needs you, the most in five minutes, held items never looked at, important-call recall
+with its denominator and every miss), each the mean over the seeds every arm of its size completed,
+with its range; each officer against the person alone seed by seed (each pair shown below five);
+what the officer cost beside the operator's wage; what the page does and does not show; and what
+is needed to run it again. A scenario with less than an hour of orders shows totals. Nothing is
+ranked or sorted by money, and no margin is shown (measure-10).
 
 Generic over scenarios, arms and officers: it names none, and reads every figure from the runs'
 measures (compare.load_measures), each defined in METRICS.md. Inline CSS and SVG, no script, no
@@ -25,7 +27,7 @@ from typing import Any, Callable
 from . import VERSION
 from .compare import _g, _num, find_runs, load_measures, size_label
 from .core import NOT_EVIDENCE
-from .report import CSS, _e, _f, _tbl, svg_series
+from .report import CSS, _e, _f, _tbl, _usd, svg_series
 
 # the officer a group's arm names (eval/headless/officer.py `label`): suffix -> its kind
 _OFFICER_SUFFIX = (("+fake-officer-items", "fake-items"), ("+officer-items", "ai-items"), ("+fake-officer", "fake"),
@@ -44,7 +46,8 @@ def officer_of(arm: str) -> tuple[str, str]:
 
 
 def _hours(m: dict[str, Any]) -> float | None:
-    e = _num(_g(m, "header", "end_s"))
+    """The hours a figure an hour is over: the run's order window (its `rate_s`), else its length."""
+    e = _num(_g(m, "header", "rate_s")) or _num(_g(m, "header", "end_s"))
     return e / 3600.0 if e else None
 
 
@@ -54,8 +57,9 @@ def _per_h(x: Any, m: dict[str, Any]) -> float | None:
 
 
 def _operator_per_h(m: dict[str, Any]) -> float | None:
-    rate, oh = _num(_g(m, "cost", "rates", "operator_usd_per_h")), _num(_g(m, "cost", "operator_hours"))
-    return _per_h(rate * oh, m) if rate is not None and oh is not None else None
+    """The people on duty's loaded wage for an hour (sim/costs.toml)."""
+    rate, ops = _num(_g(m, "cost", "rates", "operator_usd_per_h")), _num(_g(m, "cost", "operators"))
+    return rate * ops if rate is not None and ops is not None else None
 
 
 def _len(x: Any) -> int | None:
@@ -86,94 +90,168 @@ def disruption_of(h: dict[str, Any]) -> str | None:
     return str(d) if d not in (None, "") else None
 
 
+def _short(m: dict[str, Any]) -> bool:
+    """A run with less than an hour of orders (METRICS.md 1): its figures are totals, never per hour."""
+    h = m.get("header") or {}
+    if isinstance(h.get("short_run"), bool):
+        return h["short_run"]
+    e = _num(h.get("rate_s")) or _num(h.get("end_s"))
+    return e is not None and e < 3600.0 - 1e-6
+
+
+def _ph(x: Any, m: dict[str, Any]) -> float | None:
+    """A total an hour of the run's orders; None for a short run (measure-10)."""
+    return None if _short(m) else _per_h(x, m)
+
+
+def _sens(m: dict[str, Any], k: str, what: str) -> Any:
+    return _g(m, "shortfall", "penalties", "sensitivity", k, what)
+
+
 # (key, label, getter, digits, kind): kind usd | share | num. Each is a run's figure (METRICS.md).
+# A figure an hour has its run's total beside it (RATE_TOTAL): a scenario whose runs have less than
+# an hour of orders shows the totals, never an extrapolation (measure-10).
 FIELDS: list[tuple[str, str, Callable[[dict[str, Any]], Any], int, str]] = [
     ("vehicles", "vehicles", lambda m: _g(m, "header", "vehicles"), 0, "num"),
+    ("vehicles_per_operator", "vehicles per person", lambda m: _g(m, "header", "vehicles_per_operator"), 0, "num"),
     ("value_per_hour_usd", "value earned an hour", lambda m: _g(m, "value", "value_per_hour_usd"), 0, "usd"),
+    ("value_earned_usd", "value earned in the run", lambda m: _g(m, "value", "value_earned_usd"), 0, "usd"),
     ("capture_ratio", "capture (value earned of value offered)", lambda m: _g(m, "value", "capture_ratio"), 2, "num"),
-    # the schedule and its shortfall by cause (METRICS.md section 2.9)
-    ("schedule_per_hour_usd", "the schedule (the value of every job due in the run) an hour",
+    # the schedule and its shortfall by cause (METRICS.md section 2.9): over the value due alone
+    ("schedule_per_hour_usd", "the schedule (the value due of every order in the order window) an hour",
      lambda m: _g(m, "shortfall", "schedule_usd_per_hour"), 0, "usd"),
-    ("captured_share", "share of the schedule captured", lambda m: _g(m, "shortfall", "captured_share"), 3, "share"),
-    ("shortfall_share", "share of the schedule lost", lambda m: _g(m, "shortfall", "shortfall_share"), 3, "share"),
-    ("decision_part_share", "share lost waiting for a person or to a decision not to send",
+    ("schedule_usd", "the schedule (the value due of every order in the order window) in the run",
+     lambda m: _g(m, "shortfall", "schedule_usd"), 0, "usd"),
+    ("captured_share", "share of the value due captured", lambda m: _g(m, "shortfall", "captured_share"), 3, "share"),
+    ("shortfall_share", "share of the value due lost", lambda m: _g(m, "shortfall", "shortfall_share"), 3, "share"),
+    # the part an officer is compared on: a person, a decision not to send and a ground stop
+    ("oversight_part_share", "lost waiting for a person, to a decision not to send or to a ground stop (charged)",
+     lambda m: _g(m, "shortfall", "oversight_part", "share_of_schedule"), 3, "share"),
+    ("oversight_part_sole_share", "at least: parcels that showed only those causes",
+     lambda m: _g(m, "shortfall", "oversight_part", "sole_share"), 3, "share"),
+    ("oversight_part_present_share", "at most: parcels that showed any of them",
+     lambda m: _g(m, "shortfall", "oversight_part", "present_share"), 3, "share"),
+    ("decision_part_share", "of it waiting for a person or a decision not to send",
      lambda m: _g(m, "shortfall", "decision_attributable", "share_of_schedule"), 3, "share"),
+    ("decision_part_present_share", "waiting for a person or a decision, at most (parcels that showed one)",
+     lambda m: _g(m, "shortfall", "decision_attributable", "present_share"), 3, "share"),
+    ("decision_part_sole_share", "waiting for a person or a decision, at least (parcels that showed only one)",
+     lambda m: _g(m, "shortfall", "decision_attributable", "sole_share"), 3, "share"),
+    ("stop_share", "of it ground stops", lambda m: _g(m, "shortfall", "by_cause", "stop", "share_of_schedule"), 3, "share"),
+    ("ground_stops", "ground stops", lambda m: _g(m, "shortfall", "ground_stops", "count"), 1, "num"),
+    ("ground_stop_minutes", "minutes under a ground stop", lambda m: _g(m, "shortfall", "ground_stops", "minutes"), 0, "num"),
+    ("stops_recommended", "ground stops the officer recommended",
+     lambda m: _g(m, "shortfall", "ground_stops", "recommended_by_officer"), 1, "num"),
     ("contested_share", "share of the shortfall whose cause the precedence decided",
      lambda m: _ratio(_g(m, "shortfall", "contested", "usd"), _g(m, "shortfall", "shortfall_usd")), 2, "share"),
-    ("decision_part_present_share", "share of the schedule on parcels that waited for a person or met a decision",
-     lambda m: _ratio(_g(m, "shortfall", "decision_attributable", "present_usd"), _g(m, "shortfall", "schedule_usd")),
+    ("not_due_share", "not yet due at the end (a drain too short), share of the value due",
+     lambda m: _ratio(_g(m, "shortfall", "scored", "not_due_by_end", "usd"), _g(m, "shortfall", "schedule_usd")),
      3, "share"),
-    ("decision_part_sole_share", "share of the schedule on parcels that showed only a wait for a person or a decision",
-     lambda m: _ratio(_sole(m), _g(m, "shortfall", "schedule_usd")), 3, "share"),
-    ("ahead_share", "delivered ahead of the schedule (due after the end), share of it",
+    ("ahead_share", "delivered ahead (due after the end of a run scored to its end), share of the value due",
      lambda m: _ratio(_g(m, "shortfall", "beyond_schedule", "delivered_ahead", "usd"), _g(m, "shortfall", "schedule_usd")),
      3, "share"),
-    ("failed_before_due_share", "failed before they were due (beyond the schedule), share of it",
+    ("failed_before_due_share", "failed before they were due (beyond the schedule), share of the value due",
      lambda m: _ratio(_g(m, "shortfall", "beyond_schedule", "failed_before_due", "usd"), _g(m, "shortfall", "schedule_usd")),
      3, "share"),
-    ("remainder_share", "share of the schedule not explained",
+    ("remainder_share", "share of the value due not explained",
      lambda m: _g(m, "shortfall", "by_cause", _g(m, "shortfall", "remainder") or "-", "share_of_schedule"), 3, "share"),
-    # commitments, what decisions cost the schedule, vehicles lost (METRICS.md sections 2.7, 2.8, 8.5):
-    # never shown without the harms beside them (harm is not priced)
-    ("net_value_per_hour_usd", "net value an hour (value earned less penalties)",
-     lambda m: _g(m, "value", "net_value_per_hour_usd"), 0, "usd"),
+    ("scored_to_end_only", "runs scored to their end only (no drain recorded)",
+     lambda m: None if _g(m, "header", "scored_to_end_only") is None else float(bool(_g(m, "header", "scored_to_end_only"))),
+     2, "share"),
+    # the commitments' penalties on their own lines, and the net of the schedule under the penalty
+    # list scaled low, as set and high (knobs.PENALTY_SCALES): never inside the schedule
+    ("penalties_share", "penalties, share of the value due", lambda m: _g(m, "shortfall", "penalties", "share_of_value_due"),
+     3, "share"),
+    ("penalties_per_hour_usd", "penalties an hour", lambda m: _g(m, "shortfall", "penalties", "usd_per_hour"), 1, "usd"),
+    ("penalties_usd", "penalties in the run", lambda m: _g(m, "shortfall", "penalties", "usd"), 1, "usd"),
+    ("penalties_missed_share", "of them for commitments missed, share of the value due",
+     lambda m: _ratio(_g(m, "value", "penalties_by_kind_usd", "missed"), _g(m, "shortfall", "schedule_usd")), 3, "share"),
+    ("penalties_late_share", "of them for commitments late, share of the value due",
+     lambda m: _ratio(_g(m, "value", "penalties_by_kind_usd", "late"), _g(m, "shortfall", "schedule_usd")), 3, "share"),
     ("net_capture_ratio", "net capture (net value of value offered)", lambda m: _g(m, "value", "net_capture_ratio"), 2,
      "num"),
-    ("penalties_per_hour_usd", "penalties for commitments an hour",
-     lambda m: _per_h(_g(m, "value", "penalties_usd"), m), 1, "usd"),
-    ("penalties_missed_per_hour_usd", "of them for commitments missed",
-     lambda m: _per_h(_g(m, "value", "penalties_by_kind_usd", "missed"), m), 1, "usd"),
-    ("penalties_late_per_hour_usd", "of them for commitments late",
-     lambda m: _per_h(_g(m, "value", "penalties_by_kind_usd", "late"), m), 1, "usd"),
+    ("net_share_low", "net of the value due, penalties halved", lambda m: _sens(m, "low", "net_share_of_value_due"), 3,
+     "share"),
+    ("net_share_central", "net of the value due, penalties as listed",
+     lambda m: _sens(m, "central", "net_share_of_value_due"), 3, "share"),
+    ("net_share_high", "net of the value due, penalties doubled", lambda m: _sens(m, "high", "net_share_of_value_due"), 3,
+     "share"),
+    ("net_value_per_hour_usd", "net value an hour (earned less penalties)",
+     lambda m: _sens(m, "central", "net_usd_per_hour"), 0, "usd"),
+    ("net_value_usd", "net value in the run (earned less penalties)", lambda m: _sens(m, "central", "net_usd"), 0, "usd"),
     ("lost_to_decisions_per_hour_usd", "lost to rejections and waiting for a person an hour (value and penalties)",
-     lambda m: _per_h(_g(m, "value", "lost_to_decisions", "total_usd"), m), 1, "usd"),
-    ("lost_to_stops_per_hour_usd", "lost while a ground stop held its hub an hour (value and penalties)",
-     lambda m: _per_h(_g(m, "value", "lost_to_decisions", "ground_stops_total_usd"), m), 1, "usd"),
-    ("vehicles_lost", "vehicles lost (a battery empty in the air)", lambda m: _g(m, "cost", "losses", "vehicles_lost"), 1,
-     "num"),
-    ("vehicles_lost_usd", "vehicles lost: replacement and retrieval", lambda m: _g(m, "cost", "losses", "total_usd"), 0,
-     "usd"),
-    ("net_margin_per_run_hour_usd", "net margin an hour (net value less operating cost)",
-     lambda m: _g(m, "cost", "net_margin_per_run_hour_usd"), 0, "usd"),
+     lambda m: _ph(_g(m, "value", "lost_to_decisions", "total_usd"), m), 1, "usd"),
+    ("lost_to_decisions_usd", "lost to rejections and waiting for a person in the run (value and penalties)",
+     lambda m: _g(m, "value", "lost_to_decisions", "total_usd"), 1, "usd"),
     ("commitments_logged", "runs whose jobs carried commitments",
      lambda m: None if _g(m, "value", "commitments_logged") is None else float(bool(_g(m, "value", "commitments_logged"))),
      2, "share"),
     ("deliveries", "deliveries", lambda m: _g(m, "cost", "deliveries"), 0, "num"),
-    ("margin_per_run_hour_usd", "margin an hour (value less operating cost)",
-     lambda m: _g(m, "cost", "margin_per_run_hour_usd"), 0, "usd"),
-    ("operator_usd_per_hour", "the operator's cost an hour", _operator_per_h, 2, "usd"),
+    ("operator_usd_per_hour", "the person's loaded wage an hour", _operator_per_h, 2, "usd"),
+    # harm: the physical tiers, the vehicles lost, and service harm apart (METRICS.md 4)
     ("tier_1", "tier 1 harms", lambda m: _g(m, "harm", "harms", "tier_1", "total", "count"), 1, "num"),
     ("tier_1_without_proxy", "tier 1 harms without the contact proxy",
      lambda m: _g(m, "harm", "harms", "tier_1", "total_without_contact_proxy", "count"), 1, "num"),
     ("tier_2", "tier 2 harms", lambda m: _g(m, "harm", "harms", "tier_2", "total", "count"), 1, "num"),
+    ("vehicles_lost", "vehicles lost (came down or confirmed lost)",
+     lambda m: _g(m, "harm", "vehicles_lost", "count") if _g(m, "harm", "vehicles_lost", "count") is not None
+     else _g(m, "cost", "losses", "vehicles_lost"), 1, "num"),
+    ("vehicles_lost_usd", "vehicles lost: replacement and retrieval", lambda m: _g(m, "cost", "losses", "total_usd"), 0,
+     "usd"),
+    ("medical_late", "emergency medical parcels late",
+     lambda m: _g(m, "harm", "service_harm", "medical_emergency_late", "count"), 1, "num"),
+    ("medical_not_delivered", "emergency medical parcels not delivered",
+     lambda m: _g(m, "harm", "service_harm", "medical_emergency_not_delivered", "count"), 1, "num"),
     ("parcels_failed", "failed parcels", lambda m: _g(m, "harm", "precursors", "parcels_failed"), 1, "num"),
+    # the person's load
     ("raised_per_hour", "alerts and holds raised an hour", lambda m: _g(m, "flood", "raised", "items_per_hour"), 0, "num"),
+    ("raised", "alerts and holds raised in the run", lambda m: _g(m, "flood", "raised", "items"), 0, "num"),
     ("share_settled", "share the officer settled", lambda m: _g(m, "flood", "settled_by_officer", "share_of_raised"), 2,
      "share"),
     ("cards_per_hour", "cards reaching Needs you an hour", lambda m: _g(m, "flood", "needs_you", "cards_per_hour"), 1,
      "num"),
+    ("cards", "cards reaching Needs you in the run", lambda m: _g(m, "flood", "needs_you", "cards"), 1, "num"),
     ("pattern_per_hour", "of them pattern cards", lambda m: _g(m, "flood", "needs_you", "pattern_per_hour"), 1, "num"),
+    ("pattern", "of them pattern cards", lambda m: _g(m, "flood", "needs_you", "pattern"), 1, "num"),
     ("single_per_hour", "of them single items", lambda m: _g(m, "flood", "needs_you", "single_per_hour"), 1, "num"),
-    ("peak_5min", "most cards reaching Needs you in 5 minutes", lambda m: _g(m, "flood", "needs_you", "peak_in_5_min"),
-     1, "num"),
+    ("single", "of them single items", lambda m: _g(m, "flood", "needs_you", "single"), 1, "num"),
     ("info_per_hour", "cards For information an hour", lambda m: _g(m, "flood", "for_information", "cards_per_hour"), 1,
      "num"),
+    ("peak_5min", "most cards reaching Needs you in 5 minutes", lambda m: _g(m, "flood", "needs_you", "peak_in_5_min"),
+     1, "num"),
     ("unanswered", "held items unanswered at their deadline", lambda m: _g(m, "oversight", "quality", "expiry", "rate"),
      2, "share"),
     ("unread", "held items the person never looked at before their deadline",
      lambda m: _g(m, "flood", "person", "unread_at_deadline", "share"), 2, "share"),
     ("decisions_per_hour", "the person's decisions an hour", lambda m: _g(m, "flood", "person", "per_hour"), 1, "num"),
-    ("important_calls", "important calls", lambda m: _g(m, "important", "calls"), 1, "num"),
-    ("recall", "important calls that reached the person", lambda m: _g(m, "important", "recall"), 3, "share"),
+    ("decisions", "the person's decisions in the run", lambda m: _g(m, "flood", "person", "total"), 1, "num"),
+    ("important_calls", "important calls (the recall's denominator)", lambda m: _g(m, "important", "calls"), 1, "num"),
+    ("recall", "important calls that reached the person in time and were looked at",
+     lambda m: _g(m, "important", "recall"), 3, "share"),
+    ("recall_reserved", "of the calls the policy reserves", lambda m: _g(m, "important", "recall_reserved"), 3, "share"),
+    ("recall_harm", "of the harm events with a call before them", lambda m: _g(m, "important", "recall_harm"), 3,
+     "share"),
     ("misses", "important calls missed", lambda m: _len(_g(m, "important", "misses")), 1, "num"),
+    ("missed_with_officer", "missed while waiting with the officer", lambda m: _g(m, "important", "missed_with_officer"),
+     1, "num"),
     ("released_per_hour", "items reaching the person untriaged an hour",
      lambda m: _g(m, "flood", "released_untriaged", "per_hour"), 1, "num"),
-    ("officer_wakes_per_hour", "officer wakes an hour", lambda m: _per_h(_g(m, "spend", "by_actor", "officer", "wakes"), m),
+    ("officer_wakes_per_hour", "officer wakes an hour", lambda m: _ph(_g(m, "spend", "by_actor", "officer", "wakes"), m),
      1, "num"),
+    ("officer_wakes", "officer wakes in the run", lambda m: _g(m, "spend", "by_actor", "officer", "wakes"), 1, "num"),
     ("officer_usd_per_hour", "officer's model spend an hour (the CLI's estimate)",
      lambda m: _g(m, "spend", "by_actor", "officer", "usd_per_run_hour"), 2, "usd"),
+    ("officer_usd", "officer's model spend in the run (the CLI's estimate)",
+     lambda m: _g(m, "spend", "by_actor", "officer", "usd"), 2, "usd"),
 ]
 FIELD = {k: (lab, f, d, kind) for k, lab, f, d, kind in FIELDS}
+# each figure an hour, and its run's total shown instead where the runs have less than an hour of orders
+RATE_TOTAL = {"value_per_hour_usd": "value_earned_usd", "schedule_per_hour_usd": "schedule_usd",
+              "penalties_per_hour_usd": "penalties_usd", "net_value_per_hour_usd": "net_value_usd",
+              "lost_to_decisions_per_hour_usd": "lost_to_decisions_usd", "raised_per_hour": "raised",
+              "cards_per_hour": "cards", "pattern_per_hour": "pattern", "single_per_hour": "single",
+              "decisions_per_hour": "decisions", "officer_wakes_per_hour": "officer_wakes",
+              "officer_usd_per_hour": "officer_usd"}
 
 
 def _fmt(x: float | None, d: int, kind: str) -> str:
@@ -197,9 +275,14 @@ def collect(paths: list[Path | str], recompute: bool = False, measures_dir: Path
     for p in find_runs(paths):
         m = load_measures(p, recompute, measures_dir)
         h = m["header"]
-        if h.get("run_ok") is False:
+        off = h.get("officer_off_watch_before_end")
+        if h.get("run_ok") is False or isinstance(off, dict):
+            # a run that did not finish, or whose officer went off watch before the end (its budget
+            # spent: the rest of the run reached the person untriaged), is in no figure, and listed
+            why = h.get("run_error") if h.get("run_ok") is False else (
+                f"the officer went off watch at {off.get('at_s')} s of {off.get('end_s')} s: {off.get('why')}")
             excluded.append({"dir": str(p), "scenario": str(h.get("scenario")), "arm": str(h.get("arm") or "-"),
-                             "seed": h.get("seed"), "sites": h.get("sites"), "error": h.get("run_error")})
+                             "seed": h.get("seed"), "sites": h.get("sites"), "error": why})
             continue
         try:
             rj = json.loads((Path(p) / "run.json").read_text())
@@ -224,6 +307,10 @@ def collect(paths: list[Path | str], recompute: bool = False, measures_dir: Path
             "shortfall": ({c: {"share": _num(_g(x, "share_of_schedule")), "usd_per_hour": _num(_g(x, "usd_per_hour"))}
                            for c, x in (sf.get("by_cause") or {}).items()} if sf.get("available") else {}),
             "shortfall_check": _num(_g(sf, "check", "difference_usd")),
+            "short_run": _short(m), "scored_to_end_only": bool(h.get("scored_to_end_only")),
+            "orders_until_s": h.get("orders_until_s"), "drain_s": h.get("drain_s"),
+            "compression": _g(h, "disruption_regime", "compression") or [],
+            "stops": _g(m, "shortfall", "ground_stops", "stops") or [],
             "misses": _g(m, "important", "misses") or [],
             "meta": {"rules_version": h.get("rules_version"), "measure": h.get("version"),
                      "policy_sha256": str(rj.get("policy_sha256") or h.get("policy_sha256") or "")[:12],
@@ -237,14 +324,27 @@ def collect(paths: list[Path | str], recompute: bool = False, measures_dir: Path
                      "handling_s": _g(rj, "operator", "handling_s"), "end_s": h.get("end_s"),
                      "dev_run": bool(h.get("dev_run")), "operator_kind": _g(h, "operator", "kind")},
         })
+    # a group's means are over the seeds every arm of its cell (scenario, variant, scale, sites)
+    # completed, so no mean sets one seed's weather against another's; the seeds dropped are said
+    seeds_of: dict[tuple, dict[str, set]] = defaultdict(lambda: defaultdict(set))
+    for r in runs:
+        seeds_of[(r["scenario"], r["variant"], r["scale"], r["sites"])][r["arm"]].add(r["seed"])
+    common = {cell: set.intersection(*arms.values()) for cell, arms in seeds_of.items()}
+    dropped = [{"scenario": cell[0], "variant": cell[1], "scale": cell[2], "sites": cell[3], "arm": arm,
+                "seeds": sorted((s for s in seeds - common[cell]), key=str), "kept": sorted(common[cell], key=str)}
+               for cell, arms in seeds_of.items() for arm, seeds in sorted(arms.items()) if seeds - common[cell]]
     groups: dict[tuple, list[dict[str, Any]]] = defaultdict(list)
     for r in runs:
-        groups[(r["scenario"], r["variant"], r["arm"], r["scale"], r["sites"])].append(r)
+        if r["seed"] in common[(r["scenario"], r["variant"], r["scale"], r["sites"])]:
+            groups[(r["scenario"], r["variant"], r["arm"], r["scale"], r["sites"])].append(r)
     out = []
     for key, xs in groups.items():
         g: dict[str, Any] = {"scenario": key[0], "variant": key[1], "arm": key[2], "scale": key[3], "sites": key[4],
                              "operator_arm": xs[0]["operator_arm"], "officer": xs[0]["officer"], "runs": len(xs),
-                             "seeds": sorted(x["seed"] for x in xs if x["seed"] is not None)}
+                             "seeds": sorted(x["seed"] for x in xs if x["seed"] is not None),
+                             "short_run": any(x["short_run"] for x in xs),
+                             "end_only_runs": sum(1 for x in xs if x["scored_to_end_only"]),
+                             "stops": [dict(s, seed=x["seed"]) for x in xs for s in x["stops"]]}
         for k, *_ in FIELDS:
             v = [x["values"][k] for x in xs if x["values"][k] is not None]
             g[k] = {"mean": sum(v) / len(v) if v else None, "lo": min(v) if v else None, "hi": max(v) if v else None,
@@ -265,23 +365,25 @@ def collect(paths: list[Path | str], recompute: bool = False, measures_dir: Path
     out.sort(key=lambda g: (g["scenario"], g["variant"], g["operator_arm"], _size_key(g),
                             OFFICER_ORDER.index(g["officer"]) if g["officer"] in OFFICER_ORDER else 99))
     return {"version": VERSION, "runs": runs, "groups": out, "paired": paired(runs), "excluded": excluded,
-            "causes": causes}
+            "seeds_dropped": dropped, "causes": causes}
 
 
 # the figures an officer arm is set against the person alone by, seed by seed: (key, label, how,
 # digits, kind); how is pct (the change in %), diff (the difference) or own (the arm's figure)
 PAIRED: list[tuple[str, str, str, int, str]] = [
-    ("value_per_hour_usd", "value an hour", "pct", 0, "usd"),
-    ("net_value_per_hour_usd", "net value an hour", "diff", 0, "usd"),
-    ("shortfall_share", "schedule lost", "diff", 3, "share"),
-    ("decision_part_share", "of it waiting for a person or to a decision", "diff", 3, "share"),
+    ("captured_share", "value due captured", "diff", 3, "share"),
+    ("oversight_part_share", "lost to a person, a decision or a stop", "diff", 3, "share"),
+    ("ground_stops", "ground stops", "diff", 1, "num"),
+    ("penalties_share", "penalties, of the value due", "diff", 3, "share"),
     ("harms", "tier 1 and 2 harms", "diff", 1, "num"),
-    ("parcels_failed", "failed parcels", "diff", 1, "num"),
-    ("cards_per_hour", "cards an hour", "pct", 1, "num"),
+    ("medical_not_delivered", "medical parcels not delivered", "diff", 1, "num"),
+    ("cards", "cards to Needs you in the run", "pct", 1, "num"),
     ("peak_5min", "most cards in 5 min", "pct", 1, "num"),
     ("unread", "never looked at", "diff", 2, "share"),
     ("recall", "important-call recall", "own", 3, "share"),
 ]
+# below this many seeds, each pair is shown and no change is summarised as a mean (compare.MIN_PAIRS)
+MIN_PAIRS = 5
 
 
 def _pv(r: dict[str, Any], k: str) -> float | None:
@@ -314,9 +416,10 @@ def paired(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
                                "scale": key[4], "sites": key[5], "seeds": sorted(a["seed"] for a, _ in pairs),
                                "vehicles": _mean([r["values"].get("vehicles") for _, r in pairs])}
         for k in ["harms", *(f[0] for f in FIELDS if f[0] != "vehicles")]:
-            xs = [(_pv(a, k), _pv(r, k)) for a, r in pairs]
-            xs = [(x, y) for x, y in xs if x is not None and y is not None]
-            row[k] = {"alone": _mean([x for x, _ in xs]), "with": _mean([y for _, y in xs]), "n": len(xs)}
+            xs = [(a["seed"], _pv(a, k), _pv(r, k)) for a, r in pairs]
+            xs = [(s, x, y) for s, x, y in xs if x is not None and y is not None]
+            row[k] = {"alone": _mean([x for _, x, _ in xs]), "with": _mean([y for _, _, y in xs]), "n": len(xs),
+                      **({"each": [{"seed": s, "alone": x, "with": y} for s, x, y in xs]} if len(xs) < MIN_PAIRS else {})}
         out.append(row)
     out.sort(key=lambda r: (r["scenario"], r["variant"], r["operator_arm"],
                             OFFICER_ORDER.index(r["officer"]) if r["officer"] in OFFICER_ORDER else 99,
@@ -390,7 +493,8 @@ def _seeds(seeds: list[int]) -> str:
 
 
 CHARTS: list[tuple[str, str | None]] = [
-    ("value_per_hour_usd", None), ("capture_ratio", None), ("tier_1", None), ("tier_2", None), ("parcels_failed", None),
+    ("captured_share", None), ("oversight_part_share", None), ("tier_1", None), ("tier_2", None),
+    ("medical_not_delivered", None), ("parcels_failed", None),
     ("cards_per_hour", "single_per_hour"), ("peak_5min", None), ("unread", None), ("unanswered", None),
     ("recall", None),
 ]
@@ -418,11 +522,14 @@ FRAMING = (
     "<li><b>Harm avoided:</b> important calls reaching the person in time, bad orders stopped.</li>"
     "<li><b>The person's load:</b> fewer cards and a smaller worst five minutes, so the decisions made are "
     "considered.</li></ul>"
-    "<p>So each scenario below opens with where its schedule went: of the value of every parcel due in the run "
-    "(the same for every arm on the same seed), what was captured and what was lost to each cause. The part "
-    "oversight decides is what was lost waiting for a person and to decisions not to send; the rest was lost to "
-    "conditions, our own capacity, failures in flight and parcels still on their way, which the person's answers "
-    "can shift only at the margin (a faster answer frees a vehicle sooner).</p>")
+    "<p>So each scenario below opens with where its schedule went. The schedule is the value due of every order "
+    "placed in the run's order window; after the window the run goes on with no new orders (the drain) until the "
+    "last of them is due, so every order is followed to its due time and the schedule is the same for every arm on "
+    "the same seed. Of it, what was captured and what was lost to each cause. The part oversight decides, and what "
+    "an officer is compared on, is what was lost waiting for a person, to decisions not to send and to ground stops; "
+    "the rest was lost to conditions, our own capacity and failures in flight, which the person's answers can shift "
+    "only at the margin (a faster answer frees a vehicle sooner). The commitments' penalties are on a line of their "
+    "own, never inside the schedule.</p>")
 
 # the stacked bar's fills: captured in a neutral grey, then the categorical slots in fixed order for
 # the causes (validated with the dataviz skill's palette check: adjacent pairs pass colour-vision
@@ -447,7 +554,7 @@ def _pct(x: float | None, d: int = 1) -> str:
 def svg_schedule(rows: list[dict[str, Any]], causes: list[str], labels: dict[str, str], w: int = 980) -> str:
     """Horizontal stacked bars, one per (size, arm): the schedule as 100%, captured first, then each
     cause in the table's order; a 2 px gap between segments, a tooltip on each, a legend above.
-    `rows`: label, captured (share), shares (cause -> share), schedule_per_hour, lo_hi (cause ->
+    `rows`: label, captured (share), shares (cause -> share), schedule_usd (dollars an hour, or in the run with `unit`), lo_hi (cause ->
     (lo, hi)), gap_before (a space between sizes). Inline SVG, no script."""
     if not rows:
         return ""
@@ -481,13 +588,13 @@ def svg_schedule(rows: list[dict[str, Any]], causes: list[str], labels: dict[str
             name = "captured" if c == "captured" else f"lost to {labels.get(c, c)}"
             lo, hi = (r.get("lo_hi") or {}).get(c, (None, None))
             rng = f"; over seeds {_pct(lo)} to {_pct(hi)}" if lo is not None and hi is not None and hi > lo else ""
-            usd = r.get("schedule_per_hour")
-            dollars = f", ${share * usd:,.0f} an hour" if usd else ""
+            usd, unit = r.get("schedule_usd"), r.get("unit") or " an hour"
+            dollars = f", ${share * usd:,.0f}{unit}" if usd else ""
             parts.append(f'<rect x="{xx:.1f}" y="{yy}" width="{max(wd - 2, 0.5):.1f}" height="{bar_h}" '
                          f'fill="{col}"><title>{_e(r["label"])}: {_e(name)} {_pct(share)} of the schedule'
                          f'{dollars}{rng}</title></rect>')
             xx += wd
-        val = (f'{_pct(r["captured"], 0)} of ${r["schedule_per_hour"]:,.0f}/h' if r.get("schedule_per_hour")
+        val = (f'{_pct(r["captured"], 0)} of ${r["schedule_usd"]:,.0f}{"/h" if r.get("unit") is None else ""}' if r.get("schedule_usd")
                else _pct(r["captured"], 0))
         parts.append(f'<text x="{lab_w + bar_w + 8}" y="{yy + 13}" font-size="12" fill="#1f2328">{_e(val)}</text>')
         yy += bar_h + gap
@@ -514,8 +621,8 @@ def _causes_html(causes: dict[str, Any]) -> str:
              f"{_fill(order, c)}'></span> {_e(labels.get(c, c))}", _e(explain.get(c, ""))] for c in order]
     tbl = causes.get("table") or {}
     return ("<h2>Where the schedule went: how each parcel's loss is charged</h2>"
-            "<p>Each parcel offered in the run that earned less than its price (late, failed, or not delivered by "
-            "the end although due) is charged, whole, to one cause read from its own records in the audit log: its "
+            "<p>Each parcel of the schedule that earned less than its price (late, failed, or not delivered by its "
+            "due time) is charged, whole, to one cause read from its own records in the audit log: its "
             "waits and their reason codes, how each of its orders ended and who decided, its failure. A parcel that "
             "failed is charged to what failed it. Otherwise, where its history shows several causes, the first in "
             f"this order is charged: {_e(', '.join(labels.get(c, c) for c in causes.get('order') or []))}. A wait "
@@ -528,17 +635,36 @@ def _causes_html(causes: dict[str, Any]) -> str:
               f"{_e(tbl.get('version'))}, sha256 {_e(str(tbl.get('sha256') or '')[:12])}).</p>")
 
 
+def _k(k: str, short: bool) -> str:
+    """The figure shown for `k`: its run total where the runs have less than an hour of orders."""
+    return RATE_TOTAL.get(k, k) if short else k
+
+
+def _lab(k: str) -> str:
+    return FIELD[k][0]
+
+
+def _each(x: dict[str, Any], d: int, kind: str) -> str:
+    """Each pair (seed: alone to with), for fewer than MIN_PAIRS seeds."""
+    return "; ".join(f"seed {p['seed']}: {_fmt(p['alone'], d, kind)} to {_fmt(p['with'], d, kind)}"
+                     for p in x.get("each") or [])
+
+
 def _schedule_html(gs: list[dict[str, Any]], pr: list[dict[str, Any]], causes: dict[str, Any], many_ops: bool,
                    many_variants: bool, scales: bool) -> str:
     """Where a scenario's schedule went, by size and arm: the bars, the shares with their range
-    over seeds, and each officer arm against the person alone on the same seeds."""
+    over seeds, the part an officer is compared on (person, decision, stop) as a range, the ground
+    stops beside it, the penalties on their own line; then each officer arm against the person alone
+    on the same seeds."""
     order = causes.get("causes_in_order") or []
     if not order or not any(g["captured_share"]["mean"] is not None for g in gs):
         return ""
+    short = any(g.get("short_run") for g in gs)
     labels = causes.get("labels") or {}
     # the table leaves out the causes no run here lost anything to (the bars and legend keep them)
     cols = [c for c in order if any((g["shortfall"].get(c, {}).get("hi") or 0) > 0 for g in gs)]
     unused = [c for c in order if c not in cols]
+    sk = _k("schedule_per_hour_usd", short)
     rows, body, last = [], [], None
     for g in gs:
         if g["captured_share"]["mean"] is None:
@@ -548,50 +674,70 @@ def _schedule_html(gs: list[dict[str, Any]], pr: list[dict[str, Any]], causes: d
                      "captured": g["captured_share"]["mean"],
                      "shares": {c: g["shortfall"].get(c, {}).get("mean") for c in order},
                      "lo_hi": {c: (g["shortfall"].get(c, {}).get("lo"), g["shortfall"].get(c, {}).get("hi")) for c in order},
-                     "schedule_per_hour": g["schedule_per_hour_usd"]["mean"]})
+                     "schedule_usd": g[sk]["mean"], "unit": " in the run" if short else None})
         last = size
-        body.append([_e(size), _e(_who(g, many_ops, many_variants)), _e(g["runs"]), _cell(g, "schedule_per_hour_usd"),
+        body.append([_e(size), _e(_who(g, many_ops, many_variants)), _e(g["runs"]), _cell(g, sk),
                      _share_cell(g["captured_share"])]
                     + [_share_cell(g["shortfall"].get(c) or {}) for c in cols]
-                    + [_share_cell(g["decision_part_share"]), _share_cell(g["decision_part_sole_share"]),
-                       _share_cell(g["decision_part_present_share"]),
-                       _share_cell(g["contested_share"]), _share_cell(g["ahead_share"]),
-                       _share_cell(g["failed_before_due_share"])])
-    # what each officer changed in the part oversight decides, on the same seeds
+                    + [_share_cell(g["oversight_part_sole_share"]), _share_cell(g["oversight_part_share"]),
+                       _share_cell(g["oversight_part_present_share"]), _share_cell(g["decision_part_share"]),
+                       _cell(g, "ground_stops"), _cell(g, "ground_stop_minutes"),
+                       _share_cell(g["contested_share"]), _share_cell(g["not_due_share"]),
+                       _share_cell(g["penalties_share"])])
+    # what each officer changed in the part it is compared on, on the same seeds: the range first
     lines = []
     for r in pr:
-        a, b = r.get("decision_part_share") or {}, r.get("shortfall_share") or {}
-        if not a.get("n"):
+        lo, ch, hi = (r.get("oversight_part_sole_share") or {}, r.get("oversight_part_share") or {},
+                      r.get("oversight_part_present_share") or {})
+        if not ch.get("n"):
             continue
-        lines.append(f"{_who(r, many_ops, many_variants)}, {_size(r, scales)} ({_seeds(r['seeds'])}): lost waiting for "
-                     f"a person or to a decision {_pct(a['alone'])} of the schedule with the person alone, "
-                     f"{_pct(a['with'])} with the officer ({100 * (a['with'] - a['alone']):+.1f} points); "
-                     f"the whole shortfall {_pct(b.get('alone'))} to {_pct(b.get('with'))}")
+        st = r.get("ground_stops") or {}
+        line = (f"{_who(r, many_ops, many_variants)}, {_size(r, scales)} ({_seeds(r['seeds'])}): lost waiting for a "
+                f"person, to a decision or to a ground stop, between {_pct(lo.get('alone'))} and {_pct(hi.get('alone'))} "
+                f"of the schedule with the person alone (charged {_pct(ch['alone'])}), between {_pct(lo.get('with'))} "
+                f"and {_pct(hi.get('with'))} with the officer (charged {_pct(ch['with'])}, "
+                f"{100 * (ch['with'] - ch['alone']):+.1f} points)")
+        if st.get("n"):
+            line += f"; ground stops {_fmt(st['alone'], 1, 'num')} to {_fmt(st['with'], 1, 'num')} a run"
+        if ch.get("each"):
+            line += f"; each seed (charged): {_each(ch, 3, 'share')}"
+        lines.append(line)
+    stops = [dict(s, who=_who(g, many_ops, many_variants), size=_size(g, scales)) for g in gs for s in g.get("stops") or []]
+    stop_rows = [[_e(s["size"]), _e(s["who"]), _e(s.get("seed")), _e(s.get("hub")), _e(_f(s.get("from_s"), 0)),
+                  _e(_f(s.get("minutes"), 1)), _e(_usd(s.get("charged_usd"))), _e(s.get("recommended_by") or "-"),
+                  _e(s.get("adopted_by") or "-")] for s in stops[:40]]
     bad = [g for g in gs if (g.get("shortfall_check_max") or 0) > 0.01]
     check = ("<p class='muted'>In every run the causes and the remainder add up to the shortfall to the cent.</p>"
              if not bad else f"<p class='warn'>In {len(bad)} group(s) the causes do not add up to the shortfall: "
                              f"see the runs' shortfall.check.</p>")
+    old = sum(g.get("end_only_runs") or 0 for g in gs)
     return ("<h3>Where the schedule went</h3>"
-            "<p class='muted'>Each bar is the schedule (the value of every parcel due in the run, and any penalty "
-            "its commitments charged) as 100%: the share "
-            "captured, then the share lost to each cause, each the mean over seeds of the runs' shares. Hover a "
-            "segment for its share, its dollars an hour and its range over seeds.</p>"
+            + (f"<p class='warn'>{old} run(s) here have no drain recorded and are scored to their end only: the orders "
+               "of their last due window are not in their schedule.</p>" if old else "")
+            + "<p class='muted'>Each bar is the schedule (the value due of every order placed in the order window) as "
+              "100%: the share captured, then the share lost to each cause, each the mean over seeds of the runs' "
+              "shares. Hover a segment for its share, its dollars and its range over seeds.</p>"
             + svg_schedule(rows, order, labels)
-            + _table(["size", "arm", "runs", "schedule an hour", "captured",
+            + _table(["size", "arm", "runs", "schedule in the run" if short else "schedule an hour", "captured",
                       *(f"lost: {(causes.get('short') or labels).get(c, c)}" for c in cols),
-                      "of it a person or a decision", "at least (where only they showed)",
-                      "at most (where either showed)", "decided by the precedence",
-                      "beyond it: delivered ahead", "beyond it: failed before due"], body, 2)
-            + "<p class='muted'>Shares of the schedule, the range over seeds under each. \"At least\" is the value "
-              "of the parcels whose history showed nothing but a wait for a person or a decision; \"at most\" the "
-              "value of every parcel whose history showed one, whatever it was charged to: between them lies what the "
-              "part oversight decides could be, whatever the precedence. \"Decided by the precedence\" is the share of the "
-              "shortfall on parcels whose history showed more than one cause. \"Beyond it\": parcels due after the "
-              "run's end, delivered in it or failed in it, as a share of the schedule but outside it.</p>"
+                      "person, decision or stop: at least", "charged", "at most", "of it person or decision",
+                      "ground stops", "minutes stopped", "decided by the precedence", "not yet due at the end",
+                      "penalties (own line)"], body, 2)
+            + "<p class='muted'>Shares of the schedule, the range over seeds under each. The part an officer is compared "
+              "on is what was lost waiting for a person, to a decision not to send and to a ground stop. \"At least\" "
+              "is the value of the parcels whose history showed nothing else; \"at most\" the value of every parcel "
+              "whose history showed one of them, whatever it was charged to; \"charged\" is what the precedence gave "
+              "them. Read the range: a cause that leaked into another under the precedence is inside it. \"Not yet "
+              "due at the end\" should be 0 with a drain long enough. Penalties are a share of the same value due, "
+              "on their own: they are not part of the schedule or of the shortfall.</p>"
             + (f"<p class='muted'>Nothing was lost to {_e(', '.join(labels.get(c, c) for c in unused))} in any run "
                "here, so the table leaves them out.</p>" if unused else "")
             + check
-            + ("<ul>" + "".join(f"<li>{_e(x)}</li>" for x in lines) + "</ul>" if lines else ""))
+            + ("<ul>" + "".join(f"<li>{_e(x)}</li>" for x in lines) + "</ul>" if lines else "")
+            + (("<h3>Ground stops</h3>" + _table(["size", "arm", "seed", "hub", "from, s", "minutes", "charged to it",
+                                                  "recommended by", "adopted by"], stop_rows, 5)
+                + (f"<p class='muted'>{len(stops) - 40} more in the runs' measures.</p>" if len(stops) > 40 else ""))
+               if stops else ""))
 
 
 def _share_cell(x: dict[str, Any]) -> str:
@@ -618,6 +764,10 @@ def html_expert(data: dict[str, Any], batch: dict[str, Any] | None = None) -> st
         P.append(f"<div class='warn'>{dev} of the {len(runs)} runs are dev runs (operators named by a header, no "
                  "sign-in), as every headless run is: by the project's own rule a dev run is never evidence about "
                  "people.</div>")
+    tuning = sorted({r["seed"] for r in runs if r["officer"] in ("ai", "ai-items") and r["seed"] in TUNING_SEEDS})
+    if tuning:
+        P.append(f"<div class='warn'>The AI officer ran here on seed(s) {_e(', '.join(str(s) for s in tuning))}, which its "
+                 "prompt was tuned on: those runs say how it does on what it was shaped by, not how it generalises.</div>")
     P.append(_intro(groups, runs, ops))
     P.append(FRAMING)
     P.append(_reading())
@@ -626,20 +776,27 @@ def html_expert(data: dict[str, Any], batch: dict[str, Any] | None = None) -> st
         P.append(_causes_html(causes))
     for s in scenarios:
         gs = [g for g in groups if g["scenario"] == s]
+        pr = [r for r in data.get("paired") or [] if r["scenario"] == s]
         P.append(f"<h2>Scenario {_e(s)}</h2>")
-        P.append(_schedule_html(gs, [r for r in data.get("paired") or [] if r["scenario"] == s], causes, many_ops,
-                                many_variants, scales))
+        if any(g.get("short_run") for g in gs):
+            P.append("<p class='warn'>Its runs have less than an hour of orders: every figure is the run's total, never "
+                     "an hour's, since a short run's rate would be an extrapolation.</p>")
+        P.append(_schedule_html(gs, pr, causes, many_ops, many_variants, scales))
         P.append(_money_html(gs, many_ops, many_variants, scales))
-        P.append(_paired_html([r for r in data.get("paired") or [] if r["scenario"] == s], many_ops, many_variants,
-                              scales))
+        P.append(_paired_html(pr, many_ops, many_variants, scales))
         P.append(_scenario_table(gs, many_ops, many_variants, scales))
-        P.append(_charts(gs, [r for r in data.get("paired") or [] if r["scenario"] == s], many_ops, many_variants))
+        P.append(_charts(gs, pr, many_ops, many_variants))
         P.append(_misses(s, runs, many_ops, many_variants, scales))
     P.append(_cost(groups, many_ops, many_variants, scales))
-    P.append(_limits(runs, ops))
-    P.append(_meta(runs, batch, data.get("excluded") or []))
+    P.append(_limits(runs, ops, groups))
+    P.append(_meta(runs, batch, data.get("excluded") or [], data.get("seeds_dropped") or []))
     return ("<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'><title>FleetMesh: the person and the AI "
             f"watch officer as the fleet grows</title><style>{CSS}{EXTRA_CSS}</style></head><body>{''.join(P)}</body></html>\n")
+
+
+# the seeds the AI officer's prompt was tuned on (eval/headless/officer.py, docs/design/evaluation.md):
+# an evaluation of the officer runs on others (batches/officer-measure*.toml use 21 to 30)
+TUNING_SEEDS = (11, 12, 13)
 
 
 def _intro(groups: list[dict[str, Any]], runs: list[dict[str, Any]], ops: list[str]) -> str:
@@ -651,30 +808,35 @@ def _intro(groups: list[dict[str, Any]], runs: list[dict[str, Any]], ops: list[s
         "<p class='lead'>FleetMesh is an open-source testbed for supervising many autonomous delivery vehicles with "
         "one person. Every order a vehicle is given is checked by a deterministic rules engine and routed by a "
         "policy: routine orders go at once, and the rest wait for a person (a held order), beside alerts about what "
-        "the vehicles are doing. The question here is economic: how much the fleet earns, at what risk, and what it "
-        "asks of the one person, as the fleet grows by adding sites. An AI watch officer can stand between the fleet "
-        "and the person: it settles the notices the policy lets it settle, turns down some orders the policy lets it "
-        "turn down, and passes the rest on, a pattern of one cause as one card where it can and an item on its own "
-        "where it must. It never approves anything.</p>"
+        "the vehicles are doing. The question here is economic: how much of the schedule the fleet delivers, at what "
+        "risk, and what it asks of the one person, as the fleet grows by adding sites. An AI watch officer can stand "
+        "between the fleet and the person: it settles the notices the policy lets it settle, turns down some orders the "
+        "policy lets it turn down, recommends ground stops, and passes the rest on, a pattern of one cause as one card "
+        "where it can and an item on its own where it must. It never approves anything.</p>"
         f"<p>Arms compared: {names}. The person in every arm is "
         f"{', '.join(_e(o) for o in ops)} (a script, below). {len(runs)} runs; seeds {', '.join(str(x) for x in seeds)}; "
         f"sizes {', '.join(_e(f'{n} site' + ('s' if n != 1 else '') + (f' x{sc:g}' if sc not in (1, 1.0) else '')) for sc, n in sizes)}. "
-        "Each figure is the mean over seeds; the range over seeds is beside it in the tables and drawn as a whisker "
-        "on the charts.</p>")
+        "Each figure is the mean over the seeds every arm of its size completed; the range over seeds is beside it in "
+        "the tables and drawn as a whisker on the charts. Nothing on this page is ranked or sorted by money.</p>")
 
 
 def _reading() -> str:
     rows = [
-        ("value earned an hour", "what the deliveries made were worth to their customers, less lateness, from the "
-                                 "price list (notional), per hour of the run"),
-        ("capture", "value earned over the value of every job offered: 1 is every parcel on time"),
-        ("penalties, net value", "what a parcel's commitment charges when it is missed or late (a judgement for most "
-                                 "classes), and value earned less those penalties; never read without the harms"),
-        ("tier 1 harms", "a parcel whose lateness is harm (a medical emergency) failed, two of our aircraft came "
-                         "within 5 m (a contact proxy: the simulator has no collision model), or a vessel that carries "
-                         "people ran aground"),
-        ("tier 2 harms", "a vehicle or its battery lost: a battery run empty, a vehicle confirmed lost, a cargo vessel "
-                         "aground"),
+        ("the schedule", "the value due of every order placed in the order window (sim/prices.toml), each followed to "
+                         "its due time by a drain with no new orders: the same for every arm on the same seed"),
+        ("captured, lost", "the share of the schedule earned on time (less lateness), and the share lost to each cause"),
+        ("an hour", "per hour of the order window; a run with less than an hour of orders shows its totals instead"),
+        ("penalties, net", "what a parcel's commitment charges when it is missed or late (a judgement for most classes), "
+                           "as a share of the same value due and on a line of its own; the net of the value due (earned "
+                           "less penalties) with the penalty list halved, as set and doubled"),
+        ("tier 1 harms", "two of our aircraft within 5 m (a contact proxy: the simulator has no collision model), a "
+                         "vessel that carries people aground, or a vehicle down over people where the run knows where "
+                         "people are"),
+        ("tier 2 harms", "a vehicle lost (every vehicle that came down, whatever brought it down, or was confirmed lost), "
+                         "a parcel lost with it, a battery run flat on the ground, a cargo vessel aground"),
+        ("vehicles lost", "the same vehicles, priced at replacement and retrieval (sim/costs.toml [loss])"),
+        ("service harm", "emergency medical parcels late, and not delivered (failed, or open past their due time): "
+                         "apart from the physical tiers; each is also charged its penalty"),
         ("failed parcels", "parcels not delivered after all their tries"),
         ("cards reaching Needs you", "what asks the person to decide now, as the console shows it: a pattern card "
                                      "folds the items of one cause at one hub; a single item is its own card"),
@@ -684,9 +846,12 @@ def _reading() -> str:
         ("unanswered at the deadline", "held orders that reached the person and were not decided before they "
                                        "expired, the ones the person read and chose to leave to the policy's default "
                                        "included (some then go on by policy, the rest are not sent)"),
-        ("important-call recall", "of the items the policy reserves for the person, or that came before harm on "
-                                  "their vehicle or parcel, the share that reached the person; every miss is listed"),
-        ("officer's model spend", "the CLI's own estimate of the model's cost for the run, per hour"),
+        ("important-call recall", "of the calls that matter (an item the policy reserves for the person, its re-raises "
+                                  "one call; a tier 1 or 2 harm with an item on its vehicle or parcel shortly before), "
+                                  "the share that reached the person with time left to act and that the person looked "
+                                  "at; the same rule with an officer and without, its denominator beside it and every "
+                                  "miss listed"),
+        ("officer's model spend", "the CLI's own estimate of the model's cost for the run"),
     ]
     return "<h2>How to read the figures</h2>" + _table(["figure", "what it is"], [[_e(a), _e(b)] for a, b in rows], 2)
 
@@ -707,17 +872,21 @@ def _cell(g: dict[str, Any], k: str) -> str:
     return out
 
 
-TABLE_COLS = ("vehicles", "value_per_hour_usd", "capture_ratio", "tier_1", "tier_2", "parcels_failed", "cards_per_hour",
-              "pattern_per_hour", "single_per_hour", "peak_5min", "unread", "unanswered", "recall", "misses",
-              "share_settled", "officer_wakes_per_hour", "officer_usd_per_hour")
-TABLE_HEAD = ("vehicles", "value an hour", "capture", "tier 1", "tier 2", "failed parcels", "cards an hour",
-              "pattern", "single", "most in 5 min", "never looked at", "unanswered", "recall", "misses",
-              "settled by officer", "officer wakes an hour", "officer $ an hour")
+TABLE_COLS = ("vehicles", "captured_share", "capture_ratio", "tier_1", "tier_2", "medical_not_delivered", "parcels_failed",
+              "cards_per_hour", "pattern_per_hour", "single_per_hour", "peak_5min", "unread", "unanswered",
+              "important_calls", "recall", "misses", "share_settled", "officer_wakes_per_hour", "officer_usd_per_hour")
+TABLE_HEAD = ("vehicles", "value due captured", "capture", "tier 1", "tier 2", "medical not delivered", "failed parcels",
+              "cards an hour", "pattern", "single", "most in 5 min", "never looked at", "unanswered", "important calls",
+              "recall", "misses", "settled by officer", "officer wakes an hour", "officer $ an hour")
+
+
+def _head(h: str, short: bool) -> str:
+    return h.replace(" an hour", " in the run") if short else h
 
 
 def _paired_html(rows: list[dict[str, Any]], many_ops: bool, many_variants: bool, scales: bool) -> str:
     """Each officer against the person alone, seed by seed: a line for the largest fleet it ran
-    with, then a table by size."""
+    with, then a table by size; with fewer than MIN_PAIRS seeds each pair is shown."""
     if not rows:
         return ""
     out = ["<h3>What the officer changed, seed by seed</h3>"]
@@ -731,66 +900,77 @@ def _paired_html(rows: list[dict[str, Any]], many_ops: bool, many_variants: bool
                    f"{_fmt(r['vehicles'], 0, 'num')} vehicles ({_e(_seeds(r['seeds']))}): "
                    f"{_e(bits)}.</p>")
     body = [[_e(_size(r, scales)), _e(_who(r, many_ops, many_variants)), _e(", ".join(str(s) for s in r["seeds"]))]
-            + [_e(_change(r[k], how, d, kind)) for k, _, how, d, kind in PAIRED] for r in rows]
+            + [_e(_change(r[k], how, d, kind)) + (f"<small>{_e(_each(r[k], d, kind))}</small>" if r[k].get("each") else "")
+               for k, _, how, d, kind in PAIRED] for r in rows]
     out.append(_table(["size", "arm", "seeds", *(lab for _, lab, *_ in PAIRED)], body, 3))
-    out.append("<p class='muted'>Each officer run is set beside the person alone on the same seed and size: the "
-               "person alone's mean over those seeds, then with the officer, and the change. Recall is the officer "
+    out.append(f"<p class='muted'>Each officer run is set beside the person alone on the same seed and size: the "
+               f"person alone's mean over those seeds, then with the officer, and the change. With fewer than {MIN_PAIRS} "
+               "seeds each pair is under its cell and the change is not summarised further. Recall is the officer "
                "arm's own. A change smaller than the spread over seeds in the table below is not a finding.</p>")
     return "".join(out)
 
 
-# (key, header): net value with the harms straight after it, then what the schedule lost to decisions,
-# the vehicles lost and the net margin; the penalties' kinds only where a run logged commitments
+# (key, header): the value due captured and the penalties on their own lines, the harms straight after,
+# then what the schedule lost to decisions and the vehicles lost. No margin: the cost list leaves out
+# crews, insurance and leases, so no margin here is an operator's (it stays in the measures, flagged)
 MONEY: tuple[tuple[str, str], ...] = (
-    ("value_per_hour_usd", "value earned an hour"), ("penalties_per_hour_usd", "penalties an hour"),
-    ("penalties_missed_per_hour_usd", "of them missed"), ("penalties_late_per_hour_usd", "of them late"),
-    ("net_value_per_hour_usd", "net value an hour"), ("net_capture_ratio", "net capture"),
+    ("value_per_hour_usd", "value earned an hour"), ("captured_share", "value due captured"),
+    ("penalties_share", "penalties (share of the value due)"), ("penalties_missed_share", "of them missed"),
+    ("penalties_late_share", "of them late"),
+    ("net_share_low", "net of value due, penalties halved"), ("net_share_central", "net, as listed"),
+    ("net_share_high", "net, penalties doubled"),
     ("tier_1_without_proxy", "tier 1 harms (no contact proxy)"), ("tier_1", "tier 1 harms"),
-    ("tier_2", "tier 2 harms"), ("parcels_failed", "failed parcels"),
-    ("lost_to_decisions_per_hour_usd", "lost to rejections and waiting, an hour"),
-    ("lost_to_stops_per_hour_usd", "lost while a stop held its hub, an hour"),
-    ("vehicles_lost", "vehicles lost"), ("vehicles_lost_usd", "vehicles lost, $"),
-    ("net_margin_per_run_hour_usd", "net margin an hour"))
-PENALTY_KINDS = ("penalties_missed_per_hour_usd", "penalties_late_per_hour_usd")
+    ("tier_2", "tier 2 harms"), ("vehicles_lost", "vehicles lost"), ("vehicles_lost_usd", "vehicles lost, $"),
+    ("medical_late", "medical late"), ("medical_not_delivered", "medical not delivered"),
+    ("parcels_failed", "failed parcels"),
+    ("lost_to_decisions_per_hour_usd", "lost to rejections and waiting, an hour"))
+PENALTY_KINDS = ("penalties_missed_share", "penalties_late_share")
 
 
 def _money_html(gs: list[dict[str, Any]], many_ops: bool, many_variants: bool, scales: bool) -> str:
-    """Net value with the harms straight after it, then what decisions cost the schedule, the
-    vehicles lost and the net margin: harm is not priced, so money alone would rank sending
-    everything first. Rows keep the arms' order; nothing is sorted by money."""
-    if not any(g["net_value_per_hour_usd"]["mean"] is not None for g in gs):
+    """The value due captured and the penalties apart, the net under three penalty lists, with the
+    harms straight after: harm is not priced, so money alone would rank sending everything first.
+    Rows keep the arms' order; nothing is sorted by money."""
+    if not any(g["net_share_central"]["mean"] is not None for g in gs):
         return ""
+    short = any(g.get("short_run") for g in gs)
     logged = [g for g in gs if (g["commitments_logged"]["mean"] or 0) > 0]
-    cols = [(k, h) for k, h in MONEY if logged or k not in PENALTY_KINDS]
+    cols = [(_k(k, short), _head(h, short)) for k, h in MONEY if logged or k not in PENALTY_KINDS]
     rows = [[_e(_size(g, scales)), _e(_who(g, many_ops, many_variants)), _e(g["runs"])] + [_cell(g, k) for k, _ in cols]
             for g in gs]
     note = ("" if logged else " No run here logged commitments (a run from before prices 2026-12-05 carries none), so "
-                              "its penalties are 0 and its net value is its value earned.")
-    return ("<h3>Money, with the harm beside it</h3>"
-            "<p class='muted'>Net value is value earned less the penalties the parcels' commitments charged (missed, or "
-            "late by the minute). Harm is counted and never priced, so a column of money alone would put the arm that "
-            "sends everything first: the harms follow net value in each row, and every money figure is read against "
-            "them. \"Lost to rejections and waiting\" is the value and penalties the measures charge to a person's "
-            "rejections and to waiting for a person; \"while a stop held its hub\" is the schedule its hub lost while a "
-            "ground stop was in force, some of which the weather that prompted the stop would have cost anyway, so it "
-            "is not added to the first. What a rejection or a stop avoided cannot be seen in the run that made it (it "
-            "needs the truth check, not built). Vehicles lost are those whose battery ran empty in the air, priced at "
-            f"replacement and retrieval.{note} Means over seeds, the range under each.</p>"
+                              "its penalties are 0 and its net is its value earned.")
+    return ("<h3>Value, penalties and harm</h3>"
+            "<p class='muted'>The penalties are what the parcels' commitments charged (missed, or late by the minute), "
+            "a share of the same value due and never inside the schedule. Most are judgements (sim/prices.toml marks "
+            "which), so the net of the value due is given with the penalty list halved, as set and doubled, from the "
+            "same logs. Harm is counted and never priced, so a column of money alone would put the arm that sends "
+            "everything first: the harms follow in each row, and every money figure is read against them. A vehicle "
+            "lost is tier 2 harm and is also priced at replacement and retrieval; an emergency medical parcel late or "
+            "not delivered is service harm and also charged its penalty: the same event in two columns, said here so "
+            "it is not added twice. \"Lost to rejections and waiting\" is the value and penalties the measures charge "
+            "to a person's rejections and to waiting for a person; what a rejection or a stop avoided cannot be seen in "
+            f"the run that made it (it needs the truth check, not built).{note} Means over seeds, the range under "
+            "each.</p>"
             + _table(["size", "arm", "runs", *(h for _, h in cols)], rows, 2))
 
 
 def _scenario_table(gs: list[dict[str, Any]], many_ops: bool, many_variants: bool, scales: bool) -> str:
+    short = any(g.get("short_run") for g in gs)
+    keys = [_k(k, short) for k in TABLE_COLS]
     rows = []
     for g in gs:
         rows.append([_e(_size(g, scales)), _e(_who(g, many_ops, many_variants)), _e(g["runs"])]
-                    + [_cell(g, k) for k in TABLE_COLS])
+                    + [_cell(g, k) for k in keys])
     return ("<h3>Throughput, risk and the person's load, by size</h3>"
-            + _table(["size", "arm", "runs", *TABLE_HEAD], rows, 2)
+            + _table(["size", "arm", "runs", *(_head(h, short) for h in TABLE_HEAD)], rows, 2)
             + "<p class='muted'>Means over seeds, the range under each. Recall is over the important calls the run "
-              "made; with no officer every item reaches the person, so it is 1 by construction.</p>")
+              "made, scored the same way with an officer and without: a call reached the person only with time left to "
+              "act and a look by the person, so the person alone can miss what they never got to.</p>")
 
 
 def _charts(gs: list[dict[str, Any]], pr: list[dict[str, Any]], many_ops: bool, many_variants: bool) -> str:
+    short = any(g.get("short_run") for g in gs)
     arms = []
     for g in gs:
         w = _who(g, many_ops, many_variants)
@@ -803,7 +983,8 @@ def _charts(gs: list[dict[str, Any]], pr: list[dict[str, Any]], many_ops: bool, 
         if w not in top or (r["vehicles"] or 0) > (top[w]["vehicles"] or 0):
             top[w] = r
     figs = []
-    for k, companion in CHARTS:
+    for k0, companion0 in CHARTS:
+        k, companion = _k(k0, short), (_k(companion0, short) if companion0 else None)
         lab, _, d, kind = FIELD[k]
         lines: dict[str, list[tuple[float, float]]] = {}
         spread: dict[str, list[tuple[float, float, float]]] = {}
@@ -832,22 +1013,31 @@ def _charts(gs: list[dict[str, Any]], pr: list[dict[str, Any]], many_ops: bool, 
 
 
 def _misses(s: str, runs: list[dict[str, Any]], many_ops: bool, many_variants: bool, scales: bool) -> str:
-    items = []
+    items, denom = [], []
     for r in sorted(runs, key=lambda r: (r["arm"], r["scale"] or 0, r["sites"], r["seed"] or 0)):
         if r["scenario"] != s:
             continue
         g = {"officer": r["officer"], "operator_arm": r["operator_arm"], "variant": r["variant"], "sites": r["sites"],
              "scale": r["scale"]}
+        calls, missed = r["values"].get("important_calls"), r["values"].get("misses")
+        if calls is not None:
+            denom.append(f"{_who(g, many_ops, many_variants)}, {_size(g, scales)}, seed {r['seed']}: "
+                         f"{_fmt(missed or 0, 0, 'num')} of {_fmt(calls, 0, 'num')} calls missed"
+                         + (f", {_fmt(r['values'].get('missed_with_officer'), 0, 'num')} of them while with the officer"
+                            if r["values"].get("missed_with_officer") else ""))
         for x in r["misses"]:
             why = x.get("reserved") or ", ".join(x.get("harm_followed") or []) or "-"
             items.append(f"{_who(g, many_ops, many_variants)}, {_size(g, scales)}, seed {r['seed']}: {x.get('item')} "
                          f"({x.get('kind')}{'; ' + ', '.join(x.get('codes') or []) if x.get('codes') else ''}) at "
-                         f"{x.get('t_s')} s, the officer's verdict {x.get('officer')}; important because {why}; its "
-                         f"note: {(x.get('note') or '-')[:300]}")
+                         f"{x.get('t_s')} s, the officer's verdict {x.get('officer')}"
+                         + ("; ended while with the officer" if x.get("missed_with_officer") else "")
+                         + f"; important because {why}; its note: {(x.get('note') or '-')[:300]}")
+    head = "<h3>Important calls that did not reach the person</h3>"
+    if denom:
+        head += "<p class='muted'>" + _e("; ".join(denom)) + ".</p>"
     if not items:
-        return "<h3>Important calls that did not reach the person</h3><p>None.</p>"
-    return ("<h3>Important calls that did not reach the person</h3><ul>" + "".join(f"<li>{_e(x)}</li>" for x in items)
-            + "</ul>")
+        return head + "<p>None.</p>"
+    return head + "<ul>" + "".join(f"<li>{_e(x)}</li>" for x in items) + "</ul>"
 
 
 def _cost(groups: list[dict[str, Any]], many_ops: bool, many_variants: bool, scales: bool) -> str:
@@ -855,62 +1045,87 @@ def _cost(groups: list[dict[str, Any]], many_ops: bool, many_variants: bool, sca
     for g in groups:
         if g["officer"] == "none":
             continue
+        short = bool(g.get("short_run"))
         model, op = g["officer_usd_per_hour"]["mean"], g["operator_usd_per_hour"]["mean"]
-        share = f"{100.0 * model / op:.0f}%" if model is not None and op else "-"
-        alone = next((a for a in groups if a["scenario"] == g["scenario"] and a["variant"] == g["variant"]
-                      and a["operator_arm"] == g["operator_arm"] and a["officer"] == "none"
-                      and (a["scale"], a["sites"]) == (g["scale"], g["sites"])), None)
+        share = f"{100.0 * model / op:.0f}%" if model is not None and op and not short else "-"
         rows.append([_e(g["scenario"]), _e(_size(g, scales)), _e(_who(g, many_ops, many_variants)),
-                     _cell(g, "officer_wakes_per_hour"), _cell(g, "officer_usd_per_hour"), _cell(g, "operator_usd_per_hour"),
-                     _e(share), _cell(g, "margin_per_run_hour_usd"),
-                     "-" if alone is None else _cell(alone, "margin_per_run_hour_usd"),
-                     _cell(g, "net_margin_per_run_hour_usd"),
-                     "-" if alone is None else _cell(alone, "net_margin_per_run_hour_usd")])
+                     _cell(g, _k("officer_wakes_per_hour", short)), _cell(g, _k("officer_usd_per_hour", short)),
+                     _cell(g, "operator_usd_per_hour"), _e(share)])
     if not rows:
         return ""
     return ("<h2>What the officer cost</h2><p>The officer's model spend is the CLI's own estimate of a run's model "
-            "cost (a subscription is not billed by it), never added to the operating cost. The operator's cost and the "
-            "margin are from the notional cost list (sim/costs.toml): the operator's loaded wage for the hour, and value "
-            "earned less every operating cost the list counts. The scripted officer calls no model.</p>"
+            "cost (a subscription is not billed by it), never added to the operating cost. The operator's cost is the "
+            "loaded wage for an hour from the notional cost list (sim/costs.toml). The scripted officer calls no model. "
+            "In a run with less than an hour of orders the officer's figures are the run's totals and no share is "
+            "given.</p>"
             + _table(["scenario", "size", "arm", "officer wakes an hour", "model $ an hour", "operator $ an hour",
-                    "model of operator", "margin an hour", "margin an hour, the person alone", "net margin an hour",
-                    "net margin an hour, the person alone"], rows, 3)
-            + "<p class='muted'>The net margin also takes off the commitments' penalties; neither margin prices "
-              "harm.</p>")
+                      "model of operator"], rows, 3)
+            + "<p class='muted'>No margin is shown: the cost list leaves out crews beyond the one person, insurance and "
+              "leases, so a margin from it is no operator's. It stays in each run's measures with that caveat.</p>")
 
 
-def _limits(runs: list[dict[str, Any]], ops: list[str]) -> str:
+def _limits(runs: list[dict[str, Any]], ops: list[str], groups: list[dict[str, Any]] = ()) -> str:
     rules = sorted({str(r["meta"]["rules_version"]) for r in runs})
     seeds = sorted({r["seed"] for r in runs if r["seed"] is not None})
     tables = sorted({f"{r['meta']['operator_table']} ({r['meta']['operator_table_sha256']})" for r in runs
                      if r["meta"]["operator_table"]})
     handling = sorted({r["meta"]["handling_s"] for r in runs if isinstance(r["meta"]["handling_s"], (int, float))})
     models = sorted({str(r["meta"]["officer_model"]) for r in runs if r["officer"] in ("ai", "ai-items")})
+    comp = sorted({c for r in runs for c in r.get("compression") or []})
+    ratios = sorted({_num(g["vehicles_per_operator"]["mean"]) for g in groups
+                     if _num(g["vehicles_per_operator"]["mean"]) is not None})
+    past = [x for x in ratios if x > 43]
+    follows = [o for o in ops if o.endswith("-follows")]
     items = [
         f"<b>The person is a script, not a human.</b> In every arm the decisions are taken by {', '.join(_e(o) for o in ops)}"
         + (f" (the rule table {', '.join(_e(t) for t in tables)})" if tables else "")
         + (f", which spends {', '.join(f'{h:g}' for h in handling)} s on each decision" if handling else "")
-        + ", reads each card's facts, applies fixed rules and adopts a recommended play at once. It does not tire, skim "
-          "or miss a card. So the page shows the load that reaches a person and what the decisions are worth; it does "
-          "not show how a person bears that load, and no number here is evidence about people.",
-        "<b>Everything is simulated</b>: the vehicles, their links and navigation, other traffic, the weather, the "
-        "demand. The tide, current and wind come from real archives of the place; nothing is connected to anything real.",
-        f"<b>Few seeds.</b> Each size and arm ran on seeds {', '.join(str(s) for s in seeds)}; the range over seeds is "
-        "shown, and a difference inside it is not a finding.",
+        + ", reads each card's facts and applies fixed rules. It does not tire, skim or miss a card. So the page shows "
+          "the load that reaches a person and what the decisions are worth; it does not show how a person bears that "
+          "load, and no number here is evidence about people.",
+        "<b>What the script does with the officer's advice, and so what an arm is.</b> The careful script ignores the "
+        "officer's advice on each card (it decides every held order by its own rules) but adopts at once a play the "
+        "officer recommends, such as a ground stop. So \"careful with an officer\" measures the officer's routing and "
+        "its plays, not a person weighing its advice"
+        + (f"; {', '.join(_e(o) for o in follows)} follows the officer's advice on each card." if follows else
+           "; no arm here follows the advice on each card.")
+        + " An arm is named by what its script does, never by what a person would.",
+        "<b>Comparisons are inside a simulator.</b> Everything is simulated: the vehicles, their links and navigation, "
+        "other traffic, the weather, the demand. The tide, current and wind come from real archives of the place; "
+        "nothing is connected to anything real. A difference between arms is a difference in this model of a fleet, "
+        "to be checked against an operation before it is believed of one.",
+        "<b>Ratios past published practice.</b> No regulator publishes a ratio above about 1:20 vehicles a person, and "
+        "the largest operation found runs at most about 1:43 on a fleet basis (docs/design/evaluation.md). "
+        + (f"Results here at {', '.join(f'1:{x:,.0f}' for x in past)} are beyond any published practice and "
+           "exploratory." if past else "No ratio here is beyond 1:43."),
+        f"<b>Few seeds.</b> Each size and arm ran on seeds {', '.join(str(s) for s in seeds)}; a group's figures are over "
+        "the seeds every arm of its size completed, the range over seeds is shown, and a difference inside it is not a "
+        "finding. With fewer than five pairs no interval is given and each pair is shown.",
         "<b>Costs and prices are notional</b> (sim/prices.toml, sim/costs.toml), set to be plausible for last-mile "
         "drone delivery; they compare configurations and forecast no real operation.",
         "<b>Harm is not priced, and the penalties are partly judgements.</b> A harm is counted (tier 1 and 2 beside "
         "every money figure), never turned into dollars, so on net value alone the arm that approves everything would "
-        "lead: no arm here is ranked on money alone. The commitments' penalties (a miss, lateness by the minute) and a "
-        "lost vehicle's replacement are set in sim/prices.toml and sim/costs.toml, which mark each figure that no "
-        "source gives as a judgement; most of the penalties are.",
+        "lead: no arm here is ranked on money. The commitments' penalties, some rate figures and a lost vehicle's "
+        "replacement are set in sim/prices.toml and sim/costs.toml, which mark each figure no source gives as a "
+        "judgement; most of the penalties are, so the net is shown with the list halved, as set and doubled.",
+        "<b>Rare faults are compressed.</b> A fault that is rare in service is drawn far more often here so a run of an "
+        "hour meets it"
+        + (": " + "; ".join(_e(c) for c in comp) + "." if comp else
+           " (no run here names a compression factor; see each scenario's disruption regime).")
+        + " A rate of trouble here is not a rate in service.",
+        "<b>The officer prompt was tuned on seeds 11 to 13.</b> An evaluation of the AI officer runs on held-out seeds "
+        "(21 to 30 in batches/officer-measure-ai.toml); a run on a tuning seed is flagged at the top of the page.",
+        "<b>Decision losses leak.</b> The precedence charges each parcel to one cause, so some of what waiting for a "
+        "person or a decision cost is charged to another cause and some charged to it was shared; the range from "
+        "\"at least\" to \"at most\" in each schedule table is the honest figure, the charged one a point inside it.",
         f"<b>Rules version {', '.join(rules)}.</b> The rules engine and the policy decide what is held for the person; a "
         "different rules version or policy changes every figure here.",
         "<b>The officers.</b> The scripted officer is a deterministic stand-in that reads nothing: it settles every "
         "notice the policy lets it settle, escalates every held order, and recommends a ground stop for any weather "
         "pattern. The AI officer is a language model"
         + (f" ({', '.join(_e(m) for m in models)})" if models else "")
-        + " reading the same tools a live officer reads, with its thinking time charged to the simulated clock.",
+        + " reading the same tools a live officer reads, with its time charged to the simulated clock by the tokens it "
+          "used, not by how fast the machine answered.",
         "<b>Growing by sites</b> copies the scenario's drone hubs, each copy with the fleet and demand of the hub it "
         "copies, at its own place; the scenario's events, other traffic, boats and cars stay as written, so a larger "
         "fleet meets the same events at more hubs at once.",
@@ -918,18 +1133,22 @@ def _limits(runs: list[dict[str, Any]], ops: list[str]) -> str:
     return "<h2>What this does and does not show</h2><ul>" + "".join(f"<li>{x}</li>" for x in items) + "</ul>"
 
 
-def _meta(runs: list[dict[str, Any]], batch: dict[str, Any] | None, excluded: list[dict[str, Any]] = ()) -> str:
+def _meta(runs: list[dict[str, Any]], batch: dict[str, Any] | None, excluded: list[dict[str, Any]] = (),
+          dropped: list[dict[str, Any]] = ()) -> str:
     def distinct(k: str) -> str:
         return ", ".join(sorted({str(r["meta"][k]) for r in runs if r["meta"][k] not in (None, "")})) or "-"
     budgets = sorted({f"{r['sites']} sites: {r['meta']['officer_budgets'].get('max_wakes_per_hour')} an hour, "
                       f"{r['meta']['officer_budgets'].get('max_wakes')} a run"
                       for r in runs if r["officer"] != "none" and r["meta"]["officer_budgets"]})
+    windows = sorted({f"orders to {r['orders_until_s']:g} s, drain {r['drain_s']:g} s" for r in runs
+                      if isinstance(r.get("orders_until_s"), (int, float)) and isinstance(r.get("drain_s"), (int, float))})
     rows = [("measures", f"eval.measure {VERSION}"), ("rules versions", distinct("rules_version")),
             ("policy (sha256)", distinct("policy_sha256")), ("cost list", distinct("cost_list")),
             ("price list", distinct("price_list")), ("git commits", distinct("git")),
             ("headless binaries (sha256)", distinct("binary_sha256")), ("officer models", distinct("officer_model")),
             ("officer wake budgets", "; ".join(budgets) or "-"),
-            ("run lengths, s", distinct("end_s"))]
+            ("run lengths, s", distinct("end_s")),
+            ("order window and drain", "; ".join(windows) or "none recorded: scored to the end only")]
     cfg = (batch or {}).get("config") or {}
     if cfg:
         rows.append(("batch", ", ".join(f"{k} {json.dumps(cfg.get(k))}" for k in
@@ -940,10 +1159,16 @@ def _meta(runs: list[dict[str, Any]], batch: dict[str, Any] | None, excluded: li
                                         f"python -m eval.measure expert {cfg.get('out', '<batch dir>')} --html expert.html "
                                         "(a run already done is kept; --force runs it again)"))
     left_out = ""
-    if excluded:
-        left_out = ("<h3>Runs left out</h3><p>These runs did not finish, so no figure on this page includes them: "
-                    + "; ".join(_e(f"{x['scenario']} {x['arm']} seed {x['seed']}, {x['sites']} sites: {x['error']}")
-                                for x in excluded) + ".</p>")
+    if excluded or dropped:
+        left_out = ("<h3>Runs left out</h3>"
+                    + ("<p>These runs did not finish, or their officer went off watch before the end, so no figure on "
+                       "this page includes them: "
+                       + "; ".join(_e(f"{x['scenario']} {x['arm']} seed {x['seed']}, {x['sites']} sites: {x['error']}")
+                                   for x in excluded) + ".</p>" if excluded else "")
+                    + ("<p>So that every arm of a size is averaged over the same seeds, these seeds were dropped: "
+                       + "; ".join(_e(f"{x['scenario']} {x['variant']} {x['sites']} sites, {x['arm']}: seeds "
+                                      f"{', '.join(str(s) for s in x['seeds'])} (kept {', '.join(str(s) for s in x['kept'])})")
+                                   for x in dropped) + ".</p>" if dropped else ""))
     return ("<h2>Runs and how to repeat them</h2>" + _table(["", ""], [[_e(a), _e(b)] for a, b in rows], 2) + left_out
             + "<h3>Every run</h3>" + _table(["scenario", "size", "arm", "seed", "vehicles", "rules", "log directory"],
                                           [[_e(r["scenario"]), _e(size_label(r["scale"], r["sites"])), _e(r["arm"]),
@@ -954,30 +1179,45 @@ def _meta(runs: list[dict[str, Any]], batch: dict[str, Any] | None, excluded: li
 
 
 def text_expert(data: dict[str, Any]) -> str:
-    """The page's table, as text (what the command prints)."""
+    """The page's tables, as text (what the command prints)."""
     from .report import table
 
     lines = [f"FleetMesh expert report ({data['version']}): {len(data['runs'])} runs", NOT_EVIDENCE]
+    for x in data.get("excluded") or []:
+        lines.append(f"!! left out: {x['scenario']} {x['arm']} seed {x['seed']}, {x['sites']} sites: {x['error']}")
+    for x in data.get("seeds_dropped") or []:
+        lines.append(f"!! {x['scenario']} {x['variant']} {x['sites']} sites, {x['arm']}: seeds {x['seeds']} dropped "
+                     f"(kept {x['kept']}, those every arm completed)")
     for s in sorted({g["scenario"] for g in data["groups"]}):
+        gs = [g for g in data["groups"] if g["scenario"] == s]
+        short = any(g.get("short_run") for g in gs)
         lines.append("")
+        if short:
+            lines.append(f"SCENARIO {s}: less than an hour of orders, so totals in the run, never an hour's")
         order = (data.get("causes") or {}).get("causes_in_order") or []
-        short = (data.get("causes") or {}).get("short") or {}
+        names = (data.get("causes") or {}).get("short") or {}
+        sk = _k("schedule_per_hour_usd", short)
         if order:
-            lines.append(f"SCENARIO {s}: where the schedule went (share of the schedule, means over seeds)")
-            lines += table(["size", "arm", "runs", "schedule/h", "captured", *(short.get(c, c) for c in order),
-                            "person+decision", "contested"],
+            lines.append(f"SCENARIO {s}: where the schedule went (share of the value due, means over seeds)")
+            lines += table(["size", "arm", "runs", "schedule" + (" (run)" if short else "/h"), "captured",
+                            *(names.get(c, c) for c in order), "person+decision+stop (least/charged/most)",
+                            "stops", "contested", "penalties (own line)"],
                            [[f"{g['sites']} sites x{g['scale']}", g["arm"], g["runs"],
-                             _fmt(g["schedule_per_hour_usd"]["mean"], 0, "usd"), _pct(g["captured_share"]["mean"])]
+                             _fmt(g[sk]["mean"], 0, "usd"), _pct(g["captured_share"]["mean"])]
                             + [_pct(g["shortfall"].get(c, {}).get("mean")) for c in order]
-                            + [_pct(g["decision_part_share"]["mean"]), _pct(g["contested_share"]["mean"])]
-                            for g in data["groups"] if g["scenario"] == s], left=(0, 1))
+                            + [f"{_pct(g['oversight_part_sole_share']['mean'])}/{_pct(g['oversight_part_share']['mean'])}/"
+                               f"{_pct(g['oversight_part_present_share']['mean'])}",
+                               _fmt(g["ground_stops"]["mean"], 1, "num"), _pct(g["contested_share"]["mean"]),
+                               _pct(g["penalties_share"]["mean"])]
+                            for g in gs], left=(0, 1))
             lines.append("")
         lines.append(f"SCENARIO {s} (means over seeds)")
+        keys = [_k(k, short) for k in TABLE_COLS]
         rows = []
-        for g in [g for g in data["groups"] if g["scenario"] == s]:
+        for g in gs:
             rows.append([f"{g['sites']} sites x{g['scale']}", g["arm"], g["runs"]]
-                        + [_fmt(g[k]["mean"], FIELD[k][2], FIELD[k][3]) for k in TABLE_COLS])
-        lines += table(["size", "arm", "runs", *TABLE_HEAD], rows, left=(0, 1))
+                        + [_fmt(g[k]["mean"], FIELD[k][2], FIELD[k][3]) for k in keys])
+        lines += table(["size", "arm", "runs", *(_head(h, short) for h in TABLE_HEAD)], rows, left=(0, 1))
         pr = [r for r in data.get("paired") or [] if r["scenario"] == s]
         if pr:
             lines.append("")

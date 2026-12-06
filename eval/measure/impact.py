@@ -115,18 +115,35 @@ def _impact(m: Model, i: Item, outcomes: dict[str, dict[str, Any]], d: dict[str,
     }
 
 
-def score_reference(m: Model, reference: list[dict[str, Any]], names: dict[str, str]) -> dict[str, Any]:
+def _one_score(scores: list[str]) -> str:
+    """A reference item's one score from its matches' (measure-10: an item scores once, however
+    many records it matched): agree or disagree when every answered match did, `mixed` when they
+    split, else unanswered, else open."""
+    ans = [s for s in scores if s in ("agree", "disagree")]
+    if ans:
+        return ans[0] if len(set(ans)) == 1 else "mixed"
+    if "unanswered" in scores:
+        return "unanswered"
+    return "not applicable" if scores and all(s == "not applicable" for s in scores) else "open"
+
+
+def score_reference(m: Model, reference: list[dict[str, Any]], names: dict[str, str],
+                    officer_on: bool | None = None) -> dict[str, Any]:
     """Each reference item matched by kind, reason code and uid within [at_s, at_s + window_s]
     (and, when the item names them, `only`: the reason is its only code; `without`: none of these
-    codes; `priority`, `mass_kg`, `distance_km` = [lo, hi]: its job's);
-    the decision scored against `reference`. An item with `alert` instead of `kind` matches an
-    issue alert of that kind (and uid), or an alert the log knows only from its routing (a lost
-    link, a left task: with an officer on watch), and `reference = "person"` scores whether it
-    reached the person: agree when it did, disagree when the officer settled it without them;
-    `reference = "officer"`, the other way round. An item the log never produced is a missed
-    scenario step, not an error (scenarios.md section 6)."""
+    codes; `priority`, `mass_kg`, `distance_km` = [lo, hi]: its job's); each match scored against
+    `reference` by the response it got: the person's approval or rejection where there is one,
+    else the officer's turning it down (a rejection), else unanswered (expired, gone on). An item
+    with `alert` instead of `kind` matches an issue alert of that kind (and uid), or an alert the log
+    knows only from its routing; it is about routing (`reference = "person"`: it should reach the
+    person; `"officer"`: the officer should settle it), so on a run with no officer it is not
+    applicable. Each reference item scores once (`_one_score`), however many records it matched,
+    and the totals count items. An item the log never produced is a missed scenario step, not an
+    error (scenarios.md section 6)."""
     if not reference:
         return {"items": [], "note": "the scenario has no reference.toml items"}
+    if officer_on is None:
+        officer_on = m.officer_seen
     held = [i for i in m.items if i.cls == "held"]
     out = []
     for ref in reference:
@@ -167,30 +184,53 @@ def score_reference(m: Model, reference: list[dict[str, Any]], names: dict[str, 
         for i in hits:
             a = i.outcome
             if match.get("alert"):
-                # an alert asks no answer: what is scored is whether it reached the person
+                # an alert asks no answer: what is scored is where it went, which only an officer decides
                 reached = i.reached_s is not None
                 a = "reached" if reached else (i.officer or "open")
                 settled = i.officer in ("handled", "turned_down")
-                s = ("agree" if reached else "disagree" if settled else "open") if ref.get("reference") == "person" \
-                    else ("agree" if settled else "disagree" if reached else "open") if ref.get("reference") == "officer" \
-                    else "open"
+                if not officer_on:
+                    s = "not applicable"
+                elif ref.get("reference") == "person":
+                    s = "agree" if reached else "disagree" if settled else "open"
+                elif ref.get("reference") == "officer":
+                    s = "agree" if settled else "disagree" if reached else "open"
+                else:
+                    s = "open"
                 scored.append({"item": i.key, "t_s": i.t_s, "action": a, "score": s, "reached_person": reached})
                 continue
+            by = None
             if a in ("approve", "reject"):
-                s = "agree" if a == ref.get("reference") else "disagree"
+                s, by = ("agree" if a == ref.get("reference") else "disagree"), "the person"
+            elif i.officer == "turned_down":
+                # the officer's response where the person had none: a turn-down is a rejection
+                a, by = "reject", "the officer"
+                s = "agree" if ref.get("reference") == "reject" else "disagree"
             elif a in ("expired", "went_on"):
                 s = "unanswered"
             else:
                 s = a or "open"
-            scored.append({"item": i.key, "t_s": i.t_s, "action": a, "score": s, "reached_person": i.reached_s is not None})
+            scored.append({"item": i.key, "t_s": i.t_s, "action": a, "by": by, "score": s,
+                           "reached_person": i.reached_s is not None})
+        one = _one_score([s["score"] for s in scored]) if scored else None
         out.append({"id": ref.get("id"), "match": match, "reference": ref.get("reference"), "window": [at, at + win],
                     "plant": ref.get("plant"), "class": ref.get("class"), "note": ref.get("note"),
-                    "status": "missed scenario step" if not hits else "produced", "matches": scored,
-                    "agree": sum(1 for s in scored if s["score"] == "agree"),
-                    "disagree": sum(1 for s in scored if s["score"] == "disagree"),
-                    "unanswered": sum(1 for s in scored if s["score"] == "unanswered")})
+                    "status": "missed scenario step" if not hits else "produced", "matches": scored[:20],
+                    "matched": len(scored), "score": one,
+                    "matches_agree": sum(1 for s in scored if s["score"] == "agree"),
+                    "matches_disagree": sum(1 for s in scored if s["score"] == "disagree"),
+                    "matches_unanswered": sum(1 for s in scored if s["score"] == "unanswered"),
+                    # the item's one score, as a count (each item once)
+                    "agree": int(one == "agree"), "disagree": int(one == "disagree"),
+                    "unanswered": int(one == "unanswered")})
+    scored_items = [r for r in out if r["status"] == "produced" and r["score"] != "not applicable"]
     return {"items": out,
+            "unit": "a reference item, once however many records it matched (measure-10)",
             "agree": sum(r["agree"] for r in out), "disagree": sum(r["disagree"] for r in out),
+            "mixed": sum(1 for r in out if r["score"] == "mixed"),
             "unanswered": sum(r["unanswered"] for r in out),
-            "produced": sum(1 for r in out if r["status"] == "produced"),
+            "not_applicable": sum(1 for r in out if r["score"] == "not applicable"),
+            # items scored: produced, and applicable to the run (the denominator of agree)
+            "scored": len(scored_items),
+            "produced": len(scored_items),
+            "produced_any": sum(1 for r in out if r["status"] == "produced"),
             "missed_scenario_steps": sum(1 for r in out if r["status"] != "produced")}

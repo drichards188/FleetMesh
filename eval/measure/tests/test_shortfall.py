@@ -133,7 +133,7 @@ def test_the_shipped_table_charges_the_injected_faults_from_their_own_records(tm
     assert charged["p-8"] == ("link_loss", "radio")
 
 
-def test_a_commitment_penalty_is_a_cause_of_its_own_and_the_whole_still_adds_up(tmp_path):
+def test_the_penalties_are_on_their_own_line_and_the_schedule_is_the_value_due(tmp_path):
     connection = {"name": "connection", "cut_off": True, "late_usd_per_min": 0.0, "late_cap_usd": 0.0,
                   "miss_usd": 15.0, "miss_after_s": None}
 
@@ -146,10 +146,58 @@ def test_a_commitment_penalty_is_a_cause_of_its_own_and_the_whole_still_adds_up(
     m = compute(run(tmp_path, missed), write=False)
     s = m["shortfall"]
     assert m["value"]["penalties_usd"] == pytest.approx(15.0)
-    assert s["schedule_usd"] == pytest.approx(75.0 + 6.0 + 15.0), "the jobs due, and the penalty on top"
-    pen = s["by_cause"]["penalty"]
-    assert pen["usd"] == pytest.approx(15.0) and pen["by_detail"] == {"a commitment missed": 15.0}
+    # measure-10: the schedule is the value due alone, the same for every arm; the penalty is beside it
+    assert s["schedule_usd"] == pytest.approx(75.0 + 6.0), "the jobs due, no penalty inside"
+    assert "penalty" not in s["by_cause"]
+    pen = s["penalties"]
+    assert pen["usd"] == pytest.approx(15.0) and pen["share_of_value_due"] == pytest.approx(round(15.0 / 81.0, 4))
+    assert pen["by_kind_usd"] == {"a commitment missed": 15.0}
+    sens = pen["sensitivity"]
+    assert [sens[k]["penalties_usd"] for k in ("low", "central", "high")] == pytest.approx([7.5, 15.0, 30.0])
+    assert sens["high"]["net_usd"] == pytest.approx(s["value_earned_of_due_usd"] - 30.0)
     assert s["penalties_by_parcel_cause_usd"] == {"person": 15.0}
     assert s["decision_attributable"]["penalties_usd"] == pytest.approx(15.0)
     assert s["by_cause"]["person"]["usd"] == pytest.approx(8.0 + 7.0 + 6.0), "its price is the person's as before"
+    assert s["check"]["difference_usd"] == pytest.approx(0.0, abs=0.01)
+
+
+def test_the_part_an_officer_is_compared_on_has_its_stops_beside_it(tmp_path):
+    import json
+
+    def stop(log):
+        # the officer recommends a ground stop at the hub, the person adopts it, it voids an order
+        log.add(395, "agent.action", agent="agent-watch", action="play.recommended",
+                detail=json.dumps({"incident": "weather@hub-a", "hub": "hub-a", "kind": "ground_stop"}))
+        log.add(400, "play.adopted", play={"id": 1, "kind": "ground_stop", "hub": "hub-a", "by": "op-script"})
+        log.job(390, "p-30", price=12.0)
+        log.intent(391, 30, "deliver", parcel="p-30")
+        log.state(401, 30, "withdraw", "voided", "withdrawn by agent dispatcher: play 1 by op-script: a ground stop at hub-a")
+        log.failed(402, "p-30", "voided", 30)
+        log.add(1000, "play.ended", play=1)
+    s = compute(run(tmp_path, stop), write=False)["shortfall"]
+    gs = s["ground_stops"]
+    assert (gs["count"], gs["minutes"], gs["recommended_by_officer"]) == (1, 10.0, 1)
+    (one,) = gs["stops"]
+    assert (one["adopted_by"], one["recommended_by"], one["charged_usd"]) == ("op-script", "agent-watch", 12.0)
+    part = s["oversight_part"]
+    assert part["causes"] == ["person", "decision", "stop"] and part["by_cause_usd"]["stop"] == pytest.approx(12.0)
+    assert part["usd"] == pytest.approx(sum(part["by_cause_usd"].values()))
+    assert part["sole_usd"] <= part["usd"] <= part["present_usd"]
+    assert s["decision_attributable"]["usd"] == pytest.approx(part["usd"] - 12.0), "the stop apart from the rest"
+
+
+def test_a_drained_run_scores_every_order_of_its_window(tmp_path):
+    import json
+
+    def late_order(log):
+        # ordered inside the window, due after it: in the schedule of a drained run
+        log.job(500, "p-20", price=9.0)
+    d = run(tmp_path / "d", late_order)
+    rj = json.loads((d / "run.json").read_text())
+    (d / "run.json").write_text(json.dumps({**rj, "orders_until_s": 600.0, "drain_s": 3600.0}))
+    s = compute(d, write=False)["shortfall"]
+    assert s["scored"]["how"] == "order window and drain" and s["scored"]["to_end_only"] is False
+    assert "p-20" in {p["parcel"] for p in s["parcels"]}, "due after the end, and still scored"
+    old = compute(run(tmp_path / "o", late_order), write=False)
+    assert old["shortfall"]["scored"]["to_end_only"] is True and old["header"]["scored_to_end_only"] is True
     assert s["check"]["difference_usd"] == pytest.approx(0.0, abs=0.01)

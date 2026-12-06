@@ -171,7 +171,7 @@ def _refused(run: dict[str, Any], model_calls: list[dict[str, Any]] | None) -> d
 
 def compute_triage(m: Model, run: dict[str, Any], officer_log: list[dict[str, Any]] | None,
                    model_calls: list[dict[str, Any]] | None) -> dict[str, Any]:
-    hours = m.end_s / 3600.0
+    hours = 0.0 if m.short else m.rate_s / 3600.0
     present = bool(run.get("officer")) or m.officer_seen
     appeared = _load(m.items, hours)
     reached = _load([i for i in m.items if i.reached_s is not None], hours)

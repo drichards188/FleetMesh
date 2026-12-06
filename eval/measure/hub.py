@@ -42,7 +42,7 @@ def compute_hub(m: Model, truth: list[dict[str, Any]], places_: dict[str, list[d
     hubs = places_.get("hubs") or []
     if not truth or not hubs:
         return {"available": False, "reason": "no truth samples" if not truth else "the scenario has no hubs"}
-    hours = m.end_s / 3600.0 if m.end_s > 0 else None
+    hours = None if m.short or m.rate_s <= 0 else m.rate_s / 3600.0
     t0s = (m.t0_ms or 0) / 1000.0
     meta, airborne = judge(m, truth, platforms)
 

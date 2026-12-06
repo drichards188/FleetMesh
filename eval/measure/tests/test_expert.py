@@ -67,11 +67,16 @@ def test_the_page_leads_with_the_schedule_and_groups_by_a_disruption(tmp_path):
     assert page.index("<h3>Where the schedule went</h3>", section) < page.index("<h3>Throughput, risk", section)
     assert "<svg" in page and "lost to a decision not to send" in page
     assert "Scenario harbour-city, disruption motor-loss" in page and "What decisions can be worth here" in page
-    # money never alone: net value and the harms in one table, and the limits say harm is not priced
-    money = page[page.index("<h3>Money, with the harm beside it</h3>", section):]
+    # money never alone: the net under three penalty lists and the harms in one table; no margin
+    money = page[page.index("<h3>Value, penalties and harm</h3>", section):]
     money = money[:money.index("</table>")]
-    assert "net value an hour" in money and "tier 2 harms" in money and "tier 1 harms" in money
+    assert "penalties halved" in money and "penalties doubled" in money and "tier 2 harms" in money
+    assert "tier 1 harms" in money and "medical not delivered" in money and "margin" not in money.lower()
     assert "Harm is not priced, and the penalties are partly judgements" in page
+    for part in ("person, decision or stop: at least", "penalties (own line)", "Ratios past published practice",
+                 "Rare faults are compressed", "seeds 11 to 13", "Decision losses leak",
+                 "What the script does with the officer"):
+        assert part in page, part
 
 
 def test_a_run_that_did_not_finish_is_left_out_and_nothing_is_written_beside_the_runs(tmp_path):
@@ -108,4 +113,6 @@ def test_an_officer_is_set_against_the_person_alone_on_its_own_seeds():
     (p,) = paired([run("none", 11, 30.0), run("none", 12, 40.0), run("none", 13, 90.0), run("ai", 11, 10.0),
                    run("ai", 12, 20.0)])
     assert (p["officer"], p["seeds"], p["vehicles"]) == ("ai", [11, 12], 54.0)
-    assert p["cards_per_hour"] == {"alone": 35.0, "with": 15.0, "n": 2} and p["harms"]["with"] == 1.0
+    assert p["cards_per_hour"] == {"alone": 35.0, "with": 15.0, "n": 2, "each": [
+        {"seed": 11, "alone": 30.0, "with": 10.0}, {"seed": 12, "alone": 40.0, "with": 20.0}]}, "under five: each pair"
+    assert p["harms"]["with"] == 1.0

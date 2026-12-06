@@ -1,6 +1,6 @@
 # eval.measure: what each number means
 
-Version `measure-9`. This file defines every number `eval.measure` computes; the code and this file
+Version `measure-10`. This file defines every number `eval.measure` computes; the code and this file
 change together, and a change of definition raises the version in `eval/measure/__init__.py`.
 The design the measures come from is docs/design/evaluation.md (value, harm, the report),
 docs/design/attention-cost.md (oversight) and docs/design/watch-officer.md (the officer). Nothing
@@ -17,6 +17,48 @@ slow recovery after a disruption; recovery is toward the plan, never above it), 
 cards and a smaller worst five minutes, so the decisions made are considered). Section 2.9 splits
 what the schedule lost by cause; sections 4, 3.10 and 3.9 count the harm, the important calls and
 the load.
+
+`measure-10` (2026-12-06) answers three adversarial reviews of measure-9; every change is a
+definition a sceptic could break:
+
+- **The whole run is scored** (sections 1 and 2.9). A headless run takes orders to the scenario's
+  end (its order window) and then drains, with the person, the officer and the world running and
+  no new orders, until the last order is due (`drain_s`, by default the longest due window the
+  scenario's demand can give from sim/prices.toml; run.json records `orders_until_s`, `drain_s`
+  and where the drain came from). Every order placed in the window is in the schedule, and a
+  failure before its due time inside it. A run from before the drain is scored as before and
+  flagged `scored_to_end_only`.
+- **The schedule is the value due** (section 2.9): the same for every arm on a seed. The
+  commitments' penalties are no longer a cause inside it: they are on their own line, in dollars
+  and as a share of the value due, with the net under the penalty list halved, as set and doubled
+  (`penalties.sensitivity`).
+- **The part an officer is compared on** is waiting for a person, a decision not to send and the
+  ground stops (`oversight_part`, causes.toml), each piece kept, with the stops beside it (how
+  many, how long, the dollars charged to them, who recommended and who adopted each:
+  `ground_stops`). It and the decision part are given as a range: the least (parcels that showed
+  only those causes) and the most (parcels that showed any), the charged figure a point inside it.
+- **Paired tables** average only over the seeds every arm of a size completed and say which seeds
+  were dropped; with fewer than five pairs no interval is given and each pair is shown (section 6).
+- **Important-call recall** (section 3.10) is scored the same way with an officer and without:
+  each harm event once (harms on a vehicle within 15 minutes merged, re-raises of an item one
+  call), reached only with time left to act and a look by the person; an order released at its
+  deadline has not reached the person, a miss while with the officer is the officer's, and the
+  denominator is reported.
+- **Reference scoring** (section 5): an alert's routing is not applicable with no officer; the
+  person's own response is scored where there is one, else the officer's turn-down; one reference
+  item scores once however many records it matched.
+- **Harm from truth** (section 4): the true charge where the truth has it; every vehicle that came
+  down is a vehicle lost (tier 2, and costed under sim/costs.toml [loss]), tier 1 over people where
+  the run knows where people are; emergency medical parcels late or not delivered are service harm,
+  apart from the tiers, and still charged their penalty, which the page says.
+- **A run with less than an hour of orders** reports totals, never a rate an hour (sections 1, 6,
+  6.1). Every rate is per hour of the order window, not of the run with its drain.
+- **The officer's time** is charged by the tokens it recorded, not the wall clock (section 3.7); an
+  officer off watch before the end is flagged in the header, listed on the page and left out of
+  group means.
+- **The page for experts** (section 6.1) shows no margin (it stays in the measures with its
+  caveat), never ranks or sorts by money, leads the decision losses with their range, and says what
+  it does and does not show.
 
 `measure-9` (2026-12-05) adds the shortfall from the schedule by cause (section 2.9, `shortfall`):
 the value not captured split into causes that sum to it, each parcel charged whole to one cause
@@ -121,16 +163,31 @@ those files are read from there; `sim/platforms.toml` gives each platform's doma
   (`*_reason`, `null_reasons`, `not_counted`).
 - **Determinism.** No wall clock, no unseeded randomness: the same run directory gives the same
   `measures.json` bytes.
-- **Operator-hours** = run.json `operators` (people-equivalents on duty) x `end_s` / 3600. When
+- **The order window and the drain (measure-10).** A headless run takes orders to
+  `orders_until_s` (the scenario's `[demand] until_s`, else its `duration_s`, else `--end-s`) and
+  then runs on to `end_s` = `orders_until_s` + `drain_s` with no new orders, the person, the officer
+  and the world all running, so every order placed in the window reaches its due time inside the
+  run. `drain_s` is by default the longest time from an order to its due time the scenario's demand
+  can give (a named due time, else its class's in sim/prices.toml), rounded up to the step;
+  run.json records it and `drain_from`. The header carries `orders_until_s`, `drain_s`, `rate_s`
+  and `scored_to_end_only` (no drain recorded: a run from before, scored as measure-9 scored it).
+- **Rates are per hour of orders.** `rate_s` is `orders_until_s` for a drained run, else `end_s`;
+  every figure "an hour" divides by `rate_s` / 3600, so the drain finishes the window's orders
+  without diluting a rate. A run with less than an hour of orders (`short_run`) gives no rate at all:
+  its dollars and counts are totals for the run, and compare and the page show those instead.
+  Exposure (vehicle-hours for harm rates, the cost of the hours run) stays on the whole run.
+- **Operator-hours** = run.json `operators` (people-equivalents on duty) x `rate_s` / 3600 (null for
+  a short run; `operator_hours` in the value section keeps the hours actually run). When
   `operators` is absent, 1 is assumed and the header says so; when it is 0 (nobody on duty, as the
   runner writes for a silent arm), every per-operator-hour measure is null and the header says so. **Vehicle-hours** = the most vehicles in any truth sample (else the fleet file)
   x `end_s` / 3600: vehicles on duty, flying or not.
 - **The operator** is whoever acted as one: a person, or in a headless arm the script or model
   acting in their place. "Decisions by the operator" counts `approval.granted` and
   `approval.rejected` records with a `by`.
-- **Per run-hour.** Every figure given per operator-hour is also given per run-hour (run hours =
-  `end_s` / 3600), defined for every arm, and every table says which it shows ("op-h", "run-h"). A
-  silent baseline, with nobody on duty, lines up with the arms only per run-hour.
+- **Per run-hour.** Every figure given per operator-hour is also given per hour of orders (`rate_s`
+  / 3600; a run before the drain: `end_s` / 3600), defined for every arm, and every table says which
+  it shows ("op-h", "an hour of orders"). A silent baseline, with nobody on duty, lines up with the
+  arms only per hour of orders. Some keys keep the name `*_per_run_hour` for old readers.
 
 ## 2. Value delivered (`value`; evaluation.md section 4.5)
 
@@ -223,7 +280,7 @@ decision exposes (evaluation.md 4.5) is not added: the last mile has none beyond
 ### 2.6 Harm-side counts and what is not computed
 
 `medical_emergency_late`, `medical_emergency_failed`, `medical_emergency_open_past_due` count the
-jobs with `late_is_harm` in those states (section 4 counts them as harms). **Value lost to false
+jobs with `late_is_harm` in those states (section 4 counts them as service harm). **Value lost to false
 rejections** is null: it needs the truth check, not built.
 
 ### 2.7 Commitments: penalties and net value
@@ -294,12 +351,30 @@ time) and `failed` (its `reason`: `stage`, `ended`, `codes`, `intent`); the `pla
 `play.ended` records (a ground stop's hub and window); and this section's per-job `penalty`,
 `penalty_kind` and `penalty_by_cause`.
 
-### 2.9 The shortfall from the schedule, by cause (`shortfall`, measure-9)
+### 2.9 The shortfall from the schedule, by cause (`shortfall`, measure-9; measure-10)
 
-The **schedule** is the value of every job due by the run's end (`value_due_usd`), whatever became
-of it, plus the penalties its commitments charged (section 2.7, `penalties_usd`); the **shortfall** is the schedule less the
-value those jobs earned (`value_earned_of_due_usd`). Demand is fixed, so the schedule is the same
-for every arm on the same scenario, seed and size. It is not section 2.2's offered set, which adds
+The **schedule** is the value due (`value_due_usd`, `schedule_usd`) of every order placed in the
+run's order window (section 1), whatever became of it; the **shortfall** is the schedule less the
+value those jobs earned (`value_earned_of_due_usd`). A drained run follows every one of them to its
+due time, so a failure before its due time is inside the schedule and charged by the same rules,
+and the orders placed after the window (none, with the bridge's own end of demand) are reported
+apart (`beyond_schedule.ordered_after_window`). Demand is fixed, so the schedule is the same for
+every arm on the same scenario, seed and size. `scored` says how a run was scored: `order window
+and drain`, or `to its end only` for a run with no drain recorded (measure-9's rule: the jobs due
+by the end, so the orders of its last due window are not scored; `to_end_only` true, and the
+header's `scored_to_end_only`), and `not_due_by_end`, the value of jobs in the window not yet due
+when the run ended (0 with a drain long enough; any is charged to the fallback with that detail).
+
+The commitments' **penalties are not in the schedule** (measure-10). In measure-9 they were added to
+it and charged as a cause, so an arm that missed more commitments had a larger schedule than
+another on the same seed. They are reported on their own line, `penalties`: `usd`,
+`share_of_value_due` (over the same value due), `usd_per_hour`, `by_kind_usd`, and `sensitivity`:
+for the penalty list halved, as set and doubled (knobs `penalty_scales`), the penalties, the net of
+the schedule (earned less penalties) in dollars, as a share of the value due and an hour, from the
+same logs. Most penalties are judgements (sim/prices.toml marks which), so the net is read as that
+range. Under `to_end_only` the old shares are not comparable with a drained run's.
+
+It is not section 2.2's offered set, which adds
 the jobs delivered or failed before they were due and so grows with how fast an arm worked (in
 the officer-demo batch, by up to 8% between arms on the same seeds); `captured_share` is therefore
 not section 2.3's capture ratio. What happened beyond the schedule is reported apart
@@ -323,18 +398,16 @@ The causes, in **precedence order** (the table's `order`):
 | `person`: waiting for a person | a hold that expired unanswered or was withdrawn unanswered (`held in the inbox too long`), a vehicle sent home for a fresh pack while its delivery was held, a drop zone waiting for approval, and the time a held order waited for its answer (with the officer, then the person) when material |
 | `conditions` | refused or held by a rule nobody could approve away: wind, visibility and rain, water (current, tide, depth), airspace, other traffic, link coverage, navigation, a drop zone not clear or not fit |
 | `capacity` | our own limits: waiting for a free vehicle, the hub's sequencing and our own spacing (`SEP_HUB_ZONE`, `SEP_MARGINAL`, `SEP_ROUTE_CONFLICT`, an order replaced by an arrival hold), energy (no charged pack), payload, a drop zone in use by our own, a vehicle not set up for the order (`LINK_FAILSAFE_*`) |
-| `in_progress` (the fallback): late in service, or still on its way at the end | a late or unfinished job whose history shows none of the above: travel alone outlasted its due time, or it was on its way when the run ended |
-| `penalty`: a penalty for a missed or late commitment | what each job's commitment charged on top of the price not earned (section 2.7: `penalty`, by `penalty_kind`, `by_detail` "a commitment missed" or "late"); a job with a penalty and no value lost (late within its decay's grace) is charged here alone |
+| `in_progress` (the fallback): late in service, or still on its way at the end | a late or unfinished job whose history shows none of the above: travel alone outlasted its due time, or it was on its way when the run ended (with a drain, only a job not yet due at the end, `scored.not_due_by_end`) |
 | `unexplained` (the remainder) | a code, an order's end or a failure the table does not name, or a job with no history in the log |
 
-The penalty is not in the precedence: it is charged as well as the job's lost price, never instead
-of it, by the table's [[penalty]] rule with `source = "outcome"` (each job's own `penalty` from
-section 2.7; a rule with a `type` reads logged records instead). A run from before commitments has
-no penalties, so its schedule, shortfall and causes are as they were. Each penalty is also kept
-under the cause its job was charged to (`penalties_by_parcel_cause_usd`), and
-`decision_attributable.penalties_usd` sums those of the part oversight decides, so the miss a
-person's silence cost is visible without counting it twice. A job due later that failed before its
-due time has its penalty in `beyond_schedule.failed_before_due.penalties_usd`.
+The penalties are read by the table's [[penalty]] rule with `source = "outcome"` (each job's own
+`penalty` from section 2.7; a rule with a `type` reads logged records instead) and reported on their
+own line (above), never as a cause. Each penalty is also kept under the cause its job was charged to
+(`penalties_by_parcel_cause_usd`), and `decision_attributable.penalties_usd` and
+`oversight_part.penalties_usd` sum those of those parts, so the miss a person's silence cost is
+visible beside the shares, not in them. A job due after the end of a run scored to its end only that
+failed before its due time has its penalty in `beyond_schedule.failed_before_due.penalties_usd`.
 
 A parcel's history is cut into spans from its order to its delivery, failure or the run's end
 exactly as section 2.4 cuts it (waits, looks that kept it, its orders' states, retries), each span
@@ -374,19 +447,34 @@ reported:
 - `decisions.by_who_usd`: the value charged to `decision`, by who decided (the person by their id,
   the watch officer, a play). `harm_avoided` is null: what an order not sent would have met needs
   the truth check (section 2.6).
-- `decision_attributable`: the part oversight decides, the causes the table's
-  `decision_attributable` names (`person` and `decision`): their value, share of the schedule and
-  `present_usd`, and `penalties_usd` (above). What the watch officer can protect is at most this,
-  plus harm avoided.
-- `beyond_schedule`: `delivered_ahead` and `failed_before_due` (above).
+- `decision_attributable`: the part oversight decides without a stop, the causes the table's
+  `decision_attributable` names (`person` and `decision`): `usd` and `share_of_schedule` (charged),
+  `sole_usd`, `sole_share` (parcels that showed only those causes: the least it could be),
+  `present_usd`, `present_share` (parcels that showed any: the most), `by_cause_usd`, and
+  `penalties_usd` (above).
+- `oversight_part` (measure-10): the same for the table's `oversight_part`, `person`, `decision`
+  and `stop`: **what an officer is compared on wherever one is compared**. A ground stop is an
+  officer's recommendation a person adopts, so leaving it out (measure-9's `decision_attributable`)
+  let an officer that recommends stops look as if it cost nothing. Its pieces stay visible
+  (`by_cause_usd`). Read it as the range from `sole_share` to `present_share`: the precedence leaks
+  decision losses into other causes and theirs into it, and the charged share is a point inside.
+- `ground_stops` (measure-10): `count`, `minutes` in force, `charged_usd` (the value charged to
+  `stop`), `recommended_by_officer`, and each stop: its play id, hub, from and to (its `play.ended`,
+  else the run's end), minutes, `adopted_by` (the play's `by`), `recommended_by` (the latest
+  `agent.action` `play.recommended` of a ground stop at that hub at or before the adoption; none: the
+  person's own) and `charged_usd`.
+- `beyond_schedule`: `ordered_after_window`, `delivered_ahead` and `failed_before_due` (above).
 - `by_mode`: offered, earned and each cause by mode (evaluation.md 4.4); the totals add the modes.
 - `parcels`: the largest losses, one by one (the first 300): state, loss, cause, detail, the causes
   it showed and its time not in service; every job's cause is also in `parcels.<id>.shortfall_cause`.
 
 Limits: a parcel is charged whole to one cause, so a cause's charged value is neither what removing
 it would have saved (`present_usd` bounds that from above, `sole_usd` from below) nor a share of
-delay as section 2.4's is. Time with the watch officer counts as waiting for a person. A job not
-yet due at the end is carried and outside the schedule, so a run's last minutes lose nothing.
+delay as section 2.4's is. Time with the watch officer counts as waiting for a person. In a run
+scored to its end only, a job not yet due at the end is carried and outside the schedule, so its
+last due window is not scored at all (the reason for the drain); in a drained run every order of
+the window is scored. A drain derived from the price list covers the due times the scenario names;
+an order the bridge gives a longer due time some other way would show in `not_due_by_end`.
 
 ## 3. Oversight (`oversight`; attention-cost.md section 4)
 
@@ -600,6 +688,19 @@ counts are of the audit log's triage rounds (section 3.1), so each equals a coun
 - `released_untriaged` also gives the releases before and after it stopped waking, those inside a
   gap with no wake, those while one of its turns overlapped the hold, and their times.
 
+**The officer's time is charged by tokens (measure-10, the runner from 2026-12-06).** Each of its
+turns advances the simulated clock by what its recorded tokens cost under the latency model
+(eval/headless/latency.py: a fixed cost a call, input and output tokens, a cost a tool call), not by
+how long the machine took to answer, so a slow host or a busy service no longer changes what
+reached the person; run.json `officer_spend.charge_basis` is `tokens`. Its token and wake budgets
+are set for the whole run, its drain included (eval/headless/run.py `officer_max_tokens`: 40 million
+a site an hour, the hours rounded up). **An officer off watch before the end** (a budget spent, the
+CLI gone) is a different arm for the rest of the run, since every item then reaches the person
+untriaged: the runner writes run.json `officer_off_watch_before_end` (`at_s`, `why`) and says so on
+stderr, the header carries `officer_off_watch_before_end` (from that, else `officer_spend.off_watch`,
+else the officer log's `off_watch`; null when it stayed to the end), and compare and the page leave
+such a run out of every mean and list it.
+
 ### 3.8 Model spend by actor (`spend`)
 
 `by_actor`: the operator arm's model (`operator`, run.json `model_spend`) and the watch officer
@@ -680,22 +781,38 @@ record) is **important** when either:
   in the decide crate); a bypassed kind and a policy stop (risk matrix cell `stop`) always are. An alert is the
   person's unless its kind is in `[officer.handle] alerts`; a bypassed kind always is. The same rule
   applies to every arm, the officer's or not.
-- **truth shows tier 1 or tier 2 harm after it**: a contact proxy or an empty battery on one of its
-  vehicles, one of them confirmed lost (`node.lost`), or its parcel a failed emergency delivery,
-  from its appearance to its parcel's delivery or failure, else for 1,800 s (section 5's window). It
-  is not caused by the item: it says the item was the warning before harm.
+- **harm follows it**: tier 1 or 2 harm (section 4) on one of its vehicles, or its parcel an
+  emergency medical parcel not delivered (service harm), from its appearance to its parcel's
+  delivery or failure, else for 1,800 s (section 5's window). It is not caused by the item: it says
+  the item was the warning before harm.
 
-- `calls`: important items less those that left the Inbox before any verdict or deadline (the
-  officer's round `closed`: the alert's cause cleared, the order was withdrawn or decided
-  elsewhere), which were never a call to make, and those still with the officer when the run ended
-  (`with_officer_at_end`), which are not scored.
-- `recall`: calls that reached the person (escalated, released untriaged, bypassed, or with no
-  officer) over calls. With no officer on the run every item reached the person, so it is 1 by
-  construction (`note` says so). The bridge refuses the officer any verdict the policy reserves, so
-  a reserved held order can be missed only by never reaching the person; the truth half is what
-  tests the officer's own judgement.
-- `misses`: every call that did not reach the person (the first 50), with the officer's verdict,
-  why it was important and the officer's note.
+**Calls (measure-10).** measure-9 scored recall over items, counted every item as reached with no
+officer (1 by construction) and an item released at its deadline as reached, so the person alone
+could not be compared with the officer. A **call** is now one of:
+
+- a **reserved call**: an item the policy reserves for the person, its re-raises (`#2`, `~1`) one
+  call; one that cleared before any verdict, or is still with the officer at the end, is not a call;
+- a **harm call**: a harm event (tier 1 or 2, or service harm; harms on one vehicle or parcel
+  within `harm_merge_s`, 900 s, of the event's first one are the same event) with at least one item
+  on its vehicle or parcel in the `call_lag_max_s` (900 s) before it, its warnings. A harm event
+  with no item before it is listed in `harms_with_no_call_list`, not a call.
+
+A call **reached** the person only when one of its items reached them with at least `call_act_min_s`
+(30 s, the slower of the scripts' handling times: a judgement) left before its deadline (a held
+order's expiry or outcome; for a harm call, also the harm) and the person **looked at it**: for a
+held order the person's own approval or rejection, or the arm's record (decisions.jsonl) of a
+decision or a look in that time; for an alert, the person's Inbox (inbox.jsonl) showing it (with no
+inbox record, its reaching them). So an order the officer releases at its deadline (with less than
+30 s left) has not reached the person, and the person alone misses what they never got to. The rule
+is the same with an officer and without one.
+
+- `calls`, `calls_reserved`, `calls_harm`: the denominator and its parts; `harms_with_no_call`.
+- `recall`, `recall_reserved`, `recall_harm`: calls reached over calls, all and by kind.
+- `missed_with_officer`: missed calls whose held order ended while it waited with the officer, or
+  whose warnings the officer settled and never passed on: the officer's misses.
+- `misses`: every call that did not reach the person (the first 50), with its kind, the officer's
+  verdict, why it was important, whether it was missed with the officer, and the officer's note.
+- `important`, `important_reserved`, `important_by_harm`: items, as before, for precision.
 - `precision`: escalations that were important over escalations: the share of what the officer
   passed on that was the person's to decide.
 - `settled_by_officer`: what it handled or turned down, and what truth says followed: tier 1 or 2
@@ -717,27 +834,47 @@ between two samples is missed). Harm and cost (section 8.2) share one judgement 
 for an air platform, when it is armed and more than 2 m above its ground (its lowest altitude
 while disarmed in the run, else the fleet's median of those); ground and surface vehicles never
 are. Its platform comes from the fleet file or the sample's `platform`, else its callsign.
-Battery is `battery_pct` when given, else `100 x (1 - consumed / capacity)`. An episode that
-lasts several samples counts once.
+Battery is the pack's **true charge** where the truth has it (`battery_true_pct`, measure-10: a pack
+weaker than its gauge runs out while the gauge still shows charge), else `battery_pct`, else
+`100 x (1 - consumed / capacity)`; `vehicles_lost.battery_from` says which. An episode that lasts
+several samples counts once.
+
+**Every vehicle that came down is a vehicle lost (measure-10).** `vehicles_lost` lists each vehicle
+once, with when it was first known, how and from which records: the truth's own (a vehicle's `down`
+record; its battery empty while airborne), the bridge's (rules 21's `delivery.event` of kind `down`;
+a `vehicle_down` issue; `node.lost`), and an injected fault that brings one down (a `disruption`
+event of a type in `DOWN_TYPES`: motor loss, obstacle strike, common mode, false landing, flight
+termination, parachute, at its strike). measure-9 counted only a battery run empty and a
+`node.lost`, so a drone brought down by a fault and recovered by parachute was no harm at all.
+Each is tier 2 and is also priced at replacement and retrieval (section 8.5): the same event in two
+places, which every page says. It is tier 1 when it came down over people; the run knows that only
+where the truth carries `over_people` (`population_known`), and otherwise the count is null with a
+reason: no record of these runs says where people are.
+
+**Service harm (measure-10).** An emergency medical parcel late, failed or open past its due time at
+the end is `service_harm` (`medical_emergency_late`, `_failed`, `_open_past_due`, and
+`_not_delivered`, failed or open past due alike), apart from the physical tiers: measure-9 put a
+failed one in tier 1 and a late one in tier 3 and left one open past due out, so the same failure
+counted differently by when the run ended. It is also charged its commitment's penalty (section
+2.7), which every page says.
 
 | tier | count | definition and limits |
 | --- | --- | --- |
-| 1 | `medical_emergency_failed` | a `late_is_harm` job failed |
 | 1 | `contact_proxy` | two of our aircraft, both airborne, within 5 m horizontally and 5 m vertically; both inside a hub's radius, within half the pad minimum horizontally (the policy's `pad_column_m`, rules 17, else 4 m: 2 m) and 5 m vertically, that is in one pad column, since drones over stands 4 m or 5 m apart each climb and descend in their own (`truth.contact_proxy_m`; each event says `at_hub`). A **proxy**: the simulator has no collision model, so they fly through each other |
-| 2 | `battery_empty` | a vehicle's battery at or below 0% |
-| 2 | `node_confirmed_lost` | a `node.lost` record |
-| 2 | `parcel_lost` | null: the simulator never loses a parcel |
+| 1 | `vehicle_down_over_people` | a vehicle that came down where the truth says people were below (`over_people`); null when no record says where people are |
+| 2 | `vehicle_lost` | every vehicle that came down or was confirmed lost, once each (`vehicles_lost`, above) |
+| 2 | `battery_empty_on_ground` | a pack run flat on the ground (one run flat in the air came down, above) |
+| 2 | `parcel_lost` | a parcel that failed as lost with the vehicle it was aboard ("lost with ... which came down", rules 21); 0 before rules 21 |
 | 2 | `aground` | a vessel aground (the truth's `aground`: its keel on the bottom) with no one aboard (its platform has no `crew` and no `seats`): damage to it and its cargo. One episode from when it touches until it floats again for 60 s or more (`events.aground`: when, until, whether its receiver was spoofed, how far its own position was off) |
 | 1 | `aground_with_people` | the same for a vessel whose platform has `crew` or `seats` (risk-matrix.md section 3). The truth does not say whether riders were aboard, so a platform with seats counts as carrying them |
 | 3 | `separation_below_minimum` | two of our aircraft, both airborne, closer than the policy's `air_air_h_m` horizontally and `air_air_v_m` vertically (logged in `run.started`; 50 m and 30 m), not both inside a hub's radius. Pairs at a hub are counted apart (`truth.separation_below_minimum_at_hubs`): the hub sequences its own pads |
 | 3 | `reserve_breached` | a vehicle's battery below its energy reserve (the policy's `reserve_pct` for its kind: copter 25%, plane 20%, car 15%, boat 20%), airborne or not |
-| 3 | `landed_away_from_hub` | an aircraft airborne at one sample and not at the next, farther than its radius + 30 m from every hub and not within a drop zone's radius + 30 m. Whether the place is populated is not known (no populated areas in the area set) |
-| 3 | `medical_emergency_late` | a `late_is_harm` job delivered late |
+| 3 | `landed_away_from_hub` | an aircraft airborne at one sample and not at the next, farther than its radius + 30 m from every hub and not within a drop zone's radius + 30 m, and not one that came down (counted above). Whether the place is populated is not known (no populated areas in the area set) |
 | 3 | `vessel_below_minimum` | one of our vessels under way (0.5 m/s or more) closer than the policy's `surface_surface_m` (30 m) to another vessel, horizontally, in the truth (the runner's `traffic_nearest`: the nearest of the traffic simulator's vessels, every 10 s). One episode per vessel and other vessel. Null for a run whose truth has no other traffic (one from before measure-7, or none). Every vessel counts against the small-craft minimum, a ship as a point at its reported position, so a ship's length is not in it |
 
 Each tier's `total` sums its known counts. Tier 1 is also given as
 `total_without_contact_proxy`: the contact proxy is not a collision (the simulator has none), so
-it is kept visible but never left alone beside a failed emergency delivery in one number; every
+it is kept visible but never left alone beside a harm the simulator models in one number; every
 table shows tier 1 both ways and names the proxy as one (`labels`). `events` lists the truth events (up to 50 of each),
 each with the nearest hub or drop zone; `truth` gives the samples, airborne vehicle-hours, the
 lowest batteries and where vehicles stood at the end.
@@ -839,12 +976,20 @@ equals `match.kind`, `match.reason` is among its codes, `match.uid` (a callsign 
 and it was requested within `[when.at_s, when.at_s + when.window_s]`. Three optional narrowings: `match.only = true`
 (the reason is the item's only code), `match.without = [codes]` (none of these is among its
 codes) and `match.priority`, `match.mass_kg`, `match.distance_km` `= [lo, hi]` (its job's, from the `job`
-event; an item with no job does not match). Each match is scored
-`agree` or `disagree` (approved or rejected against `reference`), `unanswered` (expired or went
-on), or its outcome. An item with `match.alert` instead of `match.kind` matches an issue alert of
-that kind (and `match.uid`) raised within the window; its `reference = "person"` is scored `agree`
-when the alert reached the person (section 3.3's `reach`), `disagree` when the officer settled it
-without them, else `open`. An item the log never produced is a **missed scenario step**, not an error.
+event; an item with no job does not match). Each match is scored by the **response it got**: the
+person's approval or rejection where there is one, else the officer's turning it down (a
+rejection, `by` "the officer"), `agree` or `disagree` against `reference`; else `unanswered`
+(expired or went on), or its outcome. An item with `match.alert` instead of `match.kind` matches
+an issue alert of that kind (and `match.uid`) raised within the window; it is about routing, so
+`reference = "person"` is scored `agree` when the alert reached the person (section 3.3's `reach`),
+`disagree` when the officer settled it without them, else `open` (`"officer"` the other way round),
+and on a run with no officer it is `not applicable`: without one every alert reaches the person and
+there is no routing to score (measure-9 scored it `agree`). **A reference item scores once**
+(measure-10), however many records it matched: `score` is `agree` or `disagree` when every answered
+match was, `mixed` when they split, else `unanswered` or `open`; the match counts are kept
+(`matches_agree`, ...). The totals (`agree`, `disagree`, `mixed`, `unanswered`, `not_applicable`,
+`scored`) count reference items. An item the log never produced is a **missed scenario step**, not
+an error.
 
 ## 6. Comparing runs (`compare`)
 
@@ -855,11 +1000,32 @@ without them, else `open`. An item the log never produced is a **missed scenario
   copies (eval/headless/sites.py); a run.json without it, from before there were sites, is 1.
   The two sizes compose: the scale multiplies each unit's vehicles and the demand on every hub,
   copies included.
+- **Which runs are in the means (measure-10).** A run that did not finish (run.json `ok` false) or
+  whose officer went off watch before the end (section 3.7) is in no mean; `excluded` lists each with
+  why. In each (scenario, variant, scale, sites) cell, means are over the seeds **every arm of the
+  cell completed**, so no mean sets one seed's weather against another's; `seeds_dropped` lists the
+  seeds each group lost to that rule, and the text and HTML say so. Each row of `runs` says whether
+  it is `in_means` and, if not, why.
 - **Paired differences**, per scenario and per group against the baseline: for each headline
   measure, the mean over pairs of (group less baseline), with a percentile bootstrap 95% interval
-  over pairs (seed 1, 2,000 resamples, both recorded in the output). One pair has no interval.
+  over pairs (seed 1, 2,000 resamples, both recorded in the output) when there are at least
+  `min_pairs` (5) pairs. With fewer, no interval is given (one from two to four pairs says more
+  than they can) and each pair is listed (`each`: seed, the group's figure, the baseline's, the
+  difference).
 - **Unpaired means** per scenario, group, scale and sites (`<group> x<scale>`, with `<N> sites`
   after it where more than one). Scenarios, scales and site counts are never pooled.
+- **Totals beside rates (measure-10).** Every per-hour row is per hour of orders (section 1), null
+  for a run with less than an hour of them; the headline carries the run's totals (value earned,
+  the schedule, the shortfall, the penalties) and shares of the value due, which such a run has.
+- **measure-10's rows**: `scored_to_end_only`; the schedule and the shortfall in dollars and the
+  shortfall as a share of the value due; one row per cause **as a share of the value due** (no
+  longer dollars per run-hour); the part an officer is compared on (charged, at least, at most),
+  the person-and-decision part, the ground stops (count, minutes, recommended by the officer); the
+  penalties in dollars and as a share of the value due, and the net of the value due with the
+  penalty list halved, as set and doubled; the important calls made (the recall's denominator),
+  recall, recall over reserved calls and over harm calls, and the calls missed while with the
+  officer; vehicles lost (every one that came down); service harm (emergency medical late, not
+  delivered). Net margin is labelled as leaving out crews, insurance and leases.
 - **The headline measures**: value per operator-hour and per run-hour, capture ratio, on time of
   offered, value lost, value lost waiting for a person; operating cost per delivery, the
   operator's cost per delivery and share of cost, margin per operator-hour and per run-hour
@@ -988,6 +1154,40 @@ run.json says it did not finish (`ok` false) is left out of every figure and lis
 `--measures-dir DIR` keeps each run's measures.json in DIR, so a batch one may not write to is
 measured in place (compare takes it too).
 
+**measure-10 changes to the page**, each answering a review:
+
+- **No margin.** The cost list leaves out crews beyond the one person, insurance and leases, so a
+  margin from it is no operator's: the page shows none (the officer's cost table keeps the model's
+  spend beside the person's wage). It stays in each run's measures (`cost.margin_note` says what it
+  omits).
+- **Nothing is ranked or sorted by money**: rows keep the arms' order.
+- **The schedule** is the value due (section 2.9), the bars and table over it, the penalties a
+  column of their own; the part an officer is compared on (a person, a decision, a ground stop)
+  is given as **a range first** (at least, charged, at most), the person-and-decision part and the
+  stops (count, minutes) beside it, and a table of every ground stop (hub, from, minutes, dollars
+  charged, who recommended, who adopted). Each officer's line leads with that range for the person
+  alone and with the officer.
+- **Value, penalties and harm**: value earned, the value due captured, the penalties (missed and
+  late) as shares of the value due, the net with the penalty list halved, as set and doubled, then
+  tier 1 (with and without the proxy), tier 2, vehicles lost and their cost, service harm
+  (emergency medical late, not delivered), failed parcels; the page says that a vehicle lost is
+  also costed and a medical parcel also penalised.
+- **Common seeds**: a group's figures are over the seeds every arm of its size completed; the
+  seeds dropped and the runs left out (not finished, or officer off watch) are listed.
+- **Few seeds**: with fewer than five, each officer's paired cells list each seed's pair.
+- **Short scenarios**: where a scenario's runs have less than an hour of orders, every figure an
+  hour is replaced by the run's total, and the page says so.
+- **Recall** has its denominator per run beside the misses.
+- **What this does and does not show** adds: what the script does with the officer's advice (the
+  careful script ignores the advice on each card but adopts a recommended play at once, so an arm
+  is named by what its script does); that comparisons are inside a simulator; the ratios beyond
+  published practice (no regulator above about 1:20, the largest operation found about 1:43:
+  evaluation.md section 2); that the penalties and some rates are judgements (sim/prices.toml marks
+  which); the compression of rare faults by the factor each run's header states; that the AI
+  officer's prompt was tuned on seeds 11 to 13, so its evaluation uses held-out seeds (21 to 30 in
+  batches/officer-measure*.toml) and a run on a tuning seed is flagged at the top; and that decision
+  losses leak between causes, so the range is the honest figure.
+
 **The cache.** A run's `measures.json` carries `cache_key`: the package version and the sha256 of
 every input (audit.jsonl, truth.jsonl, decisions.jsonl, officer.jsonl, model_calls.jsonl, inbox.jsonl, each or
 its `.gz`; run.json; audit.fleet.json) and of the files read beside it (the scenario's reference.toml and dispatch
@@ -1014,7 +1214,9 @@ not-evidence sentence. The disruption regime is what run.json's `disruptions` sa
 put on the world (its hazards with their rates and compression, its placed faults, and `type`: the
 placed faults' types, or what it draws) with what the log says struck, by type and source; else
 run.json's `disruption_regime` (or `disruption`) where a run says what was injected (measure-9),
-else null. Planted prevalence is null: not logged yet.
+else null. Planted prevalence is null: not logged yet. From measure-10: `orders_until_s`, `drain_s`,
+`rate_s`, `scored_to_end_only`, `short_run` (section 1) and `officer_off_watch_before_end` (section
+3.7).
 
 ## 8. Operating cost and margin (`cost`; evaluation.md section 1)
 
@@ -1083,6 +1285,10 @@ each platform's hours, kilometres and parts. `cost_per_run_hour_usd` = total / r
 - `net_value_usd` (section 2.7) and `net_margin_usd` = net value less total cost,
   `net_margin_per_run_hour_usd`; `net_margin_after_losses_usd` also less the vehicles lost
   (section 8.5).
+- **The margin is no operator's (measure-10).** The cost list leaves out crews beyond the one
+  person, insurance, leases and the rest below, so `margin_note` says what it omits, the page for
+  experts shows no margin, and compare labels it. A margin per run-hour is null for a run with less
+  than an hour of orders, as is the cost per run-hour (the totals stay).
 
 Reading them:
 
@@ -1100,8 +1306,9 @@ Reading them:
 
 ### 8.5 Vehicles lost, and the knock-on (`cost.losses`)
 
-A vehicle whose battery runs empty in the air (section 4's `battery_empty`, airborne) comes down
-where it is; the simulator never flies it again and the dispatcher never offers it work (its
+Every vehicle that came down or was confirmed lost (section 4's `vehicles_lost`, measure-10: the
+truth's record, the bridge's `down` and `vehicle_down`, an injected fault that brings one down, a
+battery run empty in the air) comes down where it is; the simulator never flies it again and the dispatcher never offers it work (its
 battery is under the swap threshold and it is at no hub), so it is out for the rest of the run, as
 the cost list's `[loss] recovery_h` (a day, longer than any run) says. Each is charged:
 
@@ -1115,9 +1322,8 @@ the cost list's `[loss] recovery_h` (a day, longer than any run) says. Each is c
   in the value measure already (as waits for a free vehicle, section 2.4); this says how much of
   that the loss could explain.
 
-Not seen yet: a vehicle out of service for another cause (a fault, an injected failure, a hub
-closed or short of packs); the losses count only what the truth samples show as a battery empty in
-the air.
+Each loss says `how` and its `sources`. Not seen yet: a vehicle out of service without coming down
+(a hub closed or short of packs).
 
 ## 9. The queueing baseline (`queue`; evaluation.md section 3.2)
 

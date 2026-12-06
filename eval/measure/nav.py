@@ -68,7 +68,7 @@ def compute_nav(m: Model, truth: list[dict[str, Any]]) -> dict[str, Any]:
                 "officer": None if first is None else first.officer,
             })
     false = [i for i in alarms if not any(during(u, i.t_s) for u in i.uids)]
-    hours = m.end_s / 3600.0
+    hours = 0.0 if m.short else m.rate_s / 3600.0
     delays = [r["detection_delay_s"] for r in rows if r["detection_delay_s"] is not None]
     return {
         "available": True,

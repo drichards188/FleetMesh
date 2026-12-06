@@ -6,6 +6,7 @@ else the first record's)."""
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, field
 from typing import Any
@@ -18,6 +19,10 @@ SAFETY_KINDS = {"return_to_hub", "land_now", "hold", "abort", "rtl"}
 # intent states an order passes on its way out (the parcel is in service)
 GOING = {"auto_approved", "approved", "dispatched", "queued"}
 TERMINAL = {"done", "failed", "rejected", "expired", "voided", "aborted"}
+# a run with less than this of orders reports totals, never figures per hour (METRICS.md 1)
+SHORT_RUN_S = 3600.0
+SHORT_RUN_NOTE = ("a run with less than an hour of orders: its dollars and counts are totals for the run, never "
+                  "extrapolated to an hour")
 
 READY_RE = re.compile(r"parcel (\S+) ready at (\S+): to (\S+) \(([\d.]+) kg, priority (\d)\)")
 
@@ -193,6 +198,40 @@ class Model:
     holds: list[dict[str, Any]] = field(default_factory=list)
     # rules 18's releases (`release` delivery events): t, data (phase start | end, hub, why)
     releases: list[dict[str, Any]] = field(default_factory=list)
+    # the order window and the drain (run.json `orders_until_s`, `drain_s`; eval/headless/run.py):
+    # None for a run from before the drain, which is scored to its end only
+    orders_until_s: float | None = None
+    drain_s: float | None = None
+    # rules 21's vehicles that came down (`down` delivery events): t, uid, parcel, how, at
+    downs: list[dict[str, Any]] = field(default_factory=list)
+    # the injected faults (`disruption` delivery events): t, uid, parcel, data
+    disruptions: list[dict[str, Any]] = field(default_factory=list)
+    # plays the officer recommended (`agent.action` play.recommended): t, by, incident, hub, kind
+    play_recs: list[dict[str, Any]] = field(default_factory=list)
+
+    @property
+    def drained(self) -> bool:
+        """Whether the run took orders to `orders_until_s` and then drained (METRICS.md 2.9)."""
+        return self.orders_until_s is not None and (self.drain_s or 0.0) > 0.0
+
+    @property
+    def rate_s(self) -> float:
+        """The seconds a per-hour figure is over: the order window of a drained run (the drain
+        finishes the window's orders, so its work is the window's), else the run (METRICS.md 1)."""
+        return float(self.orders_until_s) if self.drained else self.end_s
+
+    @property
+    def short(self) -> bool:
+        """A run with less than an hour of orders: its figures are totals, never per hour
+        (METRICS.md section 1)."""
+        return self.rate_s < SHORT_RUN_S - 1e-6
+
+    def per_hour(self, x: float | int | None, digits: int | None = 2) -> float | None:
+        """`x` an hour of the run's orders (`rate_s`); None for a short run or no `x`."""
+        if x is None or self.short or self.rate_s <= 0:
+            return None
+        v = float(x) / (self.rate_s / 3600.0)
+        return v if digits is None else round(v, digits)
 
 
 def _t(rec: dict[str, Any], t0: int) -> float:
@@ -223,6 +262,9 @@ def build(rd: RunDir) -> Model:
     views: list[dict[str, Any]] = []
     holds: list[dict[str, Any]] = []
     releases: list[dict[str, Any]] = []
+    downs: list[dict[str, Any]] = []
+    disruptions: list[dict[str, Any]] = []
+    play_recs: list[dict[str, Any]] = []
     watch: list[tuple[float, bool]] = []
     platform: dict[str, str] = {}
     aboard: dict[str, str] = {}      # uid -> parcel aboard now
@@ -287,6 +329,13 @@ def build(rd: RunDir) -> Model:
                 holds.append({"t": t, "uid": uid, "parcel": pid, "data": data, "detail": r.get("detail", "")})
             elif kind == "release":
                 releases.append({"t": t, "data": data, "detail": r.get("detail", "")})
+            elif kind == "down" and uid:
+                # rules 21: a vehicle that came down (its parcel, if any, fails with it)
+                downs.append({"t": t, "uid": uid, "parcel": pid or data.get("parcel"), "how": data.get("how"),
+                              "at": data.get("at"), "data": data})
+            elif kind == "disruption":
+                disruptions.append({"t": t, "uid": uid or (None if data.get("uid") is None else str(data.get("uid"))),
+                                    "parcel": pid or data.get("parcel"), "data": data})
             elif kind in ("wait", "look", "withdrawn", "recalled", "retry", "transfer") and pid:
                 p = parcel(pid)
                 p.events.append({"t": t, "seq": int(r.get("seq") or 0), "kind": kind, "state": None, "uid": uid,
@@ -379,6 +428,14 @@ def build(rd: RunDir) -> Model:
                 failsafes.append({"t": t, "uid": str(r.get("uid")), "text": str(r.get("text") or "")[:200]})
         elif typ in ("play.adopted", "play.ended"):
             plays.append({"t": t, "type": typ, **{k: v for k, v in r.items() if k not in ("seq", "t", "type")}})
+        elif typ == "agent.action" and r.get("action") == "play.recommended":
+            try:
+                d = json.loads(r.get("detail") or "{}")
+            except (TypeError, ValueError):
+                d = {}
+            d = d if isinstance(d, dict) else {}
+            play_recs.append({"t": t, "by": str(r.get("agent") or d.get("by") or ""), "incident": d.get("incident"),
+                              "hub": d.get("hub"), "kind": d.get("kind")})
         elif typ and typ.startswith("triage."):
             officer_seen = True
             triage.append({"t": t, "type": typ, **{k: v for k, v in r.items() if k not in ("seq", "t", "type")}})
@@ -411,11 +468,14 @@ def build(rd: RunDir) -> Model:
 
     rounds, orphans = triage_rounds(triage, t0)
     items, triage_alerts = _items(intents, issues, rounds)
+    num = lambda x: float(x) if isinstance(x, (int, float)) and not isinstance(x, bool) else None  # noqa: E731
     return Model(t0_ms=t0, end_s=end_s, run_event=run_event, run_started=run_started, jobs=jobs, parcels=parcels,
                  intents=intents, items=items, issues=issues, op_failures=op_failures, failsafes=failsafes,
                  plays=plays, triage=triage, nodes=nodes, vehicle_platform=platform, waits=waits,
                  officer_seen=officer_seen, triage_rounds=rounds, triage_orphans=orphans,
-                 triage_alerts=triage_alerts, watch=watch, views=views, holds=holds, releases=releases)
+                 triage_alerts=triage_alerts, watch=watch, views=views, holds=holds, releases=releases,
+                 orders_until_s=num(rd.run.get("orders_until_s")), drain_s=num(rd.run.get("drain_s")),
+                 downs=downs, disruptions=disruptions, play_recs=play_recs)
 
 
 def operators_of(run: dict[str, Any]) -> tuple[float, str | None]:

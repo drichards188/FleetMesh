@@ -9,7 +9,7 @@
 # change to the code. Changing this file changes the measures: its sha256 is in every run's
 # measures cache key and header.
 
-version = 2
+version = 3
 
 # The causes, in precedence order: when a parcel's history shows several, the first listed here
 # is charged (a failed parcel is first charged to what failed it: [[failure]] and [[ending]]
@@ -24,9 +24,13 @@ order = [
 ]
 fallback = "in_progress"
 remainder = "unexplained"
-# the part of the shortfall that oversight decides: what the watch officer can protect. A ground
-# stop is left out: it answers the conditions, and only its overstay is the person's (not split)
+# the part of the shortfall that oversight decides without a stop: waiting for a person and a
+# decision not to send
 decision_attributable = ["person", "decision"]
+# the part an officer is compared on (measure-10): those two and the ground stops, which an officer
+# recommends and a person adopts. A stop answers the conditions too, and only its overstay is the
+# person's (not split), so the pieces are always shown beside the sum
+oversight_part = ["person", "decision", "stop"]
 
 [labels]
 motor_loss = "a motor lost in flight"
@@ -450,8 +454,10 @@ after_s = 120
 detail_field = "cause"
 cause = "link_cut"
 
-# Penalties charged on top of the value not captured. They add to the schedule's total as well,
-# so the captured share, the causes and the penalties still sum to the whole. `source = "outcome"`
+# Penalties charged on top of the value not captured (measure-10: reported on their own line, in
+# dollars and as a share of the value due, never inside the schedule, whose denominator is the
+# value due alone and the same for every arm on a seed; each is kept under the cause its parcel
+# was charged to). `source = "outcome"`
 # reads each job's own penalty from the value measure (METRICS.md section 2.7: `penalty`,
 # `penalty_kind`; a run from before commitments has none, so nothing changes for it); a `type`
 # instead reads logged records (`type`, `kind`, the `amount_field`). `details` names each kind.

@@ -105,6 +105,34 @@ def test_important_calls_and_the_officers_misses(tmp_path):
     assert imp["escalated"] == 1 and imp["precision"] == 1.0
 
 
+def test_a_release_at_the_deadline_has_not_reached_the_person_and_the_rule_is_the_same_without_an_officer(tmp_path):
+    def run(d, officer: bool):
+        log = Log()
+        log.recs[0]["policy"]["officer"] = OFFICER
+        if officer:
+            log.watch(1)
+        # a held order the policy reserves for the person, its hold 300 s
+        log.intent(100, 1, "deliver", parcel="p-1", uids=["2"], held=["SEP_MARGINAL"])
+        if officer:
+            # the officer sits on it and releases it 15 s before it expires: too late to act on
+            log.routed(101, "intent:1")
+            log.released(385, "intent:1")
+        log.expire(400, 1)
+        # a second one, which the person decides
+        log.intent(500, 2, "deliver", parcel="p-2", uids=["3"], held=["SEP_MARGINAL"])
+        log.reject(520, 2)
+        inbox = ([snap(0), snap(101, officer=["intent:1"]), snap(385, pending=[[1, "untriaged"]]), snap(400),
+                  snap(500, pending=[[2, None]]), snap(520)] if officer else
+                 [snap(0), snap(100, pending=[[1, None]]), snap(400), snap(500, pending=[[2, None]]), snap(520)])
+        return log.write(d, run=RUN if officer else {**RUN, "officer": None, "arm": "careful"}, inbox=inbox)
+    with_officer = compute(run(tmp_path / "o", True), write=False)["important"]
+    alone = compute(run(tmp_path / "a", False), write=False)["important"]
+    for imp in (with_officer, alone):
+        # the order nobody decided is a miss either way: released with 15 s left, or never got to
+        assert (imp["calls"], imp["calls_reserved"], imp["reached"], imp["recall"]) == (2, 2, 1, 0.5)
+        assert [x["item"] for x in imp["misses"]] == ["intent:1"]
+
+
 def test_without_the_inbox_record_the_flood_says_why(tmp_path):
     m = compute(officer_run(tmp_path, with_inbox=False), write=False)
     assert m["flood"]["available"] is False and "inbox.jsonl" in m["flood"]["reason"]

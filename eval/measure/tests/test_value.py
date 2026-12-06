@@ -64,19 +64,31 @@ def test_on_time_late_failed_carried(tmp_path):
 def test_operators_scale_operator_hours(tmp_path):
     log = Log()
     _delivered(log, "p-1", 10, 500, 1, price=12.0)
-    d = log.write(tmp_path / "r", run={"end_s": 1800.0, "operators": 2})
+    d = log.write(tmp_path / "r", run={"end_s": 7200.0, "operators": 2})
     v = compute(d, write=False)["value"]
-    assert v["operator_hours"] == pytest.approx(1.0)
-    assert v["value_per_operator_hour_usd"] == pytest.approx(12.0)
+    assert v["operator_hours"] == pytest.approx(4.0)
+    assert v["value_per_operator_hour_usd"] == pytest.approx(3.0)
+
+
+def test_a_run_shorter_than_an_hour_reports_totals_and_no_rate(tmp_path):
+    log = Log()
+    _delivered(log, "p-1", 10, 500, 1, price=12.0)
+    d = log.write(tmp_path / "r", run={"end_s": 1800.0, "operators": 1})
+    m = compute(d, write=False)
+    assert m["value"]["value_earned_usd"] == pytest.approx(12.0)
+    assert m["value"]["value_per_hour_usd"] is None and m["value"]["value_per_operator_hour_usd"] is None
+    assert m["shortfall"]["schedule_usd_per_hour"] is None and m["shortfall"]["per_hour_note"]
+    assert m["header"]["short_run"] is True and m["header"]["scored_to_end_only"] is True
+    assert "less than an hour" in m["value"]["per_hour_note"]
 
 
 def test_nobody_on_duty(tmp_path):
     log = Log()
     _delivered(log, "p-1", 10, 500, 1, price=12.0)
-    d = log.write(tmp_path / "r", run={"end_s": 1800.0, "operators": 0})
+    d = log.write(tmp_path / "r", run={"end_s": 3600.0, "operators": 0})
     m = compute(d, write=False)
     assert m["value"]["value_per_operator_hour_usd"] is None
-    assert m["value"]["value_per_hour_usd"] == pytest.approx(24.0)
+    assert m["value"]["value_per_hour_usd"] == pytest.approx(12.0)
     assert m["oversight"]["load"]["items_per_operator_hour"] is None
     assert "no operator" in m["header"]["operators_note"]
 
@@ -133,8 +145,12 @@ def test_medical_emergency_late_and_failed_counted(tmp_path):
     m = compute(d, write=False)
     assert m["value"]["medical_emergency_late"] == 1
     assert m["value"]["medical_emergency_failed"] == 1
-    assert m["harm"]["harms"]["tier_1"]["medical_emergency_failed"]["count"] == 1
-    assert m["harm"]["harms"]["tier_3"]["medical_emergency_late"]["count"] == 1
+    # service harm, apart from the physical tiers (measure-10), consistent for failed and open past due
+    sh = m["harm"]["service_harm"]
+    assert sh["medical_emergency_failed"]["count"] == 1 and sh["medical_emergency_not_delivered"]["count"] == 1
+    assert sh["medical_emergency_late"]["count"] == 1
+    assert "medical_emergency_failed" not in m["harm"]["harms"]["tier_1"]
+    assert "medical_emergency_late" not in m["harm"]["harms"]["tier_3"]
 
 
 def test_value_at_stake_per_decision(tmp_path):

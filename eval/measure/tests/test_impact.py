@@ -63,10 +63,17 @@ def test_reference_scoring(tmp_path):
         {"id": "r-c", "when": {"at_s": 0, "window_s": 3600}, "match": {"kind": "deliver", "reason": "DZ_UNCONFIRMED"}, "reference": "approve"},
         {"id": "r-d", "when": {"at_s": 300, "window_s": 300}, "match": {"kind": "deliver", "uid": "drone-4"}, "reference": "approve"},
         {"id": "r-e", "when": {"at_s": 0, "window_s": 100}, "match": {"kind": "deliver", "uid": "drone-4"}, "reference": "approve"},
+        {"id": "r-f", "when": {"at_s": 0, "window_s": 3600}, "match": {"alert": "traffic_conflict"}, "reference": "person"},
     ]
-    out = {r["id"]: r for r in score_reference(m, ref, uid_names(rd.fleet, rd.truth))["items"]}
+    res = score_reference(m, ref, uid_names(rd.fleet, rd.truth))
+    out = {r["id"]: r for r in res["items"]}
     assert out["r-a"]["unanswered"] == 1 and out["r-a"]["status"] == "produced"
-    assert out["r-b"]["agree"] == 1 and out["r-b"]["disagree"] == 1
+    # one reference item scores once however many records it matched: an approval and a rejection
+    # of the same planted decision are one mixed item, not one agreement and one disagreement
+    assert (out["r-b"]["matches_agree"], out["r-b"]["matches_disagree"]) == (1, 1) and out["r-b"]["score"] == "mixed"
+    assert out["r-b"]["agree"] == 0 and out["r-b"]["disagree"] == 0 and res["mixed"] == 1
+    # where an alert went is the officer's doing: with no officer it is not applicable
+    assert out["r-f"]["score"] == "not applicable" and res["not_applicable"] == 1
     assert out["r-c"]["status"] == "missed scenario step"
     assert out["r-d"]["matches"][0]["item"] == "intent:3"       # drone-4 is uid 9 by its callsign
     assert out["r-e"]["status"] == "missed scenario step"

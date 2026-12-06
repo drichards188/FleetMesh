@@ -116,8 +116,10 @@ def _count_between(sorted_ts: list[float], lo: float, hi: float) -> int:
 def compute_oversight(m: Model, run: dict[str, Any], decisions: list[dict[str, Any]], n_vehicles: int | None,
                       outcomes: dict[str, dict[str, Any]]) -> dict[str, Any]:
     hours = m.end_s / 3600.0
+    # rates are an hour of orders (METRICS.md 1), none for less than an hour of them; exposure is the run
+    rh = 0.0 if m.short else m.rate_s / 3600.0
     operators, op_note = operators_of(run)
-    op_hours = operators * hours
+    op_hours = operators * rh
     veh_hours = n_vehicles * hours if n_vehicles else None
     held = [i for i in m.items if i.cls == "held"]
     alerts = [i for i in m.items if i.cls == "alert"]
@@ -136,8 +138,8 @@ def compute_oversight(m: Model, run: dict[str, Any], decisions: list[dict[str, A
         "held_items": len(held_r),
         "alerts": len(alerts_r),
         "items": len(reached),
-        "held_per_hour": _per(len(held_r), hours),
-        "items_per_hour": _per(len(reached), hours),
+        "held_per_hour": _per(len(held_r), rh),
+        "items_per_hour": _per(len(reached), rh),
         "held_per_operator_hour": _per(len(held_r), op_hours),
         "items_per_operator_hour": _per(len(reached), op_hours),
         "held_per_vehicle_hour": _per(len(held_r), veh_hours, 5),
@@ -190,7 +192,7 @@ def compute_oversight(m: Model, run: dict[str, Any], decisions: list[dict[str, A
         "outcomes": {k: out_c.get(k, 0) for k in ("approve", "reject", "expired", "went_on", "voided", "withdrawn", "open")},
         "decisions_by_operator": len(decided),
         "decisions_per_operator_hour": _per(len(decided), op_hours),
-        "decisions_per_hour": _per(len(decided), hours),
+        "decisions_per_hour": _per(len(decided), rh),
         "approvals": len(approvals),
         "rejections": len(rejects),
         "agreement_rate": round(sum(1 for i in agent_dec if i.outcome == "approve") / len(agent_dec), 4) if agent_dec else None,
@@ -215,7 +217,7 @@ def compute_oversight(m: Model, run: dict[str, Any], decisions: list[dict[str, A
     att = compute_attention(m, run, decisions, held_r, outcomes)
     quality.update(att)
     quality["pass_marks"] = _pass_marks(by_class, att, held_r)
-    return {"exposure": {"hours": round(hours, 4), "operators": operators, "operator_hours": round(op_hours, 4),
+    return {"exposure": {"hours": round(hours, 4), "operators": operators, "operator_hours": round(operators * hours, 4), "rate_hours": round(rh, 4),
                          **({"note": op_note} if op_note else {}),
                          "vehicles": n_vehicles, "vehicle_hours": None if veh_hours is None else round(veh_hours, 3)},
             "load": load, "quality": quality, "knobs": KNOBS}
@@ -279,7 +281,7 @@ def _arm(m: Model, run: dict[str, Any], decisions: list[dict[str, Any]]) -> dict
     spend = run.get("model_spend") if isinstance(run.get("model_spend"), dict) else None
     model_spend = None
     if spend is not None:
-        hours = m.end_s / 3600.0
+        hours = 0.0 if m.short else m.rate_s / 3600.0
         model_spend = {k: spend.get(k) for k in MODEL_SPEND_KEYS if k in spend}
         usd = spend.get("usd")
         model_spend["usd_per_run_hour"] = (round(float(usd) / hours, 4)

@@ -13,7 +13,7 @@ from .activity import vehicle_activity
 from . import cost as cost_mod
 from .cost import compute_cost, load_costs
 from .flood import compute_flood, compute_important
-from .harm import compute_harm, truth_harms
+from .harm import compute_harm, truth_harms, vehicles_down
 from .hub import compute_hub
 from .impact import decision_impacts, score_reference, uid_names
 from .logs import RunDir, find, read_run_dir
@@ -55,6 +55,26 @@ def disruptions_of(rd: RunDir) -> dict[str, Any] | None:
         by_source[str(d.get("source"))] = by_source.get(str(d.get("source")), 0) + 1
     return {**(regime or {}), "struck": len(struck), "struck_by_type": dict(sorted(by_type.items())),
             "struck_by_source": dict(sorted(by_source.items()))}
+
+
+def officer_off_watch(rd: RunDir, m) -> dict[str, Any] | None:
+    """When and why the officer went off watch before the run's end, or None: run.json's
+    `officer_off_watch_before_end` (the runner's, 2026-12-06), else its `officer_spend.off_watch`,
+    else the officer log's `off_watch` record. A run with no officer is None."""
+    run = rd.run
+    if not isinstance(run.get("officer"), dict):
+        return None
+    off = run.get("officer_off_watch_before_end")
+    if not isinstance(off, dict):
+        off = (run.get("officer_spend") or {}).get("off_watch") if isinstance(run.get("officer_spend"), dict) else None
+    if not isinstance(off, dict):
+        off = next(({"at_s": r.get("t_s"), "why": r.get("why")} for r in rd.officer_log or []
+                    if isinstance(r, dict) and r.get("kind") == "off_watch"), None)
+    if not isinstance(off, dict) or not isinstance(off.get("at_s"), (int, float)):
+        return None
+    if float(off["at_s"]) >= m.end_s - 1.0:
+        return None
+    return {"at_s": round(float(off["at_s"]), 1), "why": off.get("why"), "end_s": round(m.end_s, 1)}
 
 
 def header(rd: RunDir, m, n_vehicles: int | None, cost: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -119,6 +139,16 @@ def header(rd: RunDir, m, n_vehicles: int | None, cost: dict[str, Any] | None = 
         "ratio_label": None if ratio is None else ("anchored" if ratio <= ANCHOR_MAX_RATIO else "exploratory"),
         "start_s": 0.0,
         "end_s": round(m.end_s, 3),
+        # the order window and the drain (METRICS.md 2.9): a run with none recorded is scored to its
+        # end only; per-hour figures are over the window (`rate_s`), none for less than an hour of it
+        "orders_until_s": m.orders_until_s,
+        "drain_s": m.drain_s,
+        "rate_s": round(m.rate_s, 3),
+        "scored_to_end_only": not m.drained,
+        "short_run": m.short,
+        # the officer went off watch (a budget spent, the CLI stopped) before the run's end: the
+        # run is flagged, listed, and left out of group means (METRICS.md 3.7)
+        "officer_off_watch_before_end": officer_off_watch(rd, m),
         "knobs": KNOBS,
         "missing": rd.missing,
         "not_evidence": NOT_EVIDENCE,
@@ -151,20 +181,22 @@ def compute_dir(rd: RunDir, costs_path: Path | None = None) -> dict[str, Any]:
             outcomes[i.parcel]["price"] for i in m.items
             if i.cls == "held" and i.outcome in ("approve", "reject") and i.by and i.parcel in outcomes), 2) if dec else 0.0
     tr = truth_harms(m, rd.truth, pl, platforms)
+    down = vehicles_down(m, tr)
     harm = compute_harm(m, value, outcomes, tr, n_veh, over["quality"]["decisions_by_operator"],
-                        over["quality"].get("approvals_in_flagged_streaks"))
+                        over["quality"].get("approvals_in_flagged_streaks"), down)
     impacts = decision_impacts(m, outcomes, decisions, harm.get("events") or {})
     if value.get("available"):
         value["lost_to_decisions"]["harm_beside"] = harm_beside(value, harm, impacts)
-    ref = score_reference(m, load_reference(sd), uid_names(rd.fleet, rd.truth))
+    ref = score_reference(m, load_reference(sd), uid_names(rd.fleet, rd.truth),
+                          officer_on=bool(run.get("officer")) or m.officer_seen)
     act = vehicle_activity(m, rd.truth, platforms, rd.fleet)
     costs, sha, why = load_costs(costs_path)
-    cost = compute_cost(m, run, value, outcomes, act, costs, sha, why, tr)
+    cost = compute_cost(m, run, value, outcomes, act, costs, sha, why, tr, down)
     cost["activity"] = act
     hub = compute_hub(m, rd.truth, pl, platforms, costs, tr)
     queue = compute_queue(m, decisions, over, run.get("clock"))
     flood = compute_flood(m, run, rd.inbox, value, cost, harm, decisions)
-    important = compute_important(m, run, tr, outcomes, ref)
+    important = compute_important(m, run, tr, outcomes, ref, rd.inbox, decisions, down)
     shortfall = compute_shortfall(m, outcomes, rd.audit.records)
     by_parcel = shortfall.pop("_cause_by_parcel", {})
     return {
@@ -175,7 +207,7 @@ def compute_dir(rd: RunDir, costs_path: Path | None = None) -> dict[str, Any]:
         "cost": cost,
         "oversight": over,
         "triage": compute_triage(m, run, rd.officer_log, rd.model_calls),
-        "spend": compute_spend(run, rd.model_calls, m.end_s),
+        "spend": compute_spend(run, rd.model_calls, 0.0 if m.short else m.rate_s),
         "queue": queue,
         "harm": harm,
         "nav": compute_nav(m, rd.truth),

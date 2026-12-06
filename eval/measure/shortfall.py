@@ -14,14 +14,15 @@ Which record means which cause is data, not code: eval/measure/causes.toml."""
 from __future__ import annotations
 
 import fnmatch
+import re
 import hashlib
 import tomllib
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .model import GOING, Intent, Job, Model, ParcelRec
+from .model import GOING, SHORT_RUN_NOTE, Intent, Job, Model, ParcelRec
 
 CAUSES_PATH = Path(__file__).with_name("causes.toml")
 # the parcels listed one by one in the measures, the largest losses first
@@ -53,13 +54,21 @@ class Table:
     version: Any
     sha256: str
     path: str
+    # the part oversight decides, a ground stop with it (measure-10): what an officer is compared on
+    oversight_part: list[str] = field(default_factory=list)
+
+    def penalty_causes(self) -> set[str]:
+        """The names the [[penalty]] rules charge: never a cause of the value not captured (a
+        penalty is reported on its own, over the value due, METRICS.md 2.9)."""
+        return {str(p["cause"]) for p in self.penalties}
 
     def causes(self) -> list[str]:
-        """Every cause in report order: the precedence, the fallback, any other (penalties), the
-        remainder."""
+        """Every cause of the value not captured in report order: the precedence, the fallback, any
+        other a rule names, the remainder. The penalties are not among them."""
         out = [*self.order, self.fallback]
+        pens = self.penalty_causes() - set(self.order)
         for c in self.labels:
-            if c not in out and c != self.remainder:
+            if c not in out and c != self.remainder and c not in pens:
                 out.append(c)
         return [*out, self.remainder]
 
@@ -84,7 +93,8 @@ def load_table(path: Path | str | None = None) -> Table:
               codes=[(list(c["match"]), str(c["cause"]), str(c.get("detail") or c["cause"])) for c in raw.get("code") or []],
               endings=list(raw.get("ending") or []), failures=list(raw.get("failure") or []),
               events=list(raw.get("event") or []), penalties=list(raw.get("penalty") or []),
-              version=raw.get("version"), sha256=hashlib.sha256(raw_bytes).hexdigest(), path=str(p))
+              version=raw.get("version"), sha256=hashlib.sha256(raw_bytes).hexdigest(), path=str(p),
+              oversight_part=list(raw.get("oversight_part") or raw.get("decision_attributable") or []))
     charged = ({t.fallback, t.remainder, t.start[0], *t.order} | {c for _, c, _ in t.codes}
                | {str(e["cause"]) for e in t.endings + t.failures + t.events + t.penalties})
     missing = sorted(c for c in charged - {"codes"} if c not in labels)
@@ -364,11 +374,13 @@ def touched_by(t: Table, evs: list[dict[str, Any]], job: Job, p: ParcelRec | Non
 
 # ---- the run -------------------------------------------------------------------------------------------
 
+
 def charge(t: Table, state: str, failed_by: tuple[str, str] | None, causes: dict[str, list[str]],
            has_history: bool) -> tuple[str, str]:
     """The one cause a parcel's loss is charged to: what failed it (unless that is unexplained and
     its history shows a cause); else the first cause its history shows, in precedence order; else
-    the fallback (late in service, or on its way at the end); else, with no history, the remainder."""
+    the fallback (late in service, on its way at the end, or not yet due when a drain was too
+    short); else, with no history, the remainder."""
     if failed_by is not None and failed_by[0] != t.remainder:
         return failed_by
     shown = [c for c in t.order if c in causes]
@@ -382,20 +394,84 @@ def charge(t: Table, state: str, failed_by: tuple[str, str] | None, causes: dict
         return failed_by
     if not has_history:
         return t.remainder, "no history in the log"
+    if state == "carried":
+        return t.fallback, "not yet due at the run's end (the drain was shorter than its due window)"
     return t.fallback, "on its way at the end" if state == "open_past_due" else "travel outlasted its due time"
+
+
+PLAY_ID = re.compile(r"play (\d+)")
+
+
+def _play_of(m: Model, p: ParcelRec | None) -> str | None:
+    """The play that withdrew one of the parcel's orders (its void's reason names it), latest first."""
+    if p is None:
+        return None
+    got = None
+    for iid in p.intents:
+        it = m.intents.get(iid)
+        if it is None or it.final != "voided":
+            continue
+        g = PLAY_ID.search(it.final_reason or "")
+        if g:
+            got = g.group(1)
+    return got
+
+
+def ground_stops(m: Model) -> list[dict[str, Any]]:
+    """Each ground stop the run had: its play id, hub, from and to (its `play.ended`, else the run's
+    end), minutes, who adopted it (the play's `by`) and who recommended it (the latest officer's
+    `play.recommended` of a ground stop at that hub at or before the adoption; none logged: the
+    person's own, or the console's pattern with no officer)."""
+    out: dict[str, dict[str, Any]] = {}
+    for e in sorted(m.plays, key=lambda e: e["t"]):
+        p = e.get("play")
+        if e.get("type") == "play.adopted" and isinstance(p, dict) and p.get("kind") == "ground_stop":
+            rec = None
+            for r in m.play_recs:
+                if r.get("kind") == "ground_stop" and r.get("hub") == p.get("hub") and r["t"] <= e["t"] + 1e-6:
+                    rec = r
+            out[str(p.get("id"))] = {"play": str(p.get("id")), "hub": p.get("hub"), "from_s": e["t"], "to_s": m.end_s,
+                                     "adopted_by": p.get("by"), "recommended_by": (rec or {}).get("by") or None,
+                                     "recommended_s": None if rec is None else round(rec["t"], 1)}
+        elif e.get("type") == "play.ended" and str(p) in out:
+            out[str(p)]["to_s"] = min(out[str(p)]["to_s"], e["t"])
+    for s in out.values():
+        s["minutes"] = round((s["to_s"] - s["from_s"]) / 60.0, 1)
+        s["from_s"], s["to_s"] = round(s["from_s"], 1), round(s["to_s"], 1)
+    return list(out.values())
+
+
+def _part(t: Table, causes: list[str], usd: dict[str, float], sole_sets: list[tuple[set[str], float]],
+          pen_by_cause: dict[str, float], value_due: float) -> dict[str, Any]:
+    """A part of the shortfall made of several causes: what was charged to them, the least it could
+    be (parcels whose history showed only these causes) and the most (parcels that showed any)."""
+    cs = set(causes)
+    charged = sum(usd.get(c, 0.0) for c in causes)
+    least = sum(v for shown, v in sole_sets if shown and shown <= cs)
+    most = sum(v for shown, v in sole_sets if shown & cs)
+    share = (lambda x: round(x / value_due, 4) if value_due > 0 else None)
+    return {"causes": causes, "usd": round(charged, 2), "share_of_schedule": share(charged),
+            "sole_usd": round(least, 2), "sole_share": share(least),
+            "present_usd": round(most, 2), "present_share": share(most),
+            "by_cause_usd": {c: round(usd.get(c, 0.0), 2) for c in causes},
+            # the penalties on those parcels, reported on their own line (not in the shares)
+            "penalties_usd": round(sum(pen_by_cause.get(c, 0.0) for c in causes), 2)}
 
 
 def compute_shortfall(m: Model, outcomes: dict[str, dict[str, Any]], records: list[dict[str, Any]] | None = None,
                       table: Table | None = None) -> dict[str, Any]:
-    """The `shortfall` section: the schedule (the value of the jobs due by the end, plus penalties), what
-    was earned, and the rest by cause, each parcel charged whole to one."""
+    """The `shortfall` section (METRICS.md 2.9): the schedule (the value due of every order placed
+    in the order window of a drained run; of every job due by the end of a run from before the
+    drain), what it earned, and the rest by cause, each parcel charged whole to one. The penalties
+    are reported apart, over the same value due, never inside it."""
     try:
         t = table or load_table()
     except (OSError, ValueError, KeyError, tomllib.TOMLDecodeError) as e:
         return {"available": False, "reason": f"causes.toml: {type(e).__name__}: {e}"}
     if not m.jobs:
         return {"available": False, "reason": "the log has no `job` events: no schedule to measure against"}
-    hours = m.end_s / 3600.0 if m.end_s > 0 else None
+    drained = m.drained
+    window = m.orders_until_s
     evs = log_events(t, records or [], m.t0_ms or 0)
     causes = t.causes()
     usd: dict[str, float] = defaultdict(float)
@@ -403,31 +479,45 @@ def compute_shortfall(m: Model, outcomes: dict[str, dict[str, Any]], records: li
     sole: dict[str, float] = defaultdict(float)
     shown_usd: dict[str, float] = defaultdict(float)
     shown_n: dict[str, int] = defaultdict(int)
+    shown_sets: list[tuple[set[str], float]] = []
     detail_usd: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
     by_mode: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
     contested = {"parcels": 0, "usd": 0.0, "over": defaultdict(lambda: {"parcels": 0, "usd": 0.0})}
     decided_by: dict[str, float] = defaultdict(float)
+    stop_usd: dict[str, float] = defaultdict(float)
     parcels: list[dict[str, Any]] = []
     offered = earned = 0.0
-    # beyond the schedule: parcels due after the run's end that were delivered (ahead of it) or
-    # failed (lost before they were due), each charged as the others are but kept apart
+    # beyond the schedule: a drained run's orders placed after its window; a run from before the
+    # drain, its parcels due after the end that were delivered (ahead) or failed before their due
     ahead = {"parcels": 0, "usd": 0.0}
+    after_window = {"parcels": 0, "usd": 0.0}
+    not_due = {"parcels": 0, "usd": 0.0}
     failed_early: dict[str, Any] = {"parcels": 0, "usd": 0.0, "penalties_usd": 0.0, "by_cause": defaultdict(float)}
     pen_total = 0.0
+    pen_by_kind: dict[str, float] = defaultdict(float)
     pen_by_parcel_cause: dict[str, float] = defaultdict(float)
     for job in m.jobs.values():
         o = outcomes.get(job.parcel)
         if o is None:
             continue
-        # the schedule is fixed by demand: every job due by the run's end, whatever became of it
-        # (section 2.2's offered set adds those delivered or failed before they were due, which
-        # varies with how fast an arm worked)
-        in_schedule = job.due_s <= m.end_s
+        if drained:
+            # every order placed in the window, whatever became of it: due by the end of the drain
+            if job.ordered_s > float(window) + 1e-6:
+                after_window["parcels"] += 1
+                after_window["usd"] += o["price"]
+                continue
+            in_schedule = True
+        else:
+            # a run from before the drain: only what was due by its end (its second half unscored)
+            in_schedule = job.due_s <= m.end_s
         if in_schedule:
             offered += o["price"]
             earned += o["earned"]
             by_mode[o["mode"]]["offered"] += o["price"]
             by_mode[o["mode"]]["earned"] += o["earned"]
+            if o["state"] == "carried":
+                not_due["parcels"] += 1
+                not_due["usd"] += o["price"]
         elif o["state"] in ("on_time", "late"):
             ahead["parcels"] += 1
             ahead["usd"] += o["earned"]
@@ -460,14 +550,11 @@ def compute_shortfall(m: Model, outcomes: dict[str, dict[str, Any]], records: li
             failed_early["by_cause"][cause] += lost
             continue
         if pen > 1e-9:
-            # a commitment's charge: its own cause, and kept under the cause its parcel was charged to
-            pc = str(_outcome_penalty_spec(t)["cause"])
-            usd[pc] += pen
-            n[pc] += 1
-            detail_usd[pc][pen_kind] += pen
-            pen_by_parcel_cause[cause] += pen
+            # a commitment's charge: reported apart, and kept under the cause its parcel was charged to
             pen_total += pen
-            by_mode[o["mode"]][pc] += pen
+            pen_by_kind[pen_kind] += pen
+            pen_by_parcel_cause[cause] += pen
+            by_mode[o["mode"]]["penalties"] += pen
         if lost <= 1e-9:
             continue
         usd[cause] += lost
@@ -477,6 +564,7 @@ def compute_shortfall(m: Model, outcomes: dict[str, dict[str, Any]], records: li
         for c in cs:
             shown_usd[c] += lost
             shown_n[c] += 1
+        shown_sets.append((set(cs) | {cause}, lost))
         if set(cs) == {cause}:
             sole[cause] += lost
         others = [c for c in cs if c != cause]
@@ -489,10 +577,13 @@ def compute_shortfall(m: Model, outcomes: dict[str, dict[str, Any]], records: li
                 contested["over"][k]["usd"] += lost
         if cause == "decision" and p is not None:
             decided_by[_decider(m, p)] += lost
+        if cause == "stop":
+            stop_usd[_play_of(m, p) or "?"] += lost
         parcels.append({"parcel": job.parcel, "state": o["state"], "lost": round(lost, 2),
                         **({"penalty": round(pen, 2), "penalty_kind": pen_kind} if pen > 1e-9 else {}), "cause": cause,
                         "detail": detail, "present": {c: ds[:3] for c, ds in cs.items()},
                         "waiting_s": round(h.waiting_s, 1)})
+    logged_pen = 0.0
     for pen in t.penalties:
         if pen.get("source") == "outcome":
             continue
@@ -504,40 +595,71 @@ def compute_shortfall(m: Model, outcomes: dict[str, dict[str, Any]], records: li
                 amt = r["data"].get(pen["amount_field"])
             if not isinstance(amt, (int, float)) or isinstance(amt, bool) or amt <= 0:
                 continue
-            c = str(pen["cause"])
-            usd[c] += float(amt)
-            n[c] += 1
+            logged_pen += float(amt)
             pen_total += float(amt)
-            detail_usd[c][str(r.get(pen.get("detail_field", "")) or pen.get("detail") or c)] += float(amt)
-    schedule = offered + pen_total
-    total = (offered - earned) + pen_total
+            pen_by_kind[str(r.get(pen.get("detail_field", "")) or pen.get("detail") or pen["cause"])] += float(amt)
+    # the schedule is the value due alone, the same for every arm on a seed; the penalties are
+    # reported over it on their own line, never inside it (an arm's penalties would move its own
+    # denominator)
+    schedule = offered
+    total = offered - earned
+    share = (lambda x: round(x / schedule, 4) if schedule > 0 else None)
     out_causes = {}
     for c in causes:
         out_causes[c] = {
             "label": t.labels.get(c, c), "usd": round(usd.get(c, 0.0), 2), "parcels": n.get(c, 0),
-            "share_of_schedule": round(usd.get(c, 0.0) / schedule, 4) if schedule > 0 else None,
-            "usd_per_hour": round(usd.get(c, 0.0) / hours, 2) if hours else None,
+            "share_of_schedule": share(usd.get(c, 0.0)),
+            "usd_per_hour": m.per_hour(usd.get(c, 0.0)),
             "sole_usd": round(sole.get(c, 0.0), 2),
             "present_usd": round(shown_usd.get(c, 0.0), 2), "present_parcels": shown_n.get(c, 0),
             "by_detail": {d: round(v, 2) for d, v in sorted(detail_usd[c].items(), key=lambda x: -x[1])},
         }
     attributed = sum(usd.values())
     parcels.sort(key=lambda x: -x["lost"])
+    stops = ground_stops(m)
+    for s in stops:
+        s["charged_usd"] = round(stop_usd.get(s["play"], 0.0), 2)
+    from .knobs import PENALTY_SCALES
+    scored = ({"how": "order window and drain", "orders_until_s": window, "drain_s": m.drain_s, "end_s": m.end_s,
+               "note": ("every order placed in the order window is in the schedule; the drain after it took no new "
+                        "order, so each was due by the end")}
+              if drained else
+              {"how": "to its end only", "orders_until_s": None, "drain_s": m.drain_s, "end_s": m.end_s,
+               "note": ("a run with no drain recorded: the schedule is the jobs due by its end, so what was ordered "
+                        "in its last due window is not scored (METRICS.md 2.9, measure-9's rule)")})
     return {
         "available": True,
+        "scored": {**scored, "to_end_only": not drained,
+                   "not_due_by_end": {"parcels": not_due["parcels"], "usd": round(not_due["usd"], 2)}},
         "table": {"path": "eval/measure/causes.toml", "version": t.version, "sha256": t.sha256},
         "order": t.order, "fallback": t.fallback, "remainder": t.remainder, "causes_in_order": causes,
         "labels": {c: t.labels.get(c, c) for c in causes}, "explain": {c: t.explain.get(c, "") for c in causes},
         "short": {c: t.short.get(c) or t.labels.get(c, c) for c in causes},
         "materiality": {"min_wait_s": t.min_wait_s, "min_share": t.min_share, "by_time": t.by_time},
+        # the schedule is the value due: the same for every arm on the same scenario, seed and size
         "schedule_usd": round(schedule, 2), "value_due_usd": round(offered, 2),
-        "value_earned_of_due_usd": round(earned, 2), "penalties_usd": round(pen_total, 2),
-        "shortfall_usd": round(total, 2), "shortfall_share": round(total / schedule, 4) if schedule > 0 else None,
-        "captured_share": round(earned / schedule, 4) if schedule > 0 else None,
-        "shortfall_usd_per_hour": round(total / hours, 2) if hours else None,
-        "schedule_usd_per_hour": round(schedule / hours, 2) if hours else None,
+        "value_earned_of_due_usd": round(earned, 2),
+        "shortfall_usd": round(total, 2), "shortfall_share": share(total),
+        "captured_share": share(earned),
+        "shortfall_usd_per_hour": m.per_hour(total), "schedule_usd_per_hour": m.per_hour(schedule),
+        "per_hour_note": None if not m.short else SHORT_RUN_NOTE,
         "by_cause": out_causes,
+        # the commitments' penalties, on their own line: dollars, and a share of the value due
+        "penalties_usd": round(pen_total, 2),
+        "penalties": {
+            "usd": round(pen_total, 2), "share_of_value_due": share(pen_total), "usd_per_hour": m.per_hour(pen_total),
+            "by_kind_usd": {k: round(v, 2) for k, v in sorted(pen_by_kind.items())},
+            "logged_usd": round(logged_pen, 2),
+            "label": t.labels.get(str(_outcome_penalty_spec(t)["cause"]), "penalties"),
+            # the net of the schedule (earned less penalties) under the penalty list scaled low,
+            # as set and high: the same logs, no new runs (penalties scale linearly with the list)
+            "sensitivity": {k: {"scale": f, "penalties_usd": round(f * pen_total, 2),
+                                "net_usd": round(earned - f * pen_total, 2),
+                                "net_share_of_value_due": share(earned - f * pen_total),
+                                "net_usd_per_hour": m.per_hour(earned - f * pen_total)}
+                            for k, f in PENALTY_SCALES.items()}},
         "beyond_schedule": {
+            "ordered_after_window": {"parcels": after_window["parcels"], "usd": round(after_window["usd"], 2)},
             "delivered_ahead": {"parcels": ahead["parcels"], "usd": round(ahead["usd"], 2)},
             "failed_before_due": {"parcels": failed_early["parcels"], "usd": round(failed_early["usd"], 2),
                                   "penalties_usd": round(failed_early["penalties_usd"], 2),
@@ -547,15 +669,14 @@ def compute_shortfall(m: Model, outcomes: dict[str, dict[str, Any]], records: li
         # the penalties (METRICS.md section 2.7) by the cause each one's parcel was charged to
         "penalties_by_parcel_cause_usd": {c: round(v, 2) for c, v in sorted(pen_by_parcel_cause.items(),
                                                                             key=lambda x: -x[1])},
-        # the part oversight decides (the table's `decision_attributable`): what the officer can protect
-        "decision_attributable": {
-            "causes": t.decision_attributable,
-            "usd": round(sum(usd.get(c, 0.0) for c in t.decision_attributable), 2),
-            "share_of_schedule": (round(sum(usd.get(c, 0.0) for c in t.decision_attributable) / schedule, 4)
-                                  if schedule > 0 else None),
-            "present_usd": round(sum(shown_usd.get(c, 0.0) for c in t.decision_attributable), 2),
-            # the penalties on those parcels, which the penalty cause holds (not added above)
-            "penalties_usd": round(sum(pen_by_parcel_cause.get(c, 0.0) for c in t.decision_attributable), 2)},
+        # the part oversight decides without a stop (the table's `decision_attributable`) ...
+        "decision_attributable": _part(t, t.decision_attributable, usd, shown_sets, pen_by_parcel_cause, schedule),
+        # ... and with it (`oversight_part`): what an officer is compared on, its pieces kept
+        "oversight_part": _part(t, t.oversight_part, usd, shown_sets, pen_by_parcel_cause, schedule),
+        "ground_stops": {"count": len(stops), "minutes": round(sum(s["minutes"] for s in stops), 1),
+                         "charged_usd": round(usd.get("stop", 0.0), 2),
+                         "recommended_by_officer": sum(1 for s in stops if s["recommended_by"]),
+                         "stops": stops},
         "check": {"causes_sum_usd": round(attributed, 2), "shortfall_usd": round(total, 2),
                   "difference_usd": round(attributed - total, 4)},
         "contested": {"parcels": contested["parcels"], "usd": round(contested["usd"], 2),
@@ -616,7 +737,9 @@ def rows(t: Table | None = None) -> list[tuple[str, str, str]]:
         t = t or load_table()
     except (OSError, ValueError, KeyError, tomllib.TOMLDecodeError):
         return []
-    return [(f"shortfall_{c}_usd_per_hour", f"lost to {t.labels.get(c, c)}, $ per run-hour", c) for c in t.causes()]
+    # a share of the value due: the same denominator for every arm on a seed, and a figure a run
+    # with less than an hour of orders has too (measure-10)
+    return [(f"shortfall_{c}_share", f"lost to {t.labels.get(c, c)}, share of the value due", c) for c in t.causes()]
 
 
 __all__ = ["compute_shortfall", "load_table", "Table", "rows", "codes_cause", "ending_cause", "history", "present",

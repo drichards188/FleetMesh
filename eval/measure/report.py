@@ -224,6 +224,8 @@ HARM_LABEL = {
     "contact_proxy": "contact proxy (two of our aircraft within 5 m, or in one pad column at a hub; no collision model)",
     "total": "total",
     "total_without_contact_proxy": "total without the contact proxy",
+    "vehicle_lost": "vehicle lost (came down or confirmed lost; also priced in the cost)",
+    "vehicle_down_over_people": "vehicle down over people (none counted where the run does not know where people are)",
 }
 
 
@@ -232,10 +234,14 @@ def harm_label(k: str) -> str:
 
 
 def harm_rows(hm: dict[str, Any]) -> list[tuple[str, str, dict[str, Any]]]:
+    """The tiers' rows, then service harm on rows of its own (measure-10: an emergency medical
+    parcel late or not delivered, apart from the physical tiers)."""
     out = []
     for tier, d in hm["harms"].items():
         for k, x in d.items():
             out.append((tier, k, x))
+    for k, x in (hm.get("service_harm") or {}).items():
+        out.append(("service_harm", k, x))
     return out
 
 
@@ -502,12 +508,20 @@ def text_compare(c: dict[str, Any]) -> str:
         L.append("  (columns: group x scale, and sites where more than one; scales and site counts are never pooled)")
         for g, res in (c["paired"].get(s) or {}).items():
             L.append("")
+            few = res["pairs"] < (c["bootstrap"].get("min_pairs") or 2)
             L.append(f"  {g} minus {c['baseline']}, paired over {res['pairs']} (seed, scale, sites) pair(s)"
-                     + ("; one pair has no interval:" if res["pairs"] < 2 else ":"))
-            L += table(["measure", "n", "difference", "95% interval"],
+                     + (f"; fewer than {c['bootstrap'].get('min_pairs')}: no interval, each pair shown:" if few else ":"))
+            L += table(["measure", "n", "difference", "95% interval" if not few else "each pair (seed: group less baseline)"],
                        [[hd["label"], res[hd["key"]]["n"], _f(res[hd["key"]]["diff"], 3),
+                         ("; ".join(f"{x['seed']}: {_f(x['diff'], 3)}" for x in res[hd["key"]].get("each") or []) or "-")
+                         if few else
                          "-" if res[hd["key"]]["lo"] is None else f"{res[hd['key']]['lo']:.3f} to {res[hd['key']]['hi']:.3f}"]
                         for hd in c["headline"]], "    ")
+    for x in c.get("excluded") or []:
+        L.append(f"!! left out of every mean: {x['group']} {x['scenario']} seed {x['seed']}, {x['sites']} sites: {x['why']}")
+    for x in c.get("seeds_dropped") or []:
+        L.append(f"!! {x['scenario']} {x['variant']} x{x['scale']} {x['sites']} sites: {x['group']} averaged over seeds "
+                 f"{x['seeds_kept']}, the ones every arm there completed (dropped {x['seeds_dropped']})")
     for key, cf in c["counterfactual"].items():
         L.append("")
         L.append(f"PARCELS WHOSE ORDER REACHED A PERSON, {key} (outcome under each group; runs diverge after their first differing decision)")
@@ -768,18 +782,30 @@ def html_compare(c: dict[str, Any]) -> str:
         P.append(_tbl(["measure"] + [f"{g} (n={c['unpaired'][s][g]['runs']})" for g in gs],
                       [[_e(hd["label"])] + [_e(_f(c["unpaired"][s][g].get(hd["key"]), 3)) for g in gs] for hd in c["headline"]]))
         for g, res in (c["paired"].get(s) or {}).items():
-            P.append(f"<h3>{_e(g)} minus {_e(c['baseline'])}, paired over {res['pairs']} pair(s)</h3>")
+            few = res["pairs"] < (c["bootstrap"].get("min_pairs") or 2)
+            P.append(f"<h3>{_e(g)} minus {_e(c['baseline'])}, paired over {res['pairs']} pair(s)</h3>"
+                     + (f"<p class='muted'>Fewer than {c['bootstrap'].get('min_pairs')} pairs: no interval; each pair "
+                        "(seed: group less baseline) is shown.</p>" if few else ""))
             rows = []
             for hd in c["headline"]:
                 x = res[hd["key"]]
                 cls = ""
-                if x["lo"] is not None and hd["higher_is_better"] is not None and res["pairs"] > 1:
+                if x["lo"] is not None and hd["higher_is_better"] is not None and not few:
                     if x["lo"] > 0 or x["hi"] < 0:
                         better = (x["lo"] > 0) == hd["higher_is_better"]
                         cls = "good" if better else "bad"
-                rows.append([_e(hd["label"]), _e(x["n"]), f"<span class='{cls}'>{_e(_f(x['diff'], 3))}</span>",
-                             "-" if x["lo"] is None else _e(f"{x['lo']:.3f} to {x['hi']:.3f}")])
-            P.append(_tbl(["measure", "n", "difference", "95% interval"], rows))
+                last = ("; ".join(f"{p['seed']}: {_f(p['diff'], 3)}" for p in x.get("each") or []) or "-") if few else \
+                    ("-" if x["lo"] is None else f"{x['lo']:.3f} to {x['hi']:.3f}")
+                rows.append([_e(hd["label"]), _e(x["n"]), f"<span class='{cls}'>{_e(_f(x['diff'], 3))}</span>", _e(last)])
+            P.append(_tbl(["measure", "n", "difference", "each pair" if few else "95% interval"], rows))
+    if c.get("excluded") or c.get("seeds_dropped"):
+        P.append("<h2>Runs left out, seeds dropped</h2><ul>"
+                 + "".join(f"<li>Left out of every mean: {_e(x['group'])} {_e(x['scenario'])} seed {_e(x['seed'])}, "
+                           f"{_e(x['sites'])} sites: {_e(x['why'])}</li>" for x in c.get("excluded") or [])
+                 + "".join(f"<li>{_e(x['scenario'])} {_e(x['variant'])} x{_e(x['scale'])} {_e(x['sites'])} sites: "
+                           f"{_e(x['group'])} averaged over seeds {_e(x['seeds_kept'])}, those every arm there completed "
+                           f"(dropped {_e(x['seeds_dropped'])})</li>" for x in c.get("seeds_dropped") or [])
+                 + "</ul>")
     for key, cf in c["counterfactual"].items():
         P.append(f"<h2>Parcels whose order reached a person: {_e(key)}</h2>")
         P.append("<p class='muted'>Each cell: what became of its held orders in that group's run, then its fate and value earned. "

@@ -43,10 +43,10 @@ def test_paired_unpaired_counterfactual(tmp_path):
     assert p["pairs"] == 3
     v = p["value_per_operator_hour_usd"]
     assert v["n"] == 3 and v["diff"] == pytest.approx(20.0)
-    lo, hi = bootstrap_mean_ci([10.0, 20.0, 30.0], 1, 2000)
-    assert (v["lo"], v["hi"]) == (pytest.approx(lo), pytest.approx(hi))
-    assert 10.0 <= v["lo"] <= v["hi"] <= 30.0
-    assert c["bootstrap"]["seed"] == 1
+    # fewer than five pairs: no interval, each pair shown
+    assert (v["lo"], v["hi"]) == (None, None)
+    assert [x["seed"] for x in v["each"]] == [1, 2, 3] and [x["diff"] for x in v["each"]] == pytest.approx([10, 20, 30])
+    assert c["bootstrap"]["seed"] == 1 and c["bootstrap"]["min_pairs"] == 5
     u = c["unpaired"]["harbour-city"]
     assert u["base/silent x1.0"]["value_per_operator_hour_usd"] == pytest.approx(5.0)
     assert u["base/approve-all x1.0"]["value_per_operator_hour_usd"] == pytest.approx(25.0)
@@ -56,6 +56,21 @@ def test_paired_unpaired_counterfactual(tmp_path):
     assert row["base/approve-all"] == {"state": "on_time", "late_s": pytest.approx(-1600.0), "earned": 20.0, "held": ["approve"]}
     assert row["base/silent"]["state"] == "failed" and row["base/silent"]["held"] == ["expired"]
     assert c["flags"]["decided_by_script_or_model"] == 3
+
+
+def test_means_are_over_the_seeds_every_arm_completed_and_five_pairs_get_an_interval(tmp_path):
+    for seed in (1, 2, 3, 4, 5, 6):
+        _run(tmp_path, f"s{seed}", "base", "silent", seed, 10.0 * seed, False)
+        if seed != 6:   # the arm did not complete seed 6
+            _run(tmp_path, f"a{seed}", "base", "approve-all", seed, 10.0 * seed, True)
+    c = compare([tmp_path])
+    u = c["unpaired"]["harbour-city"]
+    assert u["base/silent x1.0"]["runs"] == 5 and u["base/approve-all x1.0"]["runs"] == 5
+    assert [(x["group"], x["seeds_dropped"]) for x in c["seeds_dropped"]] == [("base/silent", [6])]
+    v = c["paired"]["harbour-city"]["base/approve-all"]["value_per_operator_hour_usd"]
+    lo, hi = bootstrap_mean_ci([10.0, 20.0, 30.0, 40.0, 50.0], 1, 2000)
+    assert v["n"] == 5 and (v["lo"], v["hi"]) == (pytest.approx(lo), pytest.approx(hi)) and "each" not in v
+    assert "averaged over seeds" in text_compare(c)
 
 
 def test_scenarios_and_scales_never_pooled(tmp_path):

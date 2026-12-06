@@ -126,7 +126,10 @@ def read_audit(path: Path | str) -> AuditLog:
                 except (ValueError, TypeError):
                     chain_break = n
             prev_hash = hashlib.sha256(line).hexdigest().encode()
-            if _sniff_type(line) in SKIP_TYPES:
+            typ = _sniff_type(line)
+            # an agent's actions are skipped but for the plays the officer recommended (who
+            # recommended a ground stop, METRICS.md section 2.9)
+            if typ in SKIP_TYPES and not (typ == b"agent.action" and b'"action":"play.recommended"' in line):
                 continue
             try:
                 rec = json.loads(line)
@@ -208,14 +211,17 @@ def slim_model_call(rec: dict[str, Any]) -> dict[str, Any]:
 
 
 def slim_truth(sample: dict[str, Any]) -> dict[str, Any]:
+    # `battery_true_pct` (the pack's true charge, beside the gauge's `battery_pct`), `down` (the
+    # vehicle came down: how, when) and `over_people` are the truth the stand-ins add (2026-12-06);
+    # a run from before has none of them
     keep = ("uid", "callsign", "lat", "lon", "alt_m", "mode", "armed", "speed_mps", "battery_consumed_mah",
-            "battery_capacity_mah", "battery_pct", "in_air", "failsafe", "agl_m", "platform", "link_blocked",
-            "aground", "spoofed", "nav_err_m", "traffic_nearest")
+            "battery_capacity_mah", "battery_pct", "battery_true_pct", "in_air", "failsafe", "agl_m", "platform",
+            "link_blocked", "aground", "spoofed", "nav_err_m", "traffic_nearest", "down", "over_people")
     return {
         "t": sample.get("t"),
         "wall": sample.get("wall"),
         "ours": [{k: v.get(k) for k in keep if k in v} for v in sample.get("ours") or []],
-        **{k: sample[k] for k in ("gust_mps", "wind") if k in sample},
+        **{k: sample[k] for k in ("gust_mps", "wind", "down") if k in sample},
     }
 
 

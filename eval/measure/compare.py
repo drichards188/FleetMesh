@@ -16,10 +16,13 @@ from . import VERSION
 from .core import NOT_EVIDENCE, cache_key, compute
 from .shortfall import rows as shortfall_rows
 from .value import CAUSE_LABEL as VALUE_CAUSE_LABEL, CAUSES as VALUE_CAUSES
+from .knobs import PENALTY_SCALES
 from .stats import bootstrap_mean_ci, mean
 
 BOOTSTRAP_SEED = 1
 BOOTSTRAP_N = 2000
+# the fewest pairs a bootstrap interval is given for (measure-10): below it, each pair is shown
+MIN_PAIRS = 5
 
 
 def _g(d: Any, *path: str) -> Any:
@@ -35,11 +38,15 @@ def _num(x: Any) -> float | None:
 
 
 # the headline measures: (key, label, how to read it from a run's measures, higher is better?).
-# "per run-hour" is said wherever that is what a figure compares, so a silent baseline (nobody on
-# duty, every per-operator-hour figure null) lines up with the arms.
+# "an hour of orders" is said wherever that is what a figure compares (measure-10: a drained run's
+# figures are over its order window, the drain finishing the window's orders; a run before the
+# drain, over its length), so a silent baseline (nobody on duty, every per-operator-hour figure
+# null) lines up with the arms. A run with less than an hour of orders has no per-hour figure: its
+# totals ("in the run") and shares are the rows it is compared on.
 HEADLINE: list[tuple[str, str, Callable[[dict[str, Any]], Any], bool | None]] = [
+    ("value_earned_usd", "value earned, $ in the run", lambda m: _g(m, "value", "value_earned_usd"), True),
     ("value_per_operator_hour_usd", "value per operator-hour, $", lambda m: _g(m, "value", "value_per_operator_hour_usd"), True),
-    ("value_per_hour_usd", "value earned per run-hour, $", lambda m: _g(m, "value", "value_per_hour_usd"), True),
+    ("value_per_hour_usd", "value earned an hour of orders, $", lambda m: _g(m, "value", "value_per_hour_usd"), True),
     ("capture_ratio", "capture ratio", lambda m: _g(m, "value", "capture_ratio"), True),
     ("on_time_of_offered", "on time, of jobs offered", lambda m: _g(m, "value", "on_time_of_offered"), True),
     ("value_lost_usd", "value lost, $", lambda m: _g(m, "value", "value_lost_usd"), False),
@@ -55,12 +62,12 @@ HEADLINE: list[tuple[str, str, Callable[[dict[str, Any]], Any], bool | None]] = 
      lambda m: _g(m, "cost", "margin_per_run_hour_usd"), True),
     ("items_per_operator_hour", "items reaching the person per operator-hour",
      lambda m: _g(m, "oversight", "load", "items_per_operator_hour"), None),
-    ("items_per_hour", "items reaching the person per run-hour", lambda m: _g(m, "oversight", "load", "items_per_hour"), None),
+    ("items_per_hour", "items reaching the person an hour of orders", lambda m: _g(m, "oversight", "load", "items_per_hour"), None),
     ("held_per_operator_hour", "held orders per operator-hour", lambda m: _g(m, "oversight", "load", "held_per_operator_hour"), None),
-    ("held_per_hour", "held orders per run-hour", lambda m: _g(m, "oversight", "load", "held_per_hour"), None),
+    ("held_per_hour", "held orders an hour of orders", lambda m: _g(m, "oversight", "load", "held_per_hour"), None),
     ("decisions_per_operator_hour", "decisions per operator-hour",
      lambda m: _g(m, "oversight", "quality", "decisions_per_operator_hour"), None),
-    ("decisions_per_hour", "decisions per run-hour", lambda m: _g(m, "oversight", "quality", "decisions_per_hour"), None),
+    ("decisions_per_hour", "decisions an hour of orders", lambda m: _g(m, "oversight", "quality", "decisions_per_hour"), None),
     ("unanswered_rate", "held items unanswered at their deadline",
      lambda m: _g(m, "oversight", "quality", "expiry", "rate"), False),
     ("queue_poisson_unanswered", "unanswered, predicted by queueing (Poisson arrivals)",
@@ -76,7 +83,7 @@ HEADLINE: list[tuple[str, str, Callable[[dict[str, Any]], Any], bool | None]] = 
      lambda m: _g(m, "oversight", "quality", "meaningful_fraction"), True),
     ("meaningful_fraction_value_weighted", "meaningful decision fraction, weighted by value at stake",
      lambda m: _g(m, "oversight", "quality", "meaningful_fraction_value_weighted"), True),
-    ("officer_settled_per_hour", "items the officer settled per run-hour (null: no officer)",
+    ("officer_settled_per_hour", "items the officer settled an hour of orders (null: no officer)",
      lambda m: _g(m, "triage", "settled_by_officer", "items_per_hour"), None),
     ("reference_agree", "reference decisions: agree", lambda m: _ref(m, "agree"), True),
     ("reference_disagree", "reference decisions: disagree", lambda m: _ref(m, "disagree"), False),
@@ -86,15 +93,22 @@ HEADLINE: list[tuple[str, str, Callable[[dict[str, Any]], Any], bool | None]] = 
     ("tier_1", "tier 1 harms, with the contact proxy", lambda m: _g(m, "harm", "harms", "tier_1", "total", "count"), False),
     ("tier_1_without_proxy", "tier 1 harms, without the contact proxy (no collision model)",
      lambda m: _g(m, "harm", "harms", "tier_1", "total_without_contact_proxy", "count"), False),
-    ("tier_2", "tier 2 harms (a vehicle or its battery lost)", lambda m: _g(m, "harm", "harms", "tier_2", "total", "count"), False),
+    ("tier_2", "tier 2 harms (a vehicle lost, a parcel lost with it, a pack run flat, a cargo vessel aground)", lambda m: _g(m, "harm", "harms", "tier_2", "total", "count"), False),
     ("tier_3", "tier 3 harms (loss of margin)", lambda m: _g(m, "harm", "harms", "tier_3", "total", "count"), False),
     # the person's load beside them (METRICS.md sections 3.9 and 3.10)
-    ("needs_cards_per_hour", "cards reaching the person's Needs you per run-hour",
+    ("needs_cards_per_hour", "cards reaching the person's Needs you an hour of orders",
      lambda m: _g(m, "flood", "needs_you", "cards_per_hour"), False),
-    ("person_decisions_per_hour", "the person's decisions per run-hour (orders and plays)",
+    ("person_decisions_per_hour", "the person's decisions an hour of orders (orders and plays)",
      lambda m: _g(m, "flood", "person", "per_hour"), None),
-    ("important_recall", "important calls that reached the person, of those made",
+    ("important_calls", "important calls made (the recall's denominator)", lambda m: _g(m, "important", "calls"), None),
+    ("important_recall", "important calls that reached the person in time and were looked at, of those made",
      lambda m: _g(m, "important", "recall"), True),
+    ("important_recall_reserved", "of the calls the policy reserves, those that reached the person",
+     lambda m: _g(m, "important", "recall_reserved"), True),
+    ("important_recall_harm", "of the harm events with a call before them, those whose call reached the person",
+     lambda m: _g(m, "important", "recall_harm"), True),
+    ("important_missed_with_officer", "important calls missed while they waited with the officer",
+     lambda m: _g(m, "important", "missed_with_officer"), False),
     ("parcels_failed", "parcels failed", lambda m: _g(m, "harm", "precursors", "parcels_failed"), False),
     ("contacts", "contact proxy events", lambda m: _g(m, "harm", "harms", "tier_1", "contact_proxy", "count"), False),
     # a vessel's position against its own sensors (rules 19, METRICS.md section 4.1)
@@ -105,12 +119,12 @@ HEADLINE: list[tuple[str, str, Callable[[dict[str, Any]], Any], bool | None]] = 
      lambda m: _g(m, "nav", "detection_delay_s_max"), False),
     ("spoofs_missed", "spoofs not detected", lambda m: _spoofs_missed(m), False),
     ("spoof_false_alarms", "spoof alarms with no spoof running", lambda m: _g(m, "nav", "false_alarms"), False),
-    ("launches_per_hour", "launches from the hubs per run-hour", lambda m: _g(m, "hub", "total", "launches_per_hour"), None),
+    ("launches_per_hour", "launches from the hubs an hour of orders", lambda m: _g(m, "hub", "total", "launches_per_hour"), None),
     ("launch_gap_min_s", "shortest gap between two launches at one hub, s",
      lambda m: _g(m, "hub", "total", "launch_gap_s", "min"), None),
     ("launch_gap_median_s", "median gap between launches at one hub, s",
      lambda m: _g(m, "hub", "total", "launch_gap_s", "median"), None),
-    ("holds_per_hour", "arrival holds per run-hour (rules 17)", lambda m: _g(m, "hub", "total", "holds_per_hour"), None),
+    ("holds_per_hour", "arrival holds an hour of orders (rules 17)", lambda m: _g(m, "hub", "total", "holds_per_hour"), None),
     ("hold_mean_s", "arrival hold, mean s", lambda m: _g(m, "hub", "total", "hold_s", "mean"), False),
     ("hold_max_s", "arrival hold, longest s", lambda m: _g(m, "hub", "total", "hold_s", "max"), False),
     ("hold_battery_pct_points", "battery used holding, % points (all vehicles)",
@@ -119,22 +133,49 @@ HEADLINE: list[tuple[str, str, Callable[[dict[str, Any]], Any], bool | None]] = 
      lambda m: _g(m, "hub", "air_waits_for_hub", "n"), None),
     ("air_wait_mean_s", "wait in the air for the fleet's sequencing, mean s",
      lambda m: _g(m, "hub", "air_waits_for_hub", "mean"), False),
-    # the shortfall from the schedule by cause (METRICS.md section 2.9): one row per cause of
-    # eval/measure/causes.toml, so a cause added there is compared with no change here
-    ("schedule_usd_per_hour", "the schedule (the value of every job due in the run), $ per run-hour",
-     lambda m: _g(m, "shortfall", "schedule_usd_per_hour"), None),
-    ("shortfall_usd_per_hour", "shortfall from the schedule, $ per run-hour",
-     lambda m: _g(m, "shortfall", "shortfall_usd_per_hour"), False),
-    *[(k, lab, (lambda c: lambda m: _g(m, "shortfall", "by_cause", c, "usd_per_hour"))(c), False)
+    # the shortfall from the schedule by cause (METRICS.md section 2.9): the schedule is the value
+    # due alone, the same for every arm on a seed; one row per cause of eval/measure/causes.toml as a
+    # share of it, so a cause added there is compared with no change here
+    ("scored_to_end_only", "scored to its end only (no drain recorded: its last due window unscored)",
+     lambda m: None if _g(m, "header", "scored_to_end_only") is None else float(bool(_g(m, "header", "scored_to_end_only"))),
+     None),
+    ("schedule_usd", "the schedule (the value due of every order in the order window), $ in the run",
+     lambda m: _g(m, "shortfall", "schedule_usd"), None),
+    ("schedule_usd_per_hour", "the schedule, $ an hour of orders", lambda m: _g(m, "shortfall", "schedule_usd_per_hour"),
+     None),
+    ("shortfall_usd", "shortfall from the schedule, $ in the run", lambda m: _g(m, "shortfall", "shortfall_usd"), False),
+    ("shortfall_share", "shortfall, share of the value due", lambda m: _g(m, "shortfall", "shortfall_share"), False),
+    *[(k, lab, (lambda c: lambda m: _g(m, "shortfall", "by_cause", c, "share_of_schedule"))(c), False)
       for k, lab, c in shortfall_rows()],
     ("shortfall_contested_share", "shortfall whose cause the precedence decided (share of the shortfall)",
      lambda m: _contested_share(m), None),
+    # the part an officer is compared on: waiting for a person, a decision not to send and the ground
+    # stops, with each piece and the stops beside it (METRICS.md 2.9)
+    ("oversight_part_share", "lost to a person, a decision or a ground stop, share of the value due (charged)",
+     lambda m: _g(m, "shortfall", "oversight_part", "share_of_schedule"), False),
+    ("oversight_part_sole_share", "of it at least (parcels that showed only those causes)",
+     lambda m: _g(m, "shortfall", "oversight_part", "sole_share"), False),
+    ("oversight_part_present_share", "of it at most (parcels that showed any of them)",
+     lambda m: _g(m, "shortfall", "oversight_part", "present_share"), False),
+    ("decision_part_share", "lost to a person or a decision (no stop), share of the value due",
+     lambda m: _g(m, "shortfall", "decision_attributable", "share_of_schedule"), False),
+    ("ground_stops", "ground stops", lambda m: _g(m, "shortfall", "ground_stops", "count"), None),
+    ("ground_stop_minutes", "ground stops, minutes in force", lambda m: _g(m, "shortfall", "ground_stops", "minutes"), None),
+    ("ground_stops_recommended_by_officer", "ground stops the officer recommended",
+     lambda m: _g(m, "shortfall", "ground_stops", "recommended_by_officer"), None),
     # commitments, what decisions cost the schedule and the vehicles lost (METRICS.md sections 2.7,
-    # 2.8 and 8.5). Harm is not priced: read every money row beside the tier 1 and 2 rows above
-    ("net_value_per_hour_usd", "net value (earned less penalties), $ per run-hour",
+    # 2.8 and 8.5). Harm is not priced: read every money row beside the tier 1 and 2 rows above.
+    # Penalties are on their own lines, never inside the schedule
+    ("penalties_usd", "penalties for commitments, $ in the run", lambda m: _g(m, "shortfall", "penalties", "usd"), False),
+    ("penalties_share", "penalties for commitments, share of the value due",
+     lambda m: _g(m, "shortfall", "penalties", "share_of_value_due"), False),
+    *[(f"net_share_{k}", f"net of the schedule (earned less penalties x {f:g}), share of the value due",
+       (lambda k: lambda m: _g(m, "shortfall", "penalties", "sensitivity", k, "net_share_of_value_due"))(k), True)
+      for k, f in PENALTY_SCALES.items()],
+    ("net_value_per_hour_usd", "net value (earned less penalties), $ an hour of orders",
      lambda m: _g(m, "value", "net_value_per_hour_usd"), True),
     ("net_capture_ratio", "net capture (net value of value offered)", lambda m: _g(m, "value", "net_capture_ratio"), True),
-    ("penalties_per_hour_usd", "penalties for commitments, $ per run-hour",
+    ("penalties_per_hour_usd", "penalties for commitments, $ an hour of orders",
      lambda m: _per_run_hour(_g(m, "value", "penalties_usd"), m), False),
     ("penalties_missed_usd", "penalties for commitments missed, $",
      lambda m: _g(m, "value", "penalties_by_kind_usd", "missed"), False),
@@ -146,20 +187,36 @@ HEADLINE: list[tuple[str, str, Callable[[dict[str, Any]], Any], bool | None]] = 
      lambda m: _g(m, "value", "lost_to_decisions", "total_usd"), False),
     ("lost_to_ground_stops_usd", "lost while a ground stop held its hub (value and penalties), $",
      lambda m: _g(m, "value", "lost_to_decisions", "ground_stops_total_usd"), None),
-    ("vehicles_lost", "vehicles lost (a battery empty in the air)", lambda m: _g(m, "cost", "losses", "vehicles_lost"),
-     False),
+    ("vehicles_lost", "vehicles lost (came down or confirmed lost; also tier 2 harm)",
+     lambda m: _vehicles_lost(m), False),
     ("vehicles_lost_usd", "vehicles lost: replacement and retrieval, $", lambda m: _g(m, "cost", "losses", "total_usd"),
      False),
     ("vehicles_lost_forgone_usd", "deliveries forgone while they were out (at most), $",
      lambda m: _g(m, "cost", "losses", "value_forgone_usd"), False),
-    ("net_margin_per_run_hour_usd", "net margin (net value less operating cost), $ per run-hour",
-     lambda m: _g(m, "cost", "net_margin_per_run_hour_usd"), True),
+    # service harm, apart from the physical tiers (METRICS.md 4): each also charged its penalty
+    ("medical_late", "service harm: emergency medical parcels late", lambda m: _g(m, "harm", "service_harm",
+                                                                                 "medical_emergency_late", "count"), False),
+    ("medical_not_delivered", "service harm: emergency medical parcels not delivered (failed or open past due)",
+     lambda m: _g(m, "harm", "service_harm", "medical_emergency_not_delivered", "count"), False),
+    ("net_margin_per_run_hour_usd", "net margin, $ per run-hour (leaves out crews, insurance and leases: no operator's "
+                                    "margin)", lambda m: _g(m, "cost", "net_margin_per_run_hour_usd"), True),
 ]
 
 
+def _vehicles_lost(m: dict[str, Any]) -> Any:
+    """Every vehicle that came down or was confirmed lost (measure-10), else the cost measure's
+    count from before it."""
+    v = _g(m, "harm", "vehicles_lost", "count")
+    return v if v is not None else _g(m, "cost", "losses", "vehicles_lost")
+
+
 def _per_run_hour(x: Any, m: dict[str, Any]) -> float | None:
-    v, e = _num(x), _num(_g(m, "header", "end_s"))
-    return round(v / (e / 3600.0), 2) if v is not None and e else None
+    """`x` an hour of orders (the header's `rate_s`, else its end), none for a short run."""
+    v = _num(x)
+    e = _num(_g(m, "header", "rate_s")) or _num(_g(m, "header", "end_s"))
+    if v is None or not e or e < 3600.0 - 1e-6:
+        return None
+    return round(v / (e / 3600.0), 2)
 
 
 def _contested_share(m: dict[str, Any]) -> float | None:
@@ -263,10 +320,54 @@ def size_label(scale: Any, sites: int) -> str:
     return f"x{scale}" + (f" {sites} sites" if sites != 1 else "")
 
 
+def left_out(m: dict[str, Any]) -> str | None:
+    """Why a run is left out of every mean, or None: it did not finish (run.json `ok` false), or its
+    officer went off watch before the end (a budget spent: what it held reached the person
+    untriaged for the rest of the run, METRICS.md 3.7)."""
+    h = m.get("header") or {}
+    if h.get("run_ok") is False:
+        return f"did not finish: {h.get('run_error')}"
+    off = h.get("officer_off_watch_before_end")
+    if isinstance(off, dict):
+        return f"the officer went off watch at {off.get('at_s')} s of {off.get('end_s')} s ({off.get('why')})"
+    return None
+
+
+def cell_of(m: dict[str, Any]) -> tuple[str, str, Any, int]:
+    """The cell whose arms are averaged over the same seeds: (scenario, variant, scale, sites)."""
+    h = m["header"]
+    return (str(h.get("scenario")), str(h.get("variant") or "-"), h.get("scale"), _sites(m))
+
+
+def common_seeds(ms: list[tuple[Path, dict[str, Any]]]) -> tuple[list[tuple[Path, dict[str, Any]]], list[dict[str, Any]]]:
+    """The runs a group table averages (METRICS.md 6, measure-10): in each (scenario, variant, scale,
+    sites) cell, only the seeds every arm there completed, so no mean sets one seed's weather
+    against another's; and which seeds each arm had dropped, said."""
+    by: dict[tuple, dict[str, set]] = defaultdict(lambda: defaultdict(set))
+    for _, m in ms:
+        by[cell_of(m)][_key_group(m)].add(m["header"].get("seed"))
+    keep: dict[tuple, set] = {}
+    dropped: list[dict[str, Any]] = []
+    for cell, gs in by.items():
+        common = set.intersection(*gs.values()) if gs else set()
+        keep[cell] = common
+        for g, seeds in sorted(gs.items()):
+            gone = sorted((s for s in seeds - common), key=lambda x: (x is None, str(x)))
+            if gone:
+                dropped.append({"scenario": cell[0], "variant": cell[1], "scale": cell[2], "sites": cell[3], "group": g,
+                                "seeds_dropped": gone, "seeds_kept": sorted(common, key=lambda x: (x is None, str(x)))})
+    return [(p, m) for p, m in ms if m["header"].get("seed") in keep[cell_of(m)]], dropped
+
+
 def compare(run_dirs: list[Path | str], baseline: str | None = None, recompute: bool = False,
             measures_dir: Path | None = None) -> dict[str, Any]:
     runs = find_runs(run_dirs)
-    ms: list[tuple[Path, dict[str, Any]]] = [(p, load_measures(p, recompute, measures_dir)) for p in runs]
+    every: list[tuple[Path, dict[str, Any]]] = [(p, load_measures(p, recompute, measures_dir)) for p in runs]
+    # a run that did not finish, or whose officer went off watch early, is in no mean: listed
+    excluded = [{"dir": str(p), "group": _key_group(m), "scenario": m["header"].get("scenario"),
+                 "seed": m["header"].get("seed"), "sites": _sites(m), "why": left_out(m)}
+                for p, m in every if left_out(m)]
+    ms, dropped = common_seeds([(p, m) for p, m in every if not left_out(m)])
     groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for p, m in ms:
         m["_dir"] = str(p)
@@ -280,9 +381,11 @@ def compare(run_dirs: list[Path | str], baseline: str | None = None, recompute: 
     scenarios = sorted({_key_pair(m)[0] for _, m in ms})
 
     rows = []
-    for p, m in ms:
+    kept = {id(m) for _, m in ms}
+    for p, m in every:
         h = m["header"]
-        rows.append({"dir": str(p), "group": _key_group(m), "scenario": h.get("scenario"), "seed": h.get("seed"),
+        rows.append({"dir": str(p), "in_means": id(m) in kept, "left_out": left_out(m),
+                     "group": _key_group(m), "scenario": h.get("scenario"), "seed": h.get("seed"),
                      "scale": h.get("scale"), "sites": _sites(m), "vehicles": h.get("vehicles"), "dev_run": h.get("dev_run"),
                      "synthetic_jobs": bool(_g(m, "value", "synthetic_jobs")),
                      "operator_kind": _g(h, "operator", "kind"), "log_sha256": h.get("log_sha256"),
@@ -317,18 +420,27 @@ def compare(run_dirs: list[Path | str], baseline: str | None = None, recompute: 
                     continue
                 res: dict[str, Any] = {"pairs": len(pairs)}
                 for k, _, f, _ in HEADLINE:
-                    d = [_num(f(a)) - _num(f(b)) for a, b in pairs if _num(f(a)) is not None and _num(f(b)) is not None]
-                    # one pair has no interval
-                    lo, hi = bootstrap_mean_ci(d, BOOTSTRAP_SEED, BOOTSTRAP_N) if len(d) >= 2 else (None, None)
-                    res[k] = {"n": len(d), "diff": _r(mean(d)), "lo": _r(lo), "hi": _r(hi)}
+                    each = [(a["header"].get("seed"), a["header"].get("scale"), _sites(a), _num(f(a)), _num(f(b)))
+                            for a, b in pairs if _num(f(a)) is not None and _num(f(b)) is not None]
+                    d = [x[3] - x[4] for x in each]
+                    # an interval from fewer than MIN_PAIRS pairs says more than they can: each pair instead
+                    lo, hi = bootstrap_mean_ci(d, BOOTSTRAP_SEED, BOOTSTRAP_N) if len(d) >= MIN_PAIRS else (None, None)
+                    res[k] = {"n": len(d), "diff": _r(mean(d)), "lo": _r(lo), "hi": _r(hi),
+                              **({"each": [{"seed": x[0], "scale": x[1], "sites": x[2], "group": _r(x[3]),
+                                            "baseline": _r(x[4]), "diff": _r(x[3] - x[4])} for x in each]}
+                                 if 0 < len(d) < MIN_PAIRS else {})}
                 paired[s][g] = res
 
     return {
         "version": VERSION,
         "not_evidence": NOT_EVIDENCE,
         "bootstrap": {"seed": BOOTSTRAP_SEED, "n": BOOTSTRAP_N, "level": 0.95,
-                      "unit": "a (scenario, seed, scale, sites) pair"},
+                      "unit": "a (scenario, seed, scale, sites) pair", "min_pairs": MIN_PAIRS,
+                      "below_min": f"with fewer than {MIN_PAIRS} pairs no interval is given; each pair is listed"},
         "baseline": baseline,
+        # the runs in no mean, and the seeds a group table left out so every arm of a cell has the same
+        "excluded": excluded,
+        "seeds_dropped": dropped,
         "groups": {g: len(groups[g]) for g in names},
         "scenarios": scenarios,
         "headline": [{"key": k, "label": lab, "higher_is_better": hb} for k, lab, _, hb in HEADLINE],
@@ -528,11 +640,11 @@ def triage_table(ms: list[tuple[Path, dict[str, Any]]]) -> dict[str, Any]:
 
 # the person's load, throughput and risk in one table (METRICS.md sections 3.9 and 3.10)
 FLOOD_POINT: list[tuple[str, str, Callable[[dict[str, Any]], Any], int]] = [
-    ("raised_per_hour", "alerts and holds raised per run-hour", lambda m: _g(m, "flood", "raised", "items_per_hour"), 1),
+    ("raised_per_hour", "alerts and holds raised an hour of orders", lambda m: _g(m, "flood", "raised", "items_per_hour"), 1),
     ("held_raised_per_hour", "of them held orders", lambda m: _g(m, "flood", "raised", "held_per_hour"), 1),
     ("alerts_raised_per_hour", "of them alerts", lambda m: _g(m, "flood", "raised", "alerts_per_hour"), 1),
     ("share_settled", "share settled by the officer", lambda m: _g(m, "flood", "settled_by_officer", "share_of_raised"), 3),
-    ("needs_cards_per_hour", "cards to Needs you per run-hour", lambda m: _g(m, "flood", "needs_you", "cards_per_hour"), 1),
+    ("needs_cards_per_hour", "cards to Needs you an hour of orders", lambda m: _g(m, "flood", "needs_you", "cards_per_hour"), 1),
     ("needs_pattern_per_hour", "of them pattern cards", lambda m: _g(m, "flood", "needs_you", "pattern_per_hour"), 1),
     ("needs_single_per_hour", "of them single items", lambda m: _g(m, "flood", "needs_you", "single_per_hour"), 1),
     ("items_per_pattern_card", "items folded per pattern card", lambda m: _g(m, "flood", "needs_you", "items_per_pattern_card", "mean"), 1),
@@ -540,9 +652,9 @@ FLOOD_POINT: list[tuple[str, str, Callable[[dict[str, Any]], Any], int]] = [
      lambda m: _g(m, "flood", "needs_you", "incident_items_per_pattern_card", "mean"), 1),
     ("peak_needs_5min", "peak cards to Needs you in 5 min", lambda m: _g(m, "flood", "needs_you", "peak_in_5_min"), 1),
     ("needs_open_max", "most cards in Needs you at once", lambda m: _g(m, "flood", "needs_you_open", "max"), 1),
-    ("info_cards_per_hour", "cards For information per run-hour", lambda m: _g(m, "flood", "for_information", "cards_per_hour"), 1),
-    ("released_untriaged_per_hour", "untriaged releases per run-hour", lambda m: _g(m, "flood", "released_untriaged", "per_hour"), 1),
-    ("person_decisions_per_hour", "the person's decisions per run-hour", lambda m: _g(m, "flood", "person", "per_hour"), 1),
+    ("info_cards_per_hour", "cards For information an hour of orders", lambda m: _g(m, "flood", "for_information", "cards_per_hour"), 1),
+    ("released_untriaged_per_hour", "untriaged releases an hour of orders", lambda m: _g(m, "flood", "released_untriaged", "per_hour"), 1),
+    ("person_decisions_per_hour", "the person's decisions an hour of orders", lambda m: _g(m, "flood", "person", "per_hour"), 1),
     ("plays_adopted", "of them plays adopted", lambda m: _g(m, "flood", "person", "plays_adopted"), 1),
     ("person_decisions_per_delivery", "the person's decisions per delivery", lambda m: _g(m, "flood", "person", "per_delivery"), 3),
     ("unread_at_deadline", "held items never looked at before their deadline (share)",
@@ -553,7 +665,7 @@ FLOOD_POINT: list[tuple[str, str, Callable[[dict[str, Any]], Any], int]] = [
     ("escalation_precision", "escalations that were important (precision)", lambda m: _g(m, "important", "precision"), 3),
     ("settled_harm_followed", "settled by the officer, then tier 1 or 2 harm",
      lambda m: _g(m, "important", "settled_by_officer", "tier_1_or_2_followed"), 1),
-    ("value_per_hour_usd", "value earned per run-hour, $", lambda m: _g(m, "value", "value_per_hour_usd"), 2),
+    ("value_per_hour_usd", "value earned an hour of orders, $", lambda m: _g(m, "value", "value_per_hour_usd"), 2),
     ("capture_ratio", "capture ratio", lambda m: _g(m, "value", "capture_ratio"), 3),
     ("cost_per_delivery_usd", "operating cost per delivery, $", lambda m: _g(m, "cost", "cost_per_delivery_usd"), 2),
     ("tier_1", "tier 1 harms (with the contact proxy)", lambda m: _g(m, "harm", "harms", "tier_1", "total", "count"), 2),
