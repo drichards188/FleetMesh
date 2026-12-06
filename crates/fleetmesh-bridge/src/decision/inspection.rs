@@ -187,6 +187,9 @@ impl Decision {
         }
         {
             let mut rt = self.rt();
+            if !batch.is_empty() {
+                rt.controls.swapped_out.insert(uid.clone(), batch.to_string());
+            }
             rt.controls.pack_raised.remove(uid);
             rt.controls.pack_low.remove(uid);
             rt.controls.pack_wait_said.remove(uid);
@@ -259,6 +262,23 @@ impl Decision {
                     (v.pos, v.damage.is_some_and(|d| d.mobility) || v.emergency_since.is_some(), v.armed, v.airborne())
                 });
                 if down {
+                    continue;
+                }
+                // rules 31: one already fitted a pack from outside the batch this play pulls (for
+                // its own weak pack, before the pull) has nothing left to be done for it
+                let off_batch = self.rules.pack_swap() && {
+                    let rt = self.rt();
+                    rt.controls.pack_plays.get(&play.id).is_some_and(|b| rt.controls.swapped_out.get(&uid) == Some(b))
+                };
+                if off_batch && self.lock().engine.release_from_play(play.id, u, "already on a pack from outside its batch").is_ok() {
+                    self.rt().controls.inspecting.remove(&uid);
+                    self.log_delivery(
+                        "inspection",
+                        Some(&uid),
+                        None,
+                        &format!("{} is already on a pack from outside its batch: released from play {}", self.callsign_of(&uid), play.id),
+                        json!({ "phase": "done", "play": play.id, "reboot": false, "pack_swap": false, "already": true }),
+                    );
                     continue;
                 }
                 left += 1;

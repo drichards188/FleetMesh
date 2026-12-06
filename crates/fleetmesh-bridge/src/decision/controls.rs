@@ -144,6 +144,8 @@ pub struct ControlsState {
     /// told they wait for one (none in stock at their hub).
     pub pack_plays: BTreeMap<u64, String>,
     pub pack_wait_said: BTreeSet<DUid>,
+    /// Rules 31: the batch each vehicle's suspect pack was swapped out of.
+    pub swapped_out: BTreeMap<DUid, String>,
     /// Rules 31 ([`fleetmesh_decide::WAIT_CONTROLS_SINCE`]): each boat aground (since when, and when
     /// the water under it was last logged, ms) and when they were last looked at to see one float.
     pub aground_since: BTreeMap<DUid, (i64, i64)>,
