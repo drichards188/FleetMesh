@@ -890,6 +890,13 @@ pub const LANDED_STATE_SINCE: u32 = 28;
 /// `widen_within_s`.
 pub const STAND_DOWN_SCOPE_SINCE: u32 = 28;
 
+/// Rules 28: a hub's stands are off the road. An aircraft of ours parked on a hub's stand (on the
+/// ground, still, inside the hub's radius) is not traffic for a ground vehicle's order: the
+/// runner's car 25, its return to the kerb site beside a drone hub, was held from 449 s to the end
+/// of the hour for drones parked on that hub's stands ("closest approach 1.49 of the 10 m
+/// minimum"), the kerb being its own site so the same-hub exemption of rules 5 did not reach it.
+pub const STANDS_OFF_ROAD_SINCE: u32 = 28;
+
 /// Rules 28: how far from the order's points a visibility sample still counts, m: the weather
 /// grid's spacing (sim/scenarios' `[terrain]`, about a kilometre), so the cell an order crosses is
 /// read and no other.

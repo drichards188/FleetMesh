@@ -1398,6 +1398,10 @@ pub fn separation(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -
             let parked_at = (still && tf.domain != Domain::Air || landed && still)
                 .then(|| di.places.hubs.values().find(|hb| haversine_m(tf.position.value, hb.at()) <= hb.radius_m))
                 .flatten();
+            // rules 28: an aircraft parked on a hub's stand is off the road a ground vehicle drives
+            if platform.domain == Domain::Ground && tf.domain == Domain::Air && landed && parked_at.is_some() && cfg.at_least(crate::rules::STANDS_OFF_ROAD_SINCE) {
+                continue;
+            }
             // ... and for the whole of an order that leaves or reaches that hub (its way out of the
             // hub or into it passes the hub's parked vehicles by its layout, not by our minimum)
             let leaves_or_reaches = |hb: &crate::delivery::Hub| {

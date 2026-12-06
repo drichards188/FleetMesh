@@ -1956,6 +1956,34 @@ fn with_no_picture_the_rule_says_other_traffic_is_not_checked_and_a_car_has_no_t
     assert!(results.iter().all(|c| c.outcome == Outcome::Pass && c.detail.contains("no traffic model for a car")), "{results:?}");
 }
 
+/// Rules 28 (STANDS_OFF_ROAD_SINCE): a drone parked on a hub's stand near the hub's edge is not
+/// traffic for a car passing just outside that hub; under rules 27 it held the car's return.
+#[test]
+fn rules_28_a_car_is_not_held_for_a_drone_parked_on_a_stand() {
+    let mut w = world();
+    let (p, m) = (places().hubs["hub-presidio"].at(), places().hubs["hub-marina"].at());
+    // the car's line passes 49 m north of hub-marina's centre (outside its 40 m radius), 14 m
+    // from a drone parked 35 m north of it (inside)
+    let m_side = fleetmesh_decide::geo::offset(m, 0.0, 49.0);
+    let start = LonLat::new(p.lon + 1.2 * (m_side.lon - p.lon), p.lat + 1.2 * (m_side.lat - p.lat));
+    let mut car = vehicle("delivery_car", w.t);
+    car.position = Some(Fact::new(start, w.t));
+    w.vehicles.insert(Uid::new("car-1"), car);
+    let parked = other(fleetmesh_decide::geo::offset(m, 0.0, 35.0), w.t, Some(0.0), Domain::Air);
+    di(&mut w).traffic.insert(Uid::new("sky-2"), parked);
+    let home = spec_for(Task::ReturnToHub { hub: Some(Place { id: Some("hub-presidio".into()), at: p }) }, "car-1");
+    let r27 = RulesConfig { rules_version: fleetmesh_decide::STANDS_OFF_ROAD_SINCE - 1, ..cfg() };
+    let held = fleetmesh_decide::delivery_rules::separation(&home, &w, &r27);
+    assert!(held.iter().any(|c| c.outcome == Outcome::Hold), "rules 27 held it: {held:?}");
+    let now = fleetmesh_decide::delivery_rules::separation(&home, &w, &cfg());
+    assert!(now.iter().all(|c| c.outcome == Outcome::Pass), "{now:?}");
+    // one in the air there still counts
+    let parked = other(fleetmesh_decide::geo::offset(m, 0.0, 35.0), w.t, Some(10.0), Domain::Air);
+    di(&mut w).traffic.insert(Uid::new("sky-2"), parked);
+    let flying = fleetmesh_decide::delivery_rules::separation(&home, &w, &cfg());
+    assert!(flying.iter().any(|c| c.outcome != Outcome::Pass), "{flying:?}");
+}
+
 fn spec_for(task: Task, uid: &str) -> IntentSpec {
     let mut s = spec(task);
     s.uids = vec![Uid::new(uid)];

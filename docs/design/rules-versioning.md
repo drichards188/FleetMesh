@@ -261,7 +261,8 @@ an aircraft's own fresh `landed_state` (EXTENDED_SYS_STATE) decides whether it i
 stand-down's vehicles are inspected at a hub and released (`play.released`, replayed: the play no
 longer names them), a play all inspected ends, and the bridge offers the bounded stand-down on a
 single fault down and the recalled one on a second (`[plays.stand_down]`, marker
-`policy.plays.stand_down`).
+`policy.plays.stand_down`). `STANDS_OFF_ROAD_SINCE`: an aircraft parked on a hub's stand is not
+traffic for a ground vehicle's order; the engine's.
 Replay
 flags a log whose version is older than a
 marker it contains (an event that

@@ -861,6 +861,13 @@ power-cycle is not an order of the fleet's (nothing moves; the autopilot refuses
 the air), so it is the bridge's own message, as its telemetry requests are; the release it leads
 to is the engine's and is replayed. The figures are judgements.
 
+**A hub's stands are off the road** (`STANDS_OFF_ROAD_SINCE`). An aircraft of ours parked on a
+hub's stand (on the ground, still, inside the hub's radius) is not traffic for a ground vehicle's
+order. The runner's car 25, returning to the kerb site beside a drone hub, was held from 449 s to
+the end of the hour for drones parked on that hub's stands ("closest approach 1.49 of the 10 m
+minimum"): the kerb is its own site, so the rules 5 exemption for an order that leaves or reaches
+the parked vehicle's own hub did not reach it. One in the air there still counts.
+
 **Our own drone in a link gap is not traffic** (`OWN_IN_GAPS_SINCE`; the audit's B1, the "ghost"
 non-cooperative tracks). The cause was the bridge's: the tracker drops sensors' detections of our
 own vehicles against where the bridge knows them, if that is under five seconds old, and in a
