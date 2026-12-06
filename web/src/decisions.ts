@@ -288,6 +288,14 @@ export interface Alert {
     | 'fleet_conflict'
     | 'return_held'
     | 'parcel_no_vehicle'
+    // rules 24: one of ours came down; a hub out of action; an area published ahead of a vehicle
+    | 'vehicle_down'
+    | 'hub_outage'
+    | 'restriction_ahead'
+    // rules 25: one of ours on the ground away from a hub after its failsafe; the weather past a
+    // hard limit at a hub
+    | 'landed_away'
+    | 'hub_weather'
   severity: Severity
   /** the vehicle it is about; a traffic_picture_degraded alert is about none (null, absent or a uid
    *  the fleet does not have: the card names the picture instead) */
@@ -307,6 +315,33 @@ export interface Alert {
   track_id?: string
   /** a traffic alert about more than one track (a broadcast and what the sensors see instead) */
   track_ids?: string[]
+  /** rules 25: the controls that fit it (a closure, a stand-down, a divert, a vehicle's choice),
+   *  each the request that takes it */
+  controls?: AlertControl[]
+  /** rules 25: a vehicle that came down: what it says of its cause (motor, disarmed_aloft, impact,
+   *  unknown) */
+  cause?: string
+  /** rules 25: a person said they have seen it and act no further */
+  acked?: { by: string; t: number }
+}
+
+/** Rules 25: a control an alert offers: its label and why in plain words, and the request that
+ *  takes it (a play, a vehicle's action, an acknowledgement), made as the person. */
+export interface AlertControl {
+  id: string
+  label: string
+  why: string
+  method: 'POST'
+  path: string
+  body: Record<string, unknown>
+}
+
+/** Take a control an alert offers, as the console's operator. Throws with the bridge's reason. */
+export async function takeControl(c: AlertControl): Promise<unknown> {
+  const res = await operatorFetch(c.path, { method: c.method, headers: { 'content-type': 'application/json', ...operatorHeaders(getOperator()) }, body: JSON.stringify(c.body ?? {}) })
+  const b = (await res.json().catch(() => ({}))) as { detail?: string }
+  if (!res.ok) throw new Error(b.detail ?? `the bridge answered ${res.status}`)
+  return b
 }
 
 export interface Inbox {
@@ -378,6 +413,11 @@ export const ALERT_LABEL: Record<Alert['kind'], string> = {
   fleet_conflict: 'WAITING FOR ANOTHER OF OURS',
   return_held: 'RETURN HELD',
   parcel_no_vehicle: 'NO VEHICLE CARRIES IT',
+  vehicle_down: 'VEHICLE DOWN',
+  hub_outage: 'HUB OUT OF ACTION',
+  restriction_ahead: 'AREA CLOSED AHEAD',
+  landed_away: 'LANDED AWAY FROM A HUB',
+  hub_weather: 'WEATHER PAST LIMITS AT HUB',
 }
 
 /** The alert kinds about other traffic: their cards link to the track as well as the vehicle. */

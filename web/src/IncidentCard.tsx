@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react'
-import type { Intent } from './decisions'
+import type { AlertControl, Intent } from './decisions'
+import { Controls } from './Controls'
 import type { HubWind } from './hubSummary'
 import { DEFAULT_LIMITS, type Incident, liftWords, PLAY_CODES, type Play, type PlayAsk, type PlayRec, playWords, recallWords } from './playWords'
 import { patternModel } from './patternModel'
@@ -30,15 +31,18 @@ interface Props {
   others: string[]
   /** an AI watch officer is on watch */
   officer?: boolean
+  /** rules 25: what its latest alert offers (a pattern of vehicles down: a closure, a stand-down) */
+  controls?: AlertControl[]
   onDone: (text: string, tone: 'ok' | 'bad') => void
 }
 
 /** One card for the items of one cause at one hub (docs/design/incidents.md), in the decision card's
  *  skeleton (patternModel.ts): the clock to its first expiry, one ask, the officer's play above the
  *  facts, at most five rows, what is separate, the details on request, and one decision for it: a
- *  ground stop until the wind drops, limits within which orders go, or each item decided as before.
+ *  ground stop (until the wind drops, or the weather clears), limits within which orders go, the
+ *  controls its alerts offer, or each item decided as before.
  *  A play in force says how its end stands and can be lifted. */
-export function IncidentCard({ incident, hubName, weather, plays, rec, out = 0, members, memberIntents = [], firstLeftS = null, others, officer = false, onDone }: Props) {
+export function IncidentCard({ incident, hubName, weather, plays, rec, out = 0, members, memberIntents = [], firstLeftS = null, others, officer = false, controls = [], onDone }: Props) {
   const [open, setOpen] = useState(false)
   const [details, setDetails] = useState(false)
   const [limitsOpen, setLimitsOpen] = useState(false)
@@ -46,6 +50,11 @@ export function IncidentCard({ incident, hubName, weather, plays, rec, out = 0, 
   const [busy, setBusy] = useState(false)
   const m = patternModel({ incident, hubName, weather, rec: plays.length ? null : rec, out, members: memberIntents, others, officer: officer && plays.length === 0 })
   const codes = incident.codes.filter((c) => PLAY_CODES.includes(c))
+  // what the stop lifts by: the wind, or (rules 25) the weather back within limits; neither when the
+  // pattern is not the weather's
+  const windy = incident.codes.some((c) => c.startsWith('WX_GUST') || c.startsWith('WX_WIND') || c === 'DZ_GUST_AT_ZONE')
+  const lift: PlayAsk['lift'] = weather && windy ? 'wind' : incident.family === 'weather' ? 'conditions' : undefined
+  const until = lift === 'wind' ? ' until the wind drops' : lift === 'conditions' ? ' until the weather clears' : ''
   const act = async (what: string, f: () => Promise<unknown>) => {
     setBusy(true)
     try {
@@ -126,9 +135,9 @@ export function IncidentCard({ incident, hubName, weather, plays, rec, out = 0, 
             type="button"
             className="dc-opt lasting"
             disabled={busy}
-            onClick={() => adopt({ kind: 'ground_stop', hub: incident.hub, lift: weather ? 'wind' : undefined, except_priority: 3, recall: true }, 'Ground stop adopted: the drones in the air are coming home')}
+            onClick={() => adopt({ kind: 'ground_stop', hub: incident.hub, lift, except_priority: 3, recall: true }, 'Ground stop adopted: the drones in the air are coming home')}
           >
-            <span className="dc-opt-label">Ground stop{weather ? ' until the wind drops' : ''}</span>
+            <span className="dc-opt-label">Ground stop{until}</span>
             <span className="dc-opt-sub">
               <b>Lasting: </b>
               {out > 0 ? `${out} drone${out === 1 ? ' comes' : 's come'} home; nothing takes off` : 'nothing takes off without you'}
@@ -145,7 +154,7 @@ export function IncidentCard({ incident, hubName, weather, plays, rec, out = 0, 
             className="inc-limits"
             onSubmit={(e) => {
               e.preventDefault()
-              void adopt({ kind: 'limits', hub: incident.hub, codes, limits, lift: weather ? 'wind' : undefined, except_priority: 3 }, 'Limits adopted')
+              void adopt({ kind: 'limits', hub: incident.hub, codes, limits, lift: lift === 'wind' ? 'wind' : undefined, except_priority: 3 }, 'Limits adopted')
             }}
           >
             <label>
@@ -162,6 +171,7 @@ export function IncidentCard({ incident, hubName, weather, plays, rec, out = 0, 
             </button>
           </form>
         )}
+        {plays.length === 0 && controls.length > 0 && <Controls controls={controls.filter((c) => c.id !== 'ack')} onDone={onDone} />}
         {n > 0 && (
           <button type="button" className="dc-opt link" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
             <span className="dc-opt-label">{open ? 'Hide the orders' : `Decide each of the ${n}`}</span>

@@ -50,7 +50,21 @@ export function inboxOrder<T extends Ranked>(items: readonly T[]): { needs: T[];
  *  it lost?). Every other alert is a notice of what automation or the vehicle is already doing (a
  *  lost link its failsafe answers, a vehicle not moving, traffic automation keeps clear of): "For
  *  information", and the AI watch officer's to settle while it is on watch. */
-export const DECISION_ALERTS: Record<string, 'high' | 'medium'> = { return_failed: 'medium', may_be_running: 'high', silent_long: 'high', spoof_suspected: 'high' }
+export const DECISION_ALERTS: Record<string, 'high' | 'medium'> = {
+  return_failed: 'medium',
+  may_be_running: 'high',
+  silent_long: 'high',
+  spoof_suspected: 'high',
+  // rules 25 (docs/design/incidents.md section 7): a vehicle down (recovery, a closure round it,
+  // a stand-down of what it shares), a hub out of power (where its work goes), an area ahead of a
+  // vehicle (round, wait or home), a vehicle on the ground away from a hub, the weather past a
+  // hard limit at a hub (bring them home, hand parcels to couriers)
+  vehicle_down: 'high',
+  hub_outage: 'high',
+  restriction_ahead: 'high',
+  landed_away: 'high',
+  hub_weather: 'high',
+}
 
 /** An alert as the Inbox weighs it: its kind and severity, and whether its vehicle is on the
  *  Review already. */

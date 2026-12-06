@@ -16,6 +16,7 @@ import { CARD_KINDS } from './cardModel'
 import { reasonOf } from './deliveryReasons'
 import { OfficerLog, OfficerNote } from './OfficerNote'
 import { IncidentCard, PlayInForce } from './IncidentCard'
+import { Controls } from './Controls'
 import { cardKey } from './playWords'
 import type { FleetBase } from './fleetModel'
 import { askFleet, nameOf } from './approvalFleet'
@@ -185,6 +186,11 @@ function AlertCard({
         </div>
       )}
       {a.intent_id != null && <p className="ix-link"><span className="ix-id">i{a.intent_id}</span></p>}
+      {!muted && a.controls && a.controls.length > 0 && (
+        <div onClick={(e) => e.stopPropagation()}>
+          <Controls controls={a.controls.filter((c) => c.id !== 'ack')} onDone={() => undefined} />
+        </div>
+      )}
       <footer className="ix-actions" onClick={(e) => e.stopPropagation()}>
         {muted ? (
           <>
@@ -534,6 +540,7 @@ export function InboxPanel({ banners, decisions, vehicles, now, tab, setTab, sel
           firstLeftS={members.reduce<number | null>((s, m) => (m.sort == null ? s : s == null ? m.sort : Math.min(s, m.sort)), null)}
           others={inc.others.map(itemWords)}
           officer={officer}
+          controls={inc.controls}
           onDone={done}
         />
       ),

@@ -2,6 +2,7 @@
 // one hub (an incident, the bridge's view), the plays a person adopted (rules 8) and the watch
 // officer's recommendation for an incident, in words. Pure (no browser): plays.check.ts. Adopting
 // and lifting a play are the person's acts (plays.ts).
+import type { AlertControl } from './decisions'
 
 export interface Incident {
   /** `<family>@<hub>` */
@@ -21,6 +22,8 @@ export interface Incident {
   codes: string[]
   /** the other items at its hub, of another cause: never folded in */
   others: string[]
+  /** rules 25: what its latest alert offers (a pattern of vehicles down: a closure, a stand-down) */
+  controls?: AlertControl[]
 }
 
 export interface PlayLimits {
@@ -31,7 +34,9 @@ export interface PlayLimits {
 
 export interface Play {
   id: number
-  kind: 'ground_stop' | 'limits'
+  /** rules 25: a closure (a keep-out round a place), a stand-down (vehicles of one release or
+   *  batch take no trips until inspected), a divert (a hub's work to another hub or couriers) */
+  kind: 'ground_stop' | 'limits' | 'closure' | 'stand_down' | 'divert'
   hub: string
   codes?: string[]
   limits?: PlayLimits
@@ -44,8 +49,15 @@ export interface Play {
   /** rules 9: what its recall has done (the bridge's book): brought home, still on the way */
   recalled?: { total: number; under_way: number }
   by: string
-  /** how its end condition stands (the bridge watches it) */
-  lift?: { below_mps: number; clear_s: number; needs_s: number }
+  /** how its end condition stands (the bridge watches it): the gust, or (rules 25) the weather
+   *  back within the hub's limits */
+  lift?: { below_mps?: number; conditions?: boolean; clear_s: number; needs_s: number }
+  /** rules 25: a closure's circle, a stand-down's scope in words and its vehicles, a divert's
+   *  destination */
+  area?: { lat: number; lon: number; radius_m: number; name?: string | null } | null
+  scope?: string | null
+  uids?: string[]
+  to?: string | null
   left_s?: number
 }
 
@@ -99,8 +111,11 @@ export function incidentStand(i: Pick<Incident, 'mine' | 'with_officer' | 'settl
 
 /** What a play does, in a line: "Ground stop: no departure without you" or "Within limits: trips
  *  up to 1.5 km, parcels up to 1 kg, battery 60% or more". */
-export function playWords(p: Pick<Play, 'kind' | 'limits'> & { recall?: boolean }): string {
+export function playWords(p: Pick<Play, 'kind' | 'limits'> & { recall?: boolean } & Partial<Pick<Play, 'area' | 'scope' | 'to'>>): string {
   if (p.kind === 'ground_stop') return p.recall ? 'Ground stop: drones in the air come home, nothing leaves without you' : 'Ground stop: nothing leaves without you'
+  if (p.kind === 'closure') return `Closed: ${p.area ? `${Math.round(p.area.radius_m)} m round ${p.area.name ?? 'a place'}` : 'an area'}; routes go round it`
+  if (p.kind === 'stand_down') return `Stood down until inspected: ${p.scope ?? 'vehicles'}`
+  if (p.kind === 'divert') return p.to === 'courier' ? 'Diverted: its parcels go by ground courier' : `Diverted: its parcels and drones work from ${p.to ?? 'another hub'}`
   const l = p.limits ?? {}
   const parts = [
     l.max_trip_m != null ? `trips up to ${l.max_trip_m >= 1000 ? `${(l.max_trip_m / 1000).toFixed(1)} km` : `${Math.round(l.max_trip_m)} m`}` : '',
@@ -116,6 +131,7 @@ export function liftWords(p: Pick<Play, 'lift' | 'lifts' | 'left_s'>): string {
     const done = Math.floor(p.lift.clear_s / 60)
     const need = Math.round(p.lift.needs_s / 60)
     const so = p.lift.clear_s > 0 ? ` (${done} of ${need} min so far)` : ''
+    if (p.lift.conditions || p.lift.below_mps == null) return `lifts when the weather at the hub stays within its limits for ${need} min${so}`
     return `lifts when gusts stay under ${p.lift.below_mps.toFixed(1)} m/s for ${need} min${so}`
   }
   if (p.left_s != null) return `ends in ${Math.ceil(p.left_s / 60)} min unless you lift it`
@@ -147,7 +163,9 @@ export interface PlayAsk {
   codes?: string[]
   limits?: PlayLimits
   except_priority?: number
-  lift?: 'wind'
+  /** `wind`: lifts once the gust stays under the soft limit; (rules 25) `conditions`: once the
+   *  weather at the hub is back within its hard limits */
+  lift?: 'wind' | 'conditions'
   /** rules 9: a ground stop that brings the hub's drones in the air home as well */
   recall?: boolean
 }
