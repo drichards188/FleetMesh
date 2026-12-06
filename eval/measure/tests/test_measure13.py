@@ -82,6 +82,30 @@ def test_a_change_of_severity_is_a_new_round_and_a_change_of_kind_is_a_new_id(tm
     assert imp["by_class"]["decision_alert"]["calls"] == 1 and imp["by_class"]["decision_alert"]["reached"] == 0
 
 
+def test_an_order_declined_at_intake_is_offered_demand_in_the_value_section(tmp_path):
+    log = Log()
+    log.run_event()
+    log.job(10, "p-1", price=10.0)
+    log.intent(11, 1, "deliver", parcel="p-1")
+    log.done(300, 1)
+    log.delivered(300, "p-1")
+    log.de(200, "parcel", parcel="p-med", detail="p-med declined", state="declined", reason="weather",
+           **{"from": "hub-marina"}, to="dz-city-02",
+           would_be={"price_usd": 20.0, "ordered_s": 200, "due_s": 500, "mode": "last_mile",
+                     "class": "medical_emergency", "late_is_harm": True,
+                     "commitment": {"name": "time_critical", "cut_off": True, "miss_usd": 50.0}})
+    m = compute(log.write(tmp_path / "r", run={"end_s": 3600.0, "duration_s": 3600.0}), write=False)
+    v = m["value"]
+    assert v["jobs_by_state"]["declined"] == 1 and v["jobs_offered"] == 2
+    assert v["value_offered_usd"] == pytest.approx(30.0) and v["capture_ratio"] == pytest.approx(10.0 / 30.0, abs=1e-4)
+    assert v["capture_ratio"] == pytest.approx(m["shortfall"]["captured_share"], abs=1e-4), "the same demand"
+    assert v["on_time_of_offered"] == 0.5
+    assert v["value_lost_by_cause_usd"]["declined_at_intake"] == 20.0
+    assert v["penalties_usd"] == 0.0, "no promise was made"
+    s = m["harm"]["service_harm"]
+    assert s["medical_emergency_declined"]["count"] == 1 and s["medical_emergency_not_delivered"]["count"] == 1
+
+
 def test_rules_28_alert_ids_name_their_parcel():
     assert _issue_parcel({"id": "delivery:p-1"}) == "p-1"
     assert _issue_parcel({"id": "delivery_failed@delivery:p-2"}) == "p-2"

@@ -33,7 +33,8 @@ def test_silent_run(runs):
     v = m["value"]
     assert v["synthetic_jobs"] is True
     assert (v["jobs"], v["jobs_offered"], v["jobs_carried"]) == (173, 131, 42)
-    assert v["jobs_by_state"] == {"on_time": 109, "late": 1, "failed": 16, "open_past_due": 5, "carried": 42}
+    assert v["jobs_by_state"] == {"on_time": 109, "late": 1, "failed": 16, "open_past_due": 5, "carried": 42,
+                                  "declined": 0}
     assert v["value_offered_usd"] == pytest.approx(1182.72)
     assert v["value_earned_usd"] == pytest.approx(972.29)
     assert v["value_lost_by_cause_usd"]["person"] == pytest.approx(16.54)

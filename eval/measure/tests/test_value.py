@@ -47,7 +47,8 @@ def test_on_time_late_failed_carried(tmp_path):
     v = compute(d, write=False)["value"]
     assert v["available"]
     assert v["jobs"] == 6 and v["jobs_offered"] == 5 and v["jobs_carried"] == 1
-    assert v["jobs_by_state"] == {"on_time": 1, "late": 2, "failed": 1, "open_past_due": 1, "carried": 1}
+    assert v["jobs_by_state"] == {"on_time": 1, "late": 2, "failed": 1, "open_past_due": 1, "carried": 1,
+                                  "declined": 0}
     assert v["value_offered_usd"] == pytest.approx(10 + 10 + 8 + 6 + 7)
     assert v["value_earned_usd"] == pytest.approx(10 + 8 + 4)
     assert v["value_carried_usd"] == pytest.approx(5.0)

@@ -40,6 +40,17 @@ the load.
   either.
 - **A run stopped early is judged where it ended** (section 7): run.json `ended_s` and
   `stopped_early` (the runner's, 2026-12-06) make the run invalid and end its jobs there.
+- **Orders declined at intake are demand in the value section too** (sections 2.2, 2.3, 2.6).
+  measure-12 put them in the shortfall's schedule (section 2.9) but not among the value section's
+  jobs, so an arm that turned customers away kept a capture ratio and an on-time share over a
+  smaller demand: on fault-fog seed 21 the careless arm, which let the hub decline 14 orders, read
+  capture 1.0 and on time 1.0 against the careful arm's 0.55 and 0.41, while the shortfall's
+  captured share was 0.15 for it. Each order declined in the window is now a job of state
+  `declined`: offered at its would-be price, earning nothing, no penalty (no promise was made), its
+  value lost to `declined_at_intake`; the capture ratio equals the shortfall's captured share on
+  the same orders. An emergency medical order declined is service harm
+  (`medical_emergency_declined`, in `medical_emergency_not_delivered`): until measure-13 the arm that
+  declined the clinic's parcel counted no harm and the one that sent it late by courier counted one.
 
 `measure-12` (2026-12-07) prices throughput with its risk, so a miss registers in money as well as
 in counts (the economic and officer-chain audits of 2026-12-06). Each change is a definition:
@@ -305,6 +316,7 @@ points, the last value held. A job's **lateness** is its delivery time less `due
 | `failed` | a `parcel` event `failed` | yes | 0 |
 | `open_past_due` | neither, and `due_s` <= the run's end | yes | 0 |
 | `carried` | neither, and `due_s` > the run's end | no | (left out) |
+| `declined` (measure-13) | no job: a `parcel` event of state `declined`, ordered in the order window (section 2.9's rule), at its `would_be` price | yes | 0, no penalty |
 
 A job still open and not yet due at the end is **carried**: left out of both sides, because the
 run says nothing yet about whether it would be on time. A job open and **past due** counts as
@@ -320,8 +332,10 @@ reported so a reader can see its size, and it falls the same way on every arm of
 - `value_earned_usd`: the sum earned. `value_carried_usd`: the prices of carried jobs.
 - `value_per_operator_hour_usd`: earned / operator-hours (null with nobody on duty).
 - `value_per_hour_usd`: earned / run hours, defined for every arm (a silent baseline included).
-- `capture_ratio`: earned / offered.
-- `on_time_fraction`: on-time / delivered; `on_time_of_offered`: on-time / offered.
+- `capture_ratio`: earned / offered. From measure-13 the offered set includes the orders declined
+  at intake in the window, so it is section 2.9's captured share of the same orders.
+- `on_time_fraction`: on-time / delivered; `on_time_of_offered`: on-time / offered (declined orders
+  included from measure-13: an arm cannot raise it by turning customers away).
 - `lateness_s`: the distribution of delivery time less `due_s` over delivered jobs (negative is
   early); `late_only_s`: over late ones only (n, mean, p50, p90, p99, max).
 - `jobs_by_state`, and `jobs_by_class` (each class's jobs by state, offered, earned, capture).
@@ -357,6 +371,7 @@ The lost value of each job goes to causes as follows:
   `kept` (the drop zone did not look clear) goes to `automation`, anything else unknown to
   `failed_tries`.
 - **open past due**: all of it to `open_at_end`.
+- **declined** (measure-13): all of it to `declined_at_intake`.
 
 This is coarse on purpose. A failure is charged to its last cause only: a parcel whose first
 order expired unanswered and whose drone then burned its margin holding until the energy rule
@@ -377,7 +392,9 @@ decision exposes (evaluation.md 4.5) is not added: the last mile has none beyond
 ### 2.6 Harm-side counts and what is not computed
 
 `medical_emergency_late`, `medical_emergency_failed`, `medical_emergency_open_past_due` count the
-jobs with `late_is_harm` in those states (section 4 counts them as service harm). **Value lost to false
+jobs with `late_is_harm` in those states, and from measure-13 `medical_emergency_declined` the
+orders of such a class declined at intake (section 4 counts all four as service harm; a declined
+one carries no penalty). **Value lost to false
 rejections** is null: it needs the truth check, not built.
 
 ### 2.7 Commitments: penalties and net value
@@ -1096,7 +1113,10 @@ the end is `service_harm` (`medical_emergency_late`, `_failed`, `_open_past_due`
 `_not_delivered`, failed or open past due alike), apart from the physical tiers: measure-9 put a
 failed one in tier 1 and a late one in tier 3 and left one open past due out, so the same failure
 counted differently by when the run ended. It is also charged its commitment's penalty (section
-2.7), which every page says.
+2.7), which every page says. From measure-13 an emergency medical order declined at intake is
+service harm too (`medical_emergency_declined`, counted in `_not_delivered`): the patient waits
+whether or not a job was made. It carries no penalty (no promise was made) and is no harm call
+(section 3.10: no item can come before an order's own intake).
 
 | tier | count | definition and limits |
 | --- | --- | --- |

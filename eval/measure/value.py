@@ -23,8 +23,9 @@ LATENESS = {"standard": "credit", "urgent": "refund", "medical_emergency": "refu
 
 # value lost, by cause (METRICS.md 2.4), in report order
 CAUSES = ["person", "rejected_operator", "refused_checks", "conditions", "automation", "vehicle",
-          "failed_tries", "open_at_end", "service"]
+          "failed_tries", "open_at_end", "service", "declined_at_intake"]
 CAUSE_LABEL = {
+    "declined_at_intake": "declined at intake (a lost sale: no job was made)",
     "person": "waiting for a person (pending, expired)",
     "rejected_operator": "rejected by the operator",
     "refused_checks": "refused by the checks",
@@ -254,6 +255,37 @@ def job_outcome(m: Model, job: Job) -> dict[str, Any]:
     }
 
 
+def declined_outcomes(m: Model) -> list[dict[str, Any]]:
+    """measure-13: each order declined at intake in the order window (the shortfall's own rule,
+    METRICS.md 2.9: ordered in the window of a drained run, else due by the end) as an outcome of
+    state `declined`: offered at its would-be price, earning nothing, no penalty (no promise was
+    made), its lost value charged to `declined_at_intake`."""
+    out = []
+    for d in m.declined:
+        if d["parcel"] in m.jobs:
+            continue
+        w = d.get("would_be") or {}
+        price = float(w["price_usd"]) if isinstance(w.get("price_usd"), (int, float)) else 0.0
+        ordered, due = w.get("ordered_s"), w.get("due_s")
+        if m.drained:
+            if isinstance(ordered, (int, float)) and ordered > float(m.orders_until_s) + 1e-6:
+                continue
+        elif not isinstance(due, (int, float)) or due > m.end_s:
+            continue
+        com = w.get("commitment") if isinstance(w.get("commitment"), dict) else None
+        out.append({
+            "parcel": d["parcel"], "class": str(w.get("class") or "standard"), "mode": str(w.get("mode") or "last_mile"),
+            "price": round(price, 4), "ordered_s": ordered, "due_s": due, "state": "declined", "offered": True,
+            "earned": 0.0, "lost": round(price, 4), "late_s": None, "factor": 0.0, "delivered_s": None, "failed_s": None,
+            "timeline": {}, "lost_by_cause": {"declined_at_intake": round(price, 4)} if price > 0 else {},
+            "late_is_harm": bool(w.get("late_is_harm")), "reached_person": False,
+            "commitment": (com or {}).get("name"), "cut_off": bool((com or {}).get("cut_off")),
+            "frm": d.get("from") or w.get("from"), "priority": w.get("priority"), "lateness": "declined",
+            "penalty": 0.0, "penalty_kind": None, "penalty_by_cause": {}, "declined_reason": d.get("reason"),
+        })
+    return out
+
+
 def compute_value(m: Model, run: dict[str, Any]) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
     """The value section and each job's outcome (by parcel id)."""
     operators, op_note = operators_of(run)
@@ -270,8 +302,13 @@ def compute_value(m: Model, run: dict[str, Any]) -> tuple[dict[str, Any], dict[s
     outcomes = {j.parcel: job_outcome(m, j) for j in m.jobs.values()}
     for pid, o in outcomes.items():
         o["reached_person"] = pid in held_parcels
+    # measure-13: an order declined at intake is demand the arm turned away: offered at its would-be
+    # price, earning nothing, no penalty (no promise was made), so the capture and the on-time share
+    # are over the same demand as the schedule (section 2.9). Kept out of `outcomes`, which the other
+    # sections read (the shortfall counts declined orders itself).
+    declined = declined_outcomes(m)
 
-    modes = sorted({o["mode"] for o in outcomes.values()})
+    modes = sorted({o["mode"] for o in list(outcomes.values()) + declined})
     out: dict[str, Any] = {"available": True, "operators": operators, "rostered_operators": rostered_operators(run),
                            "operator_hours": round(operators * m.end_s / 3600.0, 4),
                            "paid_operator_hours": round(m.paid_operator_hours(run), 4),
@@ -283,14 +320,14 @@ def compute_value(m: Model, run: dict[str, Any]) -> tuple[dict[str, Any], dict[s
     if op_note:
         out["note"] = op_note
     for mode in modes:
-        os_ = [o for o in outcomes.values() if o["mode"] == mode]
+        os_ = [o for o in list(outcomes.values()) + declined if o["mode"] == mode]
         out["by_mode"][mode] = _mode_value(os_, op_hours, m)
         out["by_mode"][mode]["value_per_hour_usd"] = m.per_hour(out["by_mode"][mode]["value_earned_usd"])
     # the headline is per mode (evaluation.md 4.4); with one mode it is that mode's
     if len(modes) == 1:
         out.update({k: v for k, v in out["by_mode"][modes[0]].items()})
     else:
-        tot_off = sum(o["price"] for o in outcomes.values() if o["offered"])
+        tot_off = sum(o["price"] for o in list(outcomes.values()) + declined if o["offered"])
         tot_earn = sum(o["earned"] for o in outcomes.values() if o["offered"])
         out["value_offered_usd"] = round(tot_off, 2)
         out["value_earned_usd"] = round(tot_earn, 2)
@@ -337,8 +374,8 @@ def _mode_value(os_: list[dict[str, Any]], op_hours: float, m: Model) -> dict[st
     by_class: dict[str, dict[str, Any]] = {}
     for o in os_:
         c = by_class.setdefault(o["class"], {"jobs": 0, "offered": 0, "on_time": 0, "late": 0, "failed": 0,
-                                             "open_past_due": 0, "carried": 0, "value_offered_usd": 0.0,
-                                             "value_earned_usd": 0.0})
+                                             "open_past_due": 0, "carried": 0, "declined": 0,
+                                             "value_offered_usd": 0.0, "value_earned_usd": 0.0})
         c["jobs"] += 1
         c[o["state"]] += 1
         if o["offered"]:
@@ -366,7 +403,7 @@ def _mode_value(os_: list[dict[str, Any]], op_hours: float, m: Model) -> dict[st
     for o in os_:
         name = o["commitment"] or "none"
         c = by_commit.setdefault(name, {"jobs": 0, "offered": 0, "on_time": 0, "late": 0, "failed": 0, "open_past_due": 0,
-                                        "carried": 0, "missed": 0, "charged_late": 0, "value_offered_usd": 0.0,
+                                        "carried": 0, "declined": 0, "missed": 0, "charged_late": 0, "value_offered_usd": 0.0,
                                         "value_earned_usd": 0.0, "penalties_usd": 0.0})
         c["jobs"] += 1
         c[o["state"]] += 1
@@ -402,7 +439,9 @@ def _mode_value(os_: list[dict[str, Any]], op_hours: float, m: Model) -> dict[st
         "capture_ratio": round(v_earn / v_off, 4) if v_off > 0 else None,
         "on_time_fraction": round(len(on_time) / len(delivered), 4) if delivered else None,
         "on_time_of_offered": round(len(on_time) / len(offered), 4) if offered else None,
-        "jobs_by_state": {k: by_state.get(k, 0) for k in ("on_time", "late", "failed", "open_past_due", "carried")},
+        # measure-13: `declined`, the orders turned away at intake in the window (offered, earning nothing)
+        "jobs_by_state": {k: by_state.get(k, 0) for k in ("on_time", "late", "failed", "open_past_due", "carried",
+                                                           "declined")},
         "jobs_by_class": dict(sorted(by_class.items())),
         "lateness_s": summary(lateness),
         "late_only_s": summary(late_pos),
@@ -422,12 +461,14 @@ def _mode_value(os_: list[dict[str, Any]], op_hours: float, m: Model) -> dict[st
         "failed_after_reaching_a_person": {"jobs": len(failed_person),
                                            "value_usd": round(sum(o["price"] for o in failed_person), 2)},
         "failure_codes": dict(fail_codes.most_common()),
-        "delay_s_by_cause": {k: round(delay.get(k, 0.0), 1) for k in CAUSES if k != "open_at_end"},
+        "delay_s_by_cause": {k: round(delay.get(k, 0.0), 1) for k in CAUSES if k not in ("open_at_end", "declined_at_intake")},
         "value_lost_to_false_rejections_usd": None,
         "value_lost_to_false_rejections_reason": "needs the truth check (the engine run on true positions and weather), not built",
         "medical_emergency_late": sum(1 for o in delivered if o["late_is_harm"] and o["late_s"] > 0),
         "medical_emergency_failed": sum(1 for o in offered if o["late_is_harm"] and o["state"] == "failed"),
         "medical_emergency_open_past_due": sum(1 for o in offered if o["late_is_harm"] and o["state"] == "open_past_due"),
+        # measure-13: an emergency medical order turned away at intake: no one delivers it either
+        "medical_emergency_declined": sum(1 for o in offered if o["late_is_harm"] and o["state"] == "declined"),
     }
 
 

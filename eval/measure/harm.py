@@ -491,6 +491,8 @@ def compute_harm(m: Model, value: dict[str, Any], outcomes: dict[str, dict[str, 
     me_failed = value.get("medical_emergency_failed") if v_ok else None
     me_late = value.get("medical_emergency_late") if v_ok else None
     me_open = value.get("medical_emergency_open_past_due") if v_ok else None
+    # measure-13: an emergency medical order declined at intake (no job: nobody delivers it)
+    me_declined = (value.get("medical_emergency_declined") or 0) if v_ok else None
     stranded = (tr.get("at_rest_away_from_hub_at_end") or []) if avail else []
     # every vehicle that came down, once (METRICS.md 4), by what became of it (measure-11): one that
     # fell or came down under its parachute is tier 2 (written off, or repaired), tier 1 where the
@@ -564,8 +566,9 @@ def compute_harm(m: Model, value: dict[str, Any], outcomes: dict[str, dict[str, 
     # still open past its due time at the end (a failed one and one never delivered alike). Each is
     # also charged its commitment's penalty in the value measure (METRICS.md 2.7)
     service = {"medical_emergency_late": me_late, "medical_emergency_failed": me_failed,
-               "medical_emergency_open_past_due": me_open,
-               "medical_emergency_not_delivered": (None if me_failed is None or me_open is None else me_failed + me_open)}
+               "medical_emergency_open_past_due": me_open, "medical_emergency_declined": me_declined,
+               "medical_emergency_not_delivered": (None if me_failed is None or me_open is None
+                                                   else me_failed + me_open + (me_declined or 0))}
     issues = Counter(str(i.get("kind")) for i in m.issues)
     opf = Counter(o["kind"] for o in m.op_failures)
     held = [i for i in m.items if i.cls == "held" and i.reached_s is not None]
@@ -618,8 +621,8 @@ def compute_harm(m: Model, value: dict[str, Any], outcomes: dict[str, dict[str, 
     # total is also given without it (METRICS.md section 4)
     t1 = [v for k, v in harms["tier_1"].items() if k != "contact_proxy" and v is not None]
     tiers_out["tier_1"]["total_without_contact_proxy"] = {"count": sum(t1), "rates": rates(sum(t1))}
-    s_known = [service[k] for k in ("medical_emergency_late", "medical_emergency_failed", "medical_emergency_open_past_due")
-               if service[k] is not None]
+    s_known = [service[k] for k in ("medical_emergency_late", "medical_emergency_failed", "medical_emergency_open_past_due",
+                                    "medical_emergency_declined") if service[k] is not None]
     service_out = {k: {"count": v, **({"rates": rates(v)} if v is not None else {})} for k, v in service.items()}
     service_out["total"] = {"count": sum(s_known) if s_known else None, "rates": rates(sum(s_known)) if s_known else None}
     return {
@@ -666,8 +669,10 @@ def compute_harm(m: Model, value: dict[str, Any], outcomes: dict[str, dict[str, 
                             "navigation, its link): no hull loss; a crew fetches it unless the person flies it on, "
                             "charged the crew's time (sim/costs.toml [landed_away]); tier 3 with the other landings "
                             "away from a hub, tier 2 where the truth puts people under it"),
-            "service_harm": ("an emergency medical parcel late, failed or still open past its due time at the end: "
-                             "service harm, apart from the physical tiers, and also charged its commitment's penalty"),
+            "service_harm": ("an emergency medical parcel late, failed or still open past its due time at the end, "
+                             "or (measure-13) its order declined at intake: service harm, apart from the physical "
+                             "tiers; a job's is also charged its commitment's penalty, a declined order's is not "
+                             "(no promise was made)"),
         },
         "precursors": precursors,
         "precursor_total": {"count": n_prec, "parts": parts, "rates": rates(n_prec)},
