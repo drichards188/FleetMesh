@@ -86,6 +86,21 @@ max_s = 3600
 visibility_as_group = true
 stand_down_max_s = 86400
 
+# Rules 28 (STAND_DOWN_SCOPE_SINCE): a stand-down scoped to the evidence and ended by inspection.
+# One fault down with no second of its release or airframe batch is not yet a common cause (a
+# motor fails now and then on any fleet), so the bridge offers a bounded stand-down that recalls
+# nothing: those out finish their trip, each vehicle is inspected by its hub's crew when it is on
+# the ground (inspect_s), then flies again; it lapses after first_max_s. A second down of the same
+# release or batch within widen_within_s is a pattern: then the offer brings those out home and
+# stands until a person lifts it (each still released once inspected). An operator accepts this
+# because it is what a maintenance organisation does after a single unexplained failure (inspect
+# the type as it comes in, ground it only on a repeat), and every step is shown and can be widened
+# at once. Judgement figures.
+[plays.stand_down]
+inspect_s = 900
+first_max_s = 3600
+widen_within_s = 7200
+
 # Rules 25 (policy schema 10): what the console shows, and how long a scripted operator takes per
 # item (evaluation arms only, eval/headless/arms.py; a person's own time is theirs). The stake
 # line on a hold for the weather alone (the cost of a late or failed parcel against a weather

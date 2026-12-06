@@ -1589,6 +1589,24 @@ impl Engine {
         Ok(())
     }
 
+    /// Rules 28 ([`crate::rules::STAND_DOWN_SCOPE_SINCE`]): a vehicle a stand-down names was
+    /// inspected: it is released from the play (the bridge's, which watches the inspection).
+    pub fn release_from_play(&mut self, id: u64, uid: &crate::ids::Uid, why: &str) -> Result<(), EngineError> {
+        if !self.policy.rules.at_least(crate::rules::STAND_DOWN_SCOPE_SINCE) {
+            return Err(EngineError::Play(format!("these decision rules release no vehicle from a play (rules {})", crate::rules::STAND_DOWN_SCOPE_SINCE)));
+        }
+        match self.plays.get(&id) {
+            Some(p) if p.kind == crate::plays::PlayKind::StandDown && p.uids.contains(uid) => {}
+            Some(_) => return Err(EngineError::Play(format!("play {id} is no stand-down of {uid}"))),
+            None => return Err(EngineError::Play(format!("play {id} is not in force"))),
+        }
+        self.emit(EventBody::PlayReleased { play: id, uid: uid.clone(), why: why.to_string() })?;
+        if let Some(p) = self.plays.get_mut(&id) {
+            p.uids.retain(|u| u != uid);
+        }
+        Ok(())
+    }
+
     /// Rules 8: end every play past its `until_t` (logged at the time it ran out). Call
     /// periodically, beside [`Engine::expire_due`].
     pub fn expire_plays(&mut self) -> Result<Vec<u64>, EngineError> {

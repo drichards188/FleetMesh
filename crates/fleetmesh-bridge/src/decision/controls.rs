@@ -136,6 +136,11 @@ pub struct ControlsState {
     /// Rules 28: why each vehicle that came down did (`pack`, `weather`, else its words), and why
     /// each one landed away did (`battery`, `failsafe`), fixed when it was raised.
     pub down_causes: BTreeMap<DUid, &'static str>,
+    /// Rules 28 ([`fleetmesh_decide::STAND_DOWN_SCOPE_SINCE`]): when each came down (the engine's
+    /// ms), so a second down of the same release or batch widens a stand-down; and the vehicles a
+    /// hub's crew is inspecting, for which play and since when.
+    pub down_at: BTreeMap<DUid, i64>,
+    pub inspecting: BTreeMap<DUid, (u64, i64)>,
     pub landed_causes: BTreeMap<DUid, &'static str>,
     /// Rules 28: the plays whose time ran out, by their alert's id (adopted again from it), and the
     /// vehicles a person keeps stopped, their position suspect.
@@ -1391,23 +1396,59 @@ impl Decision {
                     ));
                 }
                 let fault = !matches!(cause, Some("pack" | "weather"));
+                // rules 28: scoped to the evidence: a single down is inspected as they land, a
+                // second of the same release or batch brings those out home
+                let scoped = self.stand_down_policy();
+                let now_t = fleetmesh_decide::Clock::now(&self.clock);
                 if let Some(r) = release.as_ref().filter(|_| fault) {
                     let n = self.roster_match(platform.as_deref(), Some(r), None).len();
-                    out.push(play(
-                        "stand_down_release",
-                        format!("Stand down the {pname}s on release {r} ({n})"),
-                        "they take no new trips until you lift it; those out come home with what they carry".into(),
-                        json!({ "kind": "stand_down", "hub": hub, "scope": { "platform": platform, "release": r }, "recall": true }),
-                    ));
+                    match scoped.as_ref().filter(|sd| !self.second_fault_down(&u, true, now_t, sd.widen_within_s)) {
+                        Some(sd) => out.push(play(
+                            "stand_down_release",
+                            format!("Inspect the {pname}s on release {r} as they land ({n})"),
+                            format!(
+                                "one down so far, no second of its release: those out finish their trip; each is inspected at its hub ({} min) and flies again; it lapses after {} min, and a second down of the release widens it",
+                                sd.inspect_s / 60,
+                                sd.first_max_s / 60
+                            ),
+                            json!({ "kind": "stand_down", "hub": hub, "scope": { "platform": platform, "release": r }, "recall": false, "for_s": sd.first_max_s }),
+                        )),
+                        None => out.push(play(
+                            "stand_down_release",
+                            format!("Stand down the {pname}s on release {r} ({n})"),
+                            if scoped.is_some() {
+                                "a second down of its release: they take no new trips until you lift it, those out come home with what they carry, and each flies again once inspected".into()
+                            } else {
+                                "they take no new trips until you lift it; those out come home with what they carry".into()
+                            },
+                            json!({ "kind": "stand_down", "hub": hub, "scope": { "platform": platform, "release": r }, "recall": true }),
+                        )),
+                    }
                 }
                 if let Some(bt) = batch.as_ref().filter(|_| fault) {
                     let n = self.roster_match(platform.as_deref(), None, Some(bt)).len();
-                    out.push(play(
-                        "stand_down_batch",
-                        format!("Stand down batch {bt} ({n}) until inspected"),
-                        "they take no new trips until you lift it; those out come home with what they carry".into(),
-                        json!({ "kind": "stand_down", "hub": hub, "scope": { "platform": platform, "batch": bt }, "recall": true }),
-                    ));
+                    match scoped.as_ref().filter(|sd| !self.second_fault_down(&u, false, now_t, sd.widen_within_s)) {
+                        Some(sd) => out.push(play(
+                            "stand_down_batch",
+                            format!("Inspect batch {bt} as they land ({n})"),
+                            format!(
+                                "one down so far, no second of its batch: those out finish their trip; each is inspected at its hub ({} min) and flies again; it lapses after {} min, and a second down of the batch widens it",
+                                sd.inspect_s / 60,
+                                sd.first_max_s / 60
+                            ),
+                            json!({ "kind": "stand_down", "hub": hub, "scope": { "platform": platform, "batch": bt }, "recall": false, "for_s": sd.first_max_s }),
+                        )),
+                        None => out.push(play(
+                            "stand_down_batch",
+                            format!("Stand down batch {bt} ({n}) until inspected"),
+                            if scoped.is_some() {
+                                "a second down of its batch: they take no new trips until you lift it, those out come home with what they carry, and each flies again once inspected".into()
+                            } else {
+                                "they take no new trips until you lift it; those out come home with what they carry".into()
+                            },
+                            json!({ "kind": "stand_down", "hub": hub, "scope": { "platform": platform, "batch": bt }, "recall": true }),
+                        )),
+                    }
                 }
                 if !hub.is_empty() && cause != Some("weather") {
                     out.push(play(

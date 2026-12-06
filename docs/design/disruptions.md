@@ -838,6 +838,29 @@ only when that says ON_GROUND, and never while it says IN_AIR, TAKEOFF or LANDIN
 word the 5 m mark decides as before. One whose heartbeat says EMERGENCY is never landed away
 (`DOWN_EVIDENCE_SINCE`).
 
+**A stand-down scoped to the evidence, ended by inspection** (`STAND_DOWN_SCOPE_SINCE`, the
+policy's `[plays.stand_down]`). On harbour-city-day at 4 sites the careful person stood down a
+whole release and airframe batch, recalled and until lifted, after each drawn motor loss; the
+site copies share those tags and the drawn losses have no common cause, so the stand-down only
+cost (on time 0.737 against the careless person's 0.900). From rules 28:
+
+| | single fault down (no second of its release or batch within `widen_within_s`, 7200 s) | second fault down of the same release or batch |
+|---|---|---|
+| offer | `stand_down_release` / `stand_down_batch`: "Inspect ... as they land" | the same ids: "Stand down ... until inspected" |
+| those out | finish their trip (`recall: false`) | come home with what they carry (`recall: true`) |
+| lasts | `first_max_s` (3600 s), then lapses (no `play_expired`) | until a person lifts it (`stand_down_max_s`) |
+| each vehicle | on the ground at a hub and disarmed, inspected by the hub's crew for `inspect_s` (900 s), power-cycled (MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN, param1 1) and released (`play.released`) | the same |
+| the play | ends when every vehicle of it is inspected or down | the same |
+
+Why an operator would accept it: it is what a maintenance organisation does after a single
+unexplained failure (inspect the type as it comes in, ground it only on a repeat); a motor fails
+now and then on any fleet (about 1.7e-4 per flight-hour, section 7), so one loss is not evidence of
+a common cause, and the person sees each step and can widen it at once. The pack and weather
+causes keep their own remedies (the pack batch's stand-down, a ground stop). The crew's
+power-cycle is not an order of the fleet's (nothing moves; the autopilot refuses it armed or in
+the air), so it is the bridge's own message, as its telemetry requests are; the release it leads
+to is the engine's and is replayed. The figures are judgements.
+
 **Our own drone in a link gap is not traffic** (`OWN_IN_GAPS_SINCE`; the audit's B1, the "ghost"
 non-cooperative tracks). The cause was the bridge's: the tracker drops sensors' detections of our
 own vehicles against where the bridge knows them, if that is under five seconds old, and in a

@@ -74,6 +74,7 @@ pub mod incidents;
 pub mod plays;
 pub mod signals;
 pub mod responses;
+pub mod inspection;
 
 /// Rules 28: the card a play or a vehicle's action was taken from (an alert's `alert`, a
 /// pattern's `incident`) and the control, which the request's body carries beside the play and
@@ -2074,6 +2075,7 @@ impl Decision {
         crate::perf::time("decision.step_triage", || self.step_triage(alerts));
         // rules 8: plays whose time ran out or whose end condition cleared
         crate::perf::time("decision.step_plays", || self.step_plays());
+        crate::perf::time("decision.step_inspections", || self.step_inspections());
         // rules 30: each vehicle's own lost-link failsafe read from it (outside the lock: it
         // only asks the vehicles)
         crate::perf::time("decision.read_lost_link", || lost_link_read::read_lost_link(&self.world));

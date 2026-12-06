@@ -2867,6 +2867,12 @@ mod plays {
         assert!(!RulesConfig { rules_version: fleetmesh_decide::DOWN_EVIDENCE_SINCE - 1, ..RulesConfig::default() }.down_evidence());
         // OWN_IN_GAPS_SINCE is the bridge's too (the traffic picture it builds is logged by value)
         assert!(RulesConfig::default().own_in_gaps());
+        // STAND_DOWN_SCOPE_SINCE: the shipped [plays.stand_down] is logged with the policy, and
+        // dropped under older rules
+        assert!(r.log.text().contains("\"inspect_s\""));
+        let mut older = Policy::load(&root().join("sim/policy.toml")).expect("policy");
+        older.rules.rules_version = fleetmesh_decide::STAND_DOWN_SCOPE_SINCE - 1;
+        assert!(older.as_logged().plays.as_ref().is_some_and(|p| p.stand_down.is_none()));
         // LANDED_STATE_SINCE is the bridge's: an aircraft's own land detector decides landed_away
         assert!(RulesConfig::default().landed_state());
         assert!(!RulesConfig { rules_version: fleetmesh_decide::LANDED_STATE_SINCE - 1, ..RulesConfig::default() }.landed_state());

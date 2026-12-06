@@ -298,7 +298,11 @@ kind and the control's `body` as `control`. You never take one yourself.
   gust where it came down was over its platform's soft limit: bring the hub's drones home until
   the gusts drop), otherwise its words (`motor`, `impact`, its motors stopped in the air,
   `unknown`: a fault, so stand down its release or airframe batch). Its card offers the controls
-  that fit the cause; recommend from them.
+  that fit the cause; recommend from them. After a single fault down the release or batch
+  stand-down it offers is the bounded one ("Inspect ... as they land": those out finish their
+  trip, each is inspected at its hub and flies again, it lapses); only a second down of the same
+  release or batch offers the one that brings those out home until lifted. Recommend the one the
+  card offers; a single down is not yet a common cause.
 
 Say why, bottom line first: line 1 of `why` is shown whole above the incident's facts, so keep it
 to about 15 words, the reason the play is right now ("gusts over the soft limit and still rising");

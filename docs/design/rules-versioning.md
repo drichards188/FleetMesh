@@ -257,7 +257,11 @@ would have taken it, so its own detections are not non-cooperative traffic; the 
 `VIS_ALONG_ROUTE_SINCE`: the weather rule reads visibility within `VIS_ALONG_M` of the order's
 points (else the nearest sample), not the lowest anywhere; the engine's. `LANDED_STATE_SINCE`:
 an aircraft's own fresh `landed_state` (EXTENDED_SYS_STATE) decides whether it is down for
-`landed_away`, before the 5 m airborne mark; the bridge's.
+`landed_away`, before the 5 m airborne mark; the bridge's. `STAND_DOWN_SCOPE_SINCE`: a
+stand-down's vehicles are inspected at a hub and released (`play.released`, replayed: the play no
+longer names them), a play all inspected ends, and the bridge offers the bounded stand-down on a
+single fault down and the recalled one on a second (`[plays.stand_down]`, marker
+`policy.plays.stand_down`).
 Replay
 flags a log whose version is older than a
 marker it contains (an event that

@@ -878,6 +878,18 @@ pub const VIS_ALONG_ROUTE_SINCE: u32 = 28;
 /// bridge's; the alert and its wait are logged.
 pub const LANDED_STATE_SINCE: u32 = 28;
 
+/// Rules 28: a stand-down that ends by inspection, scoped to the evidence (the runner's finding:
+/// at 4 sites the careful person stood down a whole release and airframe batch, recalled, until
+/// lifted, after each drawn motor loss with no common cause, and lost more than the careless one).
+/// The policy's `[plays.stand_down]` ([`crate::plays::StandDownScope`]) says how: a vehicle of a
+/// stand-down at a hub, on the ground and disarmed, is inspected by the hub's crew for
+/// `inspect_s` and then released from it (`play.released`, the bridge's; the engine takes it out
+/// of the play's vehicles, and replay with it); a play whose vehicles are all inspected ends. The
+/// bridge offers on a single down a bounded stand-down that recalls nothing (`first_max_s`), and
+/// the recalled one until lifted only on a second down of the same release or batch within
+/// `widen_within_s`.
+pub const STAND_DOWN_SCOPE_SINCE: u32 = 28;
+
 /// Rules 28: how far from the order's points a visibility sample still counts, m: the weather
 /// grid's spacing (sim/scenarios' `[terrain]`, about a kilometre), so the cell an order crosses is
 /// read and no other.
@@ -928,6 +940,8 @@ pub const RULES_MARKERS: &[(u32, &str)] = &[
     (PATTERN_LIMITS_SINCE, "policy.plays.visibility_as_group"),
     (SILENT_SIGNALS_SINCE, "policy.alerts"),
     (ALERT_CONTROLS_SINCE, "policy.plays.stand_down_max_s"),
+    (STAND_DOWN_SCOPE_SINCE, "policy.plays.stand_down"),
+    (STAND_DOWN_SCOPE_SINCE, "play.released"),
     (OFFICER_ADVISES_SINCE, "policy.officer.answer_within_s"),
     (OFFICER_ADVISES_SINCE, "policy.officer.wake"),
     (OFFICER_ADVISES_SINCE, "triage.routed.route.advise"),
@@ -1193,6 +1207,12 @@ impl RulesConfig {
     /// Rules 28: whether an aircraft's own landed state decides it is down ([`LANDED_STATE_SINCE`]).
     pub fn landed_state(&self) -> bool {
         self.at_least(LANDED_STATE_SINCE)
+    }
+
+    /// Rules 28: whether a stand-down ends by inspection and is scoped to the evidence
+    /// ([`STAND_DOWN_SCOPE_SINCE`]).
+    pub fn stand_down_scope(&self) -> bool {
+        self.at_least(STAND_DOWN_SCOPE_SINCE)
     }
 }
 

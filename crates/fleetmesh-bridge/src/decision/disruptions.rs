@@ -559,7 +559,9 @@ impl super::Decision {
             let r28 = self.rules.down_evidence();
             let cause = r28.then(|| self.classify_down(&uid, &d));
             if let Some(c) = cause {
-                self.rt().controls.down_causes.insert(uid.clone(), c);
+                let mut rt = self.rt();
+                rt.controls.down_causes.insert(uid.clone(), c);
+                rt.controls.down_at.insert(uid.clone(), fleetmesh_decide::Clock::now(&self.clock).0);
             }
             self.log_delivery(
                 "down",

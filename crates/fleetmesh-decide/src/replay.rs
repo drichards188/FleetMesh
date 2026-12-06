@@ -1334,6 +1334,17 @@ fn replay_inner<S: AsRef<str>>(
                         }
                     }
                 }
+                // rules 28: a stand-down ended by inspection, a table rules 27 did not have
+                if !p.rules.at_least(crate::rules::STAND_DOWN_SCOPE_SINCE) && p.plays.as_ref().is_some_and(|x| x.stand_down.is_some()) {
+                    bad(
+                        &mut r,
+                        e,
+                        None,
+                        "a field newer than the log's rules version (rules markers)",
+                        "policy.plays.stand_down".into(),
+                        format!("absent before rules {}", crate::rules::STAND_DOWN_SCOPE_SINCE),
+                    );
+                }
                 // rules 28: a stand-down's own longest life, a key rules 27 did not have
                 if !p.rules.at_least(crate::rules::ALERT_CONTROLS_SINCE) && p.plays.as_ref().is_some_and(|x| x.stand_down_max_s.is_some()) {
                     bad(
@@ -3631,6 +3642,11 @@ fn replay_inner<S: AsRef<str>>(
                     bad(&mut r, e, None, &what, logged, want);
                 }
             }
+            EventBody::PlayReleased { .. } => {
+                for (what, logged, want) in plays.step(e, policy.as_ref()) {
+                    bad(&mut r, e, None, &what, logged, want);
+                }
+            }
             EventBody::TriageWatch { .. }
             | EventBody::TriageRouted { .. }
             | EventBody::TriageVerdict { .. }
@@ -4886,6 +4902,20 @@ impl PlayCheck {
                 }
                 self.next = play.id + 1;
                 self.plays.insert(play.id, play.clone());
+            }
+            EventBody::PlayReleased { play, uid, .. } => {
+                if !pol.rules.at_least(crate::rules::STAND_DOWN_SCOPE_SINCE) {
+                    out.push((
+                        "a field newer than the log's rules version (rules markers)".into(),
+                        "play.released".into(),
+                        format!("absent before rules {}", crate::rules::STAND_DOWN_SCOPE_SINCE),
+                    ));
+                }
+                match self.plays.get_mut(play) {
+                    Some(p) if p.kind == crate::plays::PlayKind::StandDown && p.uids.contains(uid) => p.uids.retain(|u| u != uid),
+                    Some(p) => out.push(("a vehicle released from a play that is no stand-down of it".into(), uid.to_string(), json(&p.uids))),
+                    None => out.push(("a vehicle released from a play that is not in force".into(), play.to_string(), String::new())),
+                }
             }
             EventBody::PlayEnded { play, why, by, session } => {
                 match self.plays.remove(play) {

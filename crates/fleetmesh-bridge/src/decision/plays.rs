@@ -237,7 +237,10 @@ impl Decision {
         match expired {
             Ok(ended) => {
                 // rules 28: a play whose time ran out is raised again: what it held may need it still
-                for p in before.into_iter().filter(|p| ended.contains(&p.id)) {
+                // (rules 28: a stand-down that recalls nothing lapses by design: its vehicles not yet
+                // inspected fly again, and a second down offers the wide one)
+                let lapses = |p: &fleetmesh_decide::plays::Play| p.kind == PlayKind::StandDown && !p.recall && self.rules.stand_down_scope();
+                for p in before.into_iter().filter(|p| ended.contains(&p.id) && !lapses(p)) {
                     self.raise_play_expired(p);
                 }
             }

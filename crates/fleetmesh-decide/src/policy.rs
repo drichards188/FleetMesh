@@ -558,6 +558,12 @@ impl Policy {
         {
             p.stand_down_max_s = None;
         }
+        // rules 28: a stand-down ended by inspection, a table older rules never had
+        if !self.rules.at_least(crate::rules::STAND_DOWN_SCOPE_SINCE)
+            && let Some(p) = self.plays.as_mut()
+        {
+            p.stand_down = None;
+        }
         // rules 25: the console's settings, which older rules never had
         if !self.rules.at_least(crate::rules::FAULT_DECISIONS_SINCE) {
             self.console = None;
@@ -633,6 +639,9 @@ impl Policy {
             }
             if pl.codes.iter().any(|c| c.trim().is_empty()) {
                 return Err(PolicyError::Invalid("[plays] codes holds an empty code".into()));
+            }
+            if let Some(sd) = &pl.stand_down {
+                sd.validate().map_err(PolicyError::Invalid)?;
             }
         }
         if let Some(o) = &p.officer {

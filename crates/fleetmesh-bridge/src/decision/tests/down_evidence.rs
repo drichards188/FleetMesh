@@ -70,3 +70,71 @@ fn an_aircraft_still_landing_under_the_airborne_mark_is_not_down() {
     assert!(!crate::decision::controls::up_for_landings(&v, true, wall), "stale: the mark decides");
     assert!(fleetmesh_decide::RulesConfig::default().landed_state());
 }
+
+/// Rules 28 (`STAND_DOWN_SCOPE_SINCE`): a single fault down offers the stand-down of its release
+/// that recalls nothing and lapses; the release's vehicles on the ground at a hub are inspected,
+/// power-cycled and released one by one, and the play ends when all are; a second down of the
+/// release offers the wide one.
+#[tokio::test(start_paused = true)]
+async fn a_stand_down_ends_by_inspection_and_widens_only_on_a_second_down() {
+    let r = rig();
+    let hub = r.d.places.hubs["hub-presidio"].at();
+    for u in [7, 8, 9] {
+        r.vehicle(u, Firmware::Copter, "delivery_drone", (hub.lat, hub.lon));
+    }
+    sleep(Duration::from_millis(500)).await;
+    for u in [7, 8, 9] {
+        let mut m = r.world.manifest();
+        m.extras.insert(u, crate::world::ManifestExtra { release: Some("4.6.0".into()), batch: Some("A-1".into()), pack_batch: None });
+        let id = r.world.vehicles().into_iter().find(|c| c.uid == u).and_then(|c| c.read(|v| v.identity.clone())).expect("identity");
+        m.identities.insert(u, id);
+    }
+    let sd = r.d.stand_down_policy().expect("the shipped policy's [plays.stand_down]");
+    let down = |u: u64, lat: f64| {
+        let cell = r.world.vehicles().into_iter().find(|c| c.uid == u).expect("vehicle");
+        cell.write(|v| v.damage = Some(crate::vehicle::DamageReport { mobility: true, since: 1.0, last: 1.0, how: Some(crate::vehicle::DISARMED_ALOFT_HOW), at: Some((lat, hub.lon)), ..Default::default() }));
+        r.d.disruption_step(fleetmesh_decide::Clock::now(&r.clock));
+    };
+    let offer = |id: &str| {
+        let inbox = r.d.inbox_json();
+        let card = inbox["alerts"].as_array().expect("alerts").iter().find(|a| a["id"] == id).cloned().unwrap_or_else(|| panic!("{id}: {inbox}"));
+        card["controls"].as_array().into_iter().flatten().find(|c| c["id"] == "stand_down_release").cloned().expect("stand_down_release")
+    };
+    down(7, hub.lat + 0.02);
+    let first = offer("down:7");
+    assert_eq!((first["body"]["recall"].as_bool(), first["body"]["for_s"].as_u64()), (Some(false), Some(u64::from(sd.first_max_s))), "{first}");
+    // the person adopts it: 8 and 9, on the ground at the hub, are inspected and released
+    let scope = crate::decision::plays::StandDownScope { platform: Some("delivery_drone".into()), release: Some("4.6.0".into()), ..Default::default() };
+    let ask = crate::decision::plays::PlayAsk {
+        kind: fleetmesh_decide::plays::PlayKind::StandDown,
+        hub: "hub-presidio".into(),
+        codes: vec![],
+        limits: fleetmesh_decide::plays::PlayLimits::default(),
+        except_priority: None,
+        for_s: Some(sd.first_max_s),
+        lift: None,
+        recall: false,
+        area: None,
+        scope: Some(scope),
+        to: None,
+    };
+    let play = r.d.adopt_play(&op1(), ask).expect("adopted");
+    let id = play["id"].as_u64().expect("id");
+    r.d.step_inspections();
+    assert_eq!(r.d.rt().controls.inspecting.len(), 2, "8 and 9 (7 is down)");
+    assert!(r.d.stood_down().contains(&fleetmesh_decide::Uid::new("8")));
+    r.clock.advance_ms(i64::from(sd.inspect_s) * 1000);
+    r.d.step_inspections();
+    assert!(!r.d.stood_down().contains(&fleetmesh_decide::Uid::new("8")), "released once inspected");
+    let text = r.log.text();
+    assert_eq!(text.matches("\"type\":\"play.released\"").count(), 2);
+    assert!(text.contains("every vehicle of it inspected"), "the play ended");
+    assert!(r.d.plays_in_force().iter().all(|p| p.id != id));
+    assert_eq!(delivery_events(&r, "inspection").iter().filter(|e| e["data"]["phase"] == "done").count(), 2);
+    // a second down of the release: the wide one
+    down(8, hub.lat - 0.02);
+    let second = offer("down:8");
+    assert_eq!(second["body"]["recall"].as_bool(), Some(true), "{second}");
+    assert!(second["body"].get("for_s").is_none());
+    r.replays();
+}

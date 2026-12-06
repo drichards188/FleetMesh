@@ -205,6 +205,41 @@ pub struct PlaysPolicy {
     /// which a ground stop's hour does not cover.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stand_down_max_s: Option<u32>,
+    /// Rules 28 ([`crate::rules::STAND_DOWN_SCOPE_SINCE`]): how a stand-down ends by inspection,
+    /// and how wide the bridge offers one (absent: as under rules 27, until a person lifts it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stand_down: Option<StandDownScope>,
+}
+
+/// Rules 28 ([`crate::rules::STAND_DOWN_SCOPE_SINCE`], `[plays.stand_down]`): a stand-down scoped
+/// to the evidence and ended by inspection. Judgement figures, each a study can vary.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StandDownScope {
+    /// A hub crew's inspection of a stood-down vehicle on the ground (motors, ESCs, airframe, its
+    /// logs), s; then it is released from the stand-down.
+    pub inspect_s: u32,
+    /// The stand-down offered on a single down: it recalls nothing (those out finish their trip and
+    /// are inspected when they land), and lapses after this, s.
+    pub first_max_s: u32,
+    /// A second down of the same release or airframe batch within this of the first widens the
+    /// offer: those out come home now, until a person lifts it, s.
+    pub widen_within_s: u32,
+}
+
+impl StandDownScope {
+    pub fn validate(&self) -> Result<(), String> {
+        if !(60..=86_400).contains(&self.inspect_s) {
+            return Err("plays.stand_down.inspect_s must be 60 to 86400".into());
+        }
+        if !(300..=86_400).contains(&self.first_max_s) {
+            return Err("plays.stand_down.first_max_s must be 300 to 86400".into());
+        }
+        if !(60..=604_800).contains(&self.widen_within_s) {
+            return Err("plays.stand_down.widen_within_s must be 60 to 604800".into());
+        }
+        Ok(())
+    }
 }
 
 /// The hold for visibility in the marginal band (over the hard limit, under the soft one).
@@ -461,7 +496,7 @@ mod tests {
     use super::*;
 
     fn policy() -> PlaysPolicy {
-        PlaysPolicy { codes: vec!["WX_GUST_LIMIT_MARGINAL".into(), VISIBILITY_MARGINAL.into()], max_s: 3600, visibility_as_group: None, stand_down_max_s: None }
+        PlaysPolicy { codes: vec!["WX_GUST_LIMIT_MARGINAL".into(), VISIBILITY_MARGINAL.into()], max_s: 3600, visibility_as_group: None, stand_down_max_s: None, stand_down: None }
     }
 
     #[test]

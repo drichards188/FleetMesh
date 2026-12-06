@@ -591,6 +591,12 @@ pub enum EventBody {
         session: Option<SessionId>,
     },
 
+    /// Rules 28 ([`crate::rules::STAND_DOWN_SCOPE_SINCE`]): a vehicle a stand-down named was
+    /// inspected and is released from it (the bridge's, `why` in words): the play no longer names
+    /// it, and its orders are decided as any.
+    #[serde(rename = "play.released")]
+    PlayReleased { play: u64, uid: Uid, why: String },
+
     /// Mode change, failsafe, STATUSTEXT and the like.
     #[serde(rename = "vehicle.event")]
     VehicleEvent {
