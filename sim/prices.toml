@@ -42,16 +42,31 @@
 # earned less penalties. A run under an earlier version of this file logged no commitment and
 # measures as it did.
 #
+# One lateness mechanism per class (version 2026-12-07; eval/measure/METRICS.md section 2.7). Under
+# 2026-12-05 a late standard or urgent parcel lost part of its price to the decay and was charged a
+# lateness credit as well: one late delivery charged twice. From this version each class is late by
+# one mechanism, and the measures (measure-12, eval/measure/value.py LATENESS) apply it to every log:
+#
+#     credit   the price is earned in full on delivery and the lateness credit is charged
+#              (standard)
+#     refund   the decay refunds part or all of the price, and no credit is charged (urgent,
+#              medical_emergency, medical_resupply, connection, booked_window)
+#
+# standard's decay is still logged with each job, as before, and the measures do not apply it; the
+# refund classes carry no lateness credit (0 a minute, cap 0). The stake the dispatcher reads (price
+# plus miss_usd) is unchanged.
+#
 # Sources (P primary, S secondary; confidence), as evaluation.md section 4.2 gives them;
 # "judgement" marks a figure no source gives. Every penalty below is a judgement unless a source
 # is named beside it: no delivery operator publishes its contract penalties.
 
-version = "2026-12-05"
+version = "2026-12-07"
 
 # standard, ordinary same-hour delivery: USPS $5.28 a piece (FY2026, P, high); Amazon Prime Air
 # $4.99 for non-Prime orders and "about 60 minutes" (Aug 2026, P, high); per-km, per-kg and decay a
-# judgement. Full value to the due time, then less 20% an hour, never below 40%.
-# Commitment: a small lateness credit. The cap is Uber One's: $5 in Uber Cash on an eligible
+# judgement. Full value to the due time, then less 20% an hour, never below 40% (logged; from
+# 2026-12-07 the measures charge a late standard parcel by its credit instead, below).
+# Lateness: the credit. The cap is Uber One's: $5 in Uber Cash on an eligible
 # delivery that arrives after its "Latest Arrival" estimate, any lateness (Uber press release,
 # 17 Nov 2021, P, medium; reported withdrawn from 5 Feb 2024, MobileSyrup, 7 Jan 2024, S, medium).
 # The 10 cents a minute that reaches it in 50 minutes is a judgement, as is the same $5 for a
@@ -71,10 +86,11 @@ miss_usd = 5.00
 # urgent (food, convenience): DoorDash's 15% service fee on a $34 order plus a fee (P, medium);
 # Walmart's drone average 23 minutes (P, high); hot food below 60 C after 12 minutes in a bag
 # (BCIT, P, medium). Linear to 50% at 15 minutes late, to 0 at 30 minutes late.
-# Commitment: Uber One's $5 for any lateness past the latest estimate, which was for food
-# deliveries (the same sources as above): $5 from the first minute. A food order that never
-# arrives is refunded whole by the platform (the $34 order above); the $10 of it the delivery
-# operator bears is a judgement.
+# Lateness: the refund (from 2026-12-07). Food that has cooled past safe holding in a bag has lost
+# its value (BCIT, above), so the decay refunds it and no credit is charged on top; Uber One's $5
+# for lateness on food deliveries (the same sources as standard's) was a credit, and charging it
+# beside the decay counted one late order twice. A food order that never arrives is refunded whole
+# by the platform (the $34 order above); the $10 of it the delivery operator bears is a judgement.
 [last_mile.urgent]
 base_usd = 7.00
 per_km_usd = 0.50
@@ -83,16 +99,17 @@ due_s = 1800
 decay = [[0, 1.0], [900, 0.5], [1800, 0.0]]
 late_is_harm = false
 commitment = "same_hour"
-late_usd_per_min = 5.00
-late_cap_usd = 5.00
+late_usd_per_min = 0.00
+late_cap_usd = 0.00
 miss_usd = 10.00
 
 # medical, emergency: Rwanda blood delivery about $20 a unit (S, low); Zipline to partners $14 to
 # $20 (S, low); 40% of Rwanda's deliveries were emergencies (Wharton, P, medium). Decays as
 # urgent; each late delivery is also a harm (evaluation.md section 5, tier 3).
-# Commitment: time critical, its due time a cut-off. The contractual charges ($1 a minute late up
-# to $20, $50 for a parcel not delivered) are judgements: no health system's delivery contract
-# with its penalties was found. The harm to the patient is counted apart and never priced.
+# Commitment: time critical, its due time a cut-off. Lateness: the refund (from 2026-12-07): the
+# decay refunds a late unit, and no credit is charged on top (2026-12-05 also charged $1 a minute
+# up to $20). The $50 for a parcel not delivered is a judgement: no health system's delivery
+# contract with its penalties was found. The harm to the patient is counted apart, as service harm.
 [last_mile.medical_emergency]
 base_usd = 20.00
 per_km_usd = 1.00
@@ -102,12 +119,12 @@ decay = [[0, 1.0], [900, 0.5], [1800, 0.0]]
 late_is_harm = true
 commitment = "time_critical"
 cut_off = true
-late_usd_per_min = 1.00
-late_cap_usd = 20.00
+late_usd_per_min = 0.00
+late_cap_usd = 0.00
 miss_usd = 50.00
 
 # medical, resupply: a judgement. Decays as standard. Only a scenario that names it uses it. No
-# commitment beyond its decay.
+# commitment beyond its decay. Lateness: the refund (its decay).
 [last_mile.medical_resupply]
 base_usd = 20.00
 per_km_usd = 1.00
@@ -122,7 +139,7 @@ late_is_harm = false
 # the scenario names none) a judgement.
 # Commitment: missing the cut-off voids the value (the decay falls to 0 one second late: the
 # customer's connection is lost) and costs a rebooking: the next departure's freight and a courier
-# to it, $15, a judgement.
+# to it, $15, a judgement. Lateness: the refund (its decay), no credit.
 [last_mile.connection]
 base_usd = 6.00
 per_km_usd = 0.40
@@ -142,7 +159,7 @@ miss_usd = 15.00
 # money-back guarantee refunds the transportation charges of a package delivered "even 60 seconds"
 # late (FedEx Service Guide, money-back guarantee, P, high; suspended for most U.S. services
 # since 2020 and reinstated for some, P). A booked parcel not delivered costs a second attempt,
-# $5, a judgement.
+# $5, a judgement. Lateness: the refund (its decay), no credit.
 [last_mile.booked_window]
 base_usd = 5.00
 per_km_usd = 0.30
