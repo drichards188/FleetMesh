@@ -180,3 +180,43 @@ def test_what_the_console_would_post():
     d = view_body(c, "decide", 1000.0, 15.0, open_s=10.0, action="reject")
     assert d["open_ms"] == 10_000 and d["action"] == "reject"
     assert view_body({"id": "x"}, "open", 0.0, 0.0) is None
+
+
+def down_alert(cause: str = "motor") -> dict:
+    """A vehicle_down alert as the bridge offers it under decision rules 25."""
+    def play(cid, body):
+        return {"id": cid, "label": cid, "why": "", "method": "POST", "path": "/api/plays", "body": body}
+    return {"id": "down:1", "kind": "vehicle_down", "severity": "high", "uid": 1, "cause": cause, "controls": [
+        play("closure", {"kind": "closure", "hub": "hub-crissy", "area": {"lat": 37.8, "lon": -122.4, "radius_m": 300}}),
+        play("stand_down_batch", {"kind": "stand_down", "hub": "hub-crissy", "scope": {"batch": "A-0526"}, "recall": True}),
+        play("ground_stop", {"kind": "ground_stop", "hub": "hub-crissy"}),
+        {"id": "ack", "label": "Seen", "why": "", "method": "POST", "path": "/api/alerts/down:1/ack", "body": {}}]}
+
+
+def run_arm(arm, box, until=200.0):
+    out, t = [], 0.0
+    while t <= until:
+        out += arm.step(box, t)
+        w = arm.wake_at()
+        t = w if w is not None and w > t else t + 5.0
+    return out
+
+
+def test_alerts_cost_the_person_time_and_the_tables_tell_careful_from_careless():
+    # decision rules 25: careful reads the alert (its alert time), then takes the closure and the
+    # stand-down its rule names (each its control time); careless acknowledges and does nothing else
+    careful = make_arm("careful", handling_s=10.0)
+    careful.hk.update({"alert": 20.0, "control": 15.0})
+    acts = run_arm(careful, inbox(alerts=[down_alert()]))
+    taken = [(a.action, (a.body or {}).get("kind"), round(a.extra.get("due_s", 0.0))) for a in acts if not a.dropped]
+    assert ("ack", None, 20) in taken
+    assert [x for x in taken if x[0] == "control"] == [("control", "closure", 35), ("control", "stand_down", 50)]
+    careless = make_arm("careless", handling_s=10.0)
+    acts = run_arm(careless, inbox(alerts=[down_alert()]))
+    assert [a.action for a in acts] == ["ack"], "no protective action"
+    # careful-follows takes what the officer recommended for the alert, and nothing else
+    follows = make_arm("careful-follows", handling_s=10.0)
+    rec = {"incident": "alert:down:1", "hub": "hub-crissy", "kind": "closure", "why": "x", "by": "officer", "t": 1.0}
+    acts = run_arm(follows, inbox(alerts=[down_alert()], recommended_plays=[rec]))
+    assert [(a.action, (a.body or {}).get("kind")) for a in acts if a.action == "control"] == [("control", "closure")]
+

@@ -449,7 +449,19 @@ impl super::Decision {
             let at = d.at.map(|(lat, lon)| (lat, lon, fleetmesh_decide::LonLat::new(lon, lat)));
             let near = at.and_then(|(_, _, p)| self.places.nearest_hub(p)).map(|(h, m)| format!(", {:.1} km from {}", m / 1000.0, self.hub_name(&h.id))).unwrap_or_default();
             let place = at.map_or("where it was last seen".to_string(), |(lat, lon, _)| format!("at {lat:.5},{lon:.5}{near}"));
-            self.log_delivery("down", Some(&uid), parcel.as_deref(), &format!("{name} came down {place}: {}", d.how.unwrap_or("")), json!({ "how": d.how, "at": d.at.map(|(lat, lon)| [lon, lat]), "parcel": parcel }));
+            // where people are, from what the bridge knows: within 60 m of a hub's landing zone or of
+            // a drop point (a road or a crowd it does not know: unknown, never "no")
+            let near_people = at.and_then(|(_, _, p)| {
+                let hub = self.places.hubs.values().find(|h| fleetmesh_decide::geo::haversine_m(p, h.at()) <= h.radius_m + 60.0).map(|h| h.id.clone());
+                hub.or_else(|| self.places.drop_zones.values().find(|z| fleetmesh_decide::geo::haversine_m(p, z.at()) <= z.radius_m + 60.0).map(|z| z.id.clone()))
+            });
+            self.log_delivery(
+                "down",
+                Some(&uid),
+                parcel.as_deref(),
+                &format!("{name} came down {place}: {}", d.how.unwrap_or("")),
+                json!({ "how": d.how, "at": d.at.map(|(lat, lon)| [lon, lat]), "parcel": parcel, "over_people": near_people.as_ref().map(|_| true), "near_people": near_people }),
+            );
             // the parcel aboard is lost with it: failed, never offered again
             if let Some(p) = &parcel {
                 let el = self.scenario_s(fleetmesh_decide::Clock::now(&self.clock));
