@@ -1490,10 +1490,19 @@ impl Decision {
                         ));
                     }
                 }
+                // rules 28: what a courier's time is, so a short hold is not answered with a slow trip
+                let courier_why = if self.rules.courier_times() {
+                    format!(
+                        "each goes by bike from the hub, about {:.0} min for a 2 km trip (a courier's collection and ride: slower than a drone); new orders there go the same way while it stands",
+                        self.courier_s(2_000.0) / 60.0
+                    )
+                } else {
+                    "each goes by bike from the hub; new orders there go the same way while it stands".into()
+                };
                 out.push(play(
                     "divert_courier",
                     format!("Hand {name}'s waiting parcels to ground couriers"),
-                    "each goes by bike from the hub; new orders there go the same way while it stands".into(),
+                    courier_why,
                     if a.kind == "hub_weather" { json!({ "kind": "divert", "hub": hub, "to": "courier", "lift": "conditions" }) } else { json!({ "kind": "divert", "hub": hub, "to": "courier" }) },
                 ));
             }
