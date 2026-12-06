@@ -1,8 +1,12 @@
 # The light measurement on held-out seeds: the person alone against the person with the scripted
-# officer, on an ordinary hour and on an hour of drawn disruptions, at one site (the person is not
-# saturated: a control) and at four (the person is). Six seeds give six pairs a cell, enough to
-# list every pair and give an interval; officer-measure.toml is the fuller design (ten seeds and
-# the handling-time variant). No eight-site runs.
+# officer, on an ordinary hour and on an hour of drawn disruptions, at one site and at four. Six
+# seeds give six pairs a cell, enough to list every pair and give an interval; officer-measure.toml
+# is the fuller design (ten seeds and the handling-time variant). No eight-site runs.
+#
+# Superseded by officer-remeasure-light.toml (2026-12-07). This file said the careful person is
+# saturated at four sites; it is not: audit 2 found it busy 27% of the time there, and on
+# harbour-city-day at four sites (seeds 21 and 22, 2026-12-07) it was busy 30 to 35% of the order
+# hour with $0 to $2 of shortfall charged to waiting for a person.
 out = "logs/headless/batches/officer-measure-light"
 scenarios = ["harbour-city", "harbour-city-day"]
 seeds = "21-26"

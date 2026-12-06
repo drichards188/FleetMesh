@@ -1,0 +1,49 @@
+# The light re-measurement (2026-12-07), after audit 2 found that the measured hours held almost
+# none of the officer's work and that the four-site person was not saturated. Two configs into one
+# directory, because a config crosses every scale with every site count: this one is the control
+# (one site, scale 1, where the careful person is not saturated: 16 to 21% busy in harbour-city-
+# day's order hour; wind-event's burst comes closest, 32 to 62%), and
+# officer-remeasure-light-saturated.toml is the loaded cell. Run both, then compare:
+#   cargo build --release -p fleetmesh-headless -p fleetmesh-decide -p fleetmesh-bridge --bins
+#   .venv/bin/python -m eval.headless.batch --config eval/headless/batches/officer-remeasure-light.toml
+#   .venv/bin/python -m eval.headless.batch --config eval/headless/batches/officer-remeasure-light-saturated.toml
+#   .venv/bin/python -m eval.measure expert logs/headless/batches/officer-remeasure-light --html logs/headless/batches/officer-remeasure-light/expert.html
+#
+# The hours, each with the officer's work in it (docs/design/scenarios.md):
+#   harbour-city               the ordinary hour: mostly quiet; the street fair's restriction from 1
+#                              to 31 minutes, the tower out, the urban canyon
+#   harbour-city-marine-layer  the archive's marine layer over every hub and city drop point: the
+#                              marginal visibility pattern from about 23 minutes, hub_weather at
+#                              both drone hubs from about 38, couriers worth weighing, the lift in
+#                              the drain
+#   harbour-city-day           drawn trouble: motor and pack faults both isolated and carried by a
+#                              batch or lot (labelled in the truth), false landings on a release, a
+#                              boat spoofed; the compressions are in its events.toml
+#   wind-event                 the burst: gusts through the soft and hard limits at one hub for 30
+#                              minutes; where the officer fell behind in audit 2
+#
+# Seeds 31 to 36: held out (21 and 22 were used to build and check these hours, 11 to 13 to tune the
+# officer's prompt). Six seeds give six pairs a cell.
+#
+# The arms, each a script, so no run is evidence about people:
+#   careful                        the person alone (eval/headless/careful.toml)
+#   careless                       approves and acknowledges everything, takes no control
+#   silent                         answers nothing
+#   careful+fake-officer           the careful person with the deterministic officer, charged the
+#                                  model officer's measured turn
+#   careful+fake-instant-officer   the same officer with its time taken out (a check of its rules)
+# Each is named with its officer, so the batch runs these five and not every arm with every officer.
+#
+# Size: 4 scenarios x 6 seeds x 5 arms = 120 one-site runs, each 2 to 4 minutes; about an hour at
+# eight at a time.
+out = "logs/headless/batches/officer-remeasure-light"
+scenarios = ["harbour-city", "harbour-city-marine-layer", "harbour-city-day", "wind-event"]
+seeds = "31-36"
+scales = [1.0]
+sites = [1]
+arms = ["careful", "careless", "silent", "careful+fake-officer", "careful+fake-instant-officer"]
+parallel = 8
+baseline = "base/careful"
+
+[[variant]]
+name = "base"

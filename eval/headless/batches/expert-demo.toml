@@ -7,10 +7,10 @@
 #   .venv/bin/python -m eval.headless.batch --config eval/headless/batches/expert-demo.toml
 #   .venv/bin/python -m eval.measure expert logs/headless/batches/expert-demo --html logs/headless/batches/expert-demo/expert.html
 # Two scenarios: harbour-city (a mixed hour of drones, planes, boats and cars on the north San
-# Francisco waterfront, with a street fair's restriction, a GNSS degrade, a tower out, low
-# visibility late in the hour) and wind-event (half an hour of ordinary traffic under a gust front),
-# each at 1, 2, 4 and 8 sites (its drone hubs copied, each copy with the scale-1 fleet and demand of
-# the hub it copies: eval/headless/sites.py), three ways:
+# Francisco waterfront on a clear morning, with a street fair's restriction, a GNSS degrade and a
+# tower out; the fog is harbour-city-marine-layer's) and wind-event (half an hour of ordinary
+# traffic under a gust front), each at 1, 2, 4 and 8 sites (its drone hubs copied, each copy with
+# the scale-1 fleet and demand of the hub it copies: eval/headless/sites.py), three ways:
 #   careful                 the person alone: every alert and held order reaches them
 #   careful+fake-officer    with the scripted officer, pattern first: settles the notices the policy
 #                           lets it settle, escalates every held order, a pattern of one cause as one

@@ -1,0 +1,47 @@
+# The loaded half of the light re-measurement (2026-12-07): the same hours, seeds and arms as
+# officer-remeasure-light.toml, into the same directory, at the load where the lone careful person
+# is saturated: four sites at twice the vehicles and demand of each (eval/headless/sites.py copies
+# the drone hubs; --scale doubles every unit and the demand on each). Handling times are the
+# policy's (sim/policy.toml [console] script_handling_s), unchanged.
+#
+# Why this cell (careful alone, seeds 21 and 22, 2026-12-07). Busy: the share of the order window
+# the script spent handling items, then of the whole run with its drain; expired: held orders whose
+# approval ran out unanswered; person: the shortfall the measures charge to waiting for a person.
+#   harbour-city-day  1 site       16 to 21% busy (11 to 15%), 2 to 8 expired, $0 to $9
+#                     4 sites      30 to 35% (23 to 26%), queue at most 4, 6 to 12 expired, $0 to $2
+#                                  (audit 2's "saturated" cell: it is not)
+#                     4 sites x 2  71 to 73% (82 to 85%), queue up to 15, 51 to 76 expired (82% of
+#                                  the held orders that reached it), $9 to $33
+#                     4 sites x 3  (seed 21, drain cut to 900 s) 86% (89%), 17 expired, $59; but
+#                                  $4,210 of capacity shortfall: the hubs bind more than the person
+#                     (the multi-site day runs drew AF-2511's and release 5.4.0's faults at
+#                     compressions 40 and 100, since doubled: a little less load than now)
+#   wind-event        1 site       32 to 62% of its 30 minutes (39 to 52%), 1 to 10 expired, $0 to $18
+#                     4 sites      75 to 80% (91 to 93%), queue up to 84, 88 to 91 expired, $182 to $256
+#                     4 sites x 2  79 to 81% (92 to 93%), queue up to 41, 32 to 50 expired, $72 to $87
+# Four sites at scale 2 is the smallest load tried where the lone person is past saturation in both
+# hours tried: busy most of the window and on into the drain, held orders expiring unanswered, a
+# shortfall charged to waiting for them. harbour-city and the marine layer were not run at this
+# load (only to prove the config: seed 31, a 600 s window); at one site the ordinary hour kept
+# the person half as busy as the day (6% of the run), the marine layer as busy (11%).
+# Two cautions. An expired order is offered again, so the money charged to the person stays small
+# beside what it does to the queue; and at scale 2 the hubs' own capacity binds too ($990 to
+# $1,050 of harbour-city-day's shortfall, on time 71 to 77%), which is in every arm. wind-event
+# saturates already at four sites, with more of its shortfall the person's; one cell for all four
+# hours keeps this to two configs. No eight-site runs.
+#
+# Size: 4 scenarios x 6 seeds x 5 arms = 120 runs of four sites at scale 2. Each took 60 to 90
+# minutes on a loaded machine (2026-12-07): about 15 to 20 hours at eight at a time. A run leaves
+# about 3 GB of raw logs, gzipped when it ends.
+out = "logs/headless/batches/officer-remeasure-light"
+scenarios = ["harbour-city", "harbour-city-marine-layer", "harbour-city-day", "wind-event"]
+seeds = "31-36"
+scales = [2.0]
+sites = [4]
+arms = ["careful", "careless", "silent", "careful+fake-officer", "careful+fake-instant-officer"]
+parallel = 8
+parallel_sites = 32
+baseline = "base/careful"
+
+[[variant]]
+name = "base"
