@@ -13,6 +13,15 @@ apply now. An arm that is busy deciding says when it wants the clock stopped nex
                   it by a written rule table (eval/headless/careful.toml, `CarefulArm`).
     cautious      the same, by a table turned toward caution (eval/headless/cautious.toml): every
                   trip held for a margin turned down, a recalling ground stop at the first sign.
+    careless      the same serial person by a table that approves every held order and acknowledges
+                  every alert that asks for a decision, and takes no protective action: no play, no
+                  closure, stand-down or divert (eval/headless/careless.toml).
+    careful-follows
+                  the same serial person who does what the AI watch officer's recommendation says:
+                  "Send" approves and "Don't send" rejects a held order, a recommended play is
+                  adopted, a control recommended for an alert is taken; with no recommendation it
+                  leaves the order and acknowledges the alert (eval/headless/careful-follows.toml).
+                  Without an officer on watch it is a person who waits for advice that never comes.
     ai            a model decides (eval/headless/operator_ai.py, `op-ai`).
 
 The script arms model one person: decisions are serial. The person takes the top undecided
@@ -30,9 +39,12 @@ What the script arms do with the rest of the Inbox, decided deliberately:
   policy stop, `policy.matrix.cell == "stop"`, rules 12: an override); reject-all always sends
   its reason as the rejection's note. Neither reads the card: they bound what any reader could
   do.
-- **Alerts**: nothing. The bridge has no operator action on an alert (no acknowledge route):
-  an alert says what automation is already doing. They cost the script operator no time, which
-  a person reading them would spend; that is a known simplification.
+- **Alerts**: nothing (approve-all, reject-all). From decision rules 25 the bridge offers the
+  person controls on the alerts that ask for a decision (`controls`: a closure, a stand-down, a
+  divert, a vehicle's choice, an acknowledgement); the table arms (careful, cautious, careless,
+  careful-follows) read those alerts by their table's `[[alert]]` rules, each costing the
+  person `alert` seconds and each control taken `control` seconds. Notices for information cost
+  them nothing, as before.
 - **Incidents and recommended plays**: nothing (approve-all, reject-all). Neither adopts or lifts
   a play; a play is a judgement about a pattern, and both arms exist to have none.
 - **Review items** (`review.node_losses`, rules 30, not active under today's rules): nothing.
@@ -61,8 +73,15 @@ handling time charged (`open_ms`) just before an approval or rejection, or a `cl
 spent when the arm leaves the order or it left the Inbox first. Held orders only: the bridge has
 no view event for an alert.
 
+Handling time per kind of item (decision rules 25): the policy's `[console] script_handling_s`
+(`order`, `alert`, `pattern`, `control`, seconds), read from `GET /api/policy` when the run
+begins, so `--set console.script_handling_s.alert=40` varies it; an order's time is the runner's
+`handling_s` where the policy names none. Older rules (no `[console]`): every kind takes
+`handling_s`, as before.
+
 Operator ids: `op-script` for the script arms, `op-ai` for the model. Never `op-1`, which is a
-person's.
+person's. A script arm's control is an evaluation arm's act under its own id: nothing here lets
+an agent approve for a person.
 """
 
 from __future__ import annotations
@@ -73,10 +92,16 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
-ARMS = ("silent", "approve-all", "reject-all", "careful", "cautious", "ai")
+ARMS = ("silent", "approve-all", "reject-all", "careful", "cautious", "careless", "careful-follows", "ai")
 CAREFUL_TABLE = Path(__file__).resolve().parent / "careful.toml"
 # the cautious arm: the careful person with a table turned toward caution (cautious.toml)
 CAUTIOUS_TABLE = Path(__file__).resolve().parent / "cautious.toml"
+# decision rules 25: a person who says yes to everything and protects nothing, and one who does
+# what the watch officer recommends
+CARELESS_TABLE = Path(__file__).resolve().parent / "careless.toml"
+FOLLOWS_TABLE = Path(__file__).resolve().parent / "careful-follows.toml"
+# the kinds of item a person's time is charged by (policy `[console] script_handling_s`)
+HANDLING_KINDS = ("order", "alert", "pattern", "control")
 SCRIPT_OPERATOR = "op-script"
 AI_OPERATOR = "op-ai"
 
@@ -89,7 +114,7 @@ class Action:
     """One operator action the arm took or tried. `item` is the Inbox key (`intent:57`,
     `play:3`, `incident:<id>`, `play:new`); `body` the request's JSON body where it sends one."""
 
-    action: str  # approve | reject | leave | adopt_play | lift_play
+    action: str  # approve | reject | leave | adopt_play | lift_play | control | ack
     item: str
     reason: str = ""
     seen_s: float | None = None
@@ -181,6 +206,12 @@ def request_of(a: Action) -> tuple[str, str, dict | None] | None:
     if a.action == "lift_play":
         pid = (a.body or {}).get("play_id")
         return "POST", f"/api/plays/{pid}/lift", None
+    if a.action == "control":
+        # decision rules 25: the request the alert's control names (a play, a vehicle's action)
+        path = a.extra.get("path")
+        return ("POST", str(path), a.body or {}) if path else None
+    if a.action == "ack":
+        return "POST", f"/api/alerts/{a.item.split(':', 1)[1]}/ack", {}
     return None
 
 
@@ -357,8 +388,13 @@ class ScriptArm(Arm):
 
 # ---- the careful operator ----------------------------------------------------------------------
 
-RULE_KEYS = {"name", "kinds", "any_codes", "only_codes", "cells", "margins", "action", "reason"}
+RULE_KEYS = {"name", "kinds", "any_codes", "only_codes", "cells", "margins", "action", "reason", "follow"}
 CAREFUL_ACTIONS = ("approve", "reject", "leave")
+# decision rules 25: how the person answers an alert that asks for a decision. `kinds` (alert
+# kinds), `causes` (a vehicle down's `cause`), `nav` (a vehicle's navigation now: unless it is one
+# of these, look again after `relook_s`), `controls` (the alert's controls to take, by id, those it
+# offers, in order), `follow` (take the control the officer recommended for it), `ack`.
+ALERT_KEYS = {"name", "kinds", "causes", "nav", "relook_s", "controls", "follow", "ack", "reason"}
 
 
 class TableError(ValueError):
@@ -371,7 +407,7 @@ def load_table(path: Path | str | None = None) -> dict:
     path = Path(path) if path else CAREFUL_TABLE
     text = path.read_text()
     raw = tomllib.loads(text)
-    unknown = set(raw) - {"name", "min_margin_frac", "rule", "default", "play"}
+    unknown = set(raw) - {"name", "min_margin_frac", "rule", "default", "play", "alert", "alert_default"}
     if unknown:
         raise TableError(f"{path}: unknown key(s) {sorted(unknown)}")
     rules = raw.get("rule") or []
@@ -392,6 +428,17 @@ def load_table(path: Path | str | None = None) -> dict:
         for k in ("kinds", "any_codes", "only_codes", "cells"):
             if k in r and not (isinstance(r[k], list) and all(isinstance(x, str) for x in r[k])):
                 raise TableError(f"{path}: rule {r['name']}: {k} is a list of strings")
+    alerts = raw.get("alert") or []
+    for i, r in enumerate(alerts):
+        bad = set(r) - ALERT_KEYS
+        if bad:
+            raise TableError(f"{path}: alert rule {i} ({r.get('name')}): unknown key(s) {sorted(bad)}")
+        if not r.get("name") or not str(r.get("reason") or "").strip():
+            raise TableError(f"{path}: alert rule {i} needs a name and a reason")
+        for k in ("kinds", "causes", "nav", "controls"):
+            if k in r and not (isinstance(r[k], list) and all(isinstance(x, str) for x in r[k])):
+                raise TableError(f"{path}: alert rule {r['name']}: {k} is a list of strings")
+    alert_default = raw.get("alert_default") or {"ack": True, "reason": "read it: no rule of mine answers it"}
     default = raw.get("default") or {"action": "leave", "reason": "not covered by the table"}
     if default.get("action") not in CAREFUL_ACTIONS or not str(default.get("reason") or "").strip():
         raise TableError(f"{path}: [default] needs an action and a reason")
@@ -409,7 +456,7 @@ def load_table(path: Path | str | None = None) -> dict:
         if not isinstance(play.get("after_items", 3), int) or play.get("after_items", 3) < 1:
             raise TableError(f"{path}: [play] after_items is a whole number, 1 or more")
     return {"name": raw.get("name") or path.stem, "min_margin_frac": float(frac), "rules": rules,
-            "default": default, "play": play, "path": str(path),
+            "default": default, "play": play, "alerts": alerts, "alert_default": alert_default, "path": str(path),
             "sha256": hashlib.sha256(text.encode()).hexdigest()}
 
 
@@ -459,14 +506,38 @@ def margins_positive(card: dict | None, min_frac: float) -> tuple[bool, list[dic
     return ok, read
 
 
+def officer_says(card: dict | None) -> str | None:
+    """What the AI watch officer's recommendation on a held order says to do, from its first line:
+    `reject` ("Don't send", "Do not ...", "Reject"), `approve` ("Send", "Approve", "Land now",
+    "Send home", "Hold"), or None (no recommendation, or one that says neither)."""
+    tri = (card or {}).get("triage") or {}
+    rec = tri.get("recommendation") if isinstance(tri, dict) else None
+    if not isinstance(rec, str) or not rec.strip():
+        return None
+    line = rec.strip().splitlines()[0].strip().lower()
+    if line.startswith(("don't", "dont", "do not", "reject", "turn it down", "not ")):
+        return "reject"
+    if line.startswith(("send", "approve", "land", "hold", "go", "let it")):
+        return "approve"
+    return None
+
+
 def careful_rule(card: dict | None, table: dict) -> dict:
     """The first rule of the table that the card matches (else the default): its name, action and
-    reason, and what was read (`codes`, `cell`, `margins`)."""
+    reason, and what was read (`codes`, `cell`, `margins`). A rule with `follow = true` takes the
+    AI watch officer's recommendation where it says send or do not send, and matches nothing
+    where there is none."""
     codes = hold_codes(card)
     kind = (card or {}).get("kind")
     cell = matrix_cell(card) or "none"
     margins_read: list[dict] | None = None
     for r in table["rules"]:
+        if r.get("follow"):
+            said = officer_says(card)
+            if said is None:
+                continue
+            return {"rule": r["name"], "action": said, "reason": str(r["reason"]).strip(), "codes": codes,
+                    "cell": cell, "margins": None}
         if "kinds" in r and kind not in r["kinds"]:
             continue
         if "cells" in r and cell not in r["cells"]:
@@ -486,9 +557,26 @@ def careful_rule(card: dict | None, table: dict) -> dict:
             "margins": margins_read}
 
 
+def alert_rule(alert: dict, table: dict) -> dict:
+    """The first `[[alert]]` rule an alert matches (else `[alert_default]`)."""
+    for r in table.get("alerts") or []:
+        if "kinds" in r and alert.get("kind") not in r["kinds"]:
+            continue
+        if "causes" in r and alert.get("cause") not in r["causes"]:
+            continue
+        return {"name": r["name"], **r}
+    return {"name": "alert-default", **(table.get("alert_default") or {"ack": True, "reason": "read"})}
+
+
+def decision_alerts(inbox: dict) -> list[dict]:
+    """The alerts that ask the person for a decision now (decision rules 25: those offering
+    controls), not yet acknowledged, in the order the Inbox lists them."""
+    return [a for a in inbox.get("alerts") or [] if isinstance(a, dict) and a.get("controls") and not a.get("acked")]
+
+
 @dataclass
 class _Task:
-    kind: str  # item | play
+    kind: str  # item | play | alert | control
     key: str
     start: float
     due: float
@@ -497,6 +585,7 @@ class _Task:
     body: dict | None = None
     reason: str = ""
     rule: str = ""
+    path: str | None = None
 
 
 class CarefulArm(Arm):
@@ -521,7 +610,91 @@ class CarefulArm(Arm):
         self.in_incident: dict[str, set[str]] = {}  # incident id -> items of it this person decided
         self.played: set[str] = set()  # incidents a play was tried for
         self.counts: dict[str, Any] = {"decided": 0, "dropped": 0, "busy_s": 0.0, "max_queue": 0, "by_rule": {},
-                                       "plays": 0}
+                                       "plays": 0, "alerts": 0, "controls": 0}
+        # decision rules 25: the time each kind of item takes (begin() reads the policy's)
+        self.hk = {k: self.h for k in HANDLING_KINDS}
+        self.alerts_done: dict[str, float] = {}  # alert id -> when it may be looked at again (inf: done)
+        self.followups: list[_Task] = []  # controls decided on, taken one after another
+
+    def begin(self, ctx: dict) -> None:
+        super().begin(ctx)
+        get = ctx.get("get")
+        if self.clock != "charged" or get is None:
+            return
+        try:
+            st, pol = get("/api/policy")
+        except Exception:  # noqa: BLE001
+            return
+        doc = (pol.get("policy") or pol) if st == 200 and isinstance(pol, dict) else {}
+        per = ((doc if isinstance(doc, dict) else {}).get("console") or {}).get("script_handling_s")
+        if isinstance(per, dict):
+            for k in HANDLING_KINDS:
+                v = per.get(k)
+                if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0:
+                    self.hk[k] = float(v)
+
+    # ---- the alerts (decision rules 25) ----
+
+    def _alert_task(self, inbox: dict, t: float) -> _Task | None:
+        for a in decision_alerts(inbox):
+            aid = str(a.get("id"))
+            if self.alerts_done.get(aid, -1.0) > t:
+                continue
+            start = max(self.free_at, t)
+            return _Task("alert", f"alert:{aid}", start, start + self.hk["alert"], card=a)
+        return None
+
+    def _answer_alert(self, task: _Task, inbox: dict, t: float) -> list[Action]:
+        """The alert read: the controls its rule takes (each then its own task), or an
+        acknowledgement, or a look again later."""
+        aid = task.key.split(":", 1)[1]
+        now = next((a for a in decision_alerts(inbox) if str(a.get("id")) == aid), None)
+        extra = {"started_s": task.start, "due_s": task.due, "table": self.table["name"]}
+        self.counts["alerts"] += 1
+        if now is None:
+            self.alerts_done[aid] = float("inf")
+            return [Action("ack", task.key, reason="", handling_s=self.hk["alert"], card=task.card,
+                           dropped="left the Inbox before the decision", extra=extra)]
+        r = alert_rule(now, self.table)
+        reason = str(r.get("reason") or "").strip()
+        if r.get("nav") and now.get("nav") not in r["nav"]:
+            # not yet: look again after a while (the time spent reading is spent)
+            self.alerts_done[aid] = t + float(r.get("relook_s", 30.0))
+            return [Action("leave", task.key, reason=f"{reason} (its navigation is {now.get('nav')}: look again)",
+                           handling_s=self.hk["alert"], card=now, extra={**extra, "rule": r["name"]})]
+        self.alerts_done[aid] = float("inf")
+        offered = {str(c.get("id")): c for c in now.get("controls") or [] if isinstance(c, dict)}
+        wanted: list[dict] = []
+        if r.get("follow"):
+            wanted += self._recommended_controls(inbox, aid, offered)
+        wanted += [offered[c] for c in r.get("controls") or [] if c in offered and offered[c] not in wanted]
+        start = max(self.free_at, t)
+        for c in wanted:
+            self.followups.append(_Task("control", task.key, start, start + self.hk["control"], card=now,
+                                        body=c.get("body") or {}, reason=f"{reason} ({c.get('label')})",
+                                        rule=r["name"], path=str(c.get("path"))))
+            start += self.hk["control"]
+        out: list[Action] = []
+        if r.get("ack", not wanted) and "ack" in offered:
+            out.append(Action("ack", task.key, reason=reason, handling_s=self.hk["alert"], card=now,
+                              extra={**extra, "rule": r["name"]}))
+        elif not wanted:
+            out.append(Action("leave", task.key, reason=reason, handling_s=self.hk["alert"], card=now,
+                              extra={**extra, "rule": r["name"]}))
+        return out
+
+    def _recommended_controls(self, inbox: dict, aid: str, offered: dict[str, dict]) -> list[dict]:
+        """The controls the officer recommended for an alert (`recommended_plays` naming
+        `alert:<id>`), as the alert offers them."""
+        out = []
+        for r in inbox.get("recommended_plays") or []:
+            if not isinstance(r, dict) or r.get("incident") != f"alert:{aid}":
+                continue
+            for c in offered.values():
+                if (c.get("body") or {}).get("kind") == r.get("kind") and c not in out:
+                    out.append(c)
+                    break
+        return out
 
     # ---- the play ----
 
@@ -590,11 +763,20 @@ class CarefulArm(Arm):
                     break
                 self.free_at = cur.due
                 self.current = None
-                self.counts["busy_s"] += self.h
+                spent = cur.due - cur.start
+                self.counts["busy_s"] += spent
                 if cur.kind == "play":
                     self.counts["plays"] += 1
-                    out.append(Action("adopt_play", cur.key, reason=cur.reason, handling_s=self.h, body=cur.body,
+                    out.append(Action("adopt_play", cur.key, reason=cur.reason, handling_s=spent, body=cur.body,
                                       extra={**extra, "rule": cur.rule, "incident": cur.incident}))
+                    continue
+                if cur.kind == "alert":
+                    out.extend(self._answer_alert(cur, inbox, t))
+                    continue
+                if cur.kind == "control":
+                    self.counts["controls"] += 1
+                    out.append(Action("control", cur.key, reason=cur.reason, handling_s=spent, card=cur.card,
+                                      body=cur.body, extra={**extra, "rule": cur.rule, "path": cur.path}))
                     continue
                 card = pend[cur.key]  # the card as it stands when the decision lands
                 r = careful_rule(card, self.table)
@@ -608,7 +790,7 @@ class CarefulArm(Arm):
                 if r["action"] == "reject" or (r["action"] == "approve" and needs_typed_reason(card)):
                     body = {"note": r["reason"]}
                 out.append(Action(r["action"], cur.key, reason=r["reason"], seen_s=self.seen.get(cur.key),
-                                  handling_s=self.h, card=card, body=body,
+                                  handling_s=spent, card=card, body=body,
                                   extra={**extra, "rule": r["rule"], "cell": r["cell"], "margins": r["margins"]}))
                 continue
             play = self._play_task(inbox)
@@ -618,15 +800,26 @@ class CarefulArm(Arm):
                 self.played.add(iid)
                 start = max(self.free_at, t)
                 reason = f"{str((self.table.get('play') or {}).get('reason') or 'one decision for the pattern').strip()} ({why})"
-                self.current = _Task("play", f"incident:{iid}", start, start + self.h, incident=iid, body=body,
-                                     reason=reason, rule=f"play:{inc.get('family')}")
+                self.current = _Task("play", f"incident:{iid}", start, start + self.hk["pattern"], incident=iid,
+                                     body=body, reason=reason, rule=f"play:{inc.get('family')}")
+                continue
+            # decision rules 25: the controls decided on, then an alert that asks for a decision
+            if self.followups:
+                nxt = self.followups.pop(0)
+                nxt.start = max(self.free_at, t)
+                nxt.due = nxt.start + self.hk["control"]
+                self.current = nxt
+                continue
+            task = self._alert_task(inbox, t)
+            if task is not None:
+                self.current = task
                 continue
             waiting = [k for k in pend if k not in self.attempted]
             if not waiting:
                 break
             k = waiting[0]
             start = max(self.free_at, self.seen[k])
-            self.current = _Task("item", k, start, start + self.h, card=pend[k])
+            self.current = _Task("item", k, start, start + self.hk["order"], card=pend[k])
             self.opened(k, pend[k], start)
         return out
 
@@ -634,11 +827,15 @@ class CarefulArm(Arm):
         return None
 
     def wake_at(self) -> float | None:
-        return self.current.due if self.current else None
+        if self.current:
+            return self.current.due
+        # an alert to look at again
+        later = [v for v in self.alerts_done.values() if v != float("inf")]
+        return min(later) if later else None
 
     def describe(self) -> dict:
         return {"id": self.operator, "kind": "script", "backend": None, "model": None, "handling_s": self.h,
-                "verdict": "by rule", "table": {"name": self.table["name"], "path": self.table["path"],
+                "handling_by_kind": dict(self.hk), "verdict": "by rule", "table": {"name": self.table["name"], "path": self.table["path"],
                                                "sha256": self.table["sha256"],
                                                "rules": [r["name"] for r in self.table["rules"]]}}
 
@@ -659,6 +856,10 @@ def make_arm(name: str, handling_s: float = 10.0, clock: str = "charged",
     if name == "cautious":
         arm = CarefulArm(load_table(CAUTIOUS_TABLE), handling_s, clock)
         arm.name = "cautious"
+        return arm
+    if name in ("careless", "careful-follows"):
+        arm = CarefulArm(load_table(CARELESS_TABLE if name == "careless" else FOLLOWS_TABLE), handling_s, clock)
+        arm.name = name
         return arm
     if name == "ai":
         if ai_factory is None:

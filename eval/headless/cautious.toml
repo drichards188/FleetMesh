@@ -41,3 +41,53 @@ kind = "ground_stop"
 lift = "wind"
 recall = true
 reason = "a weather pattern at one hub: stop it and bring the fleet home at the first sign"
+
+# Decision rules 25: the alerts that ask for a decision, each read in `alert` seconds and each
+# control taken in `control` seconds (policy [console] script_handling_s). The controls are the
+# ones the alert offers, by id, in this order; those it does not offer are skipped.
+[[alert]]
+name = "down-striking-something"
+kinds = ["vehicle_down"]
+causes = ["impact"]
+controls = ["closure"]
+ack = true
+reason = "it struck something: close the corridor round where it came down so nothing else flies into it, and send a crew"
+
+[[alert]]
+name = "down-by-a-fault"
+kinds = ["vehicle_down"]
+controls = ["closure", "stand_down_release", "stand_down_batch"]
+ack = true
+reason = "it came down by a fault the others of its release or batch may share: keep people clear and stand them down until inspected"
+
+[[alert]]
+name = "weather-past-limits"
+kinds = ["hub_weather"]
+controls = ["ground_stop", "divert_courier"]
+ack = true
+reason = "nothing may fly there: bring those out home, and send what waits by ground courier until it clears"
+
+[[alert]]
+name = "hub-out"
+kinds = ["hub_outage"]
+controls = ["divert_hub"]
+ack = true
+reason = "its packs cannot be recharged: move its parcels and drones to the nearest hub before they run out"
+
+[[alert]]
+name = "area-ahead"
+kinds = ["restriction_ahead"]
+controls = ["home"]
+ack = false
+reason = "bring it home: not round an area I know nothing of"
+
+[[alert]]
+name = "landed-away"
+kinds = ["landed_away"]
+controls = ["hold"]
+ack = false
+reason = "keep it for the recovery crew: no take-off away from a hub"
+
+[alert_default]
+ack = true
+reason = "read it: none of my rules asks more of me"

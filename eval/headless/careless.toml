@@ -1,0 +1,19 @@
+# The careless operator's table (eval/headless/arms.py, `careless`, decision rules 25): the same
+# serial person as the careful one, who says yes to every held order and acknowledges every alert
+# that asks for a decision, and takes no protective action: no play for a pattern, no closure, no
+# stand-down, no divert, no choice for a vehicle that waits. It bounds what attention without
+# judgement does. Never reads a scenario's reference answers.
+name = "careless-1"
+
+[[rule]]
+name = "say-yes"
+action = "approve"
+reason = "careless script: approves every held order after reading it"
+
+[default]
+action = "approve"
+reason = "careless script: approves every held order after reading it"
+
+[alert_default]
+ack = true
+reason = "careless script: acknowledges the alert and acts no further"
