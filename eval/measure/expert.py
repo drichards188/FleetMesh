@@ -256,9 +256,13 @@ FIELDS: list[tuple[str, str, Callable[[dict[str, Any]], Any], int, str]] = [
     ("decisions", "the person's decisions in the run", lambda m: _g(m, "flood", "person", "total"), 1, "num"),
     ("important_calls", "important calls (all classes, a count)", lambda m: _g(m, "important", "calls"), 1, "num"),
     # measure-12: recall by class, never pooled; `recall` is the decision alerts' (the class the
-    # officer's routing decides most), the others beside it
-    ("recall", "decision alerts reaching the person in time with a recorded look",
+    # officer's routing decides most), the others beside it. measure-15: answered in time (a response
+    # its class names), with seen in time beside it
+    ("recall", "decision alerts answered in time (a control, a play, a reasoned leave; a bare acknowledgement "
+     "only where the card offered nothing else)",
      lambda m: _g(m, "important", "by_class", "decision_alert", "recall"), 3, "share"),
+    ("seen_decision", "decision alerts seen in time with a recorded look (answered or not)",
+     lambda m: _g(m, "important", "by_class", "decision_alert", "recall_seen"), 3, "share"),
     ("recall_safety", "safety orders", lambda m: _g(m, "important", "by_class", "safety_order", "recall"), 3, "share"),
     ("recall_stop", "stops and overrides", lambda m: _g(m, "important", "by_class", "stop_or_override", "recall"), 3,
      "share"),
@@ -893,11 +897,13 @@ def _reading() -> str:
         ("unanswered at the deadline", "held orders that reached the person and were not decided before they "
                                        "expired, the ones the person read and chose to leave to the policy's default "
                                        "included (some then go on by policy, the rest are not sent)"),
-        ("important-call recall", "of the calls that matter (an item the policy reserves for the person, its re-raises "
-                                  "one call; a tier 1 or 2 harm with an item on its vehicle or parcel shortly before), "
-                                  "the share that reached the person with time left to act and that the person looked "
-                                  "at; the same rule with an officer and without, its denominator beside it and every "
-                                  "miss listed"),
+        ("important-call recall", "of the calls that matter (a class frozen in eval/measure/important.toml, its "
+                                  "re-raises one call; a tier 1 or 2 harm with a warning about its cause shortly "
+                                  "before), the share the person answered in time with a response its class names (a "
+                                  "control, a play, an order decided; a bare acknowledgement only where the card "
+                                  "offered nothing else); the share seen in time with a recorded look beside it; the "
+                                  "same rule with an officer and without, its denominator beside it and every miss "
+                                  "listed"),
         ("officer's model spend", "the CLI's own estimate of the model's cost for the run"),
     ]
     return "<h2>How to read the figures</h2>" + _table(["figure", "what it is"], [[_e(a), _e(b)] for a, b in rows], 2)
@@ -1031,8 +1037,9 @@ def _scenario_table(gs: list[dict[str, Any]], many_ops: bool, many_variants: boo
     return ("<h3>Throughput, risk and the person's load, by size</h3>"
             + _table(["size", "arm", "runs", *(_head(h, short) for h in TABLE_HEAD)], rows, 2)
             + "<p class='muted'>Means over seeds, the range under each. Recall is over the important calls the run "
-              "made, scored the same way with an officer and without: a call reached the person only with time left to "
-              "act and a look by the person, so the person alone can miss what they never got to.</p>")
+              "made, scored the same way with an officer and without: a call counts only when the person answered it "
+              "in time with a response its class names, so the person alone can miss what they never got to, and a "
+              "bare acknowledgement of a card that offered a control answers nothing.</p>")
 
 
 def _charts(gs: list[dict[str, Any]], pr: list[dict[str, Any]], many_ops: bool, many_variants: bool) -> str:

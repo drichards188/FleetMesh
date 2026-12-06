@@ -113,8 +113,11 @@ HEADLINE: list[tuple[str, str, Callable[[dict[str, Any]], Any], bool | None]] = 
     # measure-12: by class, never pooled (eval/measure/important.toml)
     *[(f"important_calls_{k}", f"important calls: {lab} (the recall's denominator)",
        (lambda k: lambda m: _g(m, "important", "by_class", k, "calls"))(k), None) for k, lab in CALL_CLASS_LABELS],
-    *[(f"important_recall_{k}", f"of the {lab}, those that reached the person in time with a recorded look",
+    # measure-15: answered in time (the headline), and seen in time with a recorded look beside it
+    *[(f"important_recall_{k}", f"of the {lab}, those answered in time (a response its class names)",
        (lambda k: lambda m: _g(m, "important", "by_class", k, "recall"))(k), True) for k, lab in CALL_CLASS_LABELS],
+    *[(f"important_seen_{k}", f"of the {lab}, those seen in time with a recorded look (answered or not)",
+       (lambda k: lambda m: _g(m, "important", "by_class", k, "recall_seen"))(k), True) for k, lab in CALL_CLASS_LABELS],
     ("harms_with_no_warning", "tier 1 and 2 harms no warning could precede (its own alert first, or nothing about "
      "its cause)", lambda m: _g(m, "important", "harms_with_no_warning"), None),
     ("important_moot", "calls withdrawn by a play or by automation (moot, not misses)",
@@ -717,7 +720,9 @@ FLOOD_POINT: list[tuple[str, str, Callable[[dict[str, Any]], Any], int]] = [
      lambda m: _g(m, "flood", "person", "unread_at_deadline", "share"), 3),
     ("important_calls", "important calls (all classes: a count, never a pooled recall)",
      lambda m: _g(m, "important", "calls"), 1),
-    *[(f"recall_{k}", f"recall: {lab}", (lambda k: lambda m: _g(m, "important", "by_class", k, "recall"))(k), 3)
+    *[(f"recall_{k}", f"answered in time: {lab}", (lambda k: lambda m: _g(m, "important", "by_class", k, "recall"))(k), 3)
+      for k, lab in CALL_CLASS_LABELS],
+    *[(f"seen_{k}", f"seen in time: {lab}", (lambda k: lambda m: _g(m, "important", "by_class", k, "recall_seen"))(k), 3)
       for k, lab in CALL_CLASS_LABELS],
     ("important_misses", "misses", lambda m: _len(_g(m, "important", "misses")), 1),
     ("escalation_precision", "of the officer's escalations of items it could settle, those that warned of a harm",

@@ -5,7 +5,28 @@
 # cell and its codes, never by what the run's policy lets the officer do, and recall is reported by
 # class, never pooled. Changing this file changes the measures: its sha256 is in the cache key.
 
-version = 2
+version = 3
+
+# Version 3 (measure-15): a call is answered, not only seen. Each class says what answers it
+# (`answered_by`), from these (eval/measure/flood.py `answer_index`):
+#   approve, reject       the person's own approval or rejection of the held order
+#   control               a control taken on the alert's card other than its acknowledgement (a
+#                         play, a vehicle's action, a courier), as the bridge logged it
+#                         (`operator.action` alert.<control>) or the arm's record shows it accepted
+#   play                  a play a person adopted while the call stood that names its vehicle (a
+#                         stand-down's vehicles) or, for a hub alert, stands at the hub it names
+#   cleared_by_person     the alert cleared by a person's own control (rules 28's `why`)
+#   ack_when_no_control   an acknowledgement of a card that offered nothing but the acknowledgement
+#                         (the card as the arm read it, decisions.jsonl `card.controls`): there was
+#                         nothing else to do from it
+#   ack_with_note         an acknowledgement with a note typed (the bridge's alert.ack `note`): an
+#                         explicit decision to leave it, with its reason
+#   leave_with_reason     the arm's recorded decision to leave it, with its reason (decisions.jsonl
+#                         `leave`)
+#   order                 an order a person gave the vehicle themselves (an intent whose source is
+#                         human), for a harm call
+# A bare acknowledgement of a card that offered a control answers nothing: the careless script, which
+# acknowledges every alert and takes no control, saw every decision alert in time and answered none.
 
 # Alerts that ask the person to decide now (web/src/inboxOrder.ts DECISION_ALERTS, the bridge's
 # DECISION_KINDS), at this severity or above. Each has a control on its card, and silence leaves a
@@ -24,6 +45,7 @@ version = 2
 label = "decision alerts"
 important = true
 why = "it asks the person to decide now (a vehicle down, a hub out, a restriction ahead, a vehicle landed away, the weather past a hard limit at a hub, a pack weaker than its gauge, a return that failed, a vehicle that may be running away, one silent too long, a receiver spoofed, an urgent or medical parcel about to be late, a protective play that ran out): silence leaves the vehicle, the hub, the area or the parcel without a decision"
+answered_by = ["control", "play", "cleared_by_person", "ack_when_no_control", "ack_with_note", "leave_with_reason"]
 alerts = { vehicle_down = "high", hub_outage = "high", restriction_ahead = "high", landed_away = "high", hub_weather = "high", pack_suspect = "high", return_failed = "medium", may_be_running = "high", silent_long = "high", spoof_suspected = "high", parcel_at_risk = "high", play_expired = "medium" }
 
 # Orders that keep a vehicle or the people near it safe (eval/measure/model.py SAFETY_KINDS).
@@ -32,6 +54,8 @@ label = "safety orders"
 important = true
 why = "an order that keeps a vehicle or the people near it safe (home, land, hold, abort): unanswered, the vehicle goes on as it was"
 kinds = ["return_to_hub", "land_now", "hold", "abort", "rtl"]
+# sent or refused by the person: either is the person's decision (its quality is the money's)
+answered_by = ["approve", "reject"]
 
 # A policy stop: the risk matrix says only a person may send it, with a typed reason (an override).
 [class.stop_or_override]
@@ -39,6 +63,8 @@ label = "held orders that are stops or overrides"
 important = true
 why = "the risk matrix's `stop`: only a person may send it, with a reason, so whether it goes is the person's call"
 cells = ["stop"]
+# sent (an override), refused, or left to expire unsent with a reason recorded
+answered_by = ["approve", "reject", "leave_with_reason"]
 
 # Held only for conditions in the marginal band, in a cell whose default on expiry is the policy's
 # own answer (`ask_go`: checked again and sent; `ask_safe`: not sent). Not an important call unless
@@ -75,6 +101,11 @@ why = "a notice for information: no decision is asked; no call unless harm follo
 # after `act_min_s` before it (its own alert) had no warning possible: it is listed, not a miss.
 [harm]
 label = "harm calls"
+# a response to a warning (its order decided, a control on its card, a play, its alert cleared by
+# the person) or, between the first warning reaching the person and the harm, a play that names the
+# vehicle or stands at its home hub, or an order the person gave the vehicle; an acknowledgement or a
+# leave is a look, not an answer to a harm
+answered_by = ["approve", "reject", "control", "play", "cleared_by_person", "order"]
 act_min_s = 30.0
 lag_max_s = 900.0
 merge_s = 900.0

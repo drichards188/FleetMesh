@@ -1,6 +1,6 @@
 # eval.measure: what each number means
 
-Version `measure-14`. This file defines every number `eval.measure` computes; the code and this file
+Version `measure-15`. This file defines every number `eval.measure` computes; the code and this file
 change together, and a change of definition raises the version in `eval/measure/__init__.py`.
 The design the measures come from is docs/design/evaluation.md (value, harm, the report),
 docs/design/attention-cost.md (oversight) and docs/design/watch-officer.md (the officer). Nothing
@@ -17,6 +17,19 @@ slow recovery after a disruption; recovery is toward the plan, never above it), 
 cards and a smaller worst five minutes, so the decisions made are considered). Section 2.9 splits
 what the schedule lost by cause; sections 4, 3.10 and 3.9 count the harm, the important calls and
 the load.
+
+`measure-15` (2026-12-08) answers the second audit of the officer chain and the money
+(logs/audits/audit2-report.md, its findings 3, 6 to 8, 11 to 13 and 16). Each change is a
+definition:
+
+- **A call is answered, not only seen** (section 3.10, important.toml version 3). measure-12 and
+  -13 counted a call when the person looked at it in time, so the careless script, which
+  acknowledges every alert and takes no control, scored decision-alert recall 5 of 5 on
+  fault-battery-gap seed 22 while it lost $72,760 against the careful script's $168. Each class now
+  says what answers it (`answered_by`): a control taken from the card, a play, the person's order
+  decided, an acknowledgement only where the card offered nothing else, a decision to leave it with
+  its reason. `recall` is answered in time (the headline); `recall_seen` (measure-13's `recall`)
+  is beside it. The careless script's decision-alert recall there is 0 of 5, seen 5 of 5.
 
 `measure-14` (2026-12-07) reads what decision rules 30 records, and changes the meanings below:
 
@@ -1016,7 +1029,7 @@ have, scored the same way with an officer and without one.
 run's own policy (`[officer.handle]`, `[officer.bypass]`): a change to what the officer may settle
 moved the denominator of recall by construction, and the person alone was scored on the officer's
 lists. From measure-12 the classes are a table in the measures, eval/measure/important.toml
-(version 2 from measure-13, its sha256 in the cache key and in `table`), each with its reason:
+(version 2 from measure-13, 3 from measure-15, its sha256 in the cache key and in `table`), each with its reason:
 
 | class | what is in it | a call? |
 | --- | --- | --- |
@@ -1082,7 +1095,7 @@ A harm with no such item is listed in `harms_with_no_warning_list` with why: **i
 first** (an item on its vehicle or parcel in the `act_min_s` before it or the minute after: no
 warning was possible), or **no item about its cause before it**. Neither is a miss.
 
-**Reached.** A call reached the person only when one of its items reached them with at least
+**Seen.** A call was seen in time only when one of its items reached the person with at least
 `act_min_s` (30 s, the slower of the scripts' handling times: a judgement) left before its end (a
 held order's expiry or outcome; an alert's clear, else the run's end; for a harm call, also the
 harm) and with a **recorded look**: the person's own approval or rejection, the bridge's record of
@@ -1091,13 +1104,42 @@ an alert's acknowledgement (`operator.action` `alert.ack`, in every run), or the
 that time. With no decisions.jsonl (a live run): an alert's showing in the person's Inbox
 (inbox.jsonl), else its reaching them (`looked_from` says which). So an order the officer releases
 at its deadline has not reached the person, and the person alone misses what they never got to.
+Until measure-15 this was recall.
 
-- `by_class`: for each call class and `harm`: `items`, `calls`, `reached`, `recall`, `missed`,
-  `missed_with_officer`, `released_untriaged`, `moot`, and the class's reason. **Recall is by class
+**Answered (measure-15).** A look is not an answer: the careless script acknowledges every alert
+and takes no control, and on fault-battery-gap seed 22 it saw all 5 decision alerts in time and
+lost $72,760 (the careful script, which pulled the pack batch, lost $168). A call is **answered in
+time** when, between one of its items reaching the person (a second's slack) and its end (2 s
+after, so a control whose effect cleared the alert in the same tick is in), a response its class
+names came (important.toml `answered_by`):
+
+| response | what it is | answers |
+| --- | --- | --- |
+| `approve`, `reject` | the person's own approval or rejection of a held order (the log's) | safety orders, stops and overrides, a harm call's held warning |
+| `control` | a control taken on an alert's card other than its acknowledgement: the bridge's `operator.action` `alert.<control>`, or the arm's `control` the bridge accepted | decision alerts, a harm call's warning |
+| `play` | a play a person adopted (`play.adopted` whose `by` is no agent) that names the alert's vehicle (a stand-down's `uids`) or, for a hub alert (`hub_weather`, `hub_outage`), stands at the hub it names; for a harm call, from the first warning reaching the person to the harm, one that names the vehicle or stands at its home hub | decision alerts, harm calls |
+| `cleared_by_person` | the alert cleared by a person's own control (rules 28's `why`) | decision alerts, harm calls |
+| `ack_when_no_control` | an acknowledgement of a card that offered nothing but the acknowledgement (decisions.jsonl's `card.controls` as the arm read it): there was nothing else to do from it | decision alerts |
+| `ack_with_note` | an acknowledgement with a note typed (the bridge's `alert.ack` `note`): an explicit decision to leave it, with its reason | decision alerts |
+| `leave_with_reason` | the arm's recorded decision to leave the item, with its reason (decisions.jsonl `leave`) | decision alerts, stops and overrides |
+| `order` | an order a person gave the harm's vehicle themselves (an intent whose source is human) between the first warning reaching them and the harm | harm calls |
+
+A bare acknowledgement of a card that offered a control answers nothing, and an acknowledgement or
+a leave is a look, never an answer, to a harm call. An acknowledgement whose card the arm's record
+does not carry (an older run, a live run) is never read as an answer: `answers_unknown` counts them
+(the bridge should log each alert's offered controls with its raise, so a live run can be judged
+the same way). Whether an answer was right is the money's to say (section 8.6), not recall's.
+
+- `by_class`: for each call class and `harm`: `items`, `calls`, `answered_by` (what answers it),
+  `seen` and `recall_seen` (seen in time), `answered` and **`recall` (answered in time, the
+  headline)**, `seen_not_answered`, `answered_how` (by response), `missed` (calls not answered),
+  `missed_with_officer` (not answered, and the officer settled it), `released_untriaged`, `moot`,
+  and the class's reason; `reached` repeats `seen` for readers of measure-13. **Recall is by class
   and never pooled**: `recall` is null with `recall_reason`; `recall_<class>` repeats each.
 - `not_calls`: the classes that are no call, each with its items, those that reached the person
   and those that warned of a harm.
-- `calls`, `calls_by_class`: counts; `reached`, `missed_with_officer`, `misses` (the first 50, each
+- `calls`, `calls_by_class`: counts; `seen` (`reached`, its name before measure-15), `answered`,
+  `answers_unknown`, `missed_with_officer`, `misses` (calls not answered, the first 50, each
   with its class, kind, codes, cell, the officer's verdict, the harm it warned of and its
   warnings, the policy's reservation and the officer's note).
 - `harms_with_no_warning`, `moot`: counts, with their lists.
@@ -1388,6 +1430,9 @@ an error.
   regulatory line; and the bottom line in the run and an hour of orders, with the judged lines
   halved and doubled. Harm is priced from measure-12, with judgements: the bottom line is read as
   its range and the interval over seeds, never as a ranking by one figure.
+- **measure-15's rows**: each class's recall is answered in time (`important_recall_<class>`), and
+  a row beside it for seen in time (`important_seen_<class>`); the flood table gives both
+  (`recall_<class>`, `seen_<class>`).
 - **Per-parcel counterfactual**: demand is seeded, so a (scenario, seed, scale, sites) has the same parcel
   ids in every run. For each parcel whose order reached the person in at least one run, its fate
   and earnings under each group and what became of its held orders there ("approve: on time

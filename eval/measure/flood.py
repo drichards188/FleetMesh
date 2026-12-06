@@ -526,6 +526,102 @@ def person_views(snaps: list[dict[str, Any]] | None, end_s: float) -> dict[str, 
     return out
 
 
+# measure-15: what answers a call (important.toml `answered_by`, by class); an answer counts when it
+# came between the item reaching the person (a second's slack) and its end (this much after, so a
+# control whose own effect cleared the alert in the same tick is in)
+ANSWER_SLACK_S = 2.0
+ANSWER_KINDS = ("approve", "reject", "control", "play", "cleared_by_person", "ack_when_no_control", "ack_with_note",
+                "leave_with_reason", "order")
+# an order's source that is a person (crates/fleetmesh-decide policy.rs SourceKind::Human)
+PERSON_SOURCES = ("human", "operator", "person")
+# what answers each class when important.toml (before version 3) does not say
+DEFAULT_ANSWERED_BY = {
+    "decision_alert": ("control", "play", "cleared_by_person", "ack_when_no_control", "ack_with_note", "leave_with_reason"),
+    "safety_order": ("approve", "reject"),
+    "stop_or_override": ("approve", "reject", "leave_with_reason"),
+    "harm": ("approve", "reject", "control", "play", "cleared_by_person", "order"),
+}
+
+
+def _ok_status(d: dict[str, Any]) -> bool:
+    s = d.get("status")
+    return isinstance(s, int) and not isinstance(s, bool) and 200 <= s < 300
+
+
+def answer_index(m: Model, decisions: list[dict[str, Any]] | None) -> tuple[dict[str, list[tuple[float, str]]], dict[str, int]]:
+    """measure-15: each item's answers, by its base key: (when, how). From the log: the person's
+    approval or rejection of a held order, a control taken on an alert's card other than its
+    acknowledgement (`operator.action` `alert.<control>`), an acknowledgement with a note typed (an
+    explicit decision to leave it, with its reason), an alert a person's own control cleared. From the
+    arm's records (decisions.jsonl): a control the bridge accepted, a `leave` with a reason, and an
+    acknowledgement of a card that offered no control but the acknowledgement (the card as the arm
+    read it, `card.controls`). An acknowledgement of a card that offered a control is no answer; one
+    whose card the record does not carry is counted in `unknown_cards`, never as an answer."""
+    out: dict[str, list[tuple[float, str]]] = {}
+    unknown = Counter()
+
+    def add(key: str, t: Any, how: str) -> None:
+        if isinstance(t, (int, float)) and not isinstance(t, bool):
+            out.setdefault(_base(str(key)), []).append((float(t), how))
+    for i in m.items:
+        if i.cls == "held" and i.outcome in ("approve", "reject") and i.by and i.outcome_s is not None:
+            add(i.key, i.outcome_s, i.outcome)
+    for c in m.alert_controls:
+        if str(c.get("control")) != "ack":
+            add(f"alert:{c['alert']}", c["t"], "control")
+    for a in m.alert_acks:
+        if a.get("note"):
+            add(a["key"], a["t"], "ack_with_note")
+    for d in decisions or []:
+        if d.get("dropped") or not isinstance(d.get("t_s"), (int, float)):
+            continue
+        act, key = d.get("action"), str(d.get("item") or "")
+        if act == "control" and _ok_status(d):
+            add(key, d["t_s"], "control")
+        elif act == "leave" and str(d.get("reason") or "").strip():
+            add(key, d["t_s"], "leave_with_reason")
+        elif act == "ack" and _ok_status(d):
+            card = d.get("card") if isinstance(d.get("card"), dict) else {}
+            if "controls" not in card:
+                unknown["ack_card_not_recorded"] += 1
+                continue
+            ids = {str(c.get("id")) for c in card.get("controls") or [] if isinstance(c, dict)}
+            if not ids - {"ack"}:
+                add(key, d["t_s"], "ack_when_no_control")
+    alerts = alert_items(m) or [i for i in m.items if i.cls == "alert"]
+    for i in alerts:
+        if i.outcome == "cleared" and cleared_by_person(i):
+            add(i.key, i.outcome_s, "cleared_by_person")
+    return out, dict(unknown)
+
+
+def person_plays(m: Model) -> list[dict[str, Any]]:
+    """measure-15: the plays a person adopted (`play.adopted` with a `by` that is no agent): when, its
+    kind, hub and the vehicles it names (a stand-down's `uids`)."""
+    out = []
+    for e in m.plays:
+        p = e.get("play")
+        if e.get("type") != "play.adopted" or not isinstance(p, dict):
+            continue
+        by = str(p.get("by") or "")
+        if not by or by.startswith("agent"):
+            continue
+        out.append({"t": float(e["t"]), "kind": p.get("kind"), "hub": p.get("hub"),
+                    "uids": {str(u) for u in p.get("uids") or []}, "by": by})
+    return out
+
+
+def person_orders(m: Model) -> dict[str, list[float]]:
+    """measure-15: orders a person gave a vehicle themselves (an intent whose source is human): uid ->
+    when each was made."""
+    out: dict[str, list[float]] = {}
+    for it in m.intents.values():
+        if str(it.source_kind or "") in PERSON_SOURCES:
+            for u in it.uids:
+                out.setdefault(str(u), []).append(it.created_s)
+    return out
+
+
 def _harm_group(kinds: list[str]) -> str:
     k = kinds[0] if kinds else ""
     if k == "contact_proxy":
@@ -619,6 +715,56 @@ def compute_important(m: Model, run: dict[str, Any], tr: dict[str, Any], outcome
             return any(a <= by and b >= i.reached_s for a, b in views.get(_base(i.key), []))
         return True
 
+    # ---- measure-15: answered, not only seen ----------------------------------------------------
+    answers, answers_unknown = answer_index(m, decisions)
+    plays = person_plays(m)
+    hub_alert_kinds = set(hz.get("hub_alerts") or [])
+
+    def answered_how(i: Item, by: float, how_ok: tuple[str, ...]) -> str | None:
+        """How the item was answered in time (`how_ok`, important.toml `answered_by`), or None: an
+        answer between its reaching the person and `by`, or (`play`) a play a person adopted then that
+        names its vehicle, or stands at the hub a hub alert names."""
+        if i.reached_s is None:
+            return None
+        lo, hi = i.reached_s - 1.0, by + ANSWER_SLACK_S
+        for t_a, how in sorted(answers.get(_base(i.key), [])):
+            if how in how_ok and lo <= t_a <= hi:
+                return how
+        if "play" in how_ok and i.cls != "held":
+            hub = _hub_of_alert(i) if i.kind in hub_alert_kinds else None
+            for p in plays:
+                if lo <= p["t"] <= hi and (any(str(u) in p["uids"] for u in i.uids) or (hub and p["hub"] == hub)):
+                    return "play"
+        return None
+
+    def answered_by(name: str) -> tuple[str, ...]:
+        """What answers a call of the class (important.toml `answered_by`; a table without one, the
+        defaults below)."""
+        spec = hz if name == "harm" else ((t.get("class") or {}).get(name) or {})
+        got = spec.get("answered_by")
+        return tuple(str(x) for x in got) if isinstance(got, list) else DEFAULT_ANSWERED_BY.get(name, ANSWER_KINDS)
+
+    orders = person_orders(m)
+    meta_h = m.fleet_meta or {}
+
+    def harm_answered_elsewhere(h: dict[str, Any], warn_items: list[Item], how_ok: tuple[str, ...]) -> str | None:
+        """A harm call answered other than on a warning's card: a play a person adopted that names its
+        vehicle or stands at its home hub, or an order a person gave the vehicle themselves, between
+        the first warning reaching them and the harm."""
+        reached = [i.reached_s for i in warn_items if i.reached_s is not None]
+        u = str(h.get("uid")) if h.get("uid") is not None else None
+        if not reached or u is None:
+            return None
+        lo, hi = min(reached) - 1.0, float(h["t"])
+        if "play" in how_ok:
+            home = (meta_h.get(u) or {}).get("home_hub")
+            for p in plays:
+                if lo <= p["t"] <= hi and (u in p["uids"] or (home and p["hub"] == home and not p["uids"])):
+                    return "play"
+        if "order" in how_ok and any(lo <= x <= hi for x in orders.get(u, [])):
+            return "order"
+        return None
+
     # ---- the classes of calls -----------------------------------------------------------------
     units: dict[str, list[Item]] = {}
     for i in items:
@@ -640,12 +786,15 @@ def compute_important(m: Model, run: dict[str, Any], tr: dict[str, Any], outcome
                 mooted.append({"item": key, "class": c, "kind": its[0].kind, "why": next(w for w in why_moot if w)})
             continue
         ok = any(reached_ok(i, end_of(i)) for i in live)
-        with_officer = not ok and any(i.officer in ("closed", "handled", "turned_down") for i in live)
+        how_ok = answered_by(c)
+        how = next((x for x in (answered_how(i, end_of(i), how_ok) for i in live) if x), None)
+        with_officer = how is None and any(i.officer in ("closed", "handled", "turned_down") for i in live)
         first = live[0]
         calls.append({"call": c, "item": key, "kind": first.kind, "codes": first.codes, "cell": first.cell,
-                      "t_s": round(first.t_s, 1), "raised": len(its), "reached": ok, "officer": first.officer,
+                      "t_s": round(first.t_s, 1), "raised": len(its), "reached": ok, "seen": ok,
+                      "answered": how is not None, "answered_how": how, "officer": first.officer,
                       "missed_with_officer": with_officer,
-                      "released_untriaged": not ok and any(i.officer == "released" for i in live),
+                      "released_untriaged": how is None and any(i.officer == "released" for i in live),
                       "policy_reserves": reserved(first, m, off) if off else None,
                       "harm_followed": [], "note": first.tri.note if first.tri is not None else None})
 
@@ -703,14 +852,19 @@ def compute_important(m: Model, run: dict[str, Any], tr: dict[str, Any], outcome
                                        "no item about its cause before it")})
             continue
         ok = any(reached_ok(i, min(end_of(i), h["t"])) for i, _ in warn)
-        with_officer = not ok and any(i.reached_s is None and i.officer in ("handled", "turned_down", "closed")
-                                      for i, _ in warn)
+        how_ok = answered_by("harm")
+        how = next((x for x in (answered_how(i, min(end_of(i), h["t"]), how_ok) for i, _ in warn) if x), None)
+        if how is None:
+            how = harm_answered_elsewhere(h, [i for i, _ in warn], how_ok)
+        with_officer = how is None and any(i.reached_s is None and i.officer in ("handled", "turned_down", "closed")
+                                           for i, _ in warn)
         first = warn[0][0]
         warned_keys.update(i.key for i, _ in warn)
         calls.append({"call": "harm", "item": _base(first.key), "kind": first.kind, "codes": first.codes,
-                      "cell": first.cell, "t_s": round(first.t_s, 1), "raised": len(warn), "reached": ok,
+                      "cell": first.cell, "t_s": round(first.t_s, 1), "raised": len(warn), "reached": ok, "seen": ok,
+                      "answered": how is not None, "answered_how": how,
                       "officer": first.officer, "missed_with_officer": with_officer,
-                      "released_untriaged": not ok and any(i.officer == "released" for i, _ in warn),
+                      "released_untriaged": how is None and any(i.officer == "released" for i, _ in warn),
                       "policy_reserves": None, "harm_followed": [what],
                       "warnings": [f"{_base(i.key)} ({i.kind}, {a})" for i, a in warn][:10],
                       "note": first.tri.note if first.tri is not None else None})
@@ -720,12 +874,21 @@ def compute_important(m: Model, run: dict[str, Any], tr: dict[str, Any], outcome
 
     def summary_of(name: str) -> dict[str, Any]:
         cs = [c for c in calls if c["call"] == name]
-        n_ok = sum(1 for c in cs if c["reached"])
+        n_seen = sum(1 for c in cs if c["seen"])
+        n_ans = sum(1 for c in cs if c["answered"])
         spec = cl.get(name) if name != "harm" else hz
+        share = (lambda n: round(n / len(cs), 4) if cs else None)
+        # measure-15: `recall` is answered in time (the headline); `recall_seen` seen in time with a
+        # recorded look (measure-12's `recall`), beside it
         return {"label": (spec or {}).get("label", name), "why": (spec or {}).get("why"),
+                "answered_by": list(answered_by(name)),
                 "items": sum(1 for i in items if cls_of[id(i)] == name) if name != "harm" else None,
-                "calls": len(cs), "reached": n_ok, "recall": round(n_ok / len(cs), 4) if cs else None,
-                "missed": len(cs) - n_ok, "missed_with_officer": sum(1 for c in cs if c["missed_with_officer"]),
+                "calls": len(cs), "seen": n_seen, "recall_seen": share(n_seen),
+                "answered": n_ans, "recall": share(n_ans),
+                "seen_not_answered": sum(1 for c in cs if c["seen"] and not c["answered"]),
+                "answered_how": dict(Counter(c["answered_how"] for c in cs if c["answered"]).most_common()),
+                "reached": n_seen,
+                "missed": len(cs) - n_ans, "missed_with_officer": sum(1 for c in cs if c["missed_with_officer"]),
                 "released_untriaged": sum(1 for c in cs if c["released_untriaged"]),
                 "moot": sum(1 for x in mooted if x["class"] == name)}
     by_class = {k: summary_of(k) for k in (*CALL_CLASSES, "harm")}
@@ -746,14 +909,18 @@ def compute_important(m: Model, run: dict[str, Any], tr: dict[str, Any], outcome
     esc = [i for i in disc if i.officer == "escalated"]
     settled = [i for i in routed if i.officer in ("handled", "turned_down")]
     wrong = [i for i in settled if i.key in warned_keys]
-    misses = [c for c in calls if not c["reached"]]
+    misses = [c for c in calls if not c["answered"]]
     out: dict[str, Any] = {
         "available": True,
         "definition": ("an important call is frozen in eval/measure/important.toml (never read from the run's policy): "
                        "a decision alert, a safety order, a held order that is a stop or an override, or a harm (tier 1 "
                        f"or 2, or an emergency medical parcel not delivered) with a warning {act_min:.0f} s to "
-                       f"{lag_max:.0f} s before it about its cause; it reached the person only with {act_min:.0f} s left "
-                       "to act and a recorded look. Recall is by class, never pooled"),
+                       f"{lag_max:.0f} s before it about its cause. It was seen in time when it reached the person "
+                       f"with {act_min:.0f} s left to act and a recorded look; it was answered in time (measure-15, the "
+                       "headline `recall`) when a response its class names (important.toml `answered_by`: a control "
+                       "taken, a play, an order approved or rejected, an acknowledgement only where the card offered "
+                       "nothing else, a decision to leave it with a reason) came between its reaching the person and "
+                       "its end. Recall is by class, never pooled"),
         "table": {"path": t.get("_path"), "version": t.get("version"), "sha256": t.get("_sha256")},
         "items_from": ("the `alert` records every arm writes (raised, cleared): the same item set with an officer and "
                        "without" if from_records is not None else
@@ -777,9 +944,14 @@ def compute_important(m: Model, run: dict[str, Any], tr: dict[str, Any], outcome
         "harms_with_no_warning_list": no_warning[:20],
         "moot": len(mooted),
         "moot_list": mooted[:20],
-        "reached": len(calls) - len(misses),
+        "reached": sum(1 for c in calls if c["seen"]),
+        "seen": sum(1 for c in calls if c["seen"]),
+        "answered": len(calls) - len(misses),
+        # measure-15: acknowledgements whose card the arm's record does not carry (no answer is read
+        # from them: the bridge should log each alert's offered controls)
+        "answers_unknown": answers_unknown,
         "missed_with_officer": sum(1 for c in misses if c["missed_with_officer"]),
-        "misses": [{k: c.get(k) for k in ("call", "item", "kind", "codes", "cell", "t_s", "raised", "officer",
+        "misses": [{k: c.get(k) for k in ("call", "item", "kind", "codes", "cell", "t_s", "raised", "seen", "officer",
                                            "policy_reserves", "harm_followed", "warnings", "missed_with_officer",
                                            "released_untriaged", "note")} for c in misses][:50],
         "escalated": sum(1 for i in routed if i.officer == "escalated"),

@@ -121,8 +121,12 @@ def calls_run(d, officer: bool):
         log.verdict(1010, "alert:pack:5", "handled", note="the gauge reads fine")
         log.routed(601, "intent:3")
         log.verdict(610, "intent:3", "escalated", recommendation="Send it")
-    looks = [{"t_s": 150.0, "item": "alert:landed:2", "action": "ack", "status": 200},
-             {"t_s": 1520.0, "item": "alert:down:6", "action": "control", "status": 200}]
+    # measure-15: a hub out whose card offered nothing but the acknowledgement, acknowledged: answered
+    log.alert(1700, "raised", "hub:hub-a", "hub_outage", decision=True)
+    looks = [{"t_s": 150.0, "item": "alert:landed:2", "action": "ack", "status": 200,
+              "card": {"controls": [{"id": "deliver"}, {"id": "ack"}]}},
+             {"t_s": 1520.0, "item": "alert:down:6", "action": "control", "status": 200},
+             {"t_s": 1720.0, "item": "alert:hub:hub-a", "action": "ack", "status": 200, "card": {"controls": [{"id": "ack"}]}}]
     if not officer:
         looks.append({"t_s": 1050.0, "item": "alert:pack:5", "action": "ack", "status": 200})
     truth = [sample(0, [vehicle(u, 37.8, -122.4) for u in range(2, 9)])]
@@ -132,24 +136,27 @@ def calls_run(d, officer: bool):
 
 def test_important_calls_by_class_never_pooled(tmp_path):
     imp = compute(calls_run(tmp_path / "a", officer=False), write=False)["important"]
-    assert imp["available"] is True and imp["table"]["version"] == 2 and len(imp["table"]["sha256"]) == 64
+    assert imp["available"] is True and imp["table"]["version"] == 3 and len(imp["table"]["sha256"]) == 64
     assert "alert` records" in imp["items_from"] and "decisions.jsonl" in imp["looked_from"]
     c = imp["by_class"]
-    # decision alerts: acknowledged in time, never looked at, a control: 2 of 3
-    assert (c["decision_alert"]["calls"], c["decision_alert"]["reached"], c["decision_alert"]["recall"]) == (3, 2, 0.6667)
+    # measure-15: decision alerts acknowledged with a control on the card (seen, not answered), never
+    # looked at, a control taken, and acknowledged with nothing else on its card: 3 seen, 2 answered
+    d = c["decision_alert"]
+    assert (d["calls"], d["seen"], d["recall_seen"], d["answered"], d["recall"]) == (4, 3, 0.75, 2, 0.5)
+    assert d["answered_how"] == {"control": 1, "ack_when_no_control": 1}
     assert (c["safety_order"]["calls"], c["safety_order"]["recall"]) == (1, 1.0)
     assert (c["stop_or_override"]["calls"], c["stop_or_override"]["recall"]) == (1, 0.0)
-    # the pack warning came 200 s before vehicle 5 came down, about its own vehicle, and was acknowledged
-    assert (c["harm"]["calls"], c["harm"]["recall"]) == (1, 1.0)
-    (h,) = [x for x in imp["misses"] + [] if x["call"] == "harm"] or [None]
-    assert h is None
+    # the pack warning came 200 s before vehicle 5 came down, about its own vehicle, and was only
+    # acknowledged: seen in time, not answered (an acknowledgement is no answer to a harm)
+    assert (c["harm"]["calls"], c["harm"]["recall_seen"], c["harm"]["recall"]) == (1, 1.0, 0.0)
+    assert imp["answers_unknown"] == {"ack_card_not_recorded": 1}
     # vehicle 6's own alert was the first item about it: no warning possible, not a miss
     assert imp["harms_with_no_warning"] == 1
     assert imp["harms_with_no_warning_list"][0]["why"].startswith("its own alert came first")
     # never pooled; the hold the policy answers is no call
     assert imp["recall"] is None and "never pooled" in imp["recall_reason"]
     assert imp["not_calls"]["default_answers"]["items"] == 1
-    assert sorted(x["item"] for x in imp["misses"]) == ["alert:down:3", "intent:2"]
+    assert sorted(x["item"] for x in imp["misses"]) == ["alert:down:3", "alert:landed:2", "alert:pack:5", "intent:2"]
 
 
 def test_the_same_calls_with_an_officer_and_its_precision(tmp_path):

@@ -229,7 +229,8 @@ class Model:
     # pack batch), from the bridge's fleet file in the run's `work/` (absent: none known)
     fleet_meta: dict[str, dict[str, Any]] = field(default_factory=dict)
     # measure-12: each acknowledgement of an alert the bridge logged (`operator.action` of action
-    # `alert.ack`, in every run, a live one too): t, alert key (`alert:<id>`), operator
+    # `alert.ack`, in every run, a live one too): t, alert key (`alert:<id>`), operator, and
+    # (measure-15) the note typed with it
     alert_acks: list[dict[str, Any]] = field(default_factory=list)
     # measure-13 (rules 28 STAND_DOWN_SCOPE_SINCE): a stood-down vehicle's inspection by its hub's
     # crew (`inspection` delivery events): t, uid, phase (started | done), play, hub, inspect_s
@@ -523,7 +524,10 @@ def build(rd: RunDir) -> Model:
             except (TypeError, ValueError):
                 d = {}
             if isinstance(d, dict) and d.get("alert") is not None:
-                alert_acks.append({"t": t, "key": f"alert:{d['alert']}", "operator": r.get("operator")})
+                # measure-15: the ack's note, when the person typed one (an explicit decision to leave
+                # the alert, with its reason: METRICS.md 3.10)
+                note = d.get("note") if isinstance(d.get("note"), str) and d.get("note").strip() else None
+                alert_acks.append({"t": t, "key": f"alert:{d['alert']}", "operator": r.get("operator"), "note": note})
         elif typ == "operator.action" and str(r.get("action") or "").startswith("alert."):
             try:
                 d = json.loads(r.get("detail") or "{}")

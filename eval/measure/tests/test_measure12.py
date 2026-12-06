@@ -167,10 +167,11 @@ def test_an_alert_raised_again_is_one_call_and_its_ack_matches_the_base_key(tmp_
     log.alert(100, "raised", "down:2", "vehicle_down", uid="2", decision=True)
     log.alert(150, "cleared", "down:2", "vehicle_down", uid="2")
     log.alert(400, "raised", "down:2", "vehicle_down", uid="2", decision=True)
-    looks = [{"t_s": 450.0, "item": "alert:down:2", "action": "ack", "status": 200}]
+    # its card offered nothing but the acknowledgement (measure-15: so the acknowledgement answers it)
+    looks = [{"t_s": 450.0, "item": "alert:down:2", "action": "ack", "status": 200, "card": {"controls": [{"id": "ack"}]}}]
     m = compute(log.write(tmp_path / "r", run={"end_s": 3600.0}, decisions=looks), write=False)
     c = m["important"]["by_class"]["decision_alert"]
-    assert c["items"] == 2 and c["calls"] == 1 and c["recall"] == 1.0
+    assert c["items"] == 2 and c["calls"] == 1 and c["recall_seen"] == 1.0 and c["recall"] == 1.0
 
 
 def test_a_comparison_of_compressed_runs_prints_its_page(tmp_path):
@@ -197,6 +198,12 @@ def test_the_bridges_own_ack_record_is_a_look(tmp_path):
     # a live run's acknowledgement: no arm record, the bridge's operator.action
     log.add(160, "operator.action", operator="op-1", session=1, action="alert.ack",
             detail=json.dumps({"alert": "landed:2", "kind": "landed_away", "uid": 2, "note": None}))
+    # measure-15: one acknowledged with a note typed is an explicit decision to leave it: answered
+    log.alert(200, "raised", "landed:3", "landed_away", uid="3", decision=True)
+    log.add(260, "operator.action", operator="op-1", session=1, action="alert.ack",
+            detail=json.dumps({"alert": "landed:3", "kind": "landed_away", "uid": 3, "note": "the crew is on its way"}))
     m = compute(log.write(tmp_path / "r", run={"end_s": 3600.0}), write=False)
     imp = m["important"]
-    assert imp["by_class"]["decision_alert"]["recall"] == 1.0 and "alert.ack" in imp["looked_from"]
+    d = imp["by_class"]["decision_alert"]
+    assert d["recall_seen"] == 1.0 and "alert.ack" in imp["looked_from"]
+    assert d["recall"] == 0.5 and d["answered_how"] == {"ack_with_note": 1}
