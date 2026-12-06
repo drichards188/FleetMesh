@@ -48,6 +48,7 @@ pub const KNOWN: &[u32] = &[
     HIGH_LATENCY2_DATA::ID,
     HOME_POSITION_DATA::ID,
     SERVO_OUTPUT_RAW_DATA::ID,
+    EXTENDED_SYS_STATE_DATA::ID,
 ];
 
 pub fn known(id: u32) -> bool {
@@ -173,6 +174,7 @@ pub fn build(v: &Vehicle, id: u32) -> Option<MavMessage> {
         BATTERY_STATUS_DATA::ID => battery_status(v),
         AUTOPILOT_VERSION_DATA::ID => autopilot_version(v),
         EKF_STATUS_REPORT_DATA::ID => ekf_status_report(v),
+        EXTENDED_SYS_STATE_DATA::ID => extended_sys_state(v)?,
         HIGH_LATENCY2_DATA::ID => high_latency2(v),
         HOME_POSITION_DATA::ID => home_position(v),
         SERVO_OUTPUT_RAW_DATA::ID => servo_output_raw(v),
@@ -348,6 +350,31 @@ fn vfr_hud(v: &Vehicle) -> MavMessage {
         alt: st.alt as f32,
         climb: st.vz as f32,
     })
+}
+
+/// EXTENDED_SYS_STATE: an aircraft's own landed state, as ArduCopter and ArduPlane send it (its
+/// land detector: ON_GROUND only once it is down, LANDING while its landing mode descends,
+/// TAKEOFF armed on its way up, IN_AIR otherwise). None for a vehicle that does not fly: Rover
+/// and Sub send none. 2026-12-06: so the bridge need not take a copter under its 5 m airborne
+/// mark for one on the ground (f-gnss-degraded: landed_away raised at 4 to 6 m, still descending).
+pub fn extended_sys_state(v: &Vehicle) -> Option<MavMessage> {
+    if !v.aircraft() {
+        return None;
+    }
+    let st = &v.st;
+    let landed_state = if !v.airborne() {
+        MavLandedState::MAV_LANDED_STATE_ON_GROUND
+    } else if st.mode == "LAND" || (st.armed && st.vz < -0.2 && matches!(st.mode, "RTL" | "QLAND" | "QRTL")) {
+        MavLandedState::MAV_LANDED_STATE_LANDING
+    } else if st.armed && st.vz > 0.2 && st.alt - st.home.2 < 10.0 {
+        MavLandedState::MAV_LANDED_STATE_TAKEOFF
+    } else {
+        MavLandedState::MAV_LANDED_STATE_IN_AIR
+    };
+    Some(MavMessage::EXTENDED_SYS_STATE(EXTENDED_SYS_STATE_DATA {
+        vtol_state: MavVtolState::MAV_VTOL_STATE_UNDEFINED,
+        landed_state,
+    }))
 }
 
 fn global_position_int(v: &Vehicle) -> MavMessage {

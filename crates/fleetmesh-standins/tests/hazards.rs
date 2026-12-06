@@ -96,17 +96,25 @@ async fn a_weak_packs_voltage_failsafe_acts_while_its_gauge_reads_plenty() {
 #[tokio::test]
 async fn a_motor_loss_comes_down_under_its_canopy_and_says_so() {
     let (mut v, _s) = drone("[[fault]]\nid = \"motor-1\"\nuids = [1]\nat_s = 1\neffect = { vehicle = \"motor_loss\", parachute = true }\n").await;
+    use mavlink::dialects::ardupilotmega::{MavLandedState, MavMessage};
+    let landed = |v: &Vehicle| match fleetmesh_standins::telemetry::extended_sys_state(v) {
+        Some(MavMessage::EXTENDED_SYS_STATE(d)) => d.landed_state,
+        other => panic!("{other:?}"),
+    };
     let mut descending = Vec::new();
     for _ in 0..(120 * 10) {
         v.step();
         if v.now() > 3.0 && v.airborne() {
             descending.push((v.st.vz, v.emergency(), v.st.mode));
+            // 2026-12-06: its own landed state says it is not down until it is, low as it gets
+            assert_ne!(landed(&v), MavLandedState::MAV_LANDED_STATE_ON_GROUND, "at {} m", v.st.alt);
         }
         if !v.airborne() && v.now() > 3.0 {
             break;
         }
     }
     assert!(!v.airborne(), "on the ground");
+    assert_eq!(landed(&v), MavLandedState::MAV_LANDED_STATE_ON_GROUND);
     assert!(descending.len() > 50, "about 12 s under the canopy from 60 m");
     assert!(descending.iter().all(|(vz, em, mode)| (*vz + 5.0).abs() < 0.2 && *em && *mode != "AUTO"), "{:?}", &descending[..3]);
     assert_ne!(v.st.mode, "AUTO");
