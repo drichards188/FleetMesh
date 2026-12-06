@@ -1072,6 +1072,20 @@ pub const OWN_FAILSAFE_LEFT_SINCE: u32 = 30;
 /// it. The bridge's; what each hub tried got is logged with the hold.
 pub const DIVERT_REACH_SINCE: u32 = 30;
 
+/// Rules 30: a delivery held for a stale picture is waited for, never sent to a person. The
+/// dispatcher waited out `SEP_TRAFFIC_UNKNOWN` (another of ours within reach of the route not heard
+/// lately, or no fresh traffic picture) for `hold_retry_max_s` and then proposed the delivery as
+/// it was, held for a person whose card offered only to fly blind or not; the careful person left
+/// each to expire (proposed again 30 s later), and the watch officer, allowed to turn them down,
+/// ended them for `retry_after_s` as a try: on harbour-city-day at four sites (seed 21, careful
+/// with the fake officer) 14 deliveries were turned down and penalties rose from 78 to 139 $. From
+/// rules 30 a delivery held for it, with nothing beside it but our own spacing or other traffic
+/// (which automation waits out whatever the wait), waits for a fresh picture and is tried again
+/// every `hold_retry_s`, as a pickup and a return already were; its cause reaches the person as
+/// its own alert (`lost_link`, `traffic_picture_degraded`) and a commitment it threatens as
+/// `parcel_at_risk`. The bridge's.
+pub const STALE_PICTURE_WAITS_SINCE: u32 = 30;
+
 /// Rules 28: how far from the order's points a visibility sample still counts, m: the weather
 /// grid's spacing (sim/scenarios' `[terrain]`, about a kilometre), so the cell an order crosses is
 /// read and no other.
@@ -1491,6 +1505,12 @@ impl RulesConfig {
     /// ([`DIVERT_REACH_SINCE`]).
     pub fn divert_reach(&self) -> bool {
         self.at_least(DIVERT_REACH_SINCE)
+    }
+
+    /// Rules 30: whether a delivery held for a stale picture waits for a fresh one, never sent to
+    /// a person ([`STALE_PICTURE_WAITS_SINCE`]).
+    pub fn stale_picture_waits(&self) -> bool {
+        self.at_least(STALE_PICTURE_WAITS_SINCE)
     }
 }
 

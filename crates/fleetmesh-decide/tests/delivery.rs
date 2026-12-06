@@ -2973,6 +2973,9 @@ mod plays {
         // DIVERT_REACH_SINCE is the bridge's: an energy divert only to a hub reached above the reserve
         assert!(RulesConfig::default().divert_reach());
         assert!(!RulesConfig { rules_version: fleetmesh_decide::DIVERT_REACH_SINCE - 1, ..RulesConfig::default() }.divert_reach());
+        // STALE_PICTURE_WAITS_SINCE is the bridge's: a delivery held for a stale picture waits for one
+        assert!(RulesConfig::default().stale_picture_waits());
+        assert!(!RulesConfig { rules_version: fleetmesh_decide::STALE_PICTURE_WAITS_SINCE - 1, ..RulesConfig::default() }.stale_picture_waits());
     }
 
     /// Rules 28 (SILENT_SIGNALS_SINCE): the bridge's signals for what went silent; the policy logs

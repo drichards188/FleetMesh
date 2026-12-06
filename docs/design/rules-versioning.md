@@ -306,6 +306,9 @@ whose battery failsafe has acted and flies it to a home at a hub, or lands where
 brought home by the watch on vehicles waiting in the air; the bridge's. `DIVERT_REACH_SINCE`: an
 energy divert goes only to a hub whose way in leaves the vehicle above its reserve, by the hub
 queue's energy model; the bridge's (what each hub tried got is logged with the hold).
+`STALE_PICTURE_WAITS_SINCE`: a delivery held for a stale picture (`SEP_TRAFFIC_UNKNOWN`), with
+nothing beside it but our own spacing or other traffic, waits for a fresh one and is never sent to
+a person; the bridge's.
 
 Replay
 flags a log whose version is older than a

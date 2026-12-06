@@ -346,6 +346,14 @@ fn for_traffic(codes: &[String]) -> bool {
     codes.iter().any(|c| TRAFFIC_CODES.contains(&c.as_str()))
 }
 
+/// Rules 30 ([`fleetmesh_decide::STALE_PICTURE_WAITS_SINCE`]): a hold for a stale picture
+/// (`SEP_TRAFFIC_UNKNOWN`) with nothing beside it but what automation waits out with it whatever
+/// the wait (our own spacing, other traffic).
+pub(super) fn stale_picture_only(codes: &[String]) -> bool {
+    codes.iter().any(|c| c == "SEP_TRAFFIC_UNKNOWN")
+        && codes.iter().all(|c| c == "SEP_TRAFFIC_UNKNOWN" || c == ROUTE_CONFLICT || SEQUENCE_CODES.contains(&c.as_str()) || TRAFFIC_CODES.contains(&c.as_str()))
+}
+
 /// bd fleetmesh-7ad: the energy check's codes that say a delivery's battery no longer covers it
 /// with margin (refused, or the margin thin: going).
 const ENERGY_SHORT: &[&str] = &["ENERGY_INSUFFICIENT", "ENERGY_MARGIN_THIN"];
@@ -5123,7 +5131,11 @@ impl Decision {
         }
         if !escalated && let Some((codes, _)) = held {
             let since = since.unwrap_or(now.0);
-            if (now.0 - since) as f64 / 1000.0 < a.hold_retry_max_s {
+            // rules 30: a stale picture (another of ours near the route not heard lately, or no
+            // fresh traffic picture) is waited for whatever the wait: no answer of a person's
+            // freshens it, and the card offered only flying blind or not
+            let stale = self.rules.stale_picture_waits() && stale_picture_only(&codes);
+            if stale || (now.0 - since) as f64 / 1000.0 < a.hold_retry_max_s {
                 {
                     let mut rt = self.rt();
                     if let Some(j) = rt.jobs.get_mut(uid) {
@@ -5134,7 +5146,13 @@ impl Decision {
                     }
                 }
                 let look = codes.iter().all(|c| LOOK_CODES.contains(&c.as_str()));
-                let what = if look { format!("{zone} does not look clear") } else { "a hold automation waits out".into() };
+                let what = if look {
+                    format!("{zone} does not look clear")
+                } else if stale {
+                    "it waits for a fresh traffic picture, never sent to a person for it".into()
+                } else {
+                    "a hold automation waits out".into()
+                };
                 self.say_wait(uid, Some(parcel), format!("{what} ({}): {uid} waits at the hub with {parcel} and tries again", codes.join(", ")), json!({ "codes": codes, "order": "deliver" }));
                 return;
             }

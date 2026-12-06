@@ -551,7 +551,7 @@ failed it.)
 | `TIDE_SHALLOW`, `WX_FLOOD_RISK`, `NAV_DEGRADED_ACCURACY` | the person, each on its own | a boat over a shoal or a flood is not cheap to undo; a degraded fix is facts not to be trusted |
 | `TIDE_DOCK_LEVEL` | officer may turn down (**added**) | a dock near awash at this tide: wait for the tide |
 | `ENERGY_MARGIN_THIN`, `PAYLOAD_NEAR_MAX`, `GEOFENCE_RESTRICTED` | officer may turn down | another vehicle or a fresh pack; a restriction is not flown without knowing why it is there |
-| `SEP_TRAFFIC_UNKNOWN` | officer may turn down (**added**) | held after automation's wait: not flown blind |
+| `SEP_TRAFFIC_UNKNOWN` | officer may turn down (**added**); from rules 30 waited for by automation, never the person's, and out of `turn_down` (section 8.11) | held after automation's wait: not flown blind |
 | `SEP_TRAFFIC_CONFLICT`, `SEP_TRAFFIC_NONCOOP`, `SEP_SHIP_CPA`, `SEP_SHIP_AHEAD`, `SEP_PICTURE_DEGRADED` | automation waits them out; beside a turn-down code the officer may turn the order down, beside a limits play's codes the play sends it after the wait (**both rules 27**); alone, the person's after the wait | not flying is never riskier for other traffic |
 | `SEP_MARGINAL`, `SEP_HUB_ZONE`, `SEP_ROUTE_CONFLICT` | ride along with any other cause (rules 23) | our own spacing, sequenced by the hub |
 | `NAV_*` (untrusted, recovering, no fix, a jump) | the person | facts that cannot be trusted |
@@ -1094,3 +1094,22 @@ kind. A response of the person's would need a card raised when the holder first 
 (its spare short of its expected wait and `energy_lead_s`, two to three minutes out) with controls
 to send it to a named pad or hub and the energy each would leave; that is a new decision card, not
 a change of threshold, and is left open.
+
+**A stale picture is waited for, not asked about** (`STALE_PICTURE_WAITS_SINCE`). The dispatcher
+waited out `SEP_TRAFFIC_UNKNOWN` (another of ours within reach of the route not heard lately, or no
+fresh traffic picture) for `hold_retry_max_s` and then proposed the delivery as it was, held for a
+person. Its card offered only to fly blind or not, and neither freshens the picture: the careful
+person left each to expire (proposed again 30 s later), and the watch officer, allowed to turn them
+down, ended each for `retry_after_s` as a try, more cautious than the person's own default and at a
+cost in deliveries (harbour-city-day at four sites, seed 21, careful with the fake officer: 14
+turned down, penalties 78 to 139 $). Now a delivery held for it, with nothing beside it but our own
+spacing or other traffic, waits for a fresh picture and is tried again every `hold_retry_s`, as a
+pickup and a return already did; it reaches neither the officer nor the person. Its cause reaches
+the person as its own alert (`lost_link` for one of ours not heard, `traffic_picture_degraded` for
+the feeds) and a commitment it threatens as `parcel_at_risk`. `SEP_TRAFFIC_UNKNOWN` left the
+policy's `turn_down` codes by the argument that removed the gust's margin: it may still stand
+beside a listed code (rules 27). A turn-down retried after `hold_retry_s` for a waited-out cause,
+the other way considered, would have kept the item on the officer's queue for nothing it can
+change. The vehicle's own unknown facts (`ENERGY_BATTERY_UNKNOWN`, `NAV_TRUST_UNKNOWN` and the
+like) still reach the person after the wait: a vehicle that cannot report its battery or its
+navigation for minutes may be broken, and what to do with it is a person's call.

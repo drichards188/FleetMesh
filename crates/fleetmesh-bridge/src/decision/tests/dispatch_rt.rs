@@ -319,3 +319,19 @@ async fn from_rules_28_the_look_before_departure_is_timed_from_its_own_first_loo
         assert!(report.ok(), "rules {version}: replay mismatches: {:?}", report.mismatches);
     }
 }
+
+/// Rules 30 (`STALE_PICTURE_WAITS_SINCE`): what a delivery held for a stale picture waits for
+/// whatever the wait: the stale picture alone, or beside our own spacing and other traffic; never
+/// beside a code that is a person's (a thin margin), and never without it.
+#[test]
+fn a_stale_picture_alone_is_waited_for() {
+    let c = |xs: &[&str]| xs.iter().map(|x| x.to_string()).collect::<Vec<String>>();
+    use crate::decision::delivery_rt::stale_picture_only;
+    assert!(stale_picture_only(&c(&["SEP_TRAFFIC_UNKNOWN"])));
+    assert!(stale_picture_only(&c(&["SEP_TRAFFIC_UNKNOWN", "SEP_MARGINAL", "SEP_TRAFFIC_CONFLICT"])));
+    assert!(!stale_picture_only(&c(&["SEP_TRAFFIC_UNKNOWN", "ENERGY_MARGIN_THIN"])));
+    assert!(!stale_picture_only(&c(&["SEP_MARGINAL"])));
+    let rules = |n: u32| fleetmesh_decide::RulesConfig { rules_version: n, ..fleetmesh_decide::RulesConfig::default() };
+    assert!(rules(fleetmesh_decide::STALE_PICTURE_WAITS_SINCE).stale_picture_waits());
+    assert!(!rules(fleetmesh_decide::STALE_PICTURE_WAITS_SINCE - 1).stale_picture_waits());
+}

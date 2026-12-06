@@ -252,7 +252,12 @@ alerts = ["drop_not_clear", "delivery_failed", "parcel_no_vehicle", "zone_not_ap
 # service, answered for a pattern by a limits play, and the risk matrix itself sends a cargo-only
 # one nobody answers (ask_go), so an officer turning it down would be more cautious than the
 # person's own default.
-turn_down = { kinds = ["deliver", "pickup"], codes = ["ENERGY_MARGIN_THIN", "PAYLOAD_NEAR_MAX", "GEOFENCE_RESTRICTED", "SEP_TRAFFIC_UNKNOWN", "TIDE_DOCK_LEVEL"] }
+# SEP_TRAFFIC_UNKNOWN removed (rules 30, STALE_PICTURE_WAITS_SINCE): a delivery held for a stale
+# picture now waits for a fresh one and reaches no one; a turn-down ended it for retry_after_s as a
+# try where the person's own default (leave it to expire) had it proposed again 30 s later, so the
+# officer was again more cautious than the person, at a cost in deliveries (harbour-city-day, 4
+# sites: 14 turned down, penalties 78 to 139 $). Beside a listed code it may still stand (rules 27).
+turn_down = { kinds = ["deliver", "pickup"], codes = ["ENERGY_MARGIN_THIN", "PAYLOAD_NEAR_MAX", "GEOFENCE_RESTRICTED", "TIDE_DOCK_LEVEL"] }
 
 [approval]
 expire_s = 120                              # a pending approval waits this long, then expires

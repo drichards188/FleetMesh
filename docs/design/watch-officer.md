@@ -73,7 +73,7 @@ alert kind, held code, pattern family and disruption, and the load behind each c
 | many alerts with one cause (a tower out, a gust front): one incident | a suspected spoof or jam, `spoof_suspected` (rules 19: a vessel's own sensors contradict its position; the stronger model wakes at once): the inputs are in doubt |
 | a traffic conflict automation is already waiting out; `fleet_conflict`, `return_held` | `traffic_broadcast_disagrees`, a degraded picture: the inputs are in doubt |
 | the notices (2026-12-02): `lost_link` its failsafe answers, `not_moving`, `left_task`, `task_failed`, `ack_timeout`, `traffic_noncooperative_near` automation keeps clear of; from 2026-12-06 `nav_monitor` (the monitor's own order is decided as any order is) and `hold_energy` (automation put the aircraft first into its hub) | a vehicle silent past the limit: a loss to confirm (the Review); `return_failed`, a vehicle automation stopped bringing home (the officer's until 2026-12-06) |
-| a held order it turns down (section 4): `GEOFENCE_RESTRICTED`, `ENERGY_MARGIN_THIN`, `PAYLOAD_NEAR_MAX`, and from 2026-12-06 `SEP_TRAFFIC_UNKNOWN` and `TIDE_DOCK_LEVEL` (the gust's margin left the list: that is the person's call) | a `land_now` away from a hub or landing area; an `abort` |
+| a held order it turns down (section 4): `GEOFENCE_RESTRICTED`, `ENERGY_MARGIN_THIN`, `PAYLOAD_NEAR_MAX`, and from 2026-12-06 `TIDE_DOCK_LEVEL` (`SEP_TRAFFIC_UNKNOWN` from 2026-12-06 to rules 30, when automation began to wait for a fresh picture itself) (the gust's margin left the list: that is the person's call) | a `land_now` away from a hub or landing area; an `abort` |
 | | anything where rules conflict, or its own proposal was refused |
 
 ## 4. What the officer may do

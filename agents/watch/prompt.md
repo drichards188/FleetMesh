@@ -160,9 +160,9 @@ The verdicts (`triage_item`):
   vehicle or a fresh pack when its margin to the hard limit is under a fifth of the band (the
   card's fact: its value against its soft and hard limits); one well inside the band is what the
   person sends (the reserve is already in the hard limit), so escalate it with "Send" instead of
-  turning it down; one held after automation waited minutes for another of ours near the
-  route whose position is old, or for a traffic picture (`SEP_TRAFFIC_UNKNOWN`), is not flown
-  blind; a boat whose dock is near awash at this tide (`TIDE_DOCK_LEVEL`) waits for the tide.
+  turning it down; a boat whose dock is near awash at this tide (`TIDE_DOCK_LEVEL`) waits for the
+  tide. A delivery held for a stale traffic picture, or for another of ours near the route not
+  heard lately (`SEP_TRAFFIC_UNKNOWN`), no longer reaches you: automation waits for a fresh one.
   Escalate instead, with your reasons, when sending could be right and the call weighs risk
   against service: an urgent parcel (priority 3, or a medical class: `get_parcels`), a parcel
   already brought back once (`returns` in `get_parcels`: a failed drop, a turn-down or a rejection;
