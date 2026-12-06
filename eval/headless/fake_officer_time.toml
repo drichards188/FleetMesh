@@ -1,0 +1,27 @@
+# How long the fake watch officer takes (eval/headless/officer.py, `--officer fake`), so that its
+# results are not flattered by an officer that thinks for nothing (2026-12-06).
+#
+# A fake turn of n tool calls is charged as the model officer's turns were: its k-th call answered
+# at t0 + first_s + per_call_s * k, the turn ending at its last call (at t0 + first_s with none),
+# one turn at a time. `--officer fake-instant` keeps the old charge (latency.toml's a_s before the
+# first call, c_s between, a_s after the last: 2 s and 0.5 s), for a test of the officer's rules
+# with its time taken out; never a result about an officer.
+#
+# Fitted (Theil-Sen, the median of the pairwise slopes) to every turn of the two model-officer runs
+# there are: officer-measure-light careful+officer harbour-city-day seed 21, 1 site (63 turns) and
+# 4 sites (35 turns), on the token-charged clock (latency.toml's constants over each turn's tokens;
+# the runs' extracts are in the 2026-12-06 officer audit's evidence). Their medians: 36 s a turn at
+# 1 site (3 calls) and 43 s at 4 sites (6 calls); per call 13.2 s and 9.5 s. Fitted on each run
+# alone: 8.4 + 11.0 a call (1 site), 13.7 + 7.7 a call (4 sites). Both runs were stopped early
+# (ok false), but every turn before the stop is a whole turn.
+#
+# The token charge is not wall time: 790 earlier turns charged by their wall time (expert-demo-
+# partial and officer-demo, careful+officer, 1 and 4 sites) took a median 6.9 s a turn and 2.6 s a
+# call. The token charge is what the model officer's runs are charged, so the fake is charged it
+# too; `--set`-style variation is by editing this table (each run records the values it ran with).
+source = "Theil-Sen fit to 98 model-officer turns, officer-measure-light harbour-city-day s21 x1 and x1-sites4 (token charge)"
+first_s = 12.0
+per_call_s = 8.7
+# the fits on each run alone, for a sensitivity run
+first_s_range = [8.4, 13.7]
+per_call_s_range = [7.7, 11.0]

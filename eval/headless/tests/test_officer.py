@@ -102,12 +102,13 @@ class FakeEpisode:
         return {"ok": True, "protocol_error": f"unknown tool {tool}"}
 
 
-def drive(clock: str, end_s: float = 40.0, handling_s: float = 10.0, batch: bool = False):
+def drive(clock: str, end_s: float = 40.0, handling_s: float = 10.0, batch: bool = False, timing: str = "instant"):
     """The episode with the fake officer and a script person. Without `batch`, triage items wake
-    the officer as any trigger does (a 3 s coalesce); with it, at the officer's batching."""
+    the officer as any trigger does (a 3 s coalesce); with it, at the officer's batching. The
+    clock's mechanics are tested on the instant fake (`fake-instant`) unless `timing` says not."""
     ep = FakeEpisode()
-    cfg = OfficerConfig(kind="fake") if batch else OfficerConfig(kind="fake", triage_batch_s=0.0,
-                                                                 triage_batch_alert_s=0.0, triage_lead_s=0.0)
+    cfg = OfficerConfig(kind="fake", timing=timing) if batch else OfficerConfig(
+        kind="fake", timing=timing, triage_batch_s=0.0, triage_batch_alert_s=0.0, triage_lead_s=0.0)
     officer = HeadlessOfficer(cfg, clock=clock)
     officer.begin({"sim": ep, "epoch": EPOCH, "policy": POLICY, "end_s": end_s})
     arm = ScriptArm("approve", handling_s=handling_s, clock=clock)
@@ -167,6 +168,23 @@ def test_one_wake_takes_the_batch():
     assert triage == [(32.5, "intent:5"), (33.0, "alert:a1")]
     assert officer.summary()["officer_spend"]["wakes"] == 2, "the start, then one for both items"
     assert ep.approved == [(45.0, 5)]
+
+
+def test_the_fake_officer_takes_the_model_officers_time():
+    """2026-12-06: the fake is charged as the model officer's turns were (fake_officer_time.toml),
+    not 2 s and 0.5 s: what an officer can do in time is not flattered."""
+    from eval.headless.officer import load_fake_time
+
+    ft = load_fake_time()
+    ep, officer, op_stops, st = drive("charged", end_s=90.0, timing="model")
+    calls = [(e[1], e[2]) for e in ep.events if e[0] == "mcp" and e[2] in ("get_inbox", "triage_item")]
+    # its first turn (the start, at 0) still thinking when the items come at 10: its read of the
+    # Inbox first_s + per_call_s in, then a verdict each per_call_s after
+    at = ft["first_s"] + ft["per_call_s"]
+    assert (pytest.approx(at), "get_inbox") in [(t, n) for t, n in calls]
+    triage = [t for t, n in calls if n == "triage_item"]
+    assert triage == [pytest.approx(at + ft["per_call_s"]), pytest.approx(at + 2 * ft["per_call_s"])]
+    assert officer.describe()["timing"] == "model" and officer.describe()["fake_time"]["per_call_s"] == ft["per_call_s"]
 
 
 def test_on_a_paused_clock_the_whole_turn_is_at_its_wake():
@@ -531,7 +549,7 @@ def lines(path: Path) -> list[dict]:
 @needs_binary
 def test_the_fake_officer_over_a_real_episode(tmp_path):
     out = tmp_path / "run"
-    cfg = RunConfig(scenario="harbour-city", arm="approve-all", officer="fake", out=out, scale=1.0, end_s=720.0,
+    cfg = RunConfig(scenario="wind-event", arm="approve-all", officer="fake", out=out, scale=1.0, end_s=720.0,
                     port_slot=4, measure=False, quiet=True, env={"FLEETMESH_WEATHER_ARCHIVE": "off"})
     info = run_episode(cfg)
     assert info["ok"], info["error"]
@@ -556,7 +574,9 @@ def test_the_fake_officer_over_a_real_episode(tmp_path):
             continue
         assert v["verdict"] == ("handled" if cls == "alert" and kind in handle else "escalated"), v
     spend = run["officer_spend"]
-    assert spend["verdicts"].get("escalated", {}).get("refused", 0) == 0
+    # at the model's pace many items reach the person before the officer's verdict (their deadline
+    # passed): refused, as the model officer's were (the 2026-12-06 audit: 75 of 205 at 1 site)
+    assert spend["verdicts"].get("escalated", {}).get("accepted", 0) >= 1
     # every verdict in the log is the officer's own (in a turn) or the driver's repeat of one on an
     # alert that came back within its window (no model call); the spend record has both
     own = sum(c["accepted"] for c in spend["verdicts"].values())
@@ -564,13 +584,16 @@ def test_the_fake_officer_over_a_real_episode(tmp_path):
     assert repeated == spend["repeat_verdicts"] and own + repeated == len(verdicts)
     turns = lines(out / "model_calls.jsonl")
     assert own == sum(1 for t in turns for c in t["calls"] if c["name"] == "triage_item" and not c["is_error"])
-    # each turn: get_inbox 2 s after its wake, then a verdict every 0.5 s, done 2 s after the last;
-    # none past the run's end (its order window and drain)
+    # each turn: get_inbox first_s + per_call_s after its wake, then a call every per_call_s (the
+    # model officer's measured time, 2026-12-06); none past the run's end (its window and drain)
+    ft = run["officer"]["fake_time"]
+    step, first = ft["per_call_s"], ft["first_s"] + ft["per_call_s"]
     assert turns and all(t["actor"] == "officer" and t["model"] == "fake" for t in turns)
     for t in turns:
-        assert t["calls"][0]["name"] == "get_inbox" and t["calls"][0]["t_s"] == pytest.approx(t["t_s"] + 2.0)
+        assert t["calls"][0]["name"] == "get_inbox"
+        assert t["calls"][0]["t_s"] == pytest.approx(min(t["t_s"] + first, run["end_s"]))
         for k, c in enumerate(t["calls"][1:], 1):
-            assert c["t_s"] == pytest.approx(min(t["t_s"] + 2.0 + 0.5 * k, run["end_s"]))
+            assert c["t_s"] == pytest.approx(min(t["t_s"] + first + step * k, run["end_s"]))
     assert lines(out / "officer.jsonl")[0]["kind"] == "connected"
     # the person decides only what the officer passed on (escalated) or left (untriaged)
     for d in lines(out / "decisions.jsonl"):

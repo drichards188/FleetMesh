@@ -32,7 +32,9 @@ the person. Here the same officer runs beside any operator arm, so that "the per
            hard limits, a ground stop at them or worsening, the controls the bridge offers for a
            fault family, none for the rest; and the controls its rule table gives each decision
            alert. It posts no summary. For tests and script batches that need triage without a
-           model.
+           model. Its turns take the model officer's measured time (below).
+    fake-instant
+           the same fake on the old instant charge (a check of its rules, never a result).
 
 The run's group is the arm with the officer named (`label`): `ai+officer`, `silent+officer`,
 `approve-all+fake-officer`; run.json's `arm` is that label (eval/measure groups by variant and
@@ -65,8 +67,12 @@ While the officer thinks the world goes on, and so does the operator:
 - **Before 2026-12-06** the model officer was charged its wall time at 1x less its waits on the
   runner (`charge_basis` "wall" in model_calls.jsonl), so its runs depended on the API's latency;
   the token charge was recorded beside it.
-- **The fake officer** thinks `a_s` before its first call, `c_s` between calls and `a_s` after
-  the last (latency.toml): its turns are deterministic.
+- **The fake officer** (2026-12-06) is charged as the model officer's turns were, so that it does
+  not flatter what an officer can do in time: its k-th call at t0 + `first_s` + `per_call_s` x k,
+  the turn ending at its last call (fake_officer_time.toml: 12 s and 8.7 s a call, fitted to the
+  98 model turns there are), one turn at a time. `fake-instant` is the old charge, `a_s` before
+  its first call, `c_s` between and `a_s` after the last (latency.toml: 2 s and 0.5 s), a check of
+  its rules with its time taken out. Both are deterministic.
 - **Paused clock.** The world waits for both: every call of a turn is answered at t0 and the
   turn ends there.
 - A call past the run's end is answered at the end.
@@ -113,8 +119,24 @@ from watch.wake import Budgets, Wake, Waker, wakes_per_hour  # noqa: E402
 
 # `-items`: the same officer triaging item by item (no incidents in its update, no plays: the
 # headless arm that pattern-first triage is compared with, 2026-12-05)
-OFFICERS = ("none", "ai", "fake", "ai-items", "fake-items")
+OFFICERS = ("none", "ai", "fake", "ai-items", "fake-items", "fake-instant")
 DEFAULT_AGENT = "agent-watch"
+# the fake officer's time, charged as the model officer's turns were (2026-12-06)
+FAKE_TIME_FILE = Path(__file__).resolve().parent / "fake_officer_time.toml"
+
+
+def load_fake_time(path: Path | None = None) -> dict:
+    """The fake officer's thinking time (fake_officer_time.toml): `first_s` and `per_call_s`."""
+    import tomllib
+
+    p = path or FAKE_TIME_FILE
+    raw = tomllib.loads(p.read_text())
+    for k in ("first_s", "per_call_s"):
+        v = raw.get(k)
+        if not isinstance(v, (int, float)) or isinstance(v, bool) or v < 0:
+            raise ValueError(f"{p}: {k} must be a number of seconds, 0 or more (got {v!r})")
+    return {"first_s": float(raw["first_s"]), "per_call_s": float(raw["per_call_s"]), "source": raw.get("source"),
+            "file": str(p), "sha256": hashlib.sha256(p.read_bytes()).hexdigest()}
 RESULT_EXCERPT = 400
 
 FAKE_HANDLED = "fake officer: a notice the policy lets the officer settle ({kind}); automation is on it, no action"
@@ -257,15 +279,18 @@ def label(arm: str, officer: str) -> str:
     """The run's group name: the operator's arm, and the officer when there is one."""
     if officer == "none":
         return arm
+    if officer == "fake-instant":
+        return f"{arm}+fake-instant-officer"
     name = "officer" if base_kind(officer) == "ai" else "fake-officer"
     return f"{arm}+{name}{'' if patterns_of(officer) else '-items'}"
 
 
 def parse_label(name: str) -> tuple[str, str]:
     """`ai+officer` -> ("ai", "ai"); `silent+fake-officer` -> ("silent", "fake");
-    `careful+officer-items` -> ("careful", "ai-items"); `ai` -> ("ai", "none")."""
+    `careful+officer-items` -> ("careful", "ai-items"); `ai` -> ("ai", "none");
+    `careful+fake-instant-officer` -> ("careful", "fake-instant")."""
     for suffix, officer in (("+fake-officer-items", "fake-items"), ("+officer-items", "ai-items"),
-                            ("+fake-officer", "fake"), ("+officer", "ai")):
+                            ("+fake-instant-officer", "fake-instant"), ("+fake-officer", "fake"), ("+officer", "ai")):
         if name.endswith(suffix):
             return name[: -len(suffix)], officer
     return name, "none"
@@ -310,6 +335,9 @@ class OfficerConfig:
     triage_batch_alert_s: float = Budgets.triage_batch_alert_s
     triage_lead_s: float = Budgets.triage_lead_s
     repeat_window_s: float = WINDOW_S
+    # the fake's time: `model` (charged as the model officer's turns were, fake_officer_time.toml)
+    # or `instant` (latency.toml's a_s and c_s: `--officer fake-instant`)
+    timing: str = "model"
 
     def budgets(self) -> Budgets:
         return Budgets(max_wakes_per_hour=self.max_wakes_per_hour, max_turns_per_wake=self.max_turns_per_wake,
@@ -479,6 +507,9 @@ class HeadlessOfficer:
         self.kind = cfg.kind
         self.clock = clock
         self.latency = latency or Latency.load()
+        if cfg.timing not in ("model", "instant"):
+            raise ValueError(f"the fake officer's timing is model or instant, not {cfg.timing!r}")
+        self.fake_time = load_fake_time() if cfg.kind == "fake" and cfg.timing == "model" else None
         self.keep_prompts = keep_prompts
         self.waker = Waker(cfg.budgets(), escalation=cfg.escalation and cfg.kind == "ai")
         self.backend = backend
@@ -679,7 +710,12 @@ class HeadlessOfficer:
                 "effort": self.cfg.effort if self.kind == "ai" else None, "escalation": self.waker.escalation,
                 "clock": self.clock, "charge": ("tokens (latency.py): each turn its token charge, its k-th call at k "
                                                  "times the run's token charge per call so far" if self.kind == "ai"
-                                                 else "a_s before the first call, c_s between, a_s after the last"),
+                                                 else "as the model officer's turns (fake_officer_time.toml): its k-th "
+                                                      "call at first_s + per_call_s x k, the turn ending at its last"
+                                                 if self.fake_time is not None
+                                                 else "instant (fake-instant): a_s before the first call, c_s between, "
+                                                      "a_s after the last"),
+                "timing": None if self.kind == "ai" else self.cfg.timing, "fake_time": self.fake_time,
                 "latency": self.latency.as_dict(), "poll_s": self.cfg.poll_s, "budgets": asdict(self.cfg.budgets()),
                 "patterns": self.cfg.patterns, "repeat_window_s": self.cfg.repeat_window_s,
                 "max_tokens": self.cfg.max_tokens, "max_usd": self.cfg.max_usd,
@@ -1023,10 +1059,18 @@ class HeadlessOfficer:
         self.n += 1
         rec = TurnRecord(n=self.n, wake=wake.n, purpose="wake", t_s=round(t0, 3), model="fake",
                          charge_basis="fake" if self.clock == "charged" else "paused", update_sha256=_sha(text))
-        a, c = (self.latency.a_s, self.latency.c_s) if self.clock == "charged" else (0.0, 0.0)
+        if self.clock != "charged":
+            first, c, after = 0.0, 0.0, 0.0
+        elif self.fake_time is not None:
+            # as the model officer's turns were charged (fake_officer_time.toml): its k-th call at
+            # t0 + first_s + per_call_s * k, the turn ending at its last call
+            first = self.fake_time["first_s"] + self.fake_time["per_call_s"]
+            c, after = self.fake_time["per_call_s"], 0.0
+        else:
+            first, c, after = self.latency.a_s, self.latency.c_s, self.latency.a_s
         self._fake_t = t0
         gen = self._fake_calls()
-        offset = a
+        offset = first
         last = None
         try:
             tool, args = next(gen)
@@ -1037,7 +1081,12 @@ class HeadlessOfficer:
                 tool, args = gen.send(out)
         except StopIteration:
             pass
-        end = t0 + ((last if last is not None else 0.0) + a if self.clock == "charged" else 0.0)
+        if self.clock != "charged":
+            end = t0
+        elif last is None:
+            end = t0 + (self.fake_time["first_s"] if self.fake_time is not None else 0.0)
+        else:
+            end = t0 + last + after
         rt.advance_to(min(max(end, rt.t), rt.end_s))
         rec.end_s = round(rt.t, 3)
         rec.charge_s = round(rt.t - t0, 3)
@@ -1252,6 +1301,8 @@ def make_officer(cfg: OfficerConfig, clock: str = "charged", keep_prompts: bool 
         raise ValueError(f"unknown officer {cfg.kind!r} (one of {', '.join(OFFICERS)})")
     if cfg.kind.endswith("-items"):
         cfg.kind, cfg.patterns = base_kind(cfg.kind), False
+    if cfg.kind == "fake-instant":
+        cfg.kind, cfg.timing = "fake", "instant"
     return HeadlessOfficer(cfg, clock=clock, keep_prompts=keep_prompts)
 
 

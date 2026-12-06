@@ -30,11 +30,12 @@ from .core import NOT_EVIDENCE
 from .report import CSS, _e, _f, _tbl, _usd, svg_series
 
 # the officer a group's arm names (eval/headless/officer.py `label`): suffix -> its kind
-_OFFICER_SUFFIX = (("+fake-officer-items", "fake-items"), ("+officer-items", "ai-items"), ("+fake-officer", "fake"),
-                   ("+officer", "ai"))
+_OFFICER_SUFFIX = (("+fake-officer-items", "fake-items"), ("+officer-items", "ai-items"),
+                   ("+fake-instant-officer", "fake-instant"), ("+fake-officer", "fake"), ("+officer", "ai"))
 OFFICER_NAME = {"none": "the person alone", "fake": "with the scripted officer", "ai": "with the AI officer",
-                "fake-items": "with the scripted officer, item by item", "ai-items": "with the AI officer, item by item"}
-OFFICER_ORDER = ("none", "fake", "ai", "fake-items", "ai-items")
+                "fake-items": "with the scripted officer, item by item", "ai-items": "with the AI officer, item by item",
+                "fake-instant": "with the scripted officer thinking for no time (a check of its rules, not a result)"}
+OFFICER_ORDER = ("none", "fake", "ai", "fake-items", "ai-items", "fake-instant")
 
 
 def officer_of(arm: str) -> tuple[str, str]:
