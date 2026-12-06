@@ -183,6 +183,15 @@ section 3.1: `FAULT_RESPONSE_SINCE`), flagged in a log that claims rules 23 or o
 older rules drops the fact before the decision is logged. Its other behaviour (a hub that reports
 itself out closed in the places the checks read, a restriction published during a run in the area
 set) changes only inputs that are logged by value, so it needs no marker of its own.
+Rules 25 (`FAULT_DECISIONS_SINCE`, policy schema 10) gives the person the controls the fault
+decisions need (docs/design/incidents.md section 7): three plays the engine logs and replay
+re-derives (`closure`, `stand_down`, `divert`; a `play.adopted` of one of them under older rules is
+flagged by its marker), the policy's `[console]` table (dropped from the logged policy under older
+rules, and flagged by its marker), and an aircraft's return leg planned round the no-go areas
+(`route_plans`, logged by value). The rest is the bridge's and is logged by value or is a view: a
+hold by the keep-out monitor that is not a delivery try, a vehicle on the ground away from a hub
+that waits for the person, orders declined at intake, a power cut that leaves the hub open, the
+`hub_weather` and `landed_away` alerts, every alert logged as raised and cleared.
 Replay
 flags a log whose version is older than a
 marker it contains (an event that

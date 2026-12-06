@@ -112,3 +112,54 @@ limit at about 11 minutes; an urgent parcel (priority 3) at 20 minutes, which no
 the end of the play when the gust has stayed under the soft limit for five minutes, the backlog
 then going out most urgent first. Run item by item and with plays, it measures decisions, time to
 the first, late parcels and whether the odd one out was caught.
+
+## 7. The decisions the faults put to the person (rules 25)
+
+Most single faults (docs/design/disruptions.md) reached the person with nothing to do but read. From
+rules 25 (`FAULT_DECISIONS_SINCE`) each alert that asks for a decision carries the controls that fit
+it (`controls`: a label and why in plain words, and the request that takes it), and a person's
+answer is logged and has an undo or a lift. The person is the remote operations supervisor on
+watch: they may stop departures, close an area, stand vehicles down, move a hub's work and decide
+for a vehicle that waits; they do not certify a repair or return a vehicle to service.
+
+- **Closure** (play `closure`, an area: a circle of at most 5 km): a keep-out round a place (where a
+  vehicle came down, a corridor with an obstacle in it). While it stands it is a no-go area in the
+  set the checks read: routes, an aircraft's way home included, are planned round it; a vehicle
+  whose way ahead enters it is held short and the person told (`restriction_ahead`); an order whose
+  hub or drop point is inside it is declined at intake. Lifted by the person, or at its end.
+- **Stand-down** (play `stand_down`, a scope: a platform with its software release or its airframe
+  or pack batch, from the fleet file's `release` and `batch`): the engine sends any agent's pickup
+  or delivery for its vehicles to a person (`(stand down)`), the dispatcher offers them nothing,
+  and with `recall` those out come home with what they carry (not a try). Lifted by the person
+  once maintenance has inspected them.
+- **Divert** (play `divert`, `to`: another hub or `courier`): the hub's waiting parcels go to the
+  other hub by van (ready there after the drive and loading) or to ground couriers (delivered from
+  the hub by bike, logged `by: courier`), parcels that arrive or come back there while it stands go
+  the same way, and the vehicles based there are based at the other hub. The hub takes orders
+  while it stands. Lifted by the person, or (`lift: "conditions"`) once the weather at the hub is
+  back within its limits for two minutes.
+- **Ground stop** as before (section 3), and from rules 25 with `lift: "conditions"` for the
+  weather past a hard limit (not only the wind).
+- **A vehicle that waits for the person**: one held short of an area (`restriction_ahead`), or on
+  the ground away from a hub after its own failsafe (`landed_away`), is sent nothing by the
+  dispatcher until the person chooses (`POST /api/vehicles/{uid}/deliver`: on to its drop, round
+  any area; `hold`: it stays, held short until the area is gone or for the recovery crew; `home`:
+  back to its base with what it carries, not a try), logged as `operator.action` `vehicle.<act>`.
+- **Acknowledge** (`POST /api/alerts/{id}/ack`, `operator.action` `alert.ack`): seen, no action.
+
+Which alert offers what: `vehicle_down` a closure round where it came down, a stand-down of its
+release and of its batch, a ground stop of its hub (a pattern of vehicles down groups by release or
+batch, not by hub, and offers the same); `hub_outage` a divert to the nearest open hub, a divert to
+couriers; `hub_weather` a recalling ground stop that lifts by the conditions, a divert to couriers;
+`restriction_ahead` and `landed_away` the vehicle's three choices. A control already in force is not
+offered again. The watch officer may recommend any of them (`recommend_play`, `alert:<id>` for one
+alert's card) and adopts none.
+
+The bridge's own response beside them: a hub whose power is out stays open on the charged packs it
+has (they cannot be recharged); an order at a hub under a ground stop, the weather past a hard limit
+or a closure is declined at intake (a lost sale, logged with its reason: `parcel` `declined`, no
+job, no commitment); the weather past a hard limit at a hub raises `hub_weather` once; a land-now
+card for a vehicle already landing on its own is withdrawn; a vehicle whose battery failsafe has
+acted gets nothing more from the dispatcher until a fresh pack; and every alert is logged when it
+is raised and cleared (`delivery.event` kind `alert`), with or without an officer on watch.
+
