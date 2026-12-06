@@ -289,7 +289,7 @@ pub enum UnknownEndurance {
 /// with the rules it was produced under. `run.started` records it. FleetMesh starts at 1;
 /// new behaviour is gated on a named `*_SINCE` constant set to the version that adds it
 /// (never a literal), and replay is taught the same gate in the same change.
-pub const RULES_VERSION: u32 = FAULT_EVIDENCE_SINCE;
+pub const RULES_VERSION: u32 = PATTERN_LIMITS_SINCE;
 
 /// Rules 2: delivery points are approved ahead of time and a person is asked only about an
 /// exception (docs/DECISIONS.md, 2026-11-25, "Routine deliveries need no person"). A drop zone
@@ -730,6 +730,32 @@ pub const FAULT_DECISIONS_SINCE: u32 = 25;
 /// so, as rules 23, it adds no marker; replay checks each decision under the log's rules.
 pub const FAULT_EVIDENCE_SINCE: u32 = 26;
 
+/// Rules 27: a pattern of marginal-condition holds is answered whole by the one decision a person
+/// makes for it (docs/design/disruptions.md section 8, docs/design/incidents.md section 3). The
+/// officer's measurement of 2026-12-06 found about 780 orders an hour at four sites held for
+/// marginal visibility alone or beside other traffic, each a single card, and nothing a person could
+/// adopt once to answer them.
+///
+/// - **A limits play answers the orders of its pattern already waiting** (the bridge): adopted, it
+///   has the dispatcher withdraw its own pickups and deliveries waiting for a person that the play
+///   would send (from its hub, within its limits, not excepted, held only for its codes and for what
+///   automation waits out), not a try, and propose them again, when the engine routes them by the
+///   play. Under older rules they stayed with the person.
+/// - **What automation waits out beside a play's codes is waited out** (the bridge): an order held
+///   for a limits play's codes and for other traffic, a stale picture, the hub's sequencing or a drop
+///   zone that does not look clear (`WAIT_OUT`) waits at the hub until only the play's codes hold
+///   it, when the play sends it. Under older rules it went to the person with every code.
+/// - **Other traffic rides along in the officer's turn-down** ([`crate::officer::TurnDown`]): an
+///   order held for a code the officer may turn down may also be held for other traffic or a stale
+///   picture ([`crate::officer::WAITED_OUT`]), since not flying is never made riskier by other
+///   traffic and automation waits it out either way. Under rules 23 to 26 only our own spacing rode
+///   along. Replay checks each turn-down under the log's rules.
+/// - The policy grows `[plays] visibility_as_group` (schema 11): whether a person may answer
+///   marginal-visibility holds with one limits play (on); off, a limits play may not name
+///   `WX_VISIBILITY_MARGINAL` and each such hold is decided on its own. Dropped from the logged
+///   policy under older rules and flagged by its marker.
+pub const PATTERN_LIMITS_SINCE: u32 = 27;
+
 /// The fields each rules version added to what a log carries: (the version that added it, where
 /// it is). Replay flags a log whose `run.started` claims an older version but that carries one of
 /// them (an event that could not have existed then: a newer log given an older header).
@@ -771,6 +797,7 @@ pub const RULES_MARKERS: &[(u32, &str)] = &[
     (FAULT_RESPONSE_SINCE, "check.result.inputs.vehicles.damage"),
     (FAULT_DECISIONS_SINCE, "policy.console"),
     (FAULT_DECISIONS_SINCE, "play.adopted.play.kind closure, stand_down or divert"),
+    (PATTERN_LIMITS_SINCE, "policy.plays.visibility_as_group"),
 ];
 
 /// The newest decision rules this build can decide under and replay: [`RULES_VERSION`] itself,
@@ -793,7 +820,10 @@ pub const PREPARED_SPACE_MAX_AGE_MS: i64 = 5_000;
 /// keys it does not log). Schema 2 (rules 2, [`STANDING_APPROVALS_SINCE`]) adds
 /// `[rules.delivery.dropzone] standing_approvals`; schema 3 (rules 3,
 /// [`TRAFFIC_SEPARATION_SINCE`]) adds `[rules.delivery.separation.traffic]`.
-pub const POLICY_SCHEMA: u32 = FAULT_DECISIONS_SCHEMA;
+pub const POLICY_SCHEMA: u32 = PATTERN_LIMITS_SCHEMA;
+
+/// The policy schema rules 27 logs: `[plays] visibility_as_group` ([`PATTERN_LIMITS_SINCE`]).
+pub const PATTERN_LIMITS_SCHEMA: u32 = 11;
 
 /// The policy schema rules 25 logs: `[console]` ([`FAULT_DECISIONS_SINCE`]).
 pub const FAULT_DECISIONS_SCHEMA: u32 = 10;
@@ -916,7 +946,9 @@ impl RulesConfig {
     /// (`[risk]`), 5 from rules 8 (`[plays]`), 4 from rules 7 (`[officer]`), 3 from rules 3 (the
     /// traffic figures), 2 from rules 2 (`standing_approvals`), 1 before.
     pub fn policy_schema(&self) -> u32 {
-        if self.at_least(FAULT_DECISIONS_SINCE) {
+        if self.at_least(PATTERN_LIMITS_SINCE) {
+            PATTERN_LIMITS_SCHEMA
+        } else if self.at_least(FAULT_DECISIONS_SINCE) {
             FAULT_DECISIONS_SCHEMA
         } else if self.at_least(VESSEL_WATCH_SINCE) {
             VESSEL_WATCH_SCHEMA
@@ -958,6 +990,13 @@ impl RulesConfig {
     /// down for ([`TURN_DOWN_SPACING_SINCE`], [`crate::officer::TurnDown::allows_codes`]).
     pub fn turn_down_spacing(&self) -> bool {
         self.at_least(TURN_DOWN_SPACING_SINCE)
+    }
+
+    /// Rules 27: whether other traffic and a stale picture may stand beside the codes the officer
+    /// may turn an order down for ([`PATTERN_LIMITS_SINCE`], [`crate::officer::TurnDown::allows_codes`]),
+    /// and whether a limits play answers its pattern whole (the bridge).
+    pub fn pattern_limits(&self) -> bool {
+        self.at_least(PATTERN_LIMITS_SINCE)
     }
 }
 

@@ -1215,6 +1215,11 @@ pub struct PlayLift {
     /// Rules 25: it lifts by the conditions at the hub (back within its platforms' hard limits),
     /// not by the gust
     pub conditions: bool,
+    /// Rules 27 (`PATTERN_LIMITS_SINCE`): it lifts once none of these marginal-condition codes
+    /// would hold a departure from the hub (each condition, as the weather rule reads it, inside
+    /// the soft limit of the platforms based there) for [`PLAY_CLEAR_S`]: the pattern's own
+    /// codes, so a ground stop for fog ends when the fog does
+    pub codes: Vec<String>,
 }
 
 /// Rules 8: how long the wind must stay under a play's limit before the play lifts itself, s.
@@ -2237,8 +2242,65 @@ impl Decision {
         None
     }
 
+    /// Rules 27 ([`fleetmesh_decide::PATTERN_LIMITS_SINCE`]): the limits play in force that would
+    /// send the dispatcher's order `spec`, held for `held`, once what automation waits out
+    /// ([`WAIT_OUT`]) has cleared (`fleetmesh_decide::plays::limits_cover`): its id, or None (none
+    /// would, or older rules).
+    fn play_covers(&self, spec: &fleetmesh_decide::IntentSpec, held: &[String], plays: Vec<fleetmesh_decide::plays::Play>) -> Option<u64> {
+        if !self.rules.at_least(fleetmesh_decide::PATTERN_LIMITS_SINCE) || !plays.iter().any(|p| p.kind == fleetmesh_decide::plays::PlayKind::Limits) {
+            return None;
+        }
+        let mut world = self.snapshot();
+        world.plays = plays;
+        fleetmesh_decide::plays::limits_cover(spec, &world, held, |c| WAIT_OUT.contains(&c)).map(|p| p.id)
+    }
+
+    /// Rules 27: whether the limits play just adopted answers the dispatcher's order `id` waiting
+    /// for a person: held only for the play's codes and what automation waits out, a departure
+    /// from its hub within its limits. The dispatcher then withdraws it and proposes it again, when
+    /// the engine routes it by the play (and waits out the rest first).
+    fn play_answers_waiting(&self, play: &fleetmesh_decide::plays::Play, id: IntentId) -> bool {
+        if play.kind != fleetmesh_decide::plays::PlayKind::Limits || !self.rules.at_least(fleetmesh_decide::PATTERN_LIMITS_SINCE) {
+            return false;
+        }
+        let (spec, held) = {
+            let core = self.lock();
+            let Some(i) = core.engine.intent(id).filter(|i| i.state() == State::PendingApproval) else { return false };
+            let held: Vec<String> = i
+                .checks()
+                .iter()
+                .filter(|c| matches!(c.outcome, fleetmesh_decide::Outcome::Hold | fleetmesh_decide::Outcome::Unverified))
+                .flat_map(|c| c.codes.clone())
+                .collect();
+            if i.checks().iter().any(|c| c.outcome == fleetmesh_decide::Outcome::Fail) {
+                return false;
+            }
+            (i.spec().clone(), held)
+        };
+        self.play_covers(&spec, &held, vec![play.clone()]).is_some()
+    }
+
+    /// Rules 27: the dispatcher's request `req` as the spec a play reads (its task, its vehicles),
+    /// for [`Self::play_covers`].
+    fn dispatch_spec(&self, req: &IntentRequest) -> Option<fleetmesh_decide::IntentSpec> {
+        let p = self.agent_proposal(req).ok()?;
+        Some(fleetmesh_decide::IntentSpec {
+            id: IntentId(0),
+            created_t: self.clock.now(),
+            source: fleetmesh_decide::Source::Agent { id: AgentId::new(DISPATCHER) },
+            task: p.task,
+            uids: p.uids,
+            constraints: p.constraints,
+            rationale: p.rationale,
+            grouping: Default::default(),
+        })
+    }
+
     /// Rules 8: a play was adopted: the dispatcher withdraws its own orders waiting for a person
-    /// that the play holds back (not a try: each is offered again once the play lets it go).
+    /// that the play holds back (not a try: each is offered again once the play lets it go). From
+    /// rules 27 ([`fleetmesh_decide::PATTERN_LIMITS_SINCE`]) a limits play also answers the orders of
+    /// its pattern already waiting: each it would send is withdrawn the same way and proposed
+    /// again, when the engine routes it by the play.
     pub(super) fn apply_play(&self, play: &fleetmesh_decide::plays::Play) {
         // rules 25: the new plays act through the controls (super::controls)
         if play.kind.since_rules_25() {
@@ -2255,10 +2317,15 @@ impl Decision {
         let plays = [play.clone()];
         for (uid, id, parcel) in jobs {
             let Some(spec) = parcel.as_ref().and_then(|p| self.rt().parcels.get(p).map(|r| r.spec.clone())) else { continue };
-            if self.play_holding(&plays, &spec.from, &spec.to, spec.mass_kg, spec.priority).is_none() {
+            let reason = if self.play_holding(&plays, &spec.from, &spec.to, spec.mass_kg, spec.priority).is_some() {
+                format!("play {} by {}: {} at {}", play.id, play.by, if play.kind == fleetmesh_decide::plays::PlayKind::GroundStop { "a ground stop" } else { "outside the play's limits" }, play.hub)
+            } else if self.play_answers_waiting(play, id) {
+                // rules 27: a limits play answers the orders of its pattern already waiting: this
+                // one goes again under it, as the person decided
+                format!("play {} by {}: within its limits at {}, it goes again under the play", play.id, play.by, play.hub)
+            } else {
                 continue;
-            }
-            let reason = format!("play {} by {}: {} at {}", play.id, play.by, if play.kind == fleetmesh_decide::plays::PlayKind::GroundStop { "a ground stop" } else { "outside the play's limits" }, play.hub);
+            };
             if self.agent_withdraw(&AgentId::new(DISPATCHER), id.0, &reason, Some("pending_approval")).is_ok() {
                 if let Some(j) = self.rt().jobs.get_mut(&uid) {
                     j.by_play = true;
@@ -3394,7 +3461,17 @@ impl Decision {
             .flat_map(|c| if c.codes.is_empty() { vec![format!("{}:{:?}", c.rule.as_str(), c.outcome)] } else { c.codes.clone() })
             .collect();
         let why = holding.iter().map(|c| c.detail.clone()).collect::<Vec<_>>().join("; ");
-        (!held.is_empty() && held.iter().all(|c| WAIT_OUT.contains(&c.as_str()))).then_some((held, why))
+        if !held.is_empty() && held.iter().all(|c| WAIT_OUT.contains(&c.as_str())) {
+            return Some((held, why));
+        }
+        // rules 27: held also for a limits play's codes, which the person answered by the play:
+        // automation waits out the rest, and the play sends it once only its codes hold it
+        let rest: Vec<String> = held.iter().filter(|c| WAIT_OUT.contains(&c.as_str())).cloned().collect();
+        if rest.is_empty() || p.checks.iter().any(|c| c.outcome == fleetmesh_decide::Outcome::Fail) {
+            return None;
+        }
+        let spec = self.dispatch_spec(req)?;
+        self.play_covers(&spec, &held, self.plays_in_force()).map(|_| (rest, why))
     }
 
     /// What a dispatcher's order would get now, dry run, when the weather refuses it for now

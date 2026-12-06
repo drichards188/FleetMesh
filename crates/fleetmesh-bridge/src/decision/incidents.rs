@@ -99,8 +99,25 @@ pub fn family(code: &str) -> Option<&'static str> {
     }
 }
 
-/// The family of an alert that names no check, by its kind.
-fn kind_family(kind: &str) -> Option<&'static str> {
+/// The family of an alert that names no check, by its kind (under the rules `under`).
+fn kind_family(kind: &str, under: Under) -> Option<&'static str> {
+    // rules 27 (2026-12-06, the officer-chain audit B7): the alerts that grouped with nothing, so
+    // five suspect packs of one batch reached the person as five cards. A suspect pack is of its
+    // pack batch (grouped by the batch, wherever based); a spoof is navigation's; an energy hold
+    // is energy's; an order nothing confirmed is the link's; aircraft set down away from a hub
+    // and boats aground are their own. A hub's weather past its limits is one alert per hub, so
+    // it stays its own card.
+    if under.more_kinds {
+        match kind {
+            "pack_suspect" => return Some("pack batch"),
+            "spoof_suspected" => return Some("navigation"),
+            "hold_energy" => return Some("energy"),
+            "may_be_running" => return Some("link"),
+            "landed_away" => return Some("landed away"),
+            "aground" => return Some("aground"),
+            _ => {}
+        }
+    }
     if kind.starts_with("traffic_") {
         Some("traffic")
     } else if kind == "nav_monitor" {
@@ -127,18 +144,26 @@ pub struct Under {
     pub whole_cause: bool,
     /// Rules 24 ([`fleetmesh_decide::FAULT_RESPONSE_SINCE`]): two vehicles down are a pattern.
     pub down_pair: bool,
+    /// Rules 27 ([`fleetmesh_decide::PATTERN_LIMITS_SINCE`]): the alert kinds that grouped with
+    /// nothing have a family ([`kind_family`]), and two suspect packs of one batch are a pattern.
+    pub more_kinds: bool,
 }
 
 impl Under {
     pub fn rules(version: u32) -> Under {
-        Under { whole_cause: version >= fleetmesh_decide::TURN_DOWN_SPACING_SINCE, down_pair: version >= fleetmesh_decide::FAULT_RESPONSE_SINCE }
+        Under {
+            whole_cause: version >= fleetmesh_decide::TURN_DOWN_SPACING_SINCE,
+            down_pair: version >= fleetmesh_decide::FAULT_RESPONSE_SINCE,
+            more_kinds: version >= fleetmesh_decide::PATTERN_LIMITS_SINCE,
+        }
     }
 }
 
 /// How many items of a cause make an incident: [`MIN_DOWN`] vehicles down from rules 24
-/// ([`fleetmesh_decide::FAULT_RESPONSE_SINCE`]), else [`MIN_ITEMS`].
+/// ([`fleetmesh_decide::FAULT_RESPONSE_SINCE`]) and suspect packs of one batch from rules 27,
+/// else [`MIN_ITEMS`].
 fn min_items(family: &str, under: Under) -> usize {
-    if under.down_pair && family == "vehicle down" { MIN_DOWN } else { MIN_ITEMS }
+    if (under.down_pair && family == "vehicle down") || (under.more_kinds && family == "pack batch") { MIN_DOWN } else { MIN_ITEMS }
 }
 
 /// An item's cause: the family all its codes share (its kind's when it has none); when they span
@@ -157,7 +182,7 @@ pub fn cause(item: &Item) -> Option<String> {
 /// [`cause`] under the rules `under`.
 pub fn cause_under(item: &Item, under: Under) -> Option<String> {
     if item.codes.is_empty() {
-        return kind_family(&item.kind).map(str::to_string);
+        return kind_family(&item.kind, under).map(str::to_string);
     }
     let mut fams: BTreeSet<Option<&'static str>> = item.codes.iter().map(|c| family(c)).collect();
     if fams.len() > 1 {
@@ -241,13 +266,20 @@ impl super::Decision {
             open.push(Item { key, class: "held", kind: v["kind"].as_str().unwrap_or("").to_string(), hub: uid.and_then(|u| self.hub_of(u)), codes, open: true, mine, last_ms: now });
         }
         let r25 = self.rules.at_least(fleetmesh_decide::FAULT_DECISIONS_SINCE);
+        let r27 = self.rules.pattern_limits();
         for a in all_alerts {
             let key = format!("alert:{}", a.id);
             let mine = self.person_sees(&key);
             // rules 25: vehicles that came down are one cause by what they share (a platform's
             // release, or a pack batch), wherever they are based: the Pendleton aircraft were of one
-            // release, not of one hub
-            let hub = if r25 && a.kind == "vehicle_down" { self.down_scope(a.uid).or_else(|| self.hub_of(a.uid)) } else { self.hub_of(a.uid) };
+            // release, not of one hub; rules 27: suspect packs by their pack batch
+            let hub = if r25 && a.kind == "vehicle_down" {
+                self.down_scope(a.uid).or_else(|| self.hub_of(a.uid))
+            } else if r27 && a.kind == "pack_suspect" {
+                self.pack_batch_of(&super::snapshot::duid(a.uid)).map(|b| format!("pack batch {b}")).or_else(|| self.hub_of(a.uid))
+            } else {
+                self.hub_of(a.uid)
+            };
             open.push(Item { key, class: "alert", kind: a.kind.to_string(), hub, codes: self.alert_codes(&a.id), open: true, mine, last_ms: now });
         }
         let items: Vec<Item> = {
@@ -320,6 +352,24 @@ mod tests {
         assert_eq!((got[0].id.as_str(), got[0].alerts), ("vehicle down@hub-crissy", 2));
         assert!(group_under(&items, NOW, Under::rules(fleetmesh_decide::FAULT_RESPONSE_SINCE - 1)).is_empty());
         assert!(group_under(&items[..1], NOW, now).is_empty(), "one is one vehicle's");
+    }
+
+    /// Rules 27: alerts that grouped with nothing have a family; two suspect packs of one batch
+    /// are a pattern (the caller keys them by the batch); a spoof joins navigation, an energy hold
+    /// energy; a hub's weather past its limits stays its own card.
+    #[test]
+    fn suspect_packs_spoofs_and_energy_holds_group_from_rules_27() {
+        let r27 = Under::rules(fleetmesh_decide::PATTERN_LIMITS_SINCE);
+        let r26 = Under::rules(fleetmesh_decide::PATTERN_LIMITS_SINCE - 1);
+        let packs = vec![alert("pack:1", "pack_suspect", "pack batch B-0611", &[]), alert("pack:2", "pack_suspect", "pack batch B-0611", &[])];
+        let got = group_under(&packs, NOW, r27);
+        assert_eq!(got.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), vec!["pack batch@pack batch B-0611"]);
+        assert!(group_under(&packs, NOW, r26).is_empty(), "rules 26: each its own card");
+        let nav = vec![alert("spoof:1", "spoof_suspected", "hub-a", &[]), alert("nav:2", "nav_monitor", "hub-a", &[]), held(3, "hub-a", &["NAV_UNTRUSTED"])];
+        assert_eq!(group_under(&nav, NOW, r27).first().map(|i| i.id.as_str()), Some("navigation@hub-a"));
+        let energy = vec![alert("e:1", "hold_energy", "hub-a", &[]), held(2, "hub-a", &["ENERGY_MARGIN_THIN"]), held(3, "hub-a", &["ENERGY_MARGIN_THIN"])];
+        assert_eq!(group_under(&energy, NOW, r27).first().map(|i| i.held), Some(2));
+        assert_eq!(cause_under(&alert("w:1", "hub_weather", "hub-a", &[]), r27), None);
     }
 
     #[test]

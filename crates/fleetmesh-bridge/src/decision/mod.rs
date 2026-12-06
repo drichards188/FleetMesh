@@ -2691,13 +2691,14 @@ impl Decision {
         let incidents = if self.rules.at_least(fleetmesh_decide::PLAYS_SINCE) { self.incidents_of(&all_held, &all_alerts) } else { Vec::new() };
         let plays = self.plays_json()["plays"].clone();
         let recommended = self.play_recs_for(&incidents, &all_alerts);
-        // rules 25: a pattern of vehicles down offers what its latest alert offers
+        // rules 25: a pattern of vehicles down offers what its latest alert offers; rules 27: so
+        // does one of suspect packs of one batch, whose alerts are with the officer first
         let incidents: Vec<Value> = incidents
             .iter()
             .map(|i| {
                 let mut v = json!(i);
-                if i.family == "vehicle down"
-                    && let Some(a) = i.items.iter().rev().filter_map(|k| k.strip_prefix("alert:")).find_map(|id| all_alerts.iter().find(|a| a.id == id))
+                if (i.family == "vehicle down" || i.family == "pack batch")
+                    && let Some(a) = i.items.iter().chain(i.waiting.iter()).rev().filter_map(|k| k.strip_prefix("alert:")).find_map(|id| all_alerts.iter().find(|a| a.id == id))
                 {
                     let c = extra.get(&a.id).map(|(c, _)| c.clone()).unwrap_or_default();
                     if !c.is_empty() {

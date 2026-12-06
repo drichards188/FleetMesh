@@ -66,10 +66,12 @@ async fn an_alert_goes_to_the_officer_first_and_reaches_the_person_only_as_it_sa
     assert_eq!((mine["triage"]["stage"].as_str(), mine["triage"]["item"].as_str()), (Some("handled"), Some("alert:delivery:p-9")));
     assert!(mine["triage"]["note"].as_str().is_some_and(|n| n.contains("tried again in 10 min")), "{mine}");
     // one it may not handle; then one it leaves: the deadline sends it to the person
-    issue(&r, "nav_monitor", "nav:7");
+    // (2026-12-06: a nav_monitor became a notice the officer settles; a return automation stopped
+    // trying is the person's)
+    issue(&r, "return_failed", "nav:7");
     r.d.tick();
     let v = VerdictIn { verdict: Verdict::Handled, note: "fine".into(), recommendation: None, intents: vec![] };
-    assert!(r.d.triage_verdict(&officer(), "alert:nav:7", v).is_err(), "nav_monitor is not the officer's to settle");
+    assert!(r.d.triage_verdict(&officer(), "alert:nav:7", v).is_err(), "return_failed is not the officer's to settle");
     r.d.agent_seen(&officer());
     let alert_s = r.d.lock().engine.policy().officer.as_ref().expect("[officer]").deadline_s.alert;
     r.clock.advance_ms(i64::from(alert_s) * 1000 + 1_000);

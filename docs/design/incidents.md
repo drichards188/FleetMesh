@@ -75,12 +75,25 @@ re-derives each routing from them.
 - **Within limits** (`limits`): an order held only for the codes the play names (soft-band codes
   the policy lets a play answer, `[plays] codes`), whose trip, parcel and battery are within its
   limits, goes as the person decided (`(play)`); one outside them waits for a person as before.
-  The dispatcher proposes only trips within the limits.
+  The dispatcher proposes only trips within the limits. From rules 27 (`PATTERN_LIMITS_SINCE`,
+  2026-12-06) it answers the pattern that led to it: the orders of the pattern already waiting
+  for a person when it is adopted are withdrawn for the play (not as a try) and go again under
+  it, and an order held for the play's codes and for other traffic or our own spacing waits
+  those out as automation does and then goes under the play. `[plays] codes` names every
+  marginal condition (the wind, the gust, the gust at a drop zone, visibility, rain, a boat's
+  current); visibility only while `[plays] visibility_as_group` is on (disruptions.md 8.7).
+  Until then a limits play sent new orders only, so the 300 marginal-visibility holds an hour at
+  4 sites reached the person whatever they adopted.
 - **Exceptions**: a parcel at or above the play's `except_priority` is outside the play: its
   order is decided as if there were none, so an urgent parcel still asks the person.
 - **End**: a play ends when its condition clears (the bridge: the hub's gust under the soft limit
   for five minutes, logged as `play.ended` with why), when the person lifts it, or at its
-  `until_t` (at most `[plays] max_s`), which the engine enforces and replay checks.
+  `until_t` (at most `[plays] max_s`), which the engine enforces and replay checks. From rules 27
+  a play may end by the pattern's own codes (`lift: "codes"` with the codes): once each of those
+  conditions has been inside its soft limit for five minutes, as the weather rule reads it (the
+  worst fresh sample of the feed, not the hub's own point). A ground stop for fog so
+  ends when the fog does; the scripts' ground stop for a visibility or payload pattern used to lift
+  with the wind, five minutes after it began.
 
 ## 4. The officer (rules 7 unchanged)
 

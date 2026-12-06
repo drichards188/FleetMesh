@@ -193,7 +193,17 @@ pub struct PlaysPolicy {
     pub codes: Vec<String>,
     /// A play's longest life, s.
     pub max_s: u32,
+    /// Rules 27 ([`crate::rules::PATTERN_LIMITS_SINCE`], policy schema 11): whether a person may
+    /// answer marginal-visibility holds ([`VISIBILITY_MARGINAL`]) as a group, with one limits play
+    /// (absent: yes, as `codes` says). False: a limits play may not name it, and each such hold is
+    /// decided on its own. A pending decision of the maintainer's (docs/design/disruptions.md
+    /// section 8), kept as a named value a study can turn off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visibility_as_group: Option<bool>,
 }
+
+/// The hold for visibility in the marginal band (over the hard limit, under the soft one).
+pub const VISIBILITY_MARGINAL: &str = "WX_VISIBILITY_MARGINAL";
 
 impl PlaysPolicy {
     /// Why a request is refused under this policy, if it is.
@@ -253,6 +263,9 @@ impl PlaysPolicy {
                 }
                 if let Some(c) = r.codes.iter().find(|c| !self.codes.contains(c)) {
                     return Some(format!("{c} is not among the codes a play may answer ([plays] codes: {:?})", self.codes));
+                }
+                if self.visibility_as_group == Some(false) && r.codes.iter().any(|c| c == VISIBILITY_MARGINAL) {
+                    return Some(format!("{VISIBILITY_MARGINAL} is decided hold by hold here ([plays] visibility_as_group = false)"));
                 }
                 if r.limits.is_empty() {
                     return Some("a limits play names its limits (trip, mass or battery)".into());
@@ -379,6 +392,26 @@ pub fn route_limits(spec: &IntentSpec, world: &WorldSnapshot, checks: &[CheckRes
     }
 }
 
+/// Rules 27 ([`crate::rules::PATTERN_LIMITS_SINCE`]): the limits play in force (`world.plays`) that
+/// would send a pickup or delivery held for `held` once what automation waits out (`waited_out`)
+/// has cleared: a departure from its hub, not excepted, within its limits, at least one held code
+/// among its codes and every other one waited out. The bridge's dispatcher reads it to wait such an
+/// order out instead of asking the person, and to have a newly adopted play answer the orders of
+/// its pattern already waiting; the engine still routes the order by [`route_limits`] when only the
+/// play's codes hold it.
+pub fn limits_cover<'a>(spec: &IntentSpec, world: &'a WorldSnapshot, held: &[String], waited_out: impl Fn(&str) -> bool) -> Option<&'a Play> {
+    if !matches!(spec.kind(), TaskKind::Pickup | TaskKind::Deliver) || held.is_empty() {
+        return None;
+    }
+    world.plays.iter().filter(|p| p.kind == PlayKind::Limits).find(|p| {
+        held.iter().any(|c| p.codes.contains(c))
+            && held.iter().all(|c| p.codes.contains(c) || waited_out(c))
+            && departs_from(spec, world, &p.hub)
+            && !excepted(p, spec, world)
+            && within(&p.limits, order_facts(spec, world))
+    })
+}
+
 /// Rules 25: a stand-down's word on an order the policy routed as `d`: an agent's pickup or
 /// delivery for a vehicle a stand-down names goes to a person (`(stand down)`), whatever `d`
 /// said. A parcel the play excepts changes nothing: the vehicle is what is stood down.
@@ -419,7 +452,19 @@ mod tests {
     use super::*;
 
     fn policy() -> PlaysPolicy {
-        PlaysPolicy { codes: vec!["WX_GUST_LIMIT_MARGINAL".into()], max_s: 3600 }
+        PlaysPolicy { codes: vec!["WX_GUST_LIMIT_MARGINAL".into(), VISIBILITY_MARGINAL.into()], max_s: 3600, visibility_as_group: None }
+    }
+
+    #[test]
+    fn marginal_visibility_is_answered_as_a_group_unless_the_policy_says_not() {
+        let limits = PlayLimits { max_trip_m: Some(4000.0), ..PlayLimits::default() };
+        let ask = PlayRequest { codes: vec![VISIBILITY_MARGINAL.into()], limits, ..req(PlayKind::Limits) };
+        assert_eq!(policy().refuse(&ask), None, "absent: as [plays] codes says");
+        assert_eq!(PlaysPolicy { visibility_as_group: Some(true), ..policy() }.refuse(&ask), None);
+        let off = PlaysPolicy { visibility_as_group: Some(false), ..policy() };
+        assert!(off.refuse(&ask).is_some_and(|w| w.contains("visibility_as_group")));
+        let gust = PlayRequest { codes: vec!["WX_GUST_LIMIT_MARGINAL".into()], ..ask };
+        assert_eq!(off.refuse(&gust), None, "the switch is about visibility alone");
     }
 
     fn req(kind: PlayKind) -> PlayRequest {

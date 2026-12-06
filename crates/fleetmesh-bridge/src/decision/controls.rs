@@ -54,6 +54,11 @@ pub const VAN_HANDLING_S: f64 = 180.0;
 /// it lifts itself, s.
 pub const VIS_CLEAR_S: i64 = 120;
 
+/// Rules 27: the marginal-condition codes a play may be lifted by (`lift: "codes"`): those read
+/// from the weather at a hub. A boat's current is read on the water, not at a hub, so a play for
+/// it lasts its time.
+pub const LIFT_CODES: [&str; 5] = ["WX_VISIBILITY_MARGINAL", "WX_GUST_LIMIT_MARGINAL", "WX_WIND_LIMIT_MARGINAL", "DZ_GUST_AT_ZONE", "WX_PRECIP_MARGINAL"];
+
 /// What the controls keep between steps (in the delivery runtime).
 #[derive(Default)]
 pub struct ControlsState {
@@ -647,6 +652,10 @@ impl Decision {
             o.gust_hard_mps = min(o.gust_hard_mps, l.gust_hard_mps);
             o.wind_hard_mps = min(o.wind_hard_mps, l.wind_hard_mps);
             o.precip_hard_mmh = min(o.precip_hard_mmh, l.precip_hard_mmh);
+            o.vis_soft_m = max(o.vis_soft_m, l.vis_soft_m);
+            o.gust_soft_mps = min(o.gust_soft_mps, l.gust_soft_mps);
+            o.wind_soft_mps = min(o.wind_soft_mps, l.wind_soft_mps);
+            o.precip_soft_mmh = min(o.precip_soft_mmh, l.precip_soft_mmh);
         }
         out
     }
@@ -677,6 +686,59 @@ impl Decision {
             && r > max
         {
             why.push(format!("rain {r:.1} mm/h, over the {max:.0} mm/h limit"));
+        }
+        (!why.is_empty()).then(|| why.join("; "))
+    }
+
+    /// Rules 27: which of `codes` the weather the checks read is past the soft limit for (the
+    /// strictest of the platforms based at `hub`), in words, if any: what a play lifted by its
+    /// codes waits out. The weather rule holds a departure on the worst fresh sample of the feed
+    /// (the hubs, the open drop zones, the vehicles: delivery_rules.rs `weather`), not on the
+    /// hub's own point, so the lift reads the same: a stop for fog lifted by the hub's clear sky
+    /// ended in five minutes while every departure was still held for the fog elsewhere.
+    pub(super) fn hub_marginal_weather(&self, hub: &str, codes: &[String]) -> Option<String> {
+        let l = self.hub_hard_limits(hub)?;
+        let now = fleetmesh_decide::Clock::now(&self.clock);
+        let max_age_ms = (self.rules.delivery_rules().weather.max_age_s * 1000.0) as i64;
+        let (wind, gust, vis, rain) = {
+            let feed = self.feed();
+            let fresh: Vec<&fleetmesh_decide::delivery::WxFact> = feed.weather.iter().filter(|w| now.ms_since(w.t) <= max_age_ms).collect();
+            if fresh.is_empty() {
+                // no picture: nothing says it cleared
+                return Some("no fresh weather sample".into());
+            }
+            (
+                fresh.iter().map(|w| w.wind_mps()).fold(0.0, f64::max),
+                fresh.iter().map(|w| w.gust_mps).fold(0.0, f64::max),
+                fresh.iter().filter_map(|w| w.visibility_m).fold(f64::INFINITY, f64::min),
+                fresh.iter().filter_map(|w| w.precip_mmh).fold(0.0, f64::max),
+            )
+        };
+        let has = |c: &str| codes.iter().any(|x| x == c);
+        let mut why = Vec::new();
+        if has("WX_VISIBILITY_MARGINAL")
+            && let Some(min) = l.vis_soft_m
+            && vis < min
+        {
+            why.push(format!("visibility {vis:.0} m, under {min:.0} m"));
+        }
+        if (has("WX_GUST_LIMIT_MARGINAL") || has("DZ_GUST_AT_ZONE"))
+            && let Some(max) = l.gust_soft_mps
+            && gust > max
+        {
+            why.push(format!("gusts {gust:.1} m/s, over {max:.1} m/s"));
+        }
+        if has("WX_WIND_LIMIT_MARGINAL")
+            && let Some(max) = l.wind_soft_mps
+            && wind > max
+        {
+            why.push(format!("wind {wind:.1} m/s, over {max:.1} m/s"));
+        }
+        if has("WX_PRECIP_MARGINAL")
+            && let Some(max) = l.precip_soft_mmh
+            && rain > max
+        {
+            why.push(format!("rain {rain:.1} mm/h, over {max:.1} mm/h"));
         }
         (!why.is_empty()).then(|| why.join("; "))
     }

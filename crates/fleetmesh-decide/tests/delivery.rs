@@ -2703,13 +2703,16 @@ mod plays {
     /// replay reads, as rules 23); the default rules read the faults' evidence, rules 25 did not.
     #[test]
     fn rules_26_is_the_bridges_and_its_log_replays_under_its_own_header_and_rules_25s() {
-        let mut r = Rig::new();
+        let mut p = Policy::load(&root().join("sim/policy.toml")).expect("policy");
+        p.rules.rules_version = fleetmesh_decide::FAULT_EVIDENCE_SINCE;
+        let mut r = Rig::with_policy(p);
         adopt(&mut r, stand_down()).expect("adopted");
         let agent = r.agent(deliver());
         assert_eq!(r.tier(agent).1, "(stand down)");
-        r.replays();
+        let own = super::replay_any(&r.log.text());
+        assert!(own.ok(), "{:?}", own.mismatches);
         let text = r.log.text().replacen(
-            &format!("\"rules_version\":{}", fleetmesh_decide::RULES_VERSION),
+            &format!("\"rules_version\":{}", fleetmesh_decide::FAULT_EVIDENCE_SINCE),
             &format!("\"rules_version\":{}", fleetmesh_decide::FAULT_EVIDENCE_SINCE - 1),
             1,
         );
@@ -2718,6 +2721,39 @@ mod plays {
         assert!(rep.mismatches.iter().all(|m| m.what.starts_with("hash chain")), "{:?}", rep.mismatches);
         assert!(RulesConfig::default().fault_evidence(), "the default rules are 26 or newer");
         assert!(!RulesConfig { rules_version: fleetmesh_decide::FAULT_EVIDENCE_SINCE - 1, ..RulesConfig::default() }.fault_evidence());
+    }
+
+    /// Rules 27 (PATTERN_LIMITS_SINCE): a person answers a marginal-visibility pattern with one
+    /// limits play while the policy's `[plays] visibility_as_group` is on (refused off); the key is
+    /// logged from rules 27 only (dropped under rules 26, and a rules 27 log given a rules 26 header
+    /// is found by its marker); the rest of rules 27 is the bridge's and the officer's turn-down,
+    /// which replay checks under the log's rules (officer.rs).
+    #[test]
+    fn rules_27_answers_a_visibility_pattern_with_one_limits_play_and_logs_its_switch() {
+        let vis = || PlayRequest { codes: vec!["WX_VISIBILITY_MARGINAL".into()], lifts: None, ..limits(4000.0) };
+        let mut r = Rig::new();
+        adopt(&mut r, vis()).expect("a visibility pattern answered as a group");
+        r.replays();
+        assert!(r.log.text().contains("\"visibility_as_group\":true"), "the switch is logged with the policy");
+        let text = r.log.text().replacen(
+            &format!("\"rules_version\":{}", fleetmesh_decide::RULES_VERSION),
+            &format!("\"rules_version\":{}", fleetmesh_decide::PATTERN_LIMITS_SINCE - 1),
+            1,
+        );
+        let rep = super::replay_any(&text);
+        assert!(rep.mismatches.iter().any(|m| m.logged == "policy.plays.visibility_as_group"), "{:?}", rep.mismatches);
+        // off: each such hold is decided on its own
+        let mut p = Policy::load(&root().join("sim/policy.toml")).expect("policy");
+        p.plays.as_mut().expect("[plays]").visibility_as_group = Some(false);
+        let mut off = Rig::with_policy(p);
+        assert!(adopt(&mut off, vis()).is_err_and(|e| e.contains("visibility_as_group")));
+        assert!(adopt(&mut off, limits(4000.0)).is_ok(), "the gust's play stands");
+        // rules 26 never had the key: it is dropped from the logged policy
+        let mut p = Policy::load(&root().join("sim/policy.toml")).expect("policy");
+        p.rules.rules_version = fleetmesh_decide::PATTERN_LIMITS_SINCE - 1;
+        let old = Rig::with_policy(p);
+        assert!(!old.log.text().contains("visibility_as_group"));
+        assert!(RulesConfig::default().pattern_limits());
     }
 
     #[test]

@@ -1311,6 +1311,18 @@ fn replay_inner<S: AsRef<str>>(
                         format!("absent before rules {}", crate::rules::FAULT_DECISIONS_SINCE),
                     );
                 }
+                // rules 27: whether marginal visibility is answered as a group, a key rules 26 did
+                // not have
+                if !p.rules.at_least(crate::rules::PATTERN_LIMITS_SINCE) && p.plays.as_ref().is_some_and(|x| x.visibility_as_group.is_some()) {
+                    bad(
+                        &mut r,
+                        e,
+                        None,
+                        "a field newer than the log's rules version (rules markers)",
+                        "policy.plays.visibility_as_group".into(),
+                        format!("absent before rules {}", crate::rules::PATTERN_LIMITS_SINCE),
+                    );
+                }
                 // rules 7: the watch officer's triage, a section rules 6 did not have
                 if !p.rules.at_least(crate::rules::OFFICER_TRIAGE_SINCE) && p.officer.is_some() {
                     bad(

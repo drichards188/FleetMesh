@@ -104,15 +104,24 @@ pub struct TurnDown {
 /// incidents.md section 2). Other traffic (`SEP_TRAFFIC_*`) is not ours to keep and is not here.
 pub const SPACING_CODES: [&str; 3] = ["SEP_HUB_ZONE", "SEP_MARGINAL", "SEP_ROUTE_CONFLICT"];
 
+/// Rules 27: other traffic and a picture too old or too thin to read it by, which the dispatcher
+/// waits out on the ground (the bridge's `TRAFFIC_CODES` and `SEP_TRAFFIC_UNKNOWN`). Beside a code
+/// the officer may turn an order down for they add no question for the person: not flying is never
+/// made riskier by other traffic.
+pub const WAITED_OUT: [&str; 6] = ["SEP_TRAFFIC_CONFLICT", "SEP_TRAFFIC_NONCOOP", "SEP_TRAFFIC_UNKNOWN", "SEP_SHIP_CPA", "SEP_SHIP_AHEAD", "SEP_PICTURE_DEGRADED"];
+
 impl TurnDown {
     /// Whether an order held for `codes` may be turned down by its codes (its kind and proposer
     /// are checked beside this): every code is one of `codes`, or, from rules 23
     /// ([`crate::rules::TURN_DOWN_SPACING_SINCE`]), our own spacing ([`SPACING_CODES`]) beside at
-    /// least one that is. The bridge asks under its rules, replay under the log's.
+    /// least one that is, and from rules 27 ([`crate::rules::PATTERN_LIMITS_SINCE`]) other traffic
+    /// and a stale picture ([`WAITED_OUT`]) too. The bridge asks under its rules, replay under the
+    /// log's.
     pub fn allows_codes(&self, held: &[String], rules: &crate::rules::RulesConfig) -> bool {
         let listed = |c: &String| self.codes.contains(c);
         let spacing = |c: &String| rules.turn_down_spacing() && SPACING_CODES.contains(&c.as_str());
-        held.iter().any(listed) && held.iter().all(|c| listed(c) || spacing(c))
+        let traffic = |c: &String| rules.pattern_limits() && WAITED_OUT.contains(&c.as_str());
+        held.iter().any(listed) && held.iter().all(|c| listed(c) || spacing(c) || traffic(c))
     }
 }
 
@@ -339,8 +348,22 @@ mod tests {
         assert!(t.allows_codes(&with_hub, &now) && !t.allows_codes(&with_hub, &before));
         assert!(t.allows_codes(&codes(&["GEOFENCE_RESTRICTED"]), &before), "a listed code alone, as before");
         assert!(!t.allows_codes(&codes(&["SEP_HUB_ZONE"]), &now), "spacing alone is never turned down");
-        assert!(!t.allows_codes(&codes(&["GEOFENCE_RESTRICTED", "SEP_TRAFFIC_CONFLICT"]), &now), "other traffic is the person's");
+        let r26 = crate::rules::RulesConfig { rules_version: crate::rules::PATTERN_LIMITS_SINCE - 1, ..now.clone() };
+        assert!(!t.allows_codes(&codes(&["GEOFENCE_RESTRICTED", "SEP_TRAFFIC_CONFLICT"]), &r26), "under rules 26 other traffic is the person's");
         assert!(!t.allows_codes(&[], &now));
+    }
+
+    #[test]
+    fn other_traffic_rides_along_in_a_turn_down_from_rules_27() {
+        let t = TurnDown { kinds: vec!["deliver".into()], codes: vec!["GEOFENCE_RESTRICTED".into(), "ENERGY_MARGIN_THIN".into()] };
+        let codes = |c: &[&str]| c.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let now = crate::rules::RulesConfig::default();
+        let r26 = crate::rules::RulesConfig { rules_version: crate::rules::PATTERN_LIMITS_SINCE - 1, ..now.clone() };
+        let with_traffic = codes(&["GEOFENCE_RESTRICTED", "SEP_TRAFFIC_NONCOOP", "SEP_HUB_ZONE"]);
+        assert!(t.allows_codes(&with_traffic, &now) && !t.allows_codes(&with_traffic, &r26));
+        assert!(t.allows_codes(&codes(&["ENERGY_MARGIN_THIN", "SEP_TRAFFIC_UNKNOWN"]), &now));
+        assert!(!t.allows_codes(&codes(&["SEP_TRAFFIC_NONCOOP"]), &now), "traffic alone is automation's, never a turn-down");
+        assert!(!t.allows_codes(&codes(&["ENERGY_MARGIN_THIN", "WX_VISIBILITY_MARGINAL"]), &now), "a weather hold beside it is still the person's");
     }
 
     #[test]

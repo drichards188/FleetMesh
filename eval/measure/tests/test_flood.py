@@ -215,6 +215,12 @@ def test_the_codes_an_order_may_be_turned_down_for_follow_the_logs_rules():
     assert flood.turn_down_codes(both, listed, 23) and not flood.turn_down_codes(both, listed, 22)
     assert not flood.turn_down_codes(["SEP_HUB_ZONE"], listed, 23), "spacing alone is the person's"
     assert not flood.turn_down_codes(["GEOFENCE_RESTRICTED", "SEP_TRAFFIC_CONFLICT"], listed, 23)
+    # rules 27: other traffic and a stale picture ride along too (never alone)
+    assert flood.PATTERN_LIMITS_SINCE == policy_file._rules_const("PATTERN_LIMITS_SINCE")
+    waited = re.search(r"pub const WAITED_OUT: \[&str; \d+\] = \[([^\]]*)\]", rust)
+    assert waited and tuple(re.findall(r'"([A-Z_]+)"', waited.group(1))) == flood.WAITED_OUT, "the decide crate's"
+    assert flood.turn_down_codes(["GEOFENCE_RESTRICTED", "SEP_TRAFFIC_CONFLICT"], listed, 27)
+    assert not flood.turn_down_codes(["SEP_TRAFFIC_CONFLICT"], listed, 27)
 
 
 def test_compare_carries_the_flood_table(tmp_path):

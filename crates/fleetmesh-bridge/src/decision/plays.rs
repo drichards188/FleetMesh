@@ -31,7 +31,11 @@ pub struct PlayAsk {
     #[serde(default)]
     pub for_s: Option<u32>,
     /// `"wind"`: it lifts itself once the gust at the hub has stayed under the soft limit of the
-    /// platforms based there for five minutes
+    /// platforms based there for five minutes; from rules 25 `"conditions"`: once the weather there
+    /// is back within their hard limits; from rules 27 `"codes"`: once none of `codes` (the
+    /// pattern's marginal-condition codes) would hold a departure from it, as the checks read the
+    /// weather, for five minutes (a ground stop's codes are for its lift only: it holds every
+    /// departure)
     #[serde(default)]
     pub lift: Option<String>,
     /// Rules 9: a ground stop that brings the hub's drones in the air home as well; rules 25: a
@@ -95,15 +99,28 @@ impl Decision {
             None => None,
             Some("wind") => {
                 let soft = self.hub_gust_limit(&ask.hub).ok_or_else(|| DecisionError::new(422, format!("{}: no gust limit to lift by (no wind sample, or no platform based there has one)", ask.hub)))?;
-                Some(PlayLift { hub: ask.hub.clone(), below_mps: soft, since_ms: None, conditions: false })
+                Some(PlayLift { hub: ask.hub.clone(), below_mps: soft, since_ms: None, conditions: false, codes: Vec::new() })
             }
             // rules 25: once the weather at the hub is back within its platforms' hard limits
             // (visibility, wind, gusts, rain) for a while
             Some("conditions" | "visibility") if self.rules.at_least(fleetmesh_decide::FAULT_DECISIONS_SINCE) => {
-                Some(PlayLift { hub: ask.hub.clone(), below_mps: 0.0, since_ms: None, conditions: true })
+                Some(PlayLift { hub: ask.hub.clone(), below_mps: 0.0, since_ms: None, conditions: true, codes: Vec::new() })
             }
-            Some(other) => return Err(DecisionError::new(422, format!("lift {other:?}: the end conditions are \"wind\" and, from rules 25, \"conditions\""))),
+            // rules 27: once the pattern's own codes clear at the hub (each condition back inside
+            // its soft limit), so a ground stop for fog is not lifted by the wind
+            Some("codes") if self.rules.pattern_limits() => {
+                if ask.codes.is_empty() {
+                    return Err(DecisionError::new(422, "lift \"codes\" needs the codes it lifts on (`codes`)"));
+                }
+                if let Some(c) = ask.codes.iter().find(|c| !super::controls::LIFT_CODES.contains(&c.as_str())) {
+                    return Err(DecisionError::new(422, format!("lift \"codes\": {c} is not a condition read at a hub ({:?})", super::controls::LIFT_CODES)));
+                }
+                Some(PlayLift { hub: ask.hub.clone(), below_mps: 0.0, since_ms: None, conditions: false, codes: ask.codes.clone() })
+            }
+            Some(other) => return Err(DecisionError::new(422, format!("lift {other:?}: the end conditions are \"wind\", from rules 25 \"conditions\", from rules 27 \"codes\""))),
         };
+        // a ground stop holds every departure: the codes it was asked with are its lift's alone
+        let codes = if ask.kind == PlayKind::GroundStop && lift.as_ref().is_some_and(|l| !l.codes.is_empty()) { Vec::new() } else { ask.codes };
         // rules 25: a stand-down's vehicles, named from the fleet file by its scope
         let mut uids: Vec<fleetmesh_decide::Uid> = Vec::new();
         let mut scope_words = None;
@@ -131,12 +148,14 @@ impl Decision {
             let req = PlayRequest {
                 kind: ask.kind,
                 hub: ask.hub.clone(),
-                codes: ask.codes,
+                codes,
                 limits: ask.limits,
                 except_priority: ask.except_priority,
                 for_s: ask.for_s.unwrap_or(max_s),
                 lifts: lift.as_ref().map(|l| {
-                    if l.conditions {
+                    if !l.codes.is_empty() {
+                        format!("{} inside the soft limits, as the checks read the weather, for {} min", l.codes.join(", "), PLAY_CLEAR_S / 60)
+                    } else if l.conditions {
                         format!("the weather at the hub back within its limits for {} min", super::controls::VIS_CLEAR_S / 60)
                     } else {
                         format!("gusts at the hub under {:.1} m/s for {} min", l.below_mps, PLAY_CLEAR_S / 60)
@@ -189,7 +208,9 @@ impl Decision {
                 }
                 if let Some(l) = rt.play_lifts.get(&p.id) {
                     let clear_s = l.since_ms.map_or(0, |s| (now.0 - s).max(0) / 1000);
-                    v["lift"] = if l.conditions {
+                    v["lift"] = if !l.codes.is_empty() {
+                        json!({ "codes": l.codes, "clear_s": clear_s, "needs_s": PLAY_CLEAR_S })
+                    } else if l.conditions {
                         json!({ "conditions": true, "clear_s": clear_s, "needs_s": super::controls::VIS_CLEAR_S })
                     } else {
                         json!({ "below_mps": l.below_mps, "clear_s": clear_s, "needs_s": PLAY_CLEAR_S })
@@ -220,6 +241,23 @@ impl Decision {
         let now = self.clock.now();
         for (id, l) in lifts {
             let Some(h) = self.places.hubs.get(&l.hub) else { continue };
+            // rules 27: a lift by the pattern's own codes, as the checks read them for the hub
+            if !l.codes.is_empty() {
+                let clear = self.hub_marginal_weather(&l.hub, &l.codes).is_none();
+                let since = clear.then(|| l.since_ms.unwrap_or(now.0));
+                if since.is_some_and(|s| now.0 - s >= PLAY_CLEAR_S * 1000) {
+                    let why = format!("{} cleared for {}: inside the soft limits, as the checks read the weather, for {} min", l.codes.join(", "), self.hub_name(&l.hub), PLAY_CLEAR_S / 60);
+                    match self.lock().engine.end_play(id, &why, None) {
+                        Ok(()) => {
+                            self.rt().play_lifts.remove(&id);
+                        }
+                        Err(e) => eprintln!("decision: play {id}: {e}"),
+                    }
+                } else if let Some(x) = self.rt().play_lifts.get_mut(&id) {
+                    x.since_ms = since;
+                }
+                continue;
+            }
             // rules 25: a lift by the conditions at the hub (visibility, wind, gusts, rain)
             if l.conditions {
                 let clear = self.hub_hard_weather(&l.hub).is_none();
@@ -296,7 +334,9 @@ impl Decision {
         }
         let mut rec = json!({ "incident": incident, "hub": hub, "kind": kind, "limits": limits, "why": why, "by": by.as_str(), "t": self.clock.now().0 as f64 / 1000.0 });
         if let Value::Object(x) = extra {
-            for k in ["area", "scope", "to", "recall", "lift"] {
+            // what the person's adoption would ask for besides (a limits play's codes, a stop's
+            // length): advice on the card, deciding nothing
+            for k in ["area", "scope", "to", "recall", "lift", "codes", "for_s"] {
                 if let Some(v) = x.get(k) {
                     rec[k] = v.clone();
                 }

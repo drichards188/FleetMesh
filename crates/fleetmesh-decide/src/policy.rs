@@ -446,6 +446,13 @@ impl Policy {
         if !self.rules.at_least(crate::rules::PLAYS_SINCE) {
             self.plays = None;
         }
+        // rules 27: whether marginal visibility is answered as a group, a key older rules never
+        // had (their plays answered what `codes` listed)
+        if !self.rules.at_least(crate::rules::PATTERN_LIMITS_SINCE)
+            && let Some(p) = self.plays.as_mut()
+        {
+            p.visibility_as_group = None;
+        }
         // rules 25: the console's settings, which older rules never had
         if !self.rules.at_least(crate::rules::FAULT_DECISIONS_SINCE) {
             self.console = None;

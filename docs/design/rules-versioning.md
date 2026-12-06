@@ -205,6 +205,22 @@ controls kept for one alert, and the bridge's own draws (its demand, a zone's bu
 by whole words (the old key could give two names one stream, so a rules 26 run's demand differs
 from a rules 25 run's on one seed). All of it is the bridge's and logged by value: no marker, and a
 rules 26 log replays clean under its own header and under rules 25's.
+
+Rules 27 (`PATTERN_LIMITS_SINCE`, 2026-12-06, disruptions.md section 8) lets a person answer a
+pattern of marginal conditions with one decision that holds. The engine's part: the watch
+officer may turn down an order held for its turn-down codes with other traffic or a stale picture
+beside them (`officer.rs` `WAITED_OUT`; replay checks the verdict under the log's rules), and a
+limits play may name `WX_VISIBILITY_MARGINAL` while the policy's `[plays] visibility_as_group` is
+on (policy schema 11: the key is dropped from the logged policy under older rules and found by
+its marker, `policy.plays.visibility_as_group`, under an older header). The bridge's part,
+logged by value: an adopted limits play also sends the pattern's orders already waiting (each
+withdrawn for the play, not as a try, and proposed again under it), the dispatcher waits out other
+traffic and our own spacing beside a play's codes before the play sends the order, a play may lift
+by the pattern's own codes (`lift = "codes"`: each condition back inside its soft limit, as the
+weather rule reads it, for five minutes; a ground stop's codes are its lift's alone), and the
+alert kinds that grouped
+with nothing have a family (`pack_suspect` by its pack batch, two a pattern; `spoof_suspected`,
+`hold_energy`, `may_be_running`, `landed_away`, `aground`), a view that decides nothing.
 Replay
 flags a log whose version is older than a
 marker it contains (an event that

@@ -390,7 +390,7 @@ impl Decision {
     /// The engine proposal for an agent's request: a collect or cover through
     /// [`space::proposal`] (no vehicles), else a vehicle task, refused before any intent
     /// exists when the task layer couldn't take it (as [`Decision::submit`] does).
-    fn agent_proposal(&self, req: &IntentRequest) -> Result<Proposal, DecisionError> {
+    pub(super) fn agent_proposal(&self, req: &IntentRequest) -> Result<Proposal, DecisionError> {
         matches!(req.task.as_str(), "collect" | "cover");
         if req.task == "identify" {
             self.check_vehicles(&req.uids)?;

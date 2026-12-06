@@ -1,6 +1,6 @@
 # FleetMesh DRAFT policy. First-draft values for a delivery fleet, not tuned and not reviewed by
 # the maintainer. Read by crates/fleetmesh-decide; the whole file is logged at the
-# start of every run and replay decides with that copy. Policy schema 6, rules version 12.
+# start of every run and replay decides with that copy. Policy schema 11, rules version 27.
 #
 # Routing follows docs/design/delivery-orders.md section 9: the nine delivery kinds (pickup,
 # deliver, hold, reroute, return_to_hub, land_now, abort, swap_battery, confirm_drop_zone). The
@@ -59,9 +59,26 @@
 # sends an agent's departure from its hub to a person. Soft-band codes only (DZ_GUST_AT_ZONE is a
 # hold from 8 m/s at the zone and a refusal over 10: a play never sends what a check refuses), and
 # a play lasts an hour at most.
+#
+# 2026-12-06 (docs/design/disruptions.md section 8): every marginal condition of the [risk] codes
+# that bears on a whole hub's departures, so a pattern of them is answered by one limits decision:
+# the wind, the gust, the gust at a drop zone, visibility, rain and a boat's current. Not
+# TIDE_SHALLOW or WX_FLOOD_RISK (a boat's keel over one shoal, a car's way through one flooded
+# street: each is one route's, which no trip, mass or battery limit bounds) nor
+# NAV_DEGRADED_ACCURACY (one vehicle's own fix, judged vehicle by vehicle). From rules 27 a limits
+# play also answers the orders of its pattern already waiting, and orders held beside its codes for
+# what automation waits out (other traffic, the hub's sequencing) wait that out and then go under it.
+#
+# visibility_as_group (rules 27, policy schema 11): whether a person may release marginal-visibility
+# holds (WX_VISIBILITY_MARGINAL: over the 14 CFR 107.51 hard limit of 3 statute miles, under the
+# 5-mile soft limit below) as a group with one limits play. On; whether it should be, and the
+# visibility limits themselves, are a pending decision of the maintainer's. Off, each such hold is
+# decided on its own.
 [plays]
-codes = ["WX_GUST_LIMIT_MARGINAL", "WX_WIND_LIMIT_MARGINAL", "DZ_GUST_AT_ZONE"]
+codes = ["WX_GUST_LIMIT_MARGINAL", "WX_WIND_LIMIT_MARGINAL", "DZ_GUST_AT_ZONE", "WX_VISIBILITY_MARGINAL", "WX_PRECIP_MARGINAL",
+         "WX_CURRENT_MARGINAL"]
 max_s = 3600
+visibility_as_group = true
 
 # Rules 25 (policy schema 10): what the console shows, and how long a scripted operator takes per
 # item (evaluation arms only, eval/headless/arms.py; a person's own time is theirs). The stake
@@ -129,20 +146,39 @@ severity = []
 # what the officer may settle without the person; anything else it may only pass on. The notices
 # (2026-12-02): what automation or a vehicle is already doing, which ask the person nothing (a lost
 # link its failsafe answers, a vehicle not moving or off its task, traffic automation keeps clear
-# of); a vehicle silent five minutes raises silent_long, which goes straight to the person
+# of); a vehicle silent five minutes raises silent_long, which goes straight to the person.
+# 2026-12-06 (docs/design/disruptions.md section 8, the audit of every alert kind):
+# - nav_monitor added: the navigation monitor's safe order (a hold, a landing) is decided as any
+#   order is, and one that waits for the person (a landing away from a hub) reaches them as its own
+#   card, bypassing the officer; a landing away is raised again as landed_away. The alert asks nothing.
+# - hold_energy added: automation has already put the aircraft first into its hub and diverts it
+#   to another hub if it would not last its turn; nothing waits on the person.
+# - return_failed removed: automation has stopped trying to bring the vehicle home, and where it
+#   goes now is the person's (it is one of the bridge's decision alerts, alerts.rs DECISION_KINDS).
+# Kept for the person (passed on with the officer's advice): may_be_running, spoof_suspected,
+# aground, nav_wait, traffic_picture_degraded, traffic_broadcast_disagrees, path_crosses_land and
+# the decision alerts (restriction_ahead, landed_away, hub_weather, pack_suspect).
 [officer.handle]
-alerts = ["drop_not_clear", "delivery_failed", "return_failed", "parcel_no_vehicle", "zone_not_approved", "fleet_conflict", "return_held", "traffic_conflict",
-          "lost_link", "not_moving", "left_task", "task_failed", "ack_timeout", "traffic_noncooperative_near"]
+alerts = ["drop_not_clear", "delivery_failed", "parcel_no_vehicle", "zone_not_approved", "fleet_conflict", "return_held", "traffic_conflict",
+          "lost_link", "not_moving", "left_task", "task_failed", "ack_timeout", "traffic_noncooperative_near", "nav_monitor", "hold_energy"]
 # the dispatcher's held pickups and deliveries it may turn down, when every holding code is one of
 # these, or from rules 23 our own spacing beside one of them (SEP_HUB_ZONE, SEP_MARGINAL,
 # SEP_ROUTE_CONFLICT: TURN_DOWN_SPACING_SINCE, which automation keeps whatever the order; never
-# alone): the dispatcher withdraws its own order and offers the parcel again after the scenario's
-# retry_after_s, the turn-down counting as a try, as a person's rejection does; never a safety
-# order. GEOFENCE_RESTRICTED (2026-12-05): a route into an active restriction, which not flying
-# answers; the careful person rejects every one, and in harbour-city the AI officer escalated each
-# with "Don't send" (about 4 single cards a run-hour at one site; at four sites 28 an hour were held
-# for it, 11 for nothing else)
-turn_down = { kinds = ["deliver", "pickup"], codes = ["ENERGY_MARGIN_THIN", "PAYLOAD_NEAR_MAX", "WX_GUST_LIMIT_MARGINAL", "GEOFENCE_RESTRICTED"] }
+# alone), and from rules 27 other traffic or a stale picture beside one of them too
+# (PATTERN_LIMITS_SINCE: not flying is never made riskier by other traffic): the dispatcher
+# withdraws its own order and offers the parcel again after the scenario's retry_after_s, the
+# turn-down counting as a try, as a person's rejection does; never a safety order.
+# GEOFENCE_RESTRICTED (2026-12-05): a route into an active restriction, which not flying answers; the
+# careful person rejects every one. 2026-12-06: SEP_TRAFFIC_UNKNOWN (held this long, after the
+# dispatcher has waited it out for hold_retry_max_s: another of ours within 5 km of the route whose
+# position is minutes old, or no fresh traffic picture: not flown blind) and TIDE_DOCK_LEVEL (the
+# water within 0.3 m of the dock's deck or over it at the boat's arrival: the parcel waits for the
+# tide to fall) added;
+# WX_GUST_LIMIT_MARGINAL removed: a marginal-weather hold is the person's call of risk against
+# service, answered for a pattern by a limits play, and the risk matrix itself sends a cargo-only
+# one nobody answers (ask_go), so an officer turning it down would be more cautious than the
+# person's own default.
+turn_down = { kinds = ["deliver", "pickup"], codes = ["ENERGY_MARGIN_THIN", "PAYLOAD_NEAR_MAX", "GEOFENCE_RESTRICTED", "SEP_TRAFFIC_UNKNOWN", "TIDE_DOCK_LEVEL"] }
 
 [approval]
 expire_s = 120                              # a pending approval waits this long, then expires

@@ -302,7 +302,10 @@ pub struct RecommendPlayParams {
     /// `divert` (a hub's parcels and vehicles go to another hub or to ground couriers).
     pub kind: String,
     /// With `closure`, `stand_down` or `divert`: what the alert's control names (its `body`:
-    /// `area`, `scope`, `to`, `recall`, `lift`), so the person adopts what you read.
+    /// `area`, `scope`, `to`, `recall`, `lift`), so the person adopts what you read. With `limits`:
+    /// `codes`, the held codes it answers (among the policy's `[plays] codes`); with a
+    /// `ground_stop`: `lift` (`codes` with the pattern's weather `codes`: it ends when they clear at
+    /// the hub; or `wind`, `conditions`) or `for_s`, and `recall`.
     #[serde(default)]
     pub control: Option<Value>,
     /// With `limits`: the longest trip in metres (max_trip_m), the heaviest parcel in kg
@@ -622,7 +625,8 @@ pub fn tools() -> Vec<Tool> {
         tool::<RecommendPlayParams>(
             "recommend_play",
             "Recommend a play to the person for an incident (get_inbox: incidents, the items of one \
-             cause at one hub): ground_stop, or limits with the limits; or, for one alert's card \
+             cause at one hub): ground_stop, or limits with the limits and (in `control`) the \
+             codes it answers; or, for one alert's card \
              (incident `alert:<id>`), one of the controls it offers (closure, stand_down, divert, \
              with its body as `control`). Your recommendation leads the card; only the person \
              adopts a play, and you adopt none. An urgent parcel and an item of another cause stay \

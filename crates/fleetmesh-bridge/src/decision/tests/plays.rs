@@ -156,6 +156,25 @@ async fn a_play_is_refused_for_an_unknown_hub_or_outside_the_policy() {
     r.replays();
 }
 
+/// Rules 27: a ground stop for a pattern lifts by the pattern's own codes (`lift: "codes"`), not
+/// by the wind: the codes are its lift's (the engine's ground stop takes none), shown with the
+/// play, and only conditions read at a hub may be named.
+#[tokio::test(start_paused = true)]
+async fn a_ground_stop_for_a_pattern_lifts_by_its_own_codes_from_rules_27() {
+    let r = rig();
+    let fog = vec!["WX_VISIBILITY_MARGINAL".to_string()];
+    let ask = PlayAsk { lift: Some("codes".into()), codes: fog.clone(), ..ground_stop("hub-presidio") };
+    assert!(r.d.adopt_play(&op1(), PlayAsk { codes: vec![], ..ask.clone() }).is_err(), "a codes lift names its codes");
+    assert!(r.d.adopt_play(&op1(), PlayAsk { codes: vec!["TIDE_SHALLOW".into()], ..ask.clone() }).is_err(), "not read at a hub");
+    let play = r.d.adopt_play(&op1(), ask).expect("adopted");
+    assert_eq!(play["kind"], "ground_stop");
+    assert!(play.get("codes").is_none_or(|c| c.as_array().is_some_and(Vec::is_empty)), "the engine's ground stop holds every departure: {play}");
+    assert!(play["lifts"].as_str().is_some_and(|l| l.contains("WX_VISIBILITY_MARGINAL")), "{play}");
+    let shown = r.d.plays_json()["plays"][0]["lift"].clone();
+    assert_eq!(shown["codes"], json!(fog), "{shown}");
+    r.replays();
+}
+
 #[tokio::test(start_paused = true)]
 async fn the_officer_writes_the_situation_summary_and_no_one_else_does() {
     let r = rig();
