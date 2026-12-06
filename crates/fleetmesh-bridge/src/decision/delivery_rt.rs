@@ -2513,6 +2513,24 @@ impl Decision {
         self.propose_deliver(&DUid::new(uid), parcel, now).await;
     }
 
+    /// The tests' job for `uid` as one that has waited since `since_ms` for `code` (the hub's
+    /// sequencing, say), before its drop zone's look.
+    #[cfg(test)]
+    pub(super) fn test_job_waited(&self, uid: &str, since_ms: i64, code: &str) {
+        if let Some(j) = self.rt().jobs.get_mut(&DUid::new(uid)) {
+            j.waiting_since_ms = Some(since_ms);
+            j.waiting_on = vec![code.to_string()];
+        }
+    }
+
+    /// The tests' job for `uid`: since when its drop zone has not looked clear before departure
+    /// (rules 28), and the `depart_wait_s` the look waits.
+    #[cfg(test)]
+    pub(super) fn test_look_since(&self, uid: &str) -> (Option<i64>, f64) {
+        let since = self.rt().jobs.get(&DUid::new(uid)).and_then(|j| j.look_since_ms);
+        (since, self.auto().depart_wait_s)
+    }
+
     /// The tests' job for `uid`: its stage's name and whether an order is out for it.
     #[cfg(test)]
     pub(super) fn test_job_state(&self, uid: &str) -> Option<(String, bool)> {

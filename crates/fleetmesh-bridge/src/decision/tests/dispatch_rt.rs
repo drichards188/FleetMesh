@@ -242,3 +242,80 @@ async fn a_parcel_the_last_plan_could_not_place_yields_its_zones_turn() {
     assert_eq!(offered, vec!["p-a".to_string(), "p-b".to_string()]);
     assert!(fleetmesh_decide::RulesConfig::default().at_least(fleetmesh_decide::ZONE_TURN_YIELD_SINCE));
 }
+
+/// Rules 28 (`DEPART_LOOK_TIMER_SINCE`): a loaded vehicle on its stand whose drop zone does not
+/// look clear waits up to `depart_wait_s` from its own first look that is not clear, and a clear
+/// look ends that wait. Under rules 27 the wait was timed from the job's wait of any kind, so one
+/// that had waited for the hub's sequencing found the look's time spent at its first look and kept
+/// its parcel at once.
+#[tokio::test(start_paused = true)]
+async fn from_rules_28_the_look_before_departure_is_timed_from_its_own_first_look() {
+    use fleetmesh_decide::delivery::{DzObservation, ObservedState};
+    let see = |r: &Rig, state: ObservedState| {
+        let t = fleetmesh_decide::Clock::now(&r.clock);
+        let count = if state == ObservedState::Clear { 0 } else { 2 };
+        r.d.feed().observations.insert("dz-harbour-17".into(), DzObservation { t, state, count });
+    };
+    let kept = |r: &Rig| delivery_events(r, "look").iter().filter(|e| e["data"]["kept"] == true).count();
+    for version in [fleetmesh_decide::DEPART_LOOK_TIMER_SINCE - 1, fleetmesh_decide::DEPART_LOOK_TIMER_SINCE] {
+        let mut p = Policy::load(&root().join("sim/policy.toml")).expect("policy");
+        p.rules.rules_version = version;
+        let r = rig_with(p);
+        r.vehicle(7, Firmware::Copter, "delivery_drone", HUB);
+        sleep(Duration::from_millis(500)).await;
+        r.d.test_parcel("p-1", "hub-presidio", "dz-harbour-17", 1.0, 1);
+        r.d.test_loaded("7", "p-1");
+        // it waited 200 s on its stand for the hub's sequencing before its first look
+        let t0 = fleetmesh_decide::Clock::now(&r.clock).0;
+        r.d.test_job_waited("7", t0 - 200_000, "SEP_HUB_ZONE");
+        let (_, wait_s) = r.d.test_look_since("7");
+        assert!(wait_s > 0.0 && wait_s < 200.0, "the test needs a look wait under the 200 s waited ({wait_s})");
+        see(&r, ObservedState::Occupied);
+        r.d.test_propose_deliver("7", "p-1").await;
+        if version < fleetmesh_decide::DEPART_LOOK_TIMER_SINCE {
+            // rules 27: the 200 s waited for the sequencing counted as the look's: kept at once
+            assert_eq!(kept(&r), 1, "rules {version}: kept at its first look");
+            assert_eq!(r.d.test_parcel_view("p-1").expect("p-1").0, "ready", "back at its hub");
+            assert_eq!(r.d.test_look_since("7").0, None);
+        } else {
+            // rules 28: its own first look starts the wait
+            assert_eq!(kept(&r), 0, "rules {version}: it waits and looks again");
+            assert_eq!(r.d.test_look_since("7").0, Some(t0), "timed from this first look");
+            // half the wait later, still not clear: still waiting, the timer unchanged
+            sleep(Duration::from_millis((wait_s / 2.0 * 1000.0) as u64)).await;
+            r.clock.advance_ms((wait_s / 2.0 * 1000.0) as i64);
+            see(&r, ObservedState::Occupied);
+            r.d.test_propose_deliver("7", "p-1").await;
+            assert_eq!(kept(&r), 0);
+            assert_eq!(r.d.test_look_since("7").0, Some(t0));
+            // 1 s short of depart_wait_s from its own first look: still waiting; at it: kept
+            sleep(Duration::from_millis(((wait_s / 2.0 - 1.0) * 1000.0) as u64)).await;
+            r.clock.advance_ms(((wait_s / 2.0 - 1.0) * 1000.0) as i64);
+            see(&r, ObservedState::Occupied);
+            r.d.test_propose_deliver("7", "p-1").await;
+            assert_eq!(kept(&r), 0, "1 s short of depart_wait_s from its own look");
+            sleep(Duration::from_millis(1_000)).await;
+            r.clock.advance_ms(1_000);
+            see(&r, ObservedState::Occupied);
+            r.d.test_propose_deliver("7", "p-1").await;
+            assert_eq!(kept(&r), 1, "kept depart_wait_s after its own first look");
+            assert_eq!(r.d.test_parcel_view("p-1").expect("p-1").0, "ready", "back at its hub");
+            // another loaded vehicle: a look that is not clear starts its wait, a clear one ends it
+            r.vehicle(8, Firmware::Copter, "delivery_drone", HUB);
+            sleep(Duration::from_millis(500)).await;
+            r.d.test_parcel("p-2", "hub-presidio", "dz-harbour-17", 1.0, 1);
+            r.d.test_loaded("8", "p-2");
+            see(&r, ObservedState::Occupied);
+            r.d.test_propose_deliver("8", "p-2").await;
+            assert!(r.d.test_look_since("8").0.is_some());
+            sleep(Duration::from_millis(10_000)).await;
+            r.clock.advance_ms(10_000);
+            see(&r, ObservedState::Clear);
+            r.d.test_propose_deliver("8", "p-2").await;
+            assert_eq!(r.d.test_look_since("8").0, None, "a clear look ends the look's wait");
+        }
+        let opts = replay::ReplayOptions { rules: replay::RulesAccepted::AtLeast(version), ..replay::ReplayOptions::default() };
+        let report = replay::replay_str_with(&r.log.text(), &opts).expect("log parses");
+        assert!(report.ok(), "rules {version}: replay mismatches: {:?}", report.mismatches);
+    }
+}
