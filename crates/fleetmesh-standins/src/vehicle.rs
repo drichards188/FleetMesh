@@ -91,6 +91,9 @@ pub struct Vehicle {
     /// the lot weak (`pack_batch`): a swap fits another pack of the same lot (2026-12-06; until
     /// then a swap made the weakness vanish)
     pub lot_health: Option<f64>,
+    /// Rules 29: its pack on a charger where it stands (the bridge's word, MAV_CMD_USER_2): the
+    /// seconds a flat pack takes to charge full; None: not charging
+    pub charging_s: Option<f64>,
     /// The disruptions that live in it (hazard.rs): its draws from the scenario's seed, the faults
     /// placed on it, the obstacles it can strike; None: nothing can.
     pub hazards: Option<Box<crate::hazard::VehicleHazards>>,
@@ -245,6 +248,7 @@ impl Vehicle {
             yaw_rate: 0.0,
             crashed: false,
             lot_health: None,
+            charging_s: None,
             hazards: None,
             down_pending: None,
             forced: None,
@@ -613,6 +617,16 @@ impl Vehicle {
             Some(true) => 1900,
             Some(false) => 1100,
         }
+    }
+
+    /// Rules 29: the bridge's word that the pack is on a charger where it stands (MAV_CMD_USER_2,
+    /// `full_s` the seconds a flat pack takes); refused in the air or armed. Whether it took it.
+    pub fn charge_in_place(&mut self, full_s: f64) -> bool {
+        if self.st.armed || self.airborne() || full_s <= 0.0 {
+            return false;
+        }
+        self.charging_s = Some(full_s);
+        true
     }
 
     /// MAV_CMD_BATTERY_RESET: the pack is replaced (a hub's swap): full again, of the health of its
@@ -1044,6 +1058,21 @@ impl Vehicle {
     }
 
     fn drain_battery(&mut self, dt: f64) {
+        // rules 29: on a charger where it stands it charges, full in `charging_s` from flat, until
+        // full or armed (the charger comes off)
+        if let Some(full_s) = self.charging_s {
+            if self.st.armed || self.airborne() || full_s <= 0.0 {
+                self.charging_s = None;
+            } else {
+                let cap = self.capacity_mah();
+                self.battery.current_a = 0.0;
+                self.battery.consumed_mah = (self.battery.consumed_mah - cap / full_s * dt).max(0.0);
+                if self.battery.consumed_mah <= 0.0 {
+                    self.charging_s = None;
+                }
+                return;
+            }
+        }
         let load = battery::load(self.firmware, &self.cfg.spec, &self.st, self.airborne());
         let load = if self.flat() { 0.0 } else { load };
         let cap = self.capacity_mah();

@@ -110,3 +110,23 @@ async fn a_vehicle_its_battery_failsafe_brought_home_gets_a_fresh_pack() {
     assert_eq!(r.d.test_job_and_pack("8"), (false, true), "home on its failsafe: the return is over and it wants a pack");
     assert!(delivery_events(&r, "vehicle").iter().any(|e| e["data"]["failsafe"] == "battery"));
 }
+
+/// Rules 29 (`CHARGE_REACHES_VEHICLE_SINCE`): a pack charged where it stands is told its charger is
+/// on (the stand-ins' side: contract.rs); under rules 28 the bridge waited the charge's time and
+/// told the vehicle nothing. Both replay.
+#[tokio::test(start_paused = true)]
+async fn from_rules_29_a_pack_charged_in_place_is_told_its_charger_is_on() {
+    for version in [fleetmesh_decide::CHARGE_REACHES_VEHICLE_SINCE - 1, fleetmesh_decide::CHARGE_REACHES_VEHICLE_SINCE] {
+        let r = super::lost_link::rig_rules(version);
+        r.vehicle(7, Firmware::Copter, "delivery_drone", HUB);
+        sleep(Duration::from_millis(500)).await;
+        r.d.charge_in_place(&fleetmesh_decide::Uid::new("7"), "hub-presidio", r.d.clock.now());
+        let hub = delivery_events(&r, "hub");
+        let said = hub.iter().find(|e| e["data"]["charge_in_place"] == true).expect("the charge in place is said");
+        let on = version >= fleetmesh_decide::CHARGE_REACHES_VEHICLE_SINCE;
+        assert_eq!(said["data"]["charger_on"], on, "rules {version}: {said}");
+        let opts = replay::ReplayOptions { rules: replay::RulesAccepted::AtLeast(version), ..replay::ReplayOptions::default() };
+        let report = replay::replay_str_with(&r.log.text(), &opts).expect("log parses");
+        assert!(report.ok(), "rules {version}: replay mismatches: {:?}", report.mismatches);
+    }
+}

@@ -1006,6 +1006,17 @@ pub const TURN_DOWN_AS_REJECTION_SINCE: u32 = 29;
 /// (not a try); one whose delivery is under way finishes it unless the play recalls. The bridge's.
 pub const STAND_DOWN_UNLOADS_SINCE: u32 = 29;
 
+/// Rules 29: a pack charged where it stands is charged. Under rules 28 the bridge said "a hub with
+/// no charged pack in stock charges a waiting vehicle's own pack where it stands" and waited the
+/// charge's time, but told the vehicle nothing, so the stand-in drew its idle load all the while:
+/// on harbour-city seed 21 (careful, fake officer) DRONE 18 at Marina Green at 3,990 s, its pack at
+/// 6% and "ready in about 38 min", ran flat on the ground at 5,750 s, before the charge was done.
+/// From rules 29 the bridge tells the vehicle its charger is on (MAV_CMD_USER_2, param1 the
+/// seconds a flat pack takes, `[rules.delivery.hub] charge_s`); the stand-in, disarmed on the
+/// ground, charges at that rate instead of drawing its idle load until full or armed. The
+/// bridge's (its word) and the stand-ins' (the charge).
+pub const CHARGE_REACHES_VEHICLE_SINCE: u32 = 29;
+
 /// Rules 28: how far from the order's points a visibility sample still counts, m: the weather
 /// grid's spacing (sim/scenarios' `[terrain]`, about a kilometre), so the cell an order crosses is
 /// read and no other.
@@ -1390,6 +1401,12 @@ impl RulesConfig {
     /// ([`STAND_DOWN_UNLOADS_SINCE`]).
     pub fn stand_down_unloads(&self) -> bool {
         self.at_least(STAND_DOWN_UNLOADS_SINCE)
+    }
+
+    /// Rules 29: whether the bridge tells a vehicle whose pack it charges in place that its
+    /// charger is on ([`CHARGE_REACHES_VEHICLE_SINCE`]).
+    pub fn charge_reaches_vehicle(&self) -> bool {
+        self.at_least(CHARGE_REACHES_VEHICLE_SINCE)
     }
 }
 

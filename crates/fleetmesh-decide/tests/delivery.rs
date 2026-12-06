@@ -2955,6 +2955,9 @@ mod plays {
         // STAND_DOWN_UNLOADS_SINCE is the bridge's: a stood-down vehicle leaves its parcel at its hub
         assert!(RulesConfig::default().stand_down_unloads());
         assert!(!RulesConfig { rules_version: fleetmesh_decide::STAND_DOWN_UNLOADS_SINCE - 1, ..RulesConfig::default() }.stand_down_unloads());
+        // CHARGE_REACHES_VEHICLE_SINCE is the bridge's: a pack charged in place is told its charger is on
+        assert!(RulesConfig::default().charge_reaches_vehicle());
+        assert!(!RulesConfig { rules_version: fleetmesh_decide::CHARGE_REACHES_VEHICLE_SINCE - 1, ..RulesConfig::default() }.charge_reaches_vehicle());
     }
 
     /// Rules 28 (SILENT_SIGNALS_SINCE): the bridge's signals for what went silent; the policy logs

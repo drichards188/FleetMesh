@@ -347,7 +347,16 @@ impl Decision {
             return;
         }
         let battery = self.battery_now(uid).unwrap_or(0.0);
-        let charge_s = f64::from(self.rules.delivery_rules().hub.charge_s) * (1.0 - battery / 100.0).clamp(0.05, 1.0);
+        let flat_s = f64::from(self.rules.delivery_rules().hub.charge_s);
+        let charge_s = flat_s * (1.0 - battery / 100.0).clamp(0.05, 1.0);
+        // rules 29: the vehicle is told its charger is on (MAV_CMD_USER_2, param1 the seconds a flat
+        // pack takes), so its pack charges rather than drawing its idle load the while; under rules
+        // 28 nothing reached it and a pack near flat could run out on the stand before it was done
+        let told = self.rules.charge_reaches_vehicle()
+            && bridge_uid(uid)
+                .and_then(|b| self.world.vehicles().into_iter().find(|c| c.uid == b))
+                .map(|cell| cell.send(&crate::mav::command_long(cell.sysid, crate::mav::apm::MavCmd::MAV_CMD_USER_2, 0, [flat_s as f32, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])))
+                .is_some();
         let ready = now.0 + (charge_s * 1000.0) as i64;
         {
             let mut rt = self.rt();
@@ -362,7 +371,7 @@ impl Decision {
             Some(uid),
             None,
             &format!("{} has no charged pack in stock: {}'s own pack ({battery:.0}%) is charged where it stands, ready in about {:.0} min", self.hub_name(hub), self.callsign_of(uid), charge_s / 60.0),
-            json!({ "hub": hub, "charge_in_place": true, "battery_pct": battery, "ready_in_s": charge_s.round() }),
+            json!({ "hub": hub, "charge_in_place": true, "battery_pct": battery, "ready_in_s": charge_s.round(), "charger_on": told }),
         );
     }
 

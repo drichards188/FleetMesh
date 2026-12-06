@@ -1010,3 +1010,14 @@ at a hub its parcel comes off there and is offered to another vehicle at once; i
 delivery not under way it comes home with it, as a recall; neither is a try. One whose delivery is
 under way finishes it unless the play recalls, as the bounded stand-down says ("those out finish
 their trip"); the plan already offered a stood-down vehicle no pickup.
+
+**A pack charged where it stands is charged** (`CHARGE_REACHES_VEHICLE_SINCE`). Rules 28 had a hub
+with no charged pack in stock charge a waiting vehicle's own pack where it stands, but only the
+bridge knew: it waited the charge's time and told the vehicle nothing, so the stand-in drew its
+idle load all the while. On harbour-city seed 21 (careful, with the fake officer) DRONE 18 at
+Marina Green, its pack at 6% at 3,990 s and "ready in about 38 min", ran flat on the ground at
+5,750 s, before the charge was done. Now the bridge tells the vehicle its charger is on, with its
+own message (MAV_CMD_USER_2, param1 the seconds a flat pack takes, `[rules.delivery.hub]
+charge_s`: no autopilot has such a command), and the stand-in, disarmed on the ground, charges at
+that rate instead of drawing its idle load, until full or armed. The swap onto its own pack that
+follows is unchanged.

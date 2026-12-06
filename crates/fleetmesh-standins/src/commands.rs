@@ -346,6 +346,11 @@ fn command(v: &mut Vehicle, from: (u8, u8), c: Cmd) {
                 if v.towed_in(now) { MavResult::MAV_RESULT_ACCEPTED } else { MavResult::MAV_RESULT_UNSUPPORTED }
             }
         }
+        // rules 29: the bridge's word that its pack is on a charger where it stands (param1: the
+        // seconds a flat pack takes); no autopilot has such a command
+        MAV_CMD_USER_2 => {
+            if v.charge_in_place(f64::from(c.p[0])) { MavResult::MAV_RESULT_ACCEPTED } else { MavResult::MAV_RESULT_DENIED }
+        }
         MAV_CMD_BATTERY_RESET => {
             v.reset_battery();
             MavResult::MAV_RESULT_ACCEPTED

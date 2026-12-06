@@ -287,6 +287,10 @@ pickup or delivery ends as a person's rejection does (the parcel stays at its hu
 back, the vehicle free at once, offered again after `retry_after_s`, a try); the bridge's. `STAND_DOWN_UNLOADS_SINCE`: a vehicle a
 person's stand-down names is proposed no delivery: on the ground at a hub its parcel comes off for
 another vehicle at once, in the air it comes home with it as a recall, neither a try; the bridge's.
+`CHARGE_REACHES_VEHICLE_SINCE`: a pack charged where it stands is told its charger is on
+(MAV_CMD_USER_2, param1 the seconds a flat pack takes), and the stand-in charges it at that rate
+until full or armed; the bridge's word (its delivery event's `charger_on`) and the stand-ins'
+charge.
 
 Replay
 flags a log whose version is older than a

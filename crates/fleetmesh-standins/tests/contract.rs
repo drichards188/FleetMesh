@@ -1300,3 +1300,27 @@ async fn rover_gcs_failsafe_takes_its_fs_action() {
     v.params.set("FS_ACTION", 2.0).expect("set");
     assert_eq!(lose_the_gcs(&mut v, "GUIDED"), ["GUIDED", "HOLD"]);
 }
+
+/// Rules 29: the bridge's word that a pack is on a charger where it stands (MAV_CMD_USER_2,
+/// param1 the seconds a flat pack takes): disarmed on the ground it charges at that rate instead of
+/// drawing its idle load, and stops when full; armed, the word is refused.
+#[tokio::test]
+async fn a_pack_on_a_charger_where_it_stands_charges_until_full() {
+    let (mut v, _sink) = offline(spec("copter"), 0.0).await;
+    assert!(!v.st.armed && !v.airborne(), "on the ground, disarmed");
+    v.battery.consumed_mah = v.capacity_mah() * 0.94;
+    let word = |s: f32| MavMessage::COMMAND_LONG(COMMAND_LONG_DATA { target_system: SYSID, target_component: 1, command: MavCmd::MAV_CMD_USER_2, param1: s, ..Default::default() });
+    // ten minutes without a charger: it draws its idle load
+    let before = battery_pct(&v);
+    step_until(&mut v, 600.0, |_| false);
+    assert!(battery_pct(&v) < before, "idle: {before:.2} % to {:.2} %", battery_pct(&v));
+    // on a charger that fills a flat pack in 2,400 s: 600 s more give a quarter of it
+    v.handle(&word(2400.0));
+    assert!(v.charging_s.is_some(), "it took the word");
+    let at = battery_pct(&v);
+    step_until(&mut v, 600.0, |_| false);
+    assert!((battery_pct(&v) - at - 25.0).abs() < 0.5, "{at:.2} % to {:.2} %", battery_pct(&v));
+    // and on to full, where the charger stops
+    step_until(&mut v, 2400.0, |v| v.charging_s.is_none());
+    assert!(v.charging_s.is_none() && battery_pct(&v) > 99.99, "{:.2} %", battery_pct(&v));
+}
