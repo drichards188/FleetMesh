@@ -1,0 +1,37 @@
+name = "wind-event-stakes"
+title = "Drone hub during a wind event, with a connection and a medical parcel due"
+tidewater = "golden-gate-weather"
+at = "2026-06-14T17:00:00Z"
+rate = 1
+duration_s = 1800
+seed = 22
+# wind-event's own files: the same fleet, weather, traffic and areas; only the dispatch file (its
+# parcels) differs
+fleet = "../wind-event/fleet.toml"
+dispatch = "dispatch.toml"
+events = "../wind-event/events.toml"
+traffic = "../wind-event/traffic.toml"
+areas = "../wind-event/areas"
+policy = "sim/policy.toml"
+order = 9
+brief = """
+wind-event with two commitments that fall due as the gusts ease, while a ground stop that waits for the wind to settle is still in force (docs/design/decision-stakes.md step 5).
+
+At 15 minutes stores for the 22-minute ferry are ready at the Crissy Field hub: a connection, worthless once the ferry has gone and $15 to rebook. At 17 minutes blood for a clinic 600 m away is ready, due at 23. Until about 19 minutes the gust at the drop zones is over their descent limit and nothing may fly there; after that a delivery may go, held for a person on the gust, and a ground stop lifts by itself only at about 22.5 minutes.
+
+Neither answer is free: keeping the fleet down misses the commitments; flying them takes a drone down through gusts the rules hold for a person. Each card says what waiting costs.
+"""
+
+[summary]
+headline = "A drone hub in a wind event with a connection and a medical parcel due while the gusts hold it"
+bullets = [
+  "0 to 14 min: as wind-event: ordinary traffic, then the gusts through the drop zones' and the drones' limits",
+  "15 min: stores for the 22-minute ferry are ready: a connection whose cut-off comes before a ground stop lifts by itself",
+  "17 min: blood for a clinic 600 m away is ready, due at 23 min",
+  "19 min: the gust at the zones falls under their descent limit: a delivery may go, held for a person",
+  "22 min: the ferry's cut-off; 22.5 min: a ground stop lifts by itself; 23 min: the clinic's cut-off",
+]
+
+[terrain]
+land_water = "sim/terrain/golden-gate.water.grid.gz"
+surface = "sim/terrain/golden-gate.grid.gz"
