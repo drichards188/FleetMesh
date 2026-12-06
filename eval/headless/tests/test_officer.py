@@ -616,7 +616,8 @@ def test_the_fake_officer_over_a_real_episode(tmp_path):
     repeated = sum(c.get("repeated", 0) for c in spend["verdicts"].values())
     assert repeated == spend["repeat_verdicts"] and own + repeated == len(verdicts)
     turns = lines(out / "model_calls.jsonl")
-    assert own == sum(1 for t in turns for c in t["calls"] if c["name"] == "triage_item" and not c["is_error"])
+    # (decision rules 31: a pattern's one call settles each of its items, `settled`)
+    assert own == sum(c.get("settled", 1) for t in turns for c in t["calls"] if c["name"] == "triage_item" and not c["is_error"])
     # each turn: get_inbox first_s + per_call_s after its wake, then a call every per_call_s (the
     # model officer's measured time, 2026-12-06); none past the run's end (its window and drain)
     ft = run["officer"]["fake_time"]

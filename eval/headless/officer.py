@@ -345,6 +345,16 @@ def fake_alert_advice(alert: dict, gusty: set[str] | frozenset[str] = frozenset(
     return plays, f"{r['line']} {ids}".strip() + " (fake officer)"
 
 
+def pattern_items(tool: str, args: dict, out: dict) -> list[str] | None:
+    """Decision rules 31: the items a pattern's verdict (`triage_item` on `incident:<id>`) settled,
+    as the bridge answered; None for any other call."""
+    if tool != "triage_item" or not isinstance(args, dict) or not str(args.get("item") or "").startswith("incident:"):
+        return None
+    if out.get("is_error") or "protocol_error" in out:
+        return []
+    return [str(i) for i in (out.get("structured") or {}).get("items") or []]
+
+
 def base_kind(officer: str) -> str:
     """`ai-items` -> `ai`, `fake-items` -> `fake`; the others as they are."""
     return officer[: -len("-items")] if officer.endswith("-items") else officer
@@ -1102,12 +1112,17 @@ class HeadlessOfficer:
         except Exception as e:  # noqa: BLE001 (a failed request is the CLI's tool error, not the run's)
             out = {"is_error": True, "structured": {"error": f"{type(e).__name__}: {e}"}}
         self._count(tool, args, out)
+        settled = pattern_items(tool, args, out)
         if tool == "triage_item" and not out.get("is_error") and "protocol_error" not in out and isinstance(args, dict):
-            self.rulings.record(args, self.epoch_s(rt.t))
-        rec.calls.append({"t_s": round(rt.t, 3), "name": tool, "input": args,
-                          "is_error": bool(out.get("is_error")) or "protocol_error" in out,
-                          "result": excerpt(json.dumps(out.get("structured", out.get("protocol_error")), default=str),
-                                            RESULT_EXCERPT)})
+            # decision rules 31: a pattern's verdict is a ruling on each item it settled
+            for item in settled if settled is not None else [args.get("item")]:
+                self.rulings.record({**args, "item": item}, self.epoch_s(rt.t))
+        call = {"t_s": round(rt.t, 3), "name": tool, "input": args,
+                "is_error": bool(out.get("is_error")) or "protocol_error" in out,
+                "result": excerpt(json.dumps(out.get("structured", out.get("protocol_error")), default=str), RESULT_EXCERPT)}
+        if settled is not None:
+            call["settled"] = len(settled)
+        rec.calls.append(call)
         return out
 
     def _count(self, tool: str, args: dict, out: dict) -> None:
@@ -1116,6 +1131,13 @@ class HeadlessOfficer:
         if tool == "triage_item":
             v = str(args.get("verdict"))
             c = self.verdicts.setdefault(v, {"accepted": 0, "refused": 0, "repeated": 0})
+            settled = pattern_items(tool, args, out)
+            if settled is not None:
+                # decision rules 31: one call for a pattern, a verdict for each item it settled
+                c["accepted"] += len(settled)
+                c["refused"] += len((out.get("structured") or {}).get("refused") or [])
+                self.totals["pattern_verdicts"] = self.totals.get("pattern_verdicts", 0) + 1
+                return
             c["accepted" if ok else "refused"] += 1
             if isinstance(args, dict) and str(args.get("item")) in self.advise_seen:
                 self.advice["given" if ok else "refused"] += 1
