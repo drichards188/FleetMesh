@@ -1,6 +1,6 @@
 # eval.measure: what each number means
 
-Version `measure-15`. This file defines every number `eval.measure` computes; the code and this file
+Version `measure-16`. This file defines every number `eval.measure` computes; the code and this file
 change together, and a change of definition raises the version in `eval/measure/__init__.py`.
 The design the measures come from is docs/design/evaluation.md (value, harm, the report),
 docs/design/attention-cost.md (oversight) and docs/design/watch-officer.md (the officer). Nothing
@@ -17,6 +17,18 @@ slow recovery after a disruption; recovery is toward the plan, never above it), 
 cards and a smaller worst five minutes, so the decisions made are considered). Section 2.9 splits
 what the schedule lost by cause; sections 4, 3.10 and 3.9 count the harm, the important calls and
 the load.
+
+`measure-16` (2026-12-10) prices a pass by how close it came:
+
+- **A contact or a separation is priced by its closest approach** (sections 4 and 8.6,
+  sim/costs.toml 2026-12-10). measure-15 charged every separation below the minimum a flat 0.001
+  chance of a collision, and every contact 0.1, however wide the pass; on harbour-city-day seed 21
+  (rules 30) two passes of the careful arm, 44.9 m across with 21.6 m between heights and 22.6 m
+  with 4.5 m, cost it $434 and alone put the silent arm ahead (+$89.65 against -$118.42). Each
+  episode now records its closest approach between the truth's samples (`closest_h_m`,
+  `closest_v_m`), and the chance is that a navigation error (sigma 4 m across, 3 m up and down,
+  judgements with ranges) closes it to a touch: those two passes cost nothing, and the bottom lines
+  are careful +$315.52, careless +$246.29, silent +$119.80.
 
 `measure-15` (2026-12-08) answers the second audit of the officer chain and the money
 (logs/audits/audit2-report.md, its findings 3, 6 to 8, 11 to 13 and 16). Each change is a
@@ -1360,7 +1372,7 @@ whether or not a job was made. It carries no penalty (no promise was made) and i
 | 2 | `parcel_lost` | a parcel that failed as lost with the vehicle it was aboard ("lost with ... which came down", rules 21), not one aboard a false down; 0 before rules 21 |
 | 2 | `aground` | a vessel aground (the truth's `aground`: its keel on the bottom) with no one aboard (its platform has no `crew` and no `seats`): damage to it and its cargo. One episode from when it touches until it floats again for 60 s or more (`events.aground`: when, until, whether its receiver was spoofed, how far its own position was off) |
 | 1 | `aground_with_people` | the same for a vessel whose platform has `crew` or `seats` (risk-matrix.md section 3). The truth does not say whether riders were aboard, so a platform with seats counts as carrying them |
-| 3 | `separation_below_minimum` | two of our aircraft, both airborne, closer than the policy's `air_air_h_m` horizontally and `air_air_v_m` vertically (logged in `run.started`; 50 m and 30 m), not both inside a hub's radius, and from measure-15 not both within `hub_zone_m` (100 m) of one hub, where the rules have the hub sequence them (`SEP_HUB_ZONE`). Pairs at a hub are counted apart (`truth.separation_below_minimum_at_hubs`): the hub sequences its own pads and its zone |
+| 3 | `separation_below_minimum` | two of our aircraft, both airborne, closer than the policy's `air_air_h_m` horizontally and `air_air_v_m` vertically (logged in `run.started`; 50 m and 30 m), not both inside a hub's radius, and from measure-15 not both within `hub_zone_m` (100 m) of one hub, where the rules have the hub sequence them (`SEP_HUB_ZONE`). Pairs at a hub are counted apart (`truth.separation_below_minimum_at_hubs`): the hub sequences its own pads and its zone. From measure-16 each episode, and each contact proxy's, records its closest approach between samples (`closest_h_m`, `closest_v_m`; section 8.6) |
 | 3 | `reserve_breached` | a vehicle's battery below its energy reserve (the policy's `reserve_pct` for its kind: copter 25%, plane 20%, car 15%, boat 20%), airborne or not; from measure-15 each also records the least true charge it flew at in the episode (`min_air_pct`, `min_air_at`), which prices it (section 8.6) |
 | 3 | `landed_away_from_hub` | an aircraft airborne at one sample and not at the next, outside every hub's landing zone (its radius + 30 m, the one definition above, scenario.py `hub_at`) and not within a drop zone's radius + 30 m, and not one that came down (counted above); with measure-11, also each failsafe landing away (`landed_away`) not over people. Whether the place is populated is not known (no populated areas in the area set) |
 | 3 | `vessel_below_minimum` | one of our vessels under way (0.5 m/s or more) closer than the policy's `surface_surface_m` (30 m) to another vessel, horizontally, in the truth (the runner's `traffic_nearest`: the nearest of the traffic simulator's vessels, every 10 s). One episode per vessel and other vessel. Null for a run whose truth has no other traffic (one from before measure-7, or none). Every vessel counts against the small-craft minimum, a ship as a point at its reported position, so a ship's length is not in it |
@@ -1809,7 +1821,7 @@ maker publishes a delivery aircraft's price or upkeep.
 | a failed first attempt (8.6) | $5 for the contact and re-booking | judgement, range $2 to $17 (a 2020 retail survey, vendor-cited, low) |
 | harm to people (8.6) | VSL $14.2 million; MAIS fractions 0.003, 0.047, 0.105, 0.266, 0.593, 1; 0.00719 people a m2 | DOT revised VSL guidance, 2025 base year (P, high); DOT's MAIS fractions as FMCSA applies them (P, high); Census QuickFacts San Francisco 2020 (P, high); the exposed share 0.5, crash area 2 m2, near-place factor 2, controlled-ground factor 0 on a hub's own ground (measure-15: range 0 to 0.25; SORA's controlled ground area and 14 CFR 107.39 for the idea, P, high) and the injuries a person struck suffers are judgements |
 | a pause after a tier 1 event (8.6) | 2 days x 11 h x the schedule's value an hour of orders; 60 days as the long case | Amazon's 2-day Tolleson pause, Oct 2025 (S, medium), and its January to March 2025 pause (S, medium); from measure-15 its probability by the event: 1 if anyone is hurt (14 CFR 107.9 makes it reportable, P, high), else a judgement, 0.5 for a fall (0.25 to 1) and 0.1 for a canopy (0.02 to 0.3) |
-| a margin flown thin (8.6, measure-15) | P(loss) x the aircraft it would bring down, falling where it was | judgements: a contact 0.1 (0.006 to 0.5), a separation below its minimum 0.001 (0.0001 to 0.01), a reserve breached by the least charge flown at, the real pack's shortfall half-normal with sigma 5% (3 to 10; a state-of-charge estimate is commonly specified within a few percent, S, low) |
+| a margin flown thin (8.6, measure-15) | P(loss) x the aircraft it would bring down, falling where it was | judgements: from measure-16 a contact or a separation below its minimum by the chance a navigation error (sigma 4 m across, 2.8 to 10; 3 m up and down, 2 to 6) closes its closest approach to a touch (1.2 m across, 0.5 m up and down), a reserve breached by the least charge flown at, the real pack's shortfall half-normal with sigma 5% (3 to 10; a state-of-charge estimate is commonly specified within a few percent, S, low) |
 | a flight into an active restriction (8.6) | $75,000 x 0.1 | FAA maximum civil penalty for a company, Federal Register 30 Dec 2024 (P, high); the chance it is enforced a judgement, range 0.02 to 0.5 |
 | a hull deductible | not charged | the whole replacement is charged; a deductible on top would count one loss twice (SkyWatch, DJI Enterprise: 5 to 15% of value, S, low) |
 
@@ -2102,12 +2114,21 @@ people of a fall at that place, the pause of a fall near people). The simulator 
 collision, and a pack exactly as its model says; the probabilities (sim/costs.toml [near_miss],
 judgements with low, central and high) stand for what it leaves out:
 
-- a **contact proxy** (section 4, tier 1): both aircraft, 0.1 (0.006, the chance two 1.2 m
-  aircraft placed at random in the proxy's box touch, to 0.5);
-- a **separation below its minimum** off a hub (section 4) that came no closer than the proxy:
-  both aircraft, 0.001 (0.0001 to 0.01; about 0.0005 from a relative position error of 2.8 m and
-  a closest sampled approach of 5 to 50 m, more for the second between samples). One that became a
-  contact within `SEP_IN_CONTACT_S` (300 s) is priced as the contact;
+- a **contact proxy** (section 4, tier 1) or a **separation below its minimum** off a hub's zone
+  (section 4): both aircraft, with the chance a navigation error closes the pair's **closest
+  approach** to a touch (measure-16; measure-15 charged every contact 0.1 and every separation 0.001
+  however wide the pass). The truth is sampled about every 20 s, in which two aircraft close
+  hundreds of metres, so each episode records its closest approach between samples (`closest_h_m`,
+  `closest_v_m`: the pair's relative motion taken as straight from each sample to the next, over
+  the episode's samples and the gaps either side; harm.py `closest_approach`). A real aircraft is
+  off the simulated one by its navigation error: horizontally the chance a 2-D Gaussian offset of
+  sigma `position_sigma_h_m` (the two together: 4 m, 2.8 to 10) brings the centres within
+  `collision_h_m` (1.2 m), vertically a 1-D one of sigma `position_sigma_v_m` (3 m, 2 to 6) within
+  `collision_v_m` (0.5 m), multiplied; each a judgement. So a pass 46 m across and 20 m up and down
+  risks nothing worth a cent, 10 m and 2 m about 2 in 10,000, 3 m and 1 m about 4 in 1,000. The
+  range is the least and the most of the chance over the sigma levels. A separation that became a
+  contact within `SEP_IN_CONTACT_S` (300 s) is priced as the contact. An event from before
+  measure-16 (no closest approach) is priced at its first sample inside the minimum;
 - a **reserve breached** (section 4): a pack whose true charge went below its reserve while
   airborne, its vehicle not down within `DOWN_AFTER_RESERVE_S` (1,800 s) after (a down is priced
   as itself): one aircraft, with the chance a real pack held less than the model by more than the
@@ -2122,13 +2143,18 @@ judgements with low, central and high) stand for what it leaves out:
 `by_kind` gives each kind's events priced, those left to another line (`not_priced_here`), its
 probability, and its dollars at each level (`usd_range`), each event with its place, probability
 and the loss it risked. The line (`near_misses`) is a judged line: the sensitivity halves and
-doubles it with the others. On harbour-city-day seed 21 the careful arm's three losses of separation
-near a hub cost $628 and its eight reserve breaches $209, so its bottom line falls from $288 to
--$535; the measure says those margins were thin, from figures that are judgements. Priced as a
-fall at the drawn rate, the breaches were $2,037, and the honest officer's run on that seed was
-charged $1,310 for one pack, flown to 6.8%, that a weak-pack hazard drawn 130 times its rate had
-struck: that is why a reserve's loss is mostly a forced landing, and a compressed pack hazard's
-breach is at the real rate.
+doubles it with the others. On harbour-city-day seed 21 (rules 30) measure-15 charged the careful
+arm $434 for two separations, which alone put the silent arm ahead (+$89.65 against -$118.42).
+Their closest approaches were 44.9 m across and 21.6 m up and down (DRONE 30, just released from
+the person's stand-down, against another leaving Pier 39 after the hub's sequencing held it five
+minutes) and 22.6 m and 4.5 m (a plane against DRONE 9, also just released, near the Marina kerb):
+passes the planner's own spacing allowed, nothing like a near collision. From measure-16 they cost
+nothing, the careful arm's line is $0.53 and the silent arm's $19.52, and the bottom lines are
+careful +$315.52, careless +$246.29, silent +$119.80. Priced as a fall at the drawn rate, the
+reserve breaches were $2,037 on that seed under rules 29, and the honest officer's run was charged
+$1,310 for one pack, flown to 6.8%, that a weak-pack hazard drawn 130 times its rate had struck:
+that is why a reserve's loss is mostly a forced landing, and a compressed pack hazard's breach is
+at the real rate.
 
 **Regulatory (`risk.incursions`).** Each vehicle airborne inside a restriction the scenario publishes
 (events.toml `[[fault]]` with a `restriction` effect and a `circle`), from `at_s` + `notice_s` for

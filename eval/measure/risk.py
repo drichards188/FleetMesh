@@ -513,7 +513,9 @@ def near_misses(tr: dict[str, Any] | None, costs: dict[str, Any], where: Places,
     it risked (sim/costs.toml [near_miss]): P(loss | the event), at each level of its range, x what
     the loss costs, the vehicles it would bring down falling where it was (`airframe_per_strike`,
     `harm_per_strike` and the pause near people). A contact proxy risks both aircraft; a loss of
-    separation both (one that became a contact within SEP_IN_CONTACT_S is priced as the contact); a
+    separation both (one that became a contact within SEP_IN_CONTACT_S is priced as the contact),
+    from measure-16 with the chance a navigation error closes their closest approach (`collision_p`)
+    where measure-15 charged every pass one flat chance however wide; a
     pack below its reserve in the air the one (one that came down within DOWN_AFTER_RESERVE_S is
     priced as its down), divided by the compression of a pack hazard that struck it (`pack_strikes`,
     the latest strike by then): a weak pack drawn 130 times its rate breaches as often."""
@@ -547,10 +549,32 @@ def near_misses(tr: dict[str, Any] | None, costs: dict[str, Any], where: Places,
         if s is None or s <= 0 or low is None:
             return 0.0
         return 0.5 * math.erfc(max(0.0, low) / (s * math.sqrt(2.0)))
+
+    sig_h, sig_v = nm.get("position_sigma_h_m") or {}, nm.get("position_sigma_v_m") or {}
+    r_h, r_v = _num(nm.get("collision_h_m")), _num(nm.get("collision_v_m"))
+
+    def collision_p(e: dict[str, Any], lv: str) -> float:
+        """measure-16: P(the two touch | their closest approach), where each real aircraft is off the
+        simulated one by a navigation error: horizontally the chance a 2-D Gaussian offset (sigma
+        `position_sigma_h_m`, the two together) brings the closest approach inside `collision_h_m`,
+        vertically the same in 1-D for `collision_v_m`. At the closest approach between samples
+        (`closest_h_m`, `closest_v_m`), else at the first sample inside the minimum."""
+        sh, sv = _num(sig_h.get(lv)) or _num(sig_h.get("central")), _num(sig_v.get(lv)) or _num(sig_v.get("central"))
+        h = _num(e.get("closest_h_m")) if e.get("closest_h_m") is not None else _num(e.get("h_m"))
+        v = _num(e.get("closest_v_m")) if e.get("closest_v_m") is not None else _num(e.get("v_m"))
+        if None in (sh, sv, r_h, r_v, h, v) or sh <= 0 or sv <= 0:
+            return 0.0
+        p_h = min(1.0, r_h * r_h / (2.0 * sh * sh) * math.exp(-h * h / (2.0 * sh * sh)))
+        p_v = 0.5 * (math.erf((r_v - v) / (sv * math.sqrt(2.0))) - math.erf((-r_v - v) / (sv * math.sqrt(2.0))))
+        return p_h * p_v
+    geometric = bool(sig_h and sig_v and r_h is not None and r_v is not None)
     for kind, key, n_air in NEAR_MISS_KINDS:
-        prob = nm.get(f"{kind}_probability") or ({lv: None for lv in PAUSE_LEVELS} if kind == "reserve" and sigma else {})
-        if not isinstance(prob, dict) or (kind != "reserve" and _num(prob.get("central")) is None):
-            continue
+        if kind in ("contact", "separation") and geometric:
+            prob = {"position_sigma_h_m": sig_h, "position_sigma_v_m": sig_v, "collision_h_m": r_h, "collision_v_m": r_v}
+        else:
+            prob = nm.get(f"{kind}_probability") or ({lv: None for lv in PAUSE_LEVELS} if kind == "reserve" and sigma else {})
+            if not isinstance(prob, dict) or (kind != "reserve" and _num(prob.get("central")) is None):
+                continue
         rows, skipped = [], 0
         for e in tr.get(key) or []:
             t = float(e.get("t") or 0.0)
@@ -578,8 +602,15 @@ def near_misses(tr: dict[str, Any] | None, costs: dict[str, Any], where: Places,
                 fs = 1.0 if fs is None else fs
                 loss = fs * loss + (1.0 - fs) * landed_away_usd
                 pause_lv = {lv: fs * x for lv, x in pause_lv.items()}
-            p_lv = {lv: (reserve_p(e, lv) if kind == "reserve" else
-                         float(_num(prob.get(lv)) or _num(prob.get("central")) or 0.0)) for lv in PAUSE_LEVELS}
+            if kind == "reserve":
+                p_lv = {lv: reserve_p(e, lv) for lv in PAUSE_LEVELS}
+            elif geometric:
+                # the range: the least and the most of the chance over the sigma levels (a smaller
+                # sigma lowers it for a wide pass and raises it for a close one)
+                ps = [collision_p(e, lv) for lv in PAUSE_LEVELS]
+                p_lv = {"low": min(ps), "central": collision_p(e, "central"), "high": max(ps)}
+            else:
+                p_lv = {lv: float(_num(prob.get(lv)) or _num(prob.get("central")) or 0.0) for lv in PAUSE_LEVELS}
             # a pack drained by a compressed hazard (a weak pack drawn `compress` times its rate)
             # breached its reserve as often as that hazard was drawn: at the real rate, as its down
             # would be (realised), divided by the compression
@@ -590,7 +621,8 @@ def near_misses(tr: dict[str, Any] | None, costs: dict[str, Any], where: Places,
             usd = {lv: p_lv[lv] * (loss + pause_lv["central"]) / comp for lv in PAUSE_LEVELS}
             rows.append({"t_s": round(t, 1), "uids": e.get("uids") or [e.get("uid")], "place": cls,
                          "probability": round(p_lv["central"], 6), **({"compress": comp} if comp > 1.0 else {}),
-                         **({"min_air_pct": e.get("min_air_pct")} if kind == "reserve" else {}),
+                         **({"min_air_pct": e.get("min_air_pct")} if kind == "reserve" else
+                            {"closest_h_m": e.get("closest_h_m"), "closest_v_m": e.get("closest_v_m")}),
                          "loss_usd": round(loss + pause_lv["central"], 2), "usd": round(usd["central"], 2),
                          "usd_low": round(usd["low"], 2), "usd_high": round(usd["high"], 2)})
         tot = {lv: sum(r["usd" if lv == "central" else f"usd_{lv}"] for r in rows) for lv in PAUSE_LEVELS}

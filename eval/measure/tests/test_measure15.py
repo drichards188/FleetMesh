@@ -3,6 +3,7 @@ capacity a stand-down held, the place a vehicle came down, the margins flown thi
 aground."""
 
 import json
+import math
 
 import pytest
 
@@ -113,10 +114,15 @@ def test_margins_flown_thin_are_priced_as_the_loss_they_risked():
     where = Places({"hubs": [], "zones": []}, 60.0, None)
     city = [37.79, -122.42]
     tr = {"available": True,
-          "contact_proxy": [{"t": 100.0, "uids": ["2", "3"], "at": city, "platforms": ["delivery_drone"] * 2}],
-          # one loss of separation that became the contact (priced as it), one that did not
-          "separation_below_minimum": [{"t": 90.0, "uids": ["2", "3"], "at": city},
-                                       {"t": 500.0, "uids": ["4", "5"], "at": city}],
+          "contact_proxy": [{"t": 100.0, "uids": ["2", "3"], "at": city, "platforms": ["delivery_drone"] * 2,
+                             "h_m": 4.0, "v_m": 3.0, "closest_h_m": 3.0, "closest_v_m": 1.0}],
+          # one loss of separation that became the contact (priced as it), one that did not, its
+          # closest approach between samples 10 m across and 2 m up and down; one a wide pass
+          "separation_below_minimum": [{"t": 90.0, "uids": ["2", "3"], "at": city, "h_m": 40.0, "v_m": 5.0},
+                                       {"t": 500.0, "uids": ["4", "5"], "at": city, "h_m": 40.0, "v_m": 10.0,
+                                        "closest_h_m": 10.0, "closest_v_m": 2.0},
+                                       {"t": 900.0, "uids": ["6", "7"], "at": city, "h_m": 45.8, "v_m": 20.7,
+                                        "closest_h_m": 45.8, "closest_v_m": 20.7}],
           # a breach flown in the air; one on the ground; one whose vehicle then came down (its down is priced)
           "reserve_breached": [{"t": 50.0, "uid": "6", "airborne": True, "at": city, "platform": "delivery_drone",
                                 "min_air_pct": 10.0, "min_air_at": city},
@@ -126,9 +132,14 @@ def test_margins_flown_thin_are_priced_as_the_loss_they_risked():
     nm = near_misses(tr, costs, where, 100.0)
     fall = airframe_per_strike(costs, "delivery_drone", "fall") + harm_per_strike(costs, "fall", "city")
     k = nm["by_kind"]
-    assert k["contact"]["events"] == 1 and k["contact"]["usd"] == pytest.approx(0.1 * 2 * fall, abs=0.05)
-    assert k["separation"]["events"] == 1 and k["separation"]["not_priced_here"] == 1
-    assert k["separation"]["usd"] == pytest.approx(0.001 * 2 * fall, abs=0.05)
+    # measure-16: the chance a navigation error (sigma 4 m across, 3 m up and down) closes the
+    # closest approach to a touch (1.2 m across, 0.5 m up and down)
+    assert k["contact"]["events"] == 1 and k["contact"]["rows"][0]["probability"] == pytest.approx(0.00426, abs=0.0001)
+    assert k["contact"]["usd"] == pytest.approx(0.00426 * 2 * fall, rel=0.02)
+    assert k["separation"]["events"] == 2 and k["separation"]["not_priced_here"] == 1
+    sep = {r["uids"][0]: r for r in k["separation"]["rows"]}
+    assert sep["4"]["probability"] == pytest.approx(0.00021, abs=0.00001)
+    assert sep["6"]["usd"] == 0.0, "46 m across and 21 m up and down: nothing"
     assert k["reserve"]["events"] == 1 and k["reserve"]["not_priced_here"] == 2
     # flown down to 10%: the chance a real pack held 10 points less, half-normal with sigma 5: about 0.023
     assert k["reserve"]["rows"][0]["probability"] == pytest.approx(0.0228, abs=0.0005)
@@ -179,3 +190,17 @@ def test_compare_splits_the_priced_harm_into_what_every_arm_bore_and_its_own():
     assert a["harm_split"]["same_usd"] == -9000.0 and a["harm_split"]["differs_usd"] == 0.0
     assert b["harm_split"]["same_usd"] == -9000.0 and b["harm_split"]["differs_usd"] == -1000.0
     assert "harm_split" not in c, "one run of its seed: no split"
+
+
+def test_the_closest_approach_is_found_between_samples():
+    # measure-16: two aircraft 200 m apart head-on at one sample, past each other at the next (20 s
+    # later), 10 m to one side and 3 m apart in height: they came within 10 m and 3 m between
+    from eval.measure.harm import closest_approach
+
+    lat = 37.80
+    dlon = 100.0 / (111320.0 * math.cos(math.radians(lat)))
+    dlat = 10.0 / 110540.0
+    a0, b0 = (lat, -122.40 - dlon, 50.0), (lat + dlat, -122.40 + dlon, 53.0)
+    a1, b1 = (lat, -122.40 + dlon, 50.0), (lat + dlat, -122.40 - dlon, 53.0)
+    h, v = closest_approach(a0, b0, a1, b1)
+    assert h == pytest.approx(10.0, abs=0.1) and v == pytest.approx(3.0, abs=0.01)

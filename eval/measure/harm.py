@@ -5,6 +5,7 @@ METRICS.md section 4."""
 
 from __future__ import annotations
 
+import math
 from collections import Counter, defaultdict
 from typing import Any
 
@@ -30,6 +31,22 @@ HUB_ZONE_M = 100.0         # policy rules.delivery.separation.hub_zone_m, its de
 # injected faults that bring a vehicle down (a `disruption` delivery event's `type`): a motor lost
 # under a parachute, a structure struck, a land detector tripping in the air, a flight terminated
 DOWN_TYPES = ("motor_loss", "obstacle_strike", "common_mode", "false_landing", "flight_termination", "parachute")
+
+
+def closest_approach(a0: tuple[float, float, float], b0: tuple[float, float, float],
+                     a1: tuple[float, float, float], b1: tuple[float, float, float]) -> tuple[float, float]:
+    """measure-16: the closest two aircraft came between two samples, their relative motion taken as
+    straight from (a0, b0) to (a1, b1), each (lat, lon, alt): (horizontal, vertical) m at that point."""
+    lat = math.radians((a0[0] + a1[0]) / 2.0)
+
+    def rel(a: tuple[float, float, float], b: tuple[float, float, float]) -> tuple[float, float, float]:
+        return ((b[1] - a[1]) * 111320.0 * math.cos(lat), (b[0] - a[0]) * 110540.0, b[2] - a[2])
+    r0, r1 = rel(a0, b0), rel(a1, b1)
+    d = tuple(y - x for x, y in zip(r0, r1))
+    dd = sum(x * x for x in d)
+    s = 0.0 if dd <= 1e-9 else max(0.0, min(1.0, -sum(x * y for x, y in zip(r0, d)) / dd))
+    p = tuple(x + s * y for x, y in zip(r0, d))
+    return math.hypot(p[0], p[1]), abs(p[2])
 
 
 def _battery_pct(v: dict[str, Any]) -> float | None:
@@ -318,6 +335,11 @@ def truth_harms(m: Model, truth: list[dict[str, Any]], places_: dict[str, list[d
     sep_events: list[dict[str, Any]] = []
     sep_hub_events = 0
     contact_open: dict[tuple[str, str], bool] = {}
+    # measure-16: the latest episode of each pair (its event, for its closest approach) and the
+    # previous sample's airborne positions
+    sep_ev: dict[tuple[str, str], dict[str, Any]] = {}
+    contact_ev: dict[tuple[str, str], dict[str, Any]] = {}
+    prev_air: dict[str, tuple[float, float, float]] = {}
     contacts: list[dict[str, Any]] = []
     below_reserve: dict[str, bool] = {}
     reserve_open: dict[str, dict[str, Any]] = {}
@@ -492,6 +514,7 @@ def truth_harms(m: Model, truth: list[dict[str, Any]], places_: dict[str, list[d
                                              "near": _nearest(la1, lo1, hubs + zones), "at_hub": at_hub,
                                              "at": [round(la1, 6), round(lo1, 6)],
                                              "platforms": [meta[u]["platform"] for u in pair]})
+                            contact_ev[pair] = contacts[-1]
                     if h < min_h and vdist < min_v:
                         # measure-15: both within `hub_zone_m` of one hub, the hub sequences them
                         # (the rules' SEP_HUB_ZONE: "the hub sequences them"), as both over it
@@ -500,12 +523,29 @@ def truth_harms(m: Model, truth: list[dict[str, Any]], places_: dict[str, list[d
                         if (hub1 and hub2) or in_zone:
                             if not sep_open.get(pair):
                                 sep_hub_events += 1
+                                sep_ev.pop(pair, None)
                         elif not sep_open.get(pair):
                             sep_events.append({"t": t, "uids": list(pair), "h_m": round(h, 1), "v_m": round(vdist, 1),
                                                "near": _nearest(la1, lo1, hubs + zones),
                                                "at": [round(la1, 6), round(lo1, 6)],
                                                "platforms": [meta[u]["platform"] for u in pair]})
+                            sep_ev[pair] = sep_events[-1]
                         seen_now.add(pair)
+        # measure-16: each episode's closest approach, the pair's relative motion taken as straight
+        # between this sample and the one before (the truth is sampled every 20 s or so, in which two
+        # aircraft close hundreds of metres): over the episode's samples and the gaps either side
+        here = {u: (la, lo, al) for u, la, lo, al, _ in air}
+        for pair in set(sep_open) | set(contact_open) | seen_now | contact_now:
+            a0, b0, a1, b1 = prev_air.get(pair[0]), prev_air.get(pair[1]), here.get(pair[0]), here.get(pair[1])
+            if None in (a0, b0, a1, b1):
+                continue
+            ch, cv = closest_approach(a0, b0, a1, b1)
+            for ev, live in ((sep_ev.get(pair), pair in seen_now or pair in sep_open),
+                             (contact_ev.get(pair), pair in contact_now or pair in contact_open)):
+                if ev is not None and live and (ev.get("closest_h_m") is None or
+                                                math.hypot(ch, cv) < math.hypot(ev["closest_h_m"], ev["closest_v_m"])):
+                    ev["closest_h_m"], ev["closest_v_m"] = round(ch, 1), round(cv, 1)
+        prev_air = here
         sep_open = {p: True for p in seen_now}
         contact_open = {p: True for p in contact_now}
 
