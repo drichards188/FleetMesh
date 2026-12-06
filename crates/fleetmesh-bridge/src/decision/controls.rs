@@ -1797,8 +1797,5 @@ impl Decision {
 /// its own land detector's word where it has a fresh one (up unless it says ON_GROUND), else its
 /// height over the airborne mark.
 pub(super) fn up_for_landings(v: &crate::vehicle::Vehicle, own_state: bool, wall: f64) -> bool {
-    match own_state.then(|| v.reports_on_ground(wall)).flatten() {
-        Some(on_ground) => !on_ground,
-        None => v.airborne(),
-    }
+    !v.down(own_state, wall)
 }

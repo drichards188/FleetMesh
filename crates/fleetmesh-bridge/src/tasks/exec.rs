@@ -136,6 +136,9 @@ pub struct OpCtx {
     pub ahead: Option<super::WriteAhead>,
     /// a delivery's drop-time look: asked at the zone before the release
     pub look: Option<super::DropLook>,
+    /// decision rules 30 (`fleetmesh_decide::TOUCHDOWN_SINCE`): a landing is over at the
+    /// vehicle's own touchdown ([`Vehicle::down`] by its land detector), not at the 5 m mark
+    pub touchdown: bool,
 }
 
 /// Start the op. A panic inside it fails the op instead of leaving it hanging.
@@ -1522,14 +1525,20 @@ impl Task<'_> {
         // the zone and is told to let go after the mission is done, so it is not waited for here
         // (waiting for it left a car or a boat holding at the zone with the parcel, for ever)
         let sees_release = action == "deliver" && flies && !land_release && !looked_release;
+        let touchdown = self.ctx.touchdown;
         // on its hold item (a blimp, whose firmware skips it, at its mission's end on its last
         // waypoint), near the end; a release is waited for in the vehicle's own report of its
-        // gripper (no report, no wait)
+        // gripper (no report, no wait); a landing at its touchdown (decision rules 30: its land
+        // detector says ON_GROUND as it disarms, which resets its mission to the first item, so
+        // its reaching the landing item is remembered)
+        let mut landing = false;
         let done = move |v: &Vehicle| {
             if land_end {
-                return v.mission_seq.is_some_and(|s| usize::from(s) + 1 >= total)
+                let on_land = v.mission_seq.is_some_and(|s| usize::from(s) + 1 >= total);
+                landing |= touchdown && on_land;
+                return (on_land || landing)
                     && v.distance_to(end_lat, end_lon).is_some_and(|d| d < tol)
-                    && !v.airborne();
+                    && v.down(touchdown, clock::wall());
             }
             v.mission_seq.is_some_and(|s| s > end_wp || (kind == Kind::Blimp && s == end_wp))
                 && v.distance_to(end_lat, end_lon).is_some_and(|d| d < tol)
@@ -1571,7 +1580,7 @@ impl Task<'_> {
                 self.op().narrate("over the drop zone: landing to release");
                 let mode = self.set_mode(self.caps.land.unwrap_or("LAND")).await?;
                 self.wait_mode(mode).await?;
-                self.wait_until(|v| !v.airborne(), |v, _| format!("landing, {:.0} m up", v.alt_rel.unwrap_or(0.0)), None).await?;
+                self.wait_until(move |v| v.down(touchdown, clock::wall()), |v, _| format!("landing, {:.0} m up", v.alt_rel.unwrap_or(0.0)), None).await?;
                 self.grip(false).await?;
             }
             "deliver" if !flies => {
@@ -1679,7 +1688,8 @@ impl Task<'_> {
             self.wait_mode(n).await?;
             self.op().set(OpState::Active, "landing");
             if self.kind.flying() {
-                self.wait_until(|v| !v.airborne(), |v, _| format!("landing, {:.0} m up", v.alt_rel.unwrap_or(0.0)), None).await?;
+                let touchdown = self.ctx.touchdown;
+                self.wait_until(move |v| v.down(touchdown, clock::wall()), |v, _| format!("landing, {:.0} m up", v.alt_rel.unwrap_or(0.0)), None).await?;
             }
             self.op().set(OpState::Done, "landed");
             return Ok(());

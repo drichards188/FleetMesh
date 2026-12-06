@@ -2961,6 +2961,9 @@ mod plays {
         // WEATHER_ORDERS_WAIT_SINCE is the bridge's: an order for a hub kept down by its weather waits
         assert!(RulesConfig::default().weather_orders_wait());
         assert!(!RulesConfig { rules_version: fleetmesh_decide::WEATHER_ORDERS_WAIT_SINCE - 1, ..RulesConfig::default() }.weather_orders_wait());
+        // TOUCHDOWN_SINCE is the bridge's: a landing at a hub is over at the vehicle's own touchdown
+        assert!(RulesConfig::default().touchdown());
+        assert!(!RulesConfig { rules_version: fleetmesh_decide::TOUCHDOWN_SINCE - 1, ..RulesConfig::default() }.touchdown());
     }
 
     /// Rules 28 (SILENT_SIGNALS_SINCE): the bridge's signals for what went silent; the policy logs

@@ -295,6 +295,11 @@ under a ground stop that lifts itself when the weather clears, waits for the wea
 person answered, for at most `INTAKE_WEATHER_WAIT_S` (600 s, a judgement), then is met by intake
 as before; the rules 26 wait (the hub's card unanswered) is bounded the same way; the bridge's.
 
+Rules 30 (2026-12-06, disruptions.md section 8.11), one named constant for each part.
+`TOUCHDOWN_SINCE`: a landing the bridge orders (a return to a hub, a delivery that lands to
+release, a landing where it is) is over when the vehicle's own land detector says ON_GROUND, where
+it has a fresh `landed_state`; with none, the 5 m mark as before; the bridge's.
+
 Replay
 flags a log whose version is older than a
 marker it contains (an event that

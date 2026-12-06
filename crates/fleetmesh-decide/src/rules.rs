@@ -289,7 +289,7 @@ pub enum UnknownEndurance {
 /// with the rules it was produced under. `run.started` records it. FleetMesh starts at 1;
 /// new behaviour is gated on a named `*_SINCE` constant set to the version that adds it
 /// (never a literal), and replay is taught the same gate in the same change.
-pub const RULES_VERSION: u32 = AGROUND_TOW_SINCE;
+pub const RULES_VERSION: u32 = TOUCHDOWN_SINCE;
 
 /// Rules 2: delivery points are approved ahead of time and a person is asked only about an
 /// exception (docs/DECISIONS.md, 2026-11-25, "Routine deliveries need no person"). A drop zone
@@ -1028,6 +1028,17 @@ pub const CHARGE_REACHES_VEHICLE_SINCE: u32 = 29;
 /// wait is bounded the same way. The bridge's.
 pub const WEATHER_ORDERS_WAIT_SINCE: u32 = 29;
 
+/// Rules 30: a landing the bridge orders is over when the vehicle's own land detector says it is
+/// down. A return to a hub (a delivery that lands to release, a landing where it is) ended at the
+/// bridge's 5 m mark,
+/// so the bridge recorded "landed at the hub" with the aircraft still descending and acted on it:
+/// on harbour-city seed 21 (careful) DRONE 11, diverted to Pier 39, was "landed" at 3,906 s about
+/// 5 m up; its pack was put on a charger it could not take, and its battery failsafe, firing five
+/// seconds later in the air, flew it away from the hub. From rules 30, where the vehicle has a
+/// fresh `landed_state` (EXTENDED_SYS_STATE, as [`LANDED_STATE_SINCE`] reads it) the landing is
+/// over only when that says ON_GROUND; with none, the 5 m mark as before. The bridge's.
+pub const TOUCHDOWN_SINCE: u32 = 30;
+
 /// Rules 28: how far from the order's points a visibility sample still counts, m: the weather
 /// grid's spacing (sim/scenarios' `[terrain]`, about a kilometre), so the cell an order crosses is
 /// read and no other.
@@ -1424,6 +1435,12 @@ impl RulesConfig {
     /// whatever the person answered, for a bounded time ([`WEATHER_ORDERS_WAIT_SINCE`]).
     pub fn weather_orders_wait(&self) -> bool {
         self.at_least(WEATHER_ORDERS_WAIT_SINCE)
+    }
+
+    /// Rules 30: whether a landing the bridge orders is over only at the vehicle's own touchdown
+    /// ([`TOUCHDOWN_SINCE`]).
+    pub fn touchdown(&self) -> bool {
+        self.at_least(TOUCHDOWN_SINCE)
     }
 }
 

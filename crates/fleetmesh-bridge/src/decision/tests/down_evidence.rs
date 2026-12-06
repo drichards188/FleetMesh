@@ -71,6 +71,25 @@ fn an_aircraft_still_landing_under_the_airborne_mark_is_not_down() {
     assert!(fleetmesh_decide::RulesConfig::default().landed_state());
 }
 
+/// Rules 30 (`TOUCHDOWN_SINCE`): a landing the bridge orders is over at the vehicle's own
+/// touchdown: a copter at 4 m whose land detector says it is still landing is not down (under rules
+/// 29 the 5 m mark ended its return there), and the orders dispatched under rules 30 say so.
+#[test]
+fn a_landing_ordered_is_over_at_touchdown_not_at_the_mark() {
+    let wall = crate::clock::wall();
+    let mut v = crate::vehicle::Vehicle::default();
+    v.kind = Some(crate::mav::Kind::Copter);
+    v.alt_rel = Some(4.0);
+    v.landed_state = Some((4, wall));
+    assert!(!v.down(true, wall), "rules 30: still landing at 4 m");
+    assert!(v.down(false, wall), "rules 29: under the 5 m mark, down");
+    v.landed_state = Some((1, wall));
+    assert!(v.down(true, wall), "rules 30: on the ground");
+    let rules = |n: u32| fleetmesh_decide::RulesConfig { rules_version: n, ..fleetmesh_decide::RulesConfig::default() };
+    assert!(rules(fleetmesh_decide::TOUCHDOWN_SINCE).touchdown());
+    assert!(!rules(fleetmesh_decide::TOUCHDOWN_SINCE - 1).touchdown());
+}
+
 /// Rules 28 (`STAND_DOWN_SCOPE_SINCE`): a single fault down offers the stand-down of its release
 /// that recalls nothing and lapses; the release's vehicles on the ground at a hub are inspected,
 /// power-cycled and released one by one, and the play ends when all are; a second down of the

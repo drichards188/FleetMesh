@@ -265,6 +265,9 @@ pub struct TaskOrder {
     /// spread round a ring by their place in it (rules 33 and before); rules 34 never (each
     /// vehicle's order is its own, a group member's share says where it flies)
     pub stack: bool,
+    /// decision rules 30 (`fleetmesh_decide::TOUCHDOWN_SINCE`): a landing it orders is over when
+    /// the vehicle's own land detector says it is down (fresh), not at the 5 m mark
+    pub touchdown: bool,
 }
 
 impl TaskOrder {
@@ -313,6 +316,7 @@ impl TaskOrder {
             ahead: None,
             look: None,
             stack: true,
+            touchdown: false,
         })
     }
 }
@@ -435,6 +439,7 @@ impl TaskManager {
                 requeue: order.requeue,
                 ahead: order.ahead.clone(),
                 look: order.look.clone(),
+                touchdown: order.touchdown,
             };
             exec::spawn(ctx);
         }

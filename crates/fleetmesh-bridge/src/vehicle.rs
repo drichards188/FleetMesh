@@ -1111,6 +1111,17 @@ impl Vehicle {
         (wall - at <= LANDED_STATE_FRESH_S).then_some(s == 1)
     }
 
+    /// Whether it is down: with `own_state` (rules 28's `LANDED_STATE_SINCE` for landings away,
+    /// rules 30's `TOUCHDOWN_SINCE` for a landing the bridge orders) its own land detector's word
+    /// where it has a fresh one ([`Self::reports_on_ground`]: down only when it says ON_GROUND),
+    /// else at or under the airborne mark.
+    pub fn down(&self, own_state: bool, wall: f64) -> bool {
+        match own_state.then(|| self.reports_on_ground(wall)).flatten() {
+            Some(on_ground) => on_ground,
+            None => !self.airborne(),
+        }
+    }
+
     pub fn airborne(&self) -> bool {
         match (self.kind.and_then(Kind::airborne_alt), self.alt_rel) {
             (Some(min), Some(alt)) => alt > min,

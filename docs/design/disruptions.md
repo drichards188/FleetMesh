@@ -1037,3 +1037,18 @@ order delayed before telling the customer it cannot serve it, a judgement), then
 as before. The rules 26 wait is bounded the same way, so an order no one decides for no longer
 waits for ever (and, unreleased at the run's end, out of the measures' sight). A priority the stop
 lets through is taken at once, as before.
+
+### 8.11 Rules 30: a landing that is a landing, and a failsafe that goes where it was sent (2026-12-06)
+
+The integration pass of 2026-12-06 traced the forced landings that decided most arm orderings
+within $100 (about $48 each) to one chain, on harbour-city seed 21 (careful) DRONE 11: diverted for
+energy to Pier 39, a hub that was not its arming home, the bridge logged "landed at the hub" at
+3,906 s with the drone still about 5 m up; its battery failsafe fired at 3,911 s in the air and
+turned it back toward Marina Green, its arming home 1.7 km away; the bridge then ordered it home
+there too, and it came down away at 4,121 s. Each link is closed by its own part.
+
+**A landing is over at touchdown** (`TOUCHDOWN_SINCE`). A return to a hub, a delivery that lands to
+release and a landing where it is ended at the bridge's 5 m mark, so the bridge acted on a landing
+(a charger it could not take, its job over) while the aircraft was still descending. Now, where the
+vehicle has a fresh `landed_state` (EXTENDED_SYS_STATE, which the bridge asks aircraft for since
+rules 28), the landing is over only when it says ON_GROUND; with none, the 5 m mark as before.

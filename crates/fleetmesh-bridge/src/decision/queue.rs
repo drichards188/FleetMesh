@@ -221,6 +221,8 @@ impl Decision {
         order.ahead = if fleetmesh_decide::queue::vehicle_task(released.task.kind()) { self.write_ahead_hook() } else { None };
         // a delivery looks at its drop zone before it lets go (the zone's observation feed)
         order.look = self.drop_look_hook(&released.task);
+        // rules 30: a landing it orders is over at the vehicle's own touchdown
+        order.touchdown = self.rules.touchdown();
         // a pickup by a vehicle already on the hub's pads loads it there
         self.pickup_in_place(&released.task, &mut order);
         let tasking = self.world.tasks.dispatch(AuthorizedOrder {
