@@ -327,3 +327,10 @@ price list is notional). Simulating legs outside the Bay region end to end. Stud
 decisions: a crew stand-in answers the operations centre by script. Multi-operator supervision (a
 pool of people on one Inbox, as EASA already authorises) is a later condition; the engine's roster
 supports it, and no scenario uses it.
+
+## Next (agreed 2026-12-05)
+
+Decisions with real stakes: the shortfall from the schedule by cause, a seeded draw of several
+types of disruption at real rates, scheduled commitments with penalties, then the officer measured
+again. Plan: [decision-stakes.md](design/decision-stakes.md); results so far:
+[results-2026-12-05.md](results-2026-12-05.md).
