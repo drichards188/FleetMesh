@@ -323,6 +323,11 @@ pub struct Policy {
     /// rules.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alerts: Option<AlertsPolicy>,
+    /// `[couriers]` (rules 28, [`crate::rules::COURIER_TIMES_SINCE`]): how long a ground courier
+    /// and a van between hubs take ([`CouriersPolicy`]). Absent: the defaults. Absent from logs
+    /// of older rules.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub couriers: Option<CouriersPolicy>,
 }
 
 /// `[alerts]` (rules 28, [`crate::rules::SILENT_SIGNALS_SINCE`]): the bridge's figures for what it
@@ -348,6 +353,52 @@ impl AlertsPolicy {
     pub fn validate(&self) -> Result<(), String> {
         if !(self.at_risk_margin_s.is_finite() && (0.0..=7200.0).contains(&self.at_risk_margin_s)) {
             return Err("alerts.at_risk_margin_s must be 0 to 7200".into());
+        }
+        Ok(())
+    }
+}
+
+/// `[couriers]` (rules 28): the times of the ways round a drone, which decide what a courier can
+/// still bring in time and when its parcel counts delivered.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct CouriersPolicy {
+    /// From the call to a courier at the hub with the parcel, s.
+    pub pickup_s: f64,
+    /// A courier's speed along the streets, m/s.
+    pub speed_mps: f64,
+    /// The streets' length over the straight line between hub and drop point.
+    pub detour: f64,
+    /// A van between two hubs: its speed along the roads, m/s, and its loading at both ends, s.
+    pub van_speed_mps: f64,
+    pub van_handling_s: f64,
+}
+
+impl Default for CouriersPolicy {
+    fn default() -> Self {
+        CouriersPolicy { pickup_s: 1200.0, speed_mps: 4.2, detour: 1.3, van_speed_mps: 6.0, van_handling_s: 600.0 }
+    }
+}
+
+impl CouriersPolicy {
+    /// A courier's time from the call to the drop, s, for a straight line of `d_m`.
+    pub fn courier_s(&self, d_m: f64) -> f64 {
+        self.pickup_s + self.detour * d_m / self.speed_mps
+    }
+
+    /// A van's time from loading at one hub to ready at the other, s, for a straight line of `d_m`.
+    pub fn van_s(&self, d_m: f64) -> f64 {
+        self.van_handling_s + self.detour * d_m / self.van_speed_mps
+    }
+
+    /// The bounds a policy file must meet.
+    pub fn validate(&self) -> Result<(), String> {
+        let ok = |x: f64, lo: f64, hi: f64| x.is_finite() && (lo..=hi).contains(&x);
+        if !(ok(self.pickup_s, 0.0, 7200.0) && ok(self.van_handling_s, 0.0, 7200.0)) {
+            return Err("couriers.pickup_s and van_handling_s must be 0 to 7200".into());
+        }
+        if !(ok(self.speed_mps, 0.5, 30.0) && ok(self.van_speed_mps, 0.5, 40.0) && ok(self.detour, 1.0, 3.0)) {
+            return Err("couriers: speeds 0.5 to 30 (a van's to 40) m/s, detour 1 to 3".into());
         }
         Ok(())
     }
@@ -512,6 +563,13 @@ impl Policy {
         } else {
             self.alerts = None;
         }
+        // rules 28: the couriers' and vans' times, which older rules never had (logged with the
+        // standing values where the file sets none)
+        if self.rules.at_least(crate::rules::COURIER_TIMES_SINCE) {
+            self.couriers.get_or_insert_with(CouriersPolicy::default);
+        } else {
+            self.couriers = None;
+        }
         // rules 12: the decision matrix, which older rules never had
         if !self.rules.at_least(crate::rules::RISK_MATRIX_SINCE) {
             self.risk = None;
@@ -579,6 +637,9 @@ impl Policy {
         }
         if let Some(w) = &p.alerts {
             w.validate().map_err(PolicyError::Invalid)?;
+        }
+        if let Some(c) = &p.couriers {
+            c.validate().map_err(PolicyError::Invalid)?;
         }
         for (kind, k) in &p.approval.kind {
             if k.expire_s == Some(0) {

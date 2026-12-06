@@ -836,6 +836,15 @@ pub const OFFICER_ADVISES_SINCE: u32 = 28;
 /// replay reads the closings and routings as it reads any.
 pub const TRIAGE_ROUNDS_SINCE: u32 = 28;
 
+/// Rules 28: a ground courier and a van between hubs take the time the policy's `[couriers]` says
+/// (the audit's B9): a courier comes to the hub (`pickup_s`), then rides the streets (`detour`
+/// times the straight line at `speed_mps`); under rules 27 a minute's handoff and a straight line
+/// at 4.5 m/s made a courier look like it saved parcels no courier could. What a courier can still
+/// bring in time, and when its parcel counts delivered, are the bridge's, logged by value (each
+/// `parcel` event of state `courier` or `diverted` with its time and its trip). The section is
+/// dropped from the logged policy under older rules and found by its marker (`policy.couriers`).
+pub const COURIER_TIMES_SINCE: u32 = 28;
+
 
 /// The fields each rules version added to what a log carries: (the version that added it, where
 /// it is). Replay flags a log whose `run.started` claims an older version but that carries one of
@@ -884,6 +893,7 @@ pub const RULES_MARKERS: &[(u32, &str)] = &[
     (OFFICER_ADVISES_SINCE, "policy.officer.answer_within_s"),
     (OFFICER_ADVISES_SINCE, "policy.officer.wake"),
     (OFFICER_ADVISES_SINCE, "triage.routed.route.advise"),
+    (COURIER_TIMES_SINCE, "policy.couriers"),
 ];
 
 /// The newest decision rules this build can decide under and replay: [`RULES_VERSION`] itself,
@@ -1118,6 +1128,12 @@ impl RulesConfig {
     /// change of severity ([`TRIAGE_ROUNDS_SINCE`]).
     pub fn triage_rounds(&self) -> bool {
         self.at_least(TRIAGE_ROUNDS_SINCE)
+    }
+
+    /// Rules 28: whether a courier and a van take the policy's `[couriers]` times
+    /// ([`COURIER_TIMES_SINCE`]).
+    pub fn courier_times(&self) -> bool {
+        self.at_least(COURIER_TIMES_SINCE)
     }
 }
 

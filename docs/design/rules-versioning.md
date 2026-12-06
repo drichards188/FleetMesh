@@ -247,7 +247,10 @@ and `[officer.wake]`, dropped under older rules and found by their markers.
 `TRIAGE_ROUNDS_SINCE`: an order's and a parcel's alerts carry their kind in their id, so a change
 of kind is a new alert triaged afresh; a change of severity under one id closes the round and
 routes it again; each change is recorded. The bridge's: replay reads the closings and routings as
-it reads any.
+it reads any. `COURIER_TIMES_SINCE`: a courier and a van take the policy's `[couriers]` times,
+a waiting parcel's earliest arrival reads its hub's queue, and the courier and van records carry
+their times and trips; the section is dropped under older rules and found by its marker
+(`policy.couriers`).
 Replay
 flags a log whose version is older than a
 marker it contains (an event that

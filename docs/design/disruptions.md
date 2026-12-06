@@ -803,6 +803,18 @@ closes its round (`triage.closed`, why `changed: ...`) and is routed again, and 
 kind or severity on a subject is recorded (an `alert` record, phase `changed`, with `from_kind`
 and `from_severity`).
 
+**The ways round a drone take a city's time** (`COURIER_TIMES_SINCE`; the audit's B9). A
+courier is called and comes to the hub (`[couriers] pickup_s`, 20 min), then rides the streets
+(`detour` 1.3 times the straight line at `speed_mps` 4.2): a 2.2 km drop takes some 31 min, where
+rules 27's minute and straight line at 4.5 m/s made it 9. A van between hubs: `van_speed_mps` 6
+along the roads and `van_handling_s` 10 min at the ends. Judgements each (sim/policy.toml says
+why). With these a courier saves a parcel only when no drone is free in time, so a parcel's
+earliest arrival reads its hub's queue: one still waiting goes after those of its hub due before
+it, the hub's fleet taking them a round trip at a time (out, back, a launch, a drop and a 180 s
+turn, `ROUND_TURN_S`). Each `parcel` event of state `courier` carries its time (`eta_s`), its
+distance and its trip (`trips` 1); each of state `diverted` by van carries its trip (`trip`
+`van-<n>`, one each sweep that moves parcels) and how many rode it (`trip_parcels`).
+
 **What the record keeps** (the audit's logging asks; the record only, deciding nothing). The fleet
 identity beside the audit log (`<log>.fleet.json`) carries `release`, `airframe_batch` and
 `pack_batch` for every vehicle in the fleet file (null where the file names none: a scenario

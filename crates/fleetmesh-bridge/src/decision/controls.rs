@@ -51,6 +51,25 @@ pub const COURIER_HANDOFF_S: f64 = 60.0;
 /// A van between two hubs: its speed, m/s, and the loading at both ends, s.
 pub const VAN_MPS: f64 = 6.0;
 pub const VAN_HANDLING_S: f64 = 180.0;
+
+impl Decision {
+    /// A courier's time from the call to the drop for a straight line of `d_m`, s: rules 28's
+    /// `[couriers]`, else the first-draft figures rules 27 used.
+    pub(super) fn courier_s(&self, d_m: f64) -> f64 {
+        if self.rules.courier_times() {
+            return self.lock().engine.policy().couriers.clone().unwrap_or_default().courier_s(d_m);
+        }
+        COURIER_HANDOFF_S + d_m / COURIER_MPS
+    }
+
+    /// A van's time from loading at one hub to ready at the other, s (as [`Self::courier_s`]).
+    pub(super) fn van_s(&self, d_m: f64) -> f64 {
+        if self.rules.courier_times() {
+            return self.lock().engine.policy().couriers.clone().unwrap_or_default().van_s(d_m);
+        }
+        VAN_HANDLING_S + d_m / VAN_MPS
+    }
+}
 /// How long the visibility at a hub must stay over its minimum before a ground stop that lifts by
 /// it lifts itself, s.
 pub const VIS_CLEAR_S: i64 = 120;
@@ -68,6 +87,8 @@ pub struct ControlsState {
     /// Rules 28: each alert subject's latest kind and severity (`alerts::subject`), for the record
     /// of a change.
     pub alert_kinds: BTreeMap<String, (&'static str, Severity)>,
+    /// Rules 28: the van trips diverts have made (each sweep that moves parcels is one).
+    pub van_trips: u64,
     /// Rules 28: why an alert was withdrawn, by its subject, when what withdrew it said so (a
     /// control the person took, automation's own clearing); and the alerts raised as issues.
     pub clear_why: BTreeMap<String, String>,
@@ -580,6 +601,12 @@ impl Decision {
                 .collect()
         };
         let from_at = self.places.hubs.get(hub).map(|h| h.at());
+        // rules 28: the parcels one sweep moves by van ride one trip, named and counted
+        let van_trip = (self.rules.courier_times() && to != "courier" && !moving.is_empty()).then(|| {
+            let mut rt = self.rt();
+            rt.controls.van_trips += 1;
+            (format!("van-{}", rt.controls.van_trips), moving.len())
+        });
         for spec in moving {
             if to == "courier" {
                 self.to_courier(&spec, hub, &format!("by play {}", play.id), json!({ "play": play.id }), now);
@@ -588,7 +615,7 @@ impl Decision {
                     (Some(a), Some(b)) => haversine_m(a, b),
                     _ => 2_000.0,
                 };
-                let drive_s = VAN_HANDLING_S + d / VAN_MPS;
+                let drive_s = self.van_s(d);
                 {
                     let mut rt = self.rt();
                     if let Some(r) = rt.parcels.get_mut(&spec.id) {
@@ -601,7 +628,10 @@ impl Decision {
                     None,
                     Some(&spec.id),
                     &format!("parcel {} moved by van from {} to {} by play {}: ready there in about {:.0} min", spec.id, self.hub_name(hub), self.hub_name(to), play.id, drive_s / 60.0),
-                    json!({ "state": "diverted", "play": play.id, "from": hub, "to": to, "ready_in_s": drive_s.round() }),
+                    match &van_trip {
+                        Some((trip, n)) => json!({ "state": "diverted", "play": play.id, "from": hub, "to": to, "ready_in_s": drive_s.round(), "by": "van", "trip": trip, "trip_parcels": n, "distance_m": d.round() }),
+                        None => json!({ "state": "diverted", "play": play.id, "from": hub, "to": to, "ready_in_s": drive_s.round() }),
+                    },
                 );
             }
         }
@@ -617,7 +647,7 @@ impl Decision {
             (Some(a), Some(b)) => haversine_m(a, b),
             _ => 2_000.0,
         };
-        let eta_s = COURIER_HANDOFF_S + d / COURIER_MPS;
+        let eta_s = self.courier_s(d);
         {
             let mut rt = self.rt();
             if let Some(r) = rt.parcels.get_mut(&spec.id) {

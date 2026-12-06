@@ -27,7 +27,6 @@ use serde_json::json;
 
 use super::Decision;
 use super::alerts::Severity;
-use super::controls::{COURIER_HANDOFF_S, COURIER_MPS};
 use super::delivery_rt::{Issue, PState, Stage};
 use super::snapshot::{bridge_uid, duid};
 
@@ -37,6 +36,9 @@ pub const LAUNCH_S: f64 = 60.0;
 /// How long a delivery takes over its drop point, s: the descent, the look and the release (the
 /// stand-ins' copter comes down 20 to 40 m at 1.5 m/s and hovers to release).
 pub const DROP_S: f64 = 30.0;
+/// Rules 28: a vehicle's turn at its hub between two trips, s, when a parcel's wait for a free
+/// vehicle is reckoned (landing, a fresh pack on some, the next parcel loaded; first-draft).
+pub const ROUND_TURN_S: f64 = 180.0;
 /// How long a parcel waits for a vehicle before it can be at risk inside the margin, s: a dispatch
 /// round (a parcel given a vehicle at once is not at risk; first-draft).
 pub const WAITED_S: f64 = 60.0;
@@ -112,6 +114,7 @@ impl Decision {
         let el = self.scenario_s(now);
         // the fastest cruise of the platforms based at each hub, and each vehicle's own
         let mut hub_mps: BTreeMap<String, f64> = BTreeMap::new();
+        let mut hub_fleet: BTreeMap<String, usize> = BTreeMap::new();
         let mut own: BTreeMap<DUid, (f64, Option<LonLat>, bool)> = BTreeMap::new();
         for c in self.world.vehicles() {
             let u = duid(c.uid);
@@ -119,6 +122,7 @@ impl Decision {
             let Some(mps) = platform.and_then(|p| self.catalog.get(&p).and_then(|f| f.cruise_mps)).filter(|m| *m > 0.0) else { continue };
             own.insert(u.clone(), (mps, pos.map(|(lat, lon)| LonLat::new(lon, lat)), airborne));
             if let Some(h) = self.home_hub(&u, None) {
+                *hub_fleet.entry(h.clone()).or_insert(0) += 1;
                 let e = hub_mps.entry(h).or_insert(0.0);
                 *e = e.max(mps);
             }
@@ -156,6 +160,17 @@ impl Decision {
                 })
                 .collect()
         };
+        // rules 28 (COURIER_TIMES_SINCE): a parcel waiting for a vehicle goes after those of its hub
+        // due before it, its hub's fleet taking them a round trip at a time
+        let queue_aware = self.rules.courier_times();
+        let mut waiting_due: BTreeMap<String, Vec<(f64, String)>> = BTreeMap::new();
+        for o in open.iter().filter(|o| o.vehicle.is_none()) {
+            waiting_due.entry(o.hub.clone()).or_default().push((o.due_s, o.id.clone()));
+        }
+        for v in waiting_due.values_mut() {
+            v.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        }
+        let ahead_of = |o: &Open| -> usize { waiting_due.get(&o.hub).and_then(|v| v.iter().position(|(_, id)| *id == o.id)).unwrap_or(0) };
         let ids: BTreeSet<&str> = open.iter().map(|o| o.id.as_str()).collect();
         let gone: Vec<String> = self.rt().controls.at_risk.keys().filter(|k| !ids.contains(k.as_str())).cloned().collect();
         for p in gone {
@@ -172,7 +187,16 @@ impl Decision {
             if mps <= 0.0 {
                 continue;
             }
-            let earliest = el + launch + haversine_m(from, zone) / mps + DROP_S;
+            let leg = haversine_m(from, zone);
+            // the rounds its hub's fleet makes before one is free for it (none for one a vehicle has)
+            let wait = if queue_aware && o.vehicle.is_none() {
+                let n = hub_fleet.get(&o.hub).copied().unwrap_or(0).max(1);
+                let rounds = (ahead_of(&o) / n) as f64;
+                rounds * (2.0 * leg / mps + LAUNCH_S + DROP_S + ROUND_TURN_S)
+            } else {
+                0.0
+            };
+            let earliest = el + wait + launch + leg / mps + DROP_S;
             let slack = o.due_s - earliest;
             // one a vehicle has (on its way, or loading at the hub) is late only if it cannot make
             // it leaving now; one still waiting for a vehicle is at risk inside the margin, once it
@@ -191,7 +215,7 @@ impl Decision {
                 continue;
             }
             // a courier takes it only while it waits at its hub, off any vehicle
-            let courier_s = COURIER_HANDOFF_S + haversine_m(hub, zone) / COURIER_MPS;
+            let courier_s = self.courier_s(haversine_m(hub, zone));
             let courier = o.state == PState::Ready && o.vehicle.is_none() && el + courier_s <= o.due_s;
             let severity = if o.harm {
                 Severity::High

@@ -2808,6 +2808,25 @@ mod plays {
         assert!(!RulesConfig { rules_version: fleetmesh_decide::TRIAGE_ROUNDS_SINCE - 1, ..RulesConfig::default() }.triage_rounds());
     }
 
+    /// Rules 28 (COURIER_TIMES_SINCE): the couriers' and vans' times are logged with the policy
+    /// from rules 28 only, and found by their marker under a rules 27 header.
+    #[test]
+    fn rules_28_logs_the_couriers_times_and_their_marker_finds_an_older_header() {
+        let r = Rig::new();
+        r.replays();
+        assert!(r.log.text().contains("\"pickup_s\""));
+        let text = r.log.text().replacen(
+            &format!("\"rules_version\":{}", fleetmesh_decide::RULES_VERSION),
+            &format!("\"rules_version\":{}", fleetmesh_decide::COURIER_TIMES_SINCE - 1),
+            1,
+        );
+        let rep = super::replay_any(&text);
+        assert!(rep.mismatches.iter().any(|m| m.logged == "policy.couriers"), "{:?}", rep.mismatches);
+        let c = fleetmesh_decide::policy::CouriersPolicy::default();
+        assert!((c.courier_s(2200.0) - 1880.9).abs() < 1.0, "20 min to come and 2.2 km of streets");
+        assert!(RulesConfig::default().courier_times());
+    }
+
     /// Rules 28 (DOWN_EVIDENCE_SINCE) is the bridge's, logged by value (a `down` event's `cause`
     /// and `over_people`): the engine's own decisions do not change, so a log under it replays clean;
     /// the default rules read the evidence, rules 27 did not.

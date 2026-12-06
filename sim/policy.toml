@@ -104,6 +104,21 @@ script_handling_s = { order = 10.0, alert = 20.0, pattern = 30.0, control = 15.0
 [alerts]
 at_risk_margin_s = 600.0
 
+# Rules 28 (policy schema 12): the ways round a drone take the time they take in a city
+# (2026-12-06, the audit's B9; judgements each): a courier is called and comes to the hub
+# (pickup_s, 20 min: on-demand courier services quote some 15 to 30 min to collect), then rides
+# the streets (detour 1.3 times the straight line, a common street-network factor, at 4.2 m/s,
+# about 15 km/h for a bike in city traffic). Under rules 27 a minute's handoff and the straight
+# line at 4.5 m/s. A van between hubs: 6 m/s along the roads and 10 min loading at both ends.
+# These decide which parcels at risk a courier can still save and when a courier's parcel counts
+# delivered.
+[couriers]
+pickup_s = 1200.0
+speed_mps = 4.2
+detour = 1.3
+van_speed_mps = 6.0
+van_handling_s = 600.0
+
 # Rules 12 (docs/design/risk-matrix.md section 4): who is at risk sets how an order near its
 # vehicle's limit waits. Each order has a class (rules 11): cargo_only, people_near (crew aboard, a
 # street, a populated area on the route, dangerous goods) or passengers. An order held for one of

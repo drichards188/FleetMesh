@@ -1345,6 +1345,10 @@ fn replay_inner<S: AsRef<str>>(
                         format!("absent before rules {}", crate::rules::ALERT_CONTROLS_SINCE),
                     );
                 }
+                // rules 28: the couriers' and vans' times, a section rules 27 did not have
+                if !p.rules.at_least(crate::rules::COURIER_TIMES_SINCE) && p.couriers.is_some() {
+                    bad(&mut r, e, None, "a field newer than the log's rules version (rules markers)", "policy.couriers".into(), format!("absent before rules {}", crate::rules::COURIER_TIMES_SINCE));
+                }
                 // rules 28: the bridge's alert figures, a section rules 27 did not have
                 if !p.rules.at_least(crate::rules::SILENT_SIGNALS_SINCE) && p.alerts.is_some() {
                     bad(
