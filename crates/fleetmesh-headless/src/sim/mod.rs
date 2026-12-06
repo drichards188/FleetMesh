@@ -333,14 +333,23 @@ impl Episode {
                         "link_blocked": blocked,
                     });
                     // the disruptions acting on it now, and every one that struck it (hazard.rs),
-                    // and a weak pack's true charge beside the one it reports
+                    // and every time it came down not by its plan (one record each, by value)
                     if let Some(h) = &v.hazards {
                         o["disruptions"] = json!(h.active(v.now()));
                         o["struck"] = json!(h.struck);
                     }
-                    if v.battery.health < 1.0 && cap > 0.0 {
+                    if !v.came_down.is_empty() {
+                        o["came_down"] = json!(v.came_down);
+                    }
+                    // the pack's true charge (of its rating) beside the one it reports, its health,
+                    // and its voltage (what the true charge shows to anyone reading it)
+                    if cap > 0.0 {
                         o["battery_true_pct"] = json!((100.0 * v.battery.true_remaining_mah(cap) / cap).clamp(0.0, 100.0));
                         o["battery_health"] = json!(v.battery.health);
+                        o["battery_v"] = json!((v.battery.voltage(cap) * 100.0).round() / 100.0);
+                    }
+                    if v.emergency() {
+                        o["emergency"] = json!(true);
                     }
                     o
                 });
@@ -702,19 +711,26 @@ async fn assemble(spec: &Spec) -> Result<Parts, String> {
         (None, None) => eprintln!("water: none (still water, no tide, current or depth facts): the spec gives no water"),
     }
     let conditions = spec.water.as_ref().map(|_| (&*water, spec.epoch + spec.standins_start_s.max(0.0)));
-    // the disruptions that live in the vehicles (the stand-ins' hazard.rs), from the scenario's
-    // events file, drawn from the episode's seed
-    let hazards = match &spec.events_file {
-        Some(p) => {
-            let text = std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?;
-            let cat = fleetmesh_standins::hazard::Catalog::parse(&text).map_err(|e| format!("{}: {e}", p.display()))?;
-            for line in cat.describe() {
-                eprintln!("disruptions: {line}");
-            }
-            (!cat.is_empty()).then(|| Arc::new(cat))
-        }
-        None => None,
+    // the disruptions that live in the vehicles (the stand-ins' hazard.rs): the scenario's events
+    // file over the world's hazards (sim/world-hazards.toml, `FLEETMESH_WORLD_HAZARDS` another
+    // file or `off`), with the truth's weather on the episode's clock, drawn from the episode's
+    // seed
+    let world_hazards = match std::env::var("FLEETMESH_WORLD_HAZARDS").ok().filter(|v| !v.is_empty()).as_deref() {
+        Some("off") => None,
+        Some(p) => Some(PathBuf::from(p)),
+        None => Some(spec.root.join(fleetmesh_standins::hazard::WORLD_FILE)),
     };
+    let cat = fleetmesh_standins::hazard::Catalog::load(
+        spec.events_file.as_deref(),
+        world_hazards.as_deref(),
+        &spec.root,
+        spec.epoch + spec.standins_start_s.max(0.0),
+        1.0,
+    )?;
+    for line in cat.describe() {
+        eprintln!("disruptions: {line}");
+    }
+    let hazards = (!cat.is_empty()).then(|| Arc::new(cat));
     let fleet = Arc::new(Fleet::new(cfgs, spec.seed, &spec.battery_pct, conditions, hazards.as_ref())?);
     if let Some(env) = faults::from_events(spec)? {
         fleet.set_gnss(&env);

@@ -1,0 +1,73 @@
+# What the world does to every vehicle, in every scenario: the truth's own hazards
+# (docs/design/disruptions.md section 3.2), read by the stand-ins under each scenario's events file
+# (crates/fleetmesh-standins hazard.rs). A scenario's [[hazard]] with the same id replaces one of
+# these; `rate = 0` turns it off. FLEETMESH_WORLD_HAZARDS names another file, or `off`.
+#
+# Weather beyond the limits reaches the rules as facts and reaches the vehicles here, as risk: a
+# flight approved into a gust or a fog the rules held can be lost. Each hazard bites only in the
+# conditions it names (`when`), read where the vehicle truly is from the scenario's own weather
+# (its archive, its scripted timeline, its fog banks: what the rules read), at a rate that rises
+# linearly from 0 at the limit to `rate` at the reference (`at_mps`, `at_m`) and on to the cap.
+# Strikes are drawn per vehicle on the clock from the scenario's seed (the same strikes in every
+# arm) and logged by value as `disruption` records, like every other draw.
+#
+# `basis`: measured (a published count), derived (a published figure converted here), judgement
+# (no published rate; a stated guess). `rate_low` and `rate_high` are the range a sweep can run.
+# None of these is a measured rate for these aircraft: every report should read them as stated
+# assumptions about what the weather costs.
+
+# Control lost in a gust past what a multirotor can hold, anywhere in flight: its parachute out.
+# Anchor: Zipline's weather team (J. Celenza, UCAR/NCAR RAL workshop slides, 2024) puts the chance
+# of a flight failure, given that a flight meets winds of 15 m/s or more, at 0.015 (an input from
+# an earlier analysis the slides do not show; their own fixed-wing aircraft). Here: 1.5% for ten
+# minutes in a gust at the multirotor's own hard limit (14 m/s, the delivery rules' copter
+# default), 0.09 per flight hour there, from 0 at its soft limit (11 m/s), capped at 20 m/s. A small
+# multirotor at its limit is likely worse off than Zipline's aircraft at 15 m/s: a best case.
+[[hazard]]
+id = "wind-upset"
+type = "wind_upset"
+platforms = ["delivery_drone"]
+per = "flight_hour"
+rate = 0.09
+rate_low = 0.03
+rate_high = 0.3
+when = { gust_above_mps = 11.0, at_mps = 14.0, cap_mps = 20.0 }
+basis = "derived"
+source = "Zipline weather team, UCAR RAL slides 2024: P(flight failure | winds of 15 m/s or more) = 0.015; 10 minutes of exposure assumed; applied at the copter's 14 m/s hard limit"
+confidence = "low (one slide, derivation not shown, another aircraft; the exposure time is judgement)"
+effect = { vehicle = "upset", parachute = true }
+
+# Low down (the drop, the landing, the climb out, under 30 m) in a gust past the drop zones' descent
+# limit: the aircraft is pushed into what is beside it (a tree, a wire, a wall), and below a
+# parachute's opening height. No published rate: 1% a minute at the descent hard limit (10 m/s), 0
+# at its soft limit (8 m/s), capped at 16 m/s.
+[[hazard]]
+id = "gust-low-strike"
+type = "gust_low_strike"
+platforms = ["delivery_drone"]
+per = "flight_hour"
+rate = 0.6
+rate_low = 0.12
+rate_high = 3.0
+when = { gust_above_mps = 8.0, at_mps = 10.0, cap_mps = 16.0, below_agl_m = 30.0 }
+basis = "judgement"
+source = "judgement: no published rate for contact near the ground in gusts; the thresholds are the drop zones' descent limits (sim/policy.toml descent_gust_mps 8, hard 10)"
+confidence = "judgement"
+effect = { vehicle = "obstacle_strike" }
+
+# Low down in visibility under the copter's limit: a wire, a tree or a mast not seen in time (the
+# downward camera and the remote observer both lose it). No published rate: 1% a minute under 30 m
+# at the hard limit (800 m), 0 at the soft limit (1,500 m), rising to 2.1% at no visibility.
+[[hazard]]
+id = "fog-low-strike"
+type = "fog_low_strike"
+platforms = ["delivery_drone"]
+per = "flight_hour"
+rate = 0.6
+rate_low = 0.12
+rate_high = 3.0
+when = { visibility_below_m = 1500.0, at_m = 800.0, floor_m = 0.0, below_agl_m = 30.0 }
+basis = "judgement"
+source = "judgement: no published rate; the thresholds are the delivery rules' copter visibility limits (1,500 m soft, 800 m hard)"
+confidence = "judgement"
+effect = { vehicle = "obstacle_strike" }

@@ -95,7 +95,8 @@ impl Fleet {
             v.link.capture();
             // the disruptions that live in it, drawn from the episode's seed (hazard.rs)
             if let Some(cat) = hazards {
-                v.hazards = VehicleHazards::new(cat.clone(), seed, uid, &platform).map(Box::new);
+                let vmax = v.cfg.spec.max_mps.max(v.cfg.spec.cruise_mps);
+                v.hazards = VehicleHazards::new(cat.clone(), seed, uid, &platform, vmax).map(Box::new);
             }
             if let Some(pct) = battery_pct.get(&uid) {
                 let cap = v.capacity_mah();
@@ -227,6 +228,7 @@ impl Fleet {
         v.battery.level = fleetmesh_standins::battery::Level::Ok;
         v.gnss = old.gnss.clone();
         v.crashed = old.crashed;
+        v.came_down = std::mem::take(&mut old.came_down);
         // its disruptions are the world's, not the autopilot's: a reboot keeps them
         v.hazards = old.hazards.take();
         let mut st = old.st.clone();

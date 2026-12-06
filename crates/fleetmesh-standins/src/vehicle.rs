@@ -34,6 +34,30 @@ const HOME_FOLLOW_S: f64 = 5.0;
 /// there again: the current no longer carries it off.
 const MOOR_AGAIN_M: f64 = 15.0;
 
+/// A failsafe's landing farther than this from home, m, is a forced landing off site (a hub's
+/// pads are within it).
+pub const OFFSITE_M: f64 = 50.0;
+
+/// A vehicle on its way down not by its plan, for its record once it is on the ground.
+#[derive(Debug, Clone)]
+struct Down {
+    /// The type its record carries (what brought it down: `motor_loss`, `battery_gap`, ...).
+    kind: String,
+    id: String,
+    cause: Option<String>,
+    source: &'static str,
+    /// `under_parachute`, `fell` (no canopy: a crash), `power_loss` (a pack run out in the air:
+    /// it falls), `forced_landing` (a failsafe's LAND away from home).
+    how: &'static str,
+    /// The failsafe that landed it.
+    by: Option<&'static str>,
+    struck_s: f64,
+    struck_at: (f64, f64),
+    from_agl_m: f64,
+    parachute: bool,
+    parcel: bool,
+}
+
 pub struct Vehicle {
     pub cfg: VehicleConfig,
     pub behavior: Box<dyn Behavior>,
@@ -66,6 +90,19 @@ pub struct Vehicle {
     /// The disruptions that live in it (hazard.rs): its draws from the scenario's seed, the faults
     /// placed on it, the obstacles it can strike; None: nothing can.
     pub hazards: Option<Box<crate::hazard::VehicleHazards>>,
+    /// On its way down not by its own plan (a strike, a pack run out): what its record will say
+    /// once it is on the ground.
+    down_pending: Option<Down>,
+    /// A failsafe put it in LAND in the air (`battery_failsafe`, `ekf_failsafe`, `gcs_failsafe`):
+    /// where it touches down is a forced landing if that is away from home.
+    forced: Option<Down>,
+    /// Every time it came down not by its own plan, by value (truth): kind, cause, time, place,
+    /// height, parachute, parcel aboard.
+    pub came_down: Vec<serde_json::Value>,
+    /// Its own disruption records (a coming down), beside its hazards'.
+    records: Vec<serde_json::Value>,
+    /// Where it truly stands while disarmed on the ground (an aircraft, a car): nothing moves it.
+    ground_pin: Option<(f64, f64)>,
     /// the payload gripper: None neutral (nothing grabbed yet), Some(true) grabbed (a parcel
     /// aboard), Some(false) released. Reported as the gripper servo's PWM (SERVO_OUTPUT_RAW).
     pub gripper: Option<bool>,
@@ -199,6 +236,11 @@ impl Vehicle {
             yaw_rate: 0.0,
             crashed: false,
             hazards: None,
+            down_pending: None,
+            forced: None,
+            came_down: Vec::new(),
+            records: Vec::new(),
+            ground_pin: None,
             gripper: None,
             moored,
             acoustic_next: 0.0,
@@ -352,7 +394,17 @@ impl Vehicle {
             s.current_east = Some(0.0);
             s.current_north = Some(0.0);
         }
+        let mode_before = self.st.mode;
         self.check_failsafes(now);
+        // a failsafe that put it down where it is: its landing is a forced one
+        if self.st.mode != mode_before && self.st.mode == "LAND" && self.airborne() && self.st.armed {
+            let by = self.failsafe_cause();
+            let mut d = self.down_info("forced_landing", by.to_string(), None, "vehicle", "forced_landing", false, now);
+            d.by = Some(by);
+            self.forced = Some(d);
+        } else if self.st.mode != "LAND" {
+            self.forced = None;
+        }
         // the disruptions due this step (hazard.rs)
         self.hazard_step(now, dt);
 
@@ -360,6 +412,16 @@ impl Vehicle {
         // whose propulsion is gone (a motor loss, a false landing, an obstacle struck)
         let flat = self.flat();
         let down = self.hazards.as_ref().is_some_and(|h| h.down);
+        if flat && self.aircraft() && self.airborne() && self.down_pending.is_none() && !self.crashed {
+            // a pack that runs out in the air: it falls without power
+            let gap = self.hazards.as_ref().and_then(|h| h.last_struck(&["battery_gap"]).cloned());
+            let (kind, id, cause, source) = match gap {
+                Some(s) => ("battery_gap", s.id, s.cause, s.source),
+                None if self.battery.health < 1.0 => ("battery_gap", "battery".to_string(), None, "placed"),
+                None => ("battery_exhausted", "battery".to_string(), None, "vehicle"),
+            };
+            self.down_pending = Some(self.down_info(kind, id, cause, source, "power_loss", false, now));
+        }
         let unpowered = flat || down;
         let armed = self.st.armed;
         let was_airborne = self.airborne();
@@ -399,6 +461,9 @@ impl Vehicle {
                 self.st.armed = false;
             }
         }
+        if was_airborne && !self.airborne() {
+            self.touchdown(now);
+        }
         self.yaw_rate = wrap180(self.st.heading - heading).to_radians() / dt;
         self.emit(&mut out);
         if let Some(g) = self.mission.gripper_cmd.take() {
@@ -415,6 +480,7 @@ impl Vehicle {
             (self.st.lon - before.1) * M_PER_DEG * self.st.lat.to_radians().cos(),
         );
         self.navigate(dt, now, sample.as_ref(), moved, &mut out);
+        self.pin_on_ground();
         self.emit(&mut out);
         self.out = out;
         if let Some(w) = &self.water {
@@ -549,64 +615,55 @@ impl Vehicle {
 
     /// The disruptions due at vehicle second `now` (hazard.rs), each acted on and recorded.
     fn hazard_step(&mut self, now: f64, dt: f64) {
-        let airborne = self.airborne();
-        let in_flight = if self.aircraft() { airborne } else { self.st.armed && !self.moored };
-        let (lat, lon, alt) = self.truth();
-        let at = crate::hazard::Status {
-            in_flight,
-            airborne,
-            lat,
-            lon,
-            agl_m: alt - self.st.home.2,
-            moved_m: self.st.speed.abs() * dt,
-            dt,
-        };
+        let at = self.hazard_status(dt);
         let Some(h) = self.hazards.as_mut() else { return };
-        for s in h.tick(now, &at) {
-            self.strike(s, now, &at);
+        for e in h.tick(now, &at) {
+            self.strike(e, now, &at);
         }
     }
 
-    /// Act on one strike as the autopilot would, say what it would say, and record it.
-    fn strike(&mut self, s: crate::hazard::Strike, now: f64, at: &crate::hazard::Status) {
-        use crate::hazard::{Effect, Strike};
+    /// Where it stands now, for its hazards and their records.
+    fn hazard_status(&self, dt: f64) -> crate::hazard::Status {
+        let airborne = self.airborne();
+        let in_flight = if self.aircraft() { airborne } else { self.st.armed && !self.moored };
+        let (lat, lon, alt) = self.truth();
+        crate::hazard::Status { in_flight, airborne, lat, lon, agl_m: alt - self.st.home.2, moved_m: self.st.speed.abs() * dt, dt }
+    }
+
+    /// Act on one strike as the autopilot would, say what it would say, and record it (a miss and
+    /// an end are only recorded).
+    fn strike(&mut self, e: crate::hazard::Event, now: f64, at: &crate::hazard::Status) {
+        use crate::hazard::{Effect, Event};
         use MavSeverity::{MAV_SEVERITY_EMERGENCY as EMERGENCY, MAV_SEVERITY_INFO as INFO};
         let aircraft = self.aircraft();
-        let (origin, detail) = match s {
-            Strike::Obstacle(o) => {
+        let callsign = self.cfg.callsign.clone();
+        let (phase, origin, detail) = match e {
+            Event::Miss(o, why) => ("miss", o, json!({ "why": why })),
+            Event::End(o) => ("end", o, json!({})),
+            Event::Obstacle(o) => {
                 // struck: its crash check disarms it, and it falls
-                if self.st.armed {
-                    let text = crash_text(self.firmware);
-                    self.text(EMERGENCY, text);
-                }
-                self.st.armed = false;
-                if let Some(h) = self.hazards.as_mut() {
-                    h.down = true;
-                    h.parachute = false;
-                }
-                (o, json!({ "struck": true }))
+                self.struck_down(&o, false, true, now, at);
+                ("strike", o, json!({ "struck": true }))
             }
-            Strike::Effect(e, o) => {
+            Event::Effect(e, mut o) => {
                 let detail = match e {
                     Effect::MotorLoss { parachute } => {
                         let chute = parachute && aircraft;
                         if aircraft {
                             self.text(EMERGENCY, "Potential Thrust Loss (1)");
-                            if chute {
-                                // AP_Parachute's release: the canopy out, the motors disarmed
-                                self.text(INFO, "Parachute: Released");
-                                if self.st.armed {
-                                    let t = self.arm_text(false);
-                                    self.text(INFO, t);
-                                }
-                                self.st.armed = false;
-                            }
                         }
-                        if let Some(h) = self.hazards.as_mut() {
-                            h.down = true;
-                            h.parachute = chute;
-                        }
+                        self.struck_down(&o, chute, false, now, at);
                         json!({ "parachute": chute })
+                    }
+                    Effect::Upset { parachute } => {
+                        // a loss of control: ArduCopter's parachute check releases on it
+                        let chute = parachute && aircraft;
+                        self.struck_down(&o, chute, false, now, at);
+                        json!({ "parachute": chute })
+                    }
+                    Effect::ObstacleStrike => {
+                        self.struck_down(&o, false, true, now, at);
+                        json!({ "struck": true })
                     }
                     Effect::FalseLanding => {
                         // the land detector trips in the air: it disarms as on landing
@@ -619,51 +676,213 @@ impl Vehicle {
                             h.down = true;
                             h.parachute = false;
                         }
+                        if aircraft {
+                            self.down_pending = Some(self.down_info(&o.kind, o.id.clone(), o.cause.clone(), o.source, "fell", false, now));
+                        }
                         json!({})
                     }
                     Effect::BatteryGap { health } => {
-                        let hv = self.hazards.as_mut().map_or(health[0], |h| h.draw(health));
-                        self.battery.health = hv;
-                        json!({ "health": (hv * 1000.0).round() / 1000.0 })
+                        // placed: the pack fitted holds `health` of its rating (an aged pack); drawn,
+                        // the strike falls anywhere in a flight (its time is the clock's, not the
+                        // flight's): a cell group failing, what the pack still truly holds drops to
+                        // `health` of it. Neither leaves it holding less than it has given
+                        let hv = o.draw(health);
+                        let cap = self.capacity_mah();
+                        if cap > 0.0 {
+                            let used = self.battery.consumed_mah / cap;
+                            let held = (self.battery.health - used).max(0.0);
+                            self.battery.health = if o.source == "placed" { hv.max(used) } else { used + hv * held }.clamp(0.0, 1.0);
+                        }
+                        json!({ "health": (hv * 1000.0).round() / 1000.0, "pack_health": (self.battery.health * 1000.0).round() / 1000.0,
+                                "gauge_pct": f64::from(self.battery.remaining_pct(cap)) })
                     }
                     Effect::LinkDropout { duration_s } => {
-                        let d = self.hazards.as_mut().map_or(duration_s[0], |h| h.draw(duration_s));
+                        let d = o.draw(duration_s);
                         if let Some(h) = self.hazards.as_mut() {
                             h.dropout_until = h.dropout_until.max(now + d);
+                            h.lasts(now + d, &o);
                         }
                         json!({ "duration_s": (d * 10.0).round() / 10.0 })
                     }
                     Effect::GnssDegrade { severity, duration_s } => {
-                        let d = self.hazards.as_mut().map_or(duration_s[0], |h| h.draw(duration_s));
+                        let d = o.draw(duration_s);
                         if let Some(h) = self.hazards.as_mut() {
                             h.degrade = Some((now + d, severity));
+                            h.lasts(now + d, &o);
                         }
                         json!({ "severity": severity, "duration_s": (d * 10.0).round() / 10.0 })
                     }
                     Effect::GnssSpoof { walk_mps, bearing_deg, max_offset_m, duration_s } => {
-                        let (d, b) = match self.hazards.as_mut() {
-                            Some(h) => (h.draw(duration_s), bearing_deg.unwrap_or_else(|| h.draw([0.0, 360.0]))),
-                            None => (duration_s[0], bearing_deg.unwrap_or(0.0)),
-                        };
+                        let d = o.draw(duration_s);
+                        let b = bearing_deg.unwrap_or_else(|| o.draw([0.0, 360.0]));
                         if let Some(h) = self.hazards.as_mut() {
                             h.spoof = Some((now, now + d, gnss::Spoof { walk_mps, bearing_deg: b, max_offset_m }));
+                            h.lasts(now + d, &o);
                         }
                         json!({ "walk_mps": walk_mps, "bearing_deg": (b * 10.0).round() / 10.0, "max_offset_m": max_offset_m,
                                 "duration_s": (d * 10.0).round() / 10.0 })
                     }
                 };
-                (o, detail)
+                ("strike", o, detail)
             }
         };
-        let callsign = self.cfg.callsign.clone();
         if let Some(h) = self.hazards.as_mut() {
-            h.record(&origin, now, &callsign, at, detail);
+            h.record(phase, &origin, now, &callsign, at, detail);
         }
     }
 
-    /// The disruption records not yet taken (hazard.rs): the simulator logs them.
+    /// A strike that ends the flight: propulsion or control gone (with the canopy out,
+    /// AP_Parachute's release: "Parachute: Released", the motors disarmed; without one it falls
+    /// and its crash check disarms it on impact), or its crash check on what it `hit`. The stand-in's flight termination ends in LAND (as AP_AdvancedFailsafe's land
+    /// termination does), so a vehicle that came down never reports its mission's mode again.
+    fn struck_down(&mut self, o: &crate::hazard::Origin, chute: bool, hit: bool, now: f64, at: &crate::hazard::Status) {
+        use MavSeverity::{MAV_SEVERITY_EMERGENCY as EMERGENCY, MAV_SEVERITY_INFO as INFO};
+        let aircraft = self.aircraft();
+        if aircraft && chute {
+            self.text(INFO, "Parachute: Released");
+            if self.st.armed {
+                let t = self.arm_text(false);
+                self.text(INFO, t);
+            }
+            self.st.armed = false;
+        } else if aircraft && hit {
+            if self.st.armed {
+                let text = crash_text(self.firmware);
+                self.text(EMERGENCY, text);
+            }
+            self.st.armed = false;
+        }
+        if let Some(h) = self.hazards.as_mut() {
+            h.down = true;
+            h.parachute = chute;
+        }
+        if aircraft && at.airborne {
+            self.down_pending = Some(self.down_info(&o.kind, o.id.clone(), o.cause.clone(), o.source, if chute { "under_parachute" } else { "fell" }, chute, now));
+            self.end_mode();
+        }
+    }
+
+    /// A down vehicle's mode: LAND where the firmware has it, else its passive mode.
+    fn end_mode(&mut self) {
+        if !self.try_mode("LAND") {
+            let passive = if self.behavior.mode_number("MANUAL").is_some() { "MANUAL" } else { self.behavior.hold_mode() };
+            self.try_mode(passive);
+        }
+    }
+
+    /// What a failsafe that put it in LAND was.
+    fn failsafe_cause(&self) -> &'static str {
+        if self.battery.level > battery::Level::Ok {
+            "battery_failsafe"
+        } else if self.fs.ekf {
+            "ekf_failsafe"
+        } else if self.fs.gcs {
+            "gcs_failsafe"
+        } else {
+            "failsafe"
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn down_info(&self, kind: &str, id: String, cause: Option<String>, source: &'static str, how: &'static str, parachute: bool, now: f64) -> Down {
+        let (lat, lon, alt) = self.truth();
+        Down {
+            kind: kind.to_string(),
+            id,
+            cause,
+            source,
+            how,
+            by: None,
+            struck_s: now,
+            struck_at: (lat, lon),
+            from_agl_m: alt - self.st.home.2,
+            parachute,
+            parcel: self.gripper == Some(true),
+        }
+    }
+
+    /// It is on the ground again: if it came down not by its plan, its record (truth and a
+    /// `disruption` of phase `down`), and a mode that is not its mission's.
+    fn touchdown(&mut self, now: f64) {
+        let (lat, lon, _) = self.truth();
+        let offsite = crate::geo::distance_m(lat, lon, self.st.home.0, self.st.home.1);
+        let d = match (self.down_pending.take(), self.forced.take()) {
+            (Some(d), _) => d,
+            (None, Some(mut d)) if offsite > OFFSITE_M && self.aircraft() => {
+                // a failsafe's landing away from home: charged to what set the failsafe off
+                let effects: &[&str] = match d.by {
+                    Some("battery_failsafe") => &["battery_gap"],
+                    Some("ekf_failsafe") => &["gnss_degraded", "gnss_spoof"],
+                    Some("gcs_failsafe") => &["link_loss"],
+                    _ => &[],
+                };
+                if let Some(s) = self.hazards.as_ref().and_then(|h| h.last_struck(effects)) {
+                    (d.kind, d.id, d.cause, d.source) = (s.kind.clone(), s.id.clone(), s.cause.clone(), s.source);
+                }
+                d
+            }
+            _ => return,
+        };
+        let r1 = |x: f64| (x * 10.0).round() / 10.0;
+        let mut rec = json!({
+            "id": d.id,
+            "type": d.kind,
+            "source": d.source,
+            "where": "vehicle",
+            "phase": "down",
+            "t_s": r1(now),
+            "uid": self.cfg.uid(),
+            "callsign": self.cfg.callsign,
+            "lat": (lat * 1e6).round() / 1e6,
+            "lon": (lon * 1e6).round() / 1e6,
+            "agl_m": 0.0,
+            "in_flight": false,
+            "down": {
+                "how": d.how,
+                "struck_s": r1(d.struck_s),
+                "struck_lat": (d.struck_at.0 * 1e6).round() / 1e6,
+                "struck_lon": (d.struck_at.1 * 1e6).round() / 1e6,
+                "from_agl_m": r1(d.from_agl_m),
+                "parachute": d.parachute,
+                "parcel_aboard": d.parcel,
+                "offsite_m": offsite.round(),
+                "by": d.by,
+            },
+        });
+        if let Some(c) = &d.cause {
+            rec["cause"] = json!(c);
+        }
+        self.came_down.push(rec.clone());
+        self.records.push(rec);
+        if matches!(self.st.mode, "AUTO" | "GUIDED" | "RTL") && d.how != "forced_landing" {
+            self.end_mode();
+        }
+    }
+
+    /// Disarmed on the ground (not afloat: a boat drifts), its true position does not move,
+    /// whatever its estimate does: the error is what the estimate is off it.
+    fn pin_on_ground(&mut self) {
+        if self.st.armed || self.airborne() || self.behavior.wants_conditions() {
+            self.ground_pin = None;
+            return;
+        }
+        let (lat, lon, _) = self.truth();
+        let (plat, plon) = *self.ground_pin.get_or_insert((lat, lon));
+        self.nav.err_n = (self.st.lat - plat) * M_PER_DEG;
+        self.nav.err_e = (self.st.lon - plon) * M_PER_DEG * self.st.lat.to_radians().cos();
+    }
+
+    /// In an emergency as its heartbeat says: crashed, or coming down after a strike.
+    pub fn emergency(&self) -> bool {
+        self.crashed || self.hazards.as_ref().is_some_and(|h| h.down)
+    }
+
+    /// The disruption records not yet taken (hazard.rs, and its own coming down): the simulator
+    /// logs them.
     pub fn take_hazard_records(&mut self) -> Vec<serde_json::Value> {
-        self.hazards.as_mut().map(|h| h.take_records()).unwrap_or_default()
+        let mut out = self.hazards.as_mut().map(|h| h.take_records()).unwrap_or_default();
+        out.append(&mut self.records);
+        out
     }
 
     fn drain_battery(&mut self, dt: f64) {
@@ -708,6 +927,36 @@ fn crash_text(fw: Firmware) -> &'static str {
     match fw {
         Firmware::Plane => "Crash detected - disarming",
         _ => "Crash: Disarming",
+    }
+}
+
+/// Where the stand-in engine appends its disruption records, one JSON object a line
+/// (`FLEETMESH_DISRUPTIONS`, opened once; unset: printed only).
+static DISRUPTIONS: std::sync::OnceLock<Option<std::sync::Mutex<std::fs::File>>> = std::sync::OnceLock::new();
+
+/// A disruption record of the live engine: printed (`disruption {json}`) and, with
+/// `FLEETMESH_DISRUPTIONS`, appended to that file with the wall time, for the bridge to log in
+/// its audit log (it does not read the file yet).
+pub fn disruption_out(r: &serde_json::Value) {
+    println!("disruption {r}");
+    let sink = DISRUPTIONS.get_or_init(|| {
+        let path = std::env::var("FLEETMESH_DISRUPTIONS").ok().filter(|p| !p.is_empty())?;
+        match std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+            Ok(f) => Some(std::sync::Mutex::new(f)),
+            Err(e) => {
+                eprintln!("FLEETMESH_DISRUPTIONS={path}: {e}; disruptions are printed only");
+                None
+            }
+        }
+    });
+    if let Some(f) = sink {
+        use std::io::Write;
+        let mut r = r.clone();
+        r["wall"] = json!(wall_nanos() as f64 / 1e9);
+        let mut f = f.lock().unwrap_or_else(|e| e.into_inner());
+        if let Err(e) = writeln!(f, "{r}") {
+            eprintln!("FLEETMESH_DISRUPTIONS: {e}");
+        }
     }
 }
 
@@ -771,7 +1020,7 @@ pub async fn run(mut v: Vehicle, phase: Duration) {
                 }
                 v.step();
                 for r in v.take_hazard_records() {
-                    println!("disruption {r}");
+                    disruption_out(&r);
                 }
             }
             r = v.link.sock.recv(&mut buf) => {

@@ -77,7 +77,10 @@ async fn run(path: &str) -> Result<(), String> {
         for line in cat.describe() {
             println!("disruptions: {line}");
         }
-        println!("disruptions: drawn from seed {seed}; each strike is printed as `disruption {{json}}`");
+        println!(
+            "disruptions: drawn from seed {seed}; each record is printed as `disruption {{json}}`{}",
+            std::env::var("FLEETMESH_DISRUPTIONS").map(|p| format!(" and appended to {p}")).unwrap_or_default()
+        );
     }
 
     // fixed source ports (FLEETMESH_STANDIN_SRC_BASE + index), or ephemeral ones as before
@@ -117,7 +120,8 @@ async fn run(path: &str) -> Result<(), String> {
         v.gnss = Some(gnss.clone());
         if let Some((cat, seed)) = &hazards {
             let platform = v.cfg.platform.clone().unwrap_or_default();
-            v.hazards = fleetmesh_standins::hazard::VehicleHazards::new(cat.clone(), *seed, v.cfg.uid(), &platform).map(Box::new);
+            let vmax = v.cfg.spec.max_mps.max(v.cfg.spec.cruise_mps);
+            v.hazards = fleetmesh_standins::hazard::VehicleHazards::new(cat.clone(), *seed, v.cfg.uid(), &platform, vmax).map(Box::new);
         }
         if tidewater.is_some() && v.behavior.wants_conditions() {
             let slot = Arc::new(Slot::default());

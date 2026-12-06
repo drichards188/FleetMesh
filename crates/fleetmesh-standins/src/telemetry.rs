@@ -262,7 +262,7 @@ pub fn heartbeat(v: &Vehicle) -> MavMessage {
     if v.st.armed {
         base |= MavModeFlag::MAV_MODE_FLAG_SAFETY_ARMED;
     }
-    let system_status = if v.crashed {
+    let system_status = if v.emergency() {
         MavState::MAV_STATE_EMERGENCY
     } else {
         v.behavior.system_status(&v.st, v.failsafe_active())

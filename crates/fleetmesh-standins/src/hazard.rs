@@ -2,7 +2,9 @@
 //! wrong in a vehicle, drawn at a rate per exposure from the scenario's seed (`[[hazard]]`) or
 //! placed at a time (`[[fault]]`), and obstacles the survey did not see (`[[obstacle]]`), all from
 //! the scenario's events file, which the link emulator and the bridge read too (each takes the
-//! tables and effects that are its own and leaves the rest).
+//! tables and effects that are its own and leaves the rest), over the world's own hazards
+//! (`sim/world-hazards.toml`: what weather beyond the limits does to every vehicle, in every
+//! scenario; a scenario's hazard of the same `id` replaces one of the world's).
 //!
 //! The effects change the vehicle's truth and what the autopilot itself would say about it, never
 //! what the bridge is told directly: the C2 sees only the vehicle's own telemetry.
@@ -12,18 +14,24 @@
 //!   AP_Parachute's release disarms them) it comes down under its canopy at [`CHUTE_MPS`], without
 //!   one it falls and its crash check disarms it on impact ("Crash: Disarming"). A car or a boat
 //!   stops making way (a boat drifts), armed, with no text: ArduRover has no thrust-loss check.
+//! - **`upset`**: control lost in the air (a gust beyond what the aircraft can hold): ArduCopter's
+//!   parachute check releases the canopy on a loss of control ("Parachute: Released"); without
+//!   one it falls and its crash check disarms it on impact.
+//! - **`obstacle_strike`**: something the aircraft did not see, low down (a wire, a tree, a mast
+//!   in poor visibility): its crash check disarms it and it falls, as on an `[[obstacle]]`.
 //! - **`false_landing`**: the land detector trips in the air (the Pendleton case, NTSB
 //!   WPR25LA063): the autopilot believes it has landed and disarms ("Disarming motors"), and the
 //!   aircraft falls with no parachute (an autopilot that thinks it is on the ground does not
 //!   release one).
-//! - **`battery_gap`**: the pack fitted for a flight holds only `health` of its rated charge (an
-//!   aged or damaged pack). The monitor counts the current it measures against the rated capacity,
-//!   so the charge it reports is the rated pack's; the truth runs out first, and the vehicle comes
-//!   down without power while it still reports charge. The pack's voltage (SYS_STATUS) follows the
-//!   true charge: the evidence a C2 could read.
-//! - **`link_dropout`**: the vehicle's radio drops out (NASA's UTM tests: command-and-control lost
-//!   over 10 s on 4 of 47 flights): nothing goes out and nothing it hears is taken for the
-//!   duration; its own GCS failsafe acts as its parameters say.
+//! - **`battery_gap`**: the pack holds less than it should. Placed, the pack fitted holds
+//!   `health` of its rating (an aged pack); drawn (a strike anywhere in a flight), a cell group
+//!   fails and what the pack still truly holds drops to `health` of it. The monitor counts
+//!   the current it measures against the rated capacity, so the charge it reports is the rated
+//!   pack's; the truth runs out first. The pack's voltage (SYS_STATUS, BATTERY_STATUS) follows
+//!   the true charge, and the voltage failsafe (BATT_LOW_VOLT, BATT_CRT_VOLT) acts on it.
+//! - **`link_dropout`**: the vehicle's radio drops out: nothing goes out and nothing it hears is
+//!   taken for the duration; its own GCS failsafe acts as its parameters say (after its lost-link
+//!   timer, sim/links.toml `lost_link_s`).
 //! - **`gnss_degrade`**, **`gnss_spoof`**: the vehicle's own receiver degraded (J/S raised by
 //!   `severity x DENY_JS_DB`, as an events file's degrade) or captured by a spoofer walking its
 //!   position off the truth, on top of any area events (`gnss.rs`).
@@ -31,19 +39,39 @@
 //!   enters it below its top strikes it, its crash check disarms it ("Crash: Disarming") and it
 //!   falls. The bridge's picture never holds the obstacle.
 //!
-//! **Draws.** Each vehicle draws from its own stream, seeded from the scenario's seed and its uid:
-//! per `flight` (an arming of a surface vehicle, a takeoff of an aircraft: one draw against the
-//! rate, the strike at a time drawn from `after_s` into the flight, lost if the flight ends first),
-//! per `flight_hour` (in the air, or under way), `vehicle_hour` (powered) and `km` (distance under
-//! way) as a Poisson process: the exposure to the next strike is drawn exponential, so the draws
-//! do not depend on the step. `compress` multiplies the rate and is stated in every report. A
-//! per-`delivery` hazard is the bridge's (a delivery attempt), not drawn here.
+//! **Draws: the same day in every arm.** Every draw is keyed on what no decision changes: the
+//! scenario's seed, the hazard's id, the vehicle's uid and the clock. Each (hazard, vehicle) has
+//! its own stream ([`key`]), which lays the hazard's strikes on the vehicle's clock as a Poisson
+//! process from the start of the run, whatever the vehicle does, each strike with its own drawn
+//! values (a duration, a pack's health, a bearing). A strike bites only if the vehicle is then in
+//! the state the hazard needs (in flight; in the conditions it names); one that finds it on the
+//! ground is logged as a miss (`phase = "miss"`), so two arms of one seed meet the same strikes
+//! at the same times on the same vehicles, and differ only in what the vehicles were doing. The
+//! rates per exposure are kept exactly (a Poisson process thinned by the exposure is a Poisson
+//! process at the same rate per unit of exposure):
 //!
-//! **Records.** Every strike is kept as a record by value (what, who, where, the drawn values)
-//! until the simulator takes it ([`VehicleHazards::take_records`]): the headless episode logs each
-//! in the bridge's audit log as a world event and the truth log carries the vehicle's active
-//! effects; the stand-in engine prints each one (`disruption {json}`).
+//! - per `flight_hour`, `vehicle_hour`: strikes at the rate per hour of the clock; a
+//!   `flight_hour` one bites in flight (an aircraft in the air, a surface vehicle under way);
+//! - per `km`: at the rate times the vehicle's top speed, biting in flight with the chance its
+//!   speed over its top speed;
+//! - per `flight`: the rate spread over a typical flight (`flight_s`, default [`FLIGHT_S`]): a
+//!   rate per flight-hour of `rate / flight_s`, biting in flight. A flight as long as `flight_s`
+//!   meets the per-flight rate; a longer one more, a shorter one less;
+//! - with `when` (weather beyond a limit where the vehicle truly is: the gust, the visibility),
+//!   the rate rises with how far beyond the limit, linearly from 0 at the limit to `rate` at the
+//!   reference (`at_mps`, `at_m`) and on to a cap, by thinning a process at the capped rate.
+//!
+//! `compress` multiplies the rate and is stated in every report. A per-`delivery` hazard is the
+//! bridge's (a delivery attempt), not drawn here.
+//!
+//! **Records.** Every strike, miss and end is kept as a record by value (what, who, where, the
+//! drawn values, its `phase`) until the simulator takes it ([`VehicleHazards::take_records`]):
+//! the headless episode logs each in the bridge's audit log as a world event and the truth log
+//! carries the vehicle's active effects; the stand-in engine prints each one
+//! (`disruption {json}`) and appends it to `FLEETMESH_DISRUPTIONS` when that names a file. The
+//! vehicle writes one more when it comes down (`phase = "down"`, vehicle.rs).
 
+use std::path::Path;
 use std::sync::Arc;
 
 use serde_json::{Value, json};
@@ -52,16 +80,22 @@ use crate::geo::distance_m;
 use crate::gnss;
 
 /// A parachute's descent rate, m/s: delivery drones' canopies bring 2 to 10 kg down at about 4 to
-/// 6 m/s (a first-draft value).
+/// 6 m/s (Manna's, AAIU 2024-011: 8.5 m/s falling to 4.9 m/s once it inflated).
 pub const CHUTE_MPS: f64 = 5.0;
 
-/// The default window into a flight in which a per-flight strike falls, s from the start.
-const AFTER_S: [f64; 2] = [20.0, 180.0];
+/// The typical flight a per-flight rate is spread over when a hazard names none, s (judgement: a
+/// delivery drone's round trip in the scenarios is 5 to 12 minutes).
+pub const FLIGHT_S: f64 = 600.0;
+
+/// The world's hazards, under the repository root.
+pub const WORLD_FILE: &str = "sim/world-hazards.toml";
 
 /// What a vehicle-side disruption does (module doc).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Effect {
     MotorLoss { parachute: bool },
+    Upset { parachute: bool },
+    ObstacleStrike,
     FalseLanding,
     BatteryGap { health: [f64; 2] },
     LinkDropout { duration_s: [f64; 2] },
@@ -74,6 +108,8 @@ impl Effect {
     pub fn kind(&self) -> &'static str {
         match self {
             Effect::MotorLoss { .. } => "motor_loss",
+            Effect::Upset { .. } => "upset",
+            Effect::ObstacleStrike => "obstacle_strike",
             Effect::FalseLanding => "false_landing",
             Effect::BatteryGap { .. } => "battery_gap",
             Effect::LinkDropout { .. } => "link_loss",
@@ -83,9 +119,12 @@ impl Effect {
     }
 
     /// Whether it needs the vehicle in flight (an aircraft in the air, a surface vehicle armed)
-    /// to act: a placed one waits for that.
+    /// to act: a placed one waits for that, a drawn one misses without it.
     fn needs_flight(&self) -> bool {
-        matches!(self, Effect::MotorLoss { .. } | Effect::FalseLanding | Effect::GnssSpoof { .. } | Effect::BatteryGap { .. })
+        matches!(
+            self,
+            Effect::MotorLoss { .. } | Effect::Upset { .. } | Effect::ObstacleStrike | Effect::FalseLanding | Effect::GnssSpoof { .. } | Effect::BatteryGap { .. }
+        )
     }
 
     /// An `effect` table, if it is one of the vehicle's (`vehicle`, `link` or `gnss`); None for
@@ -93,12 +132,17 @@ impl Effect {
     pub fn from_table(t: &toml::Table) -> Result<Option<Effect>, String> {
         let s = |k: &str| t.get(k).and_then(toml::Value::as_str);
         let f = |k: &str, d: f64| t.get(k).and_then(num).unwrap_or(d);
+        let chute = || t.get("parachute").and_then(toml::Value::as_bool).unwrap_or(true);
         let e = if let Some(v) = s("vehicle") {
             match v {
-                "motor_loss" => Effect::MotorLoss { parachute: t.get("parachute").and_then(toml::Value::as_bool).unwrap_or(true) },
+                "motor_loss" => Effect::MotorLoss { parachute: chute() },
+                "upset" => Effect::Upset { parachute: chute() },
+                "obstacle_strike" => Effect::ObstacleStrike,
                 "false_landing" => Effect::FalseLanding,
                 "battery_gap" => Effect::BatteryGap { health: range(t.get("health"), [0.6, 0.8])? },
-                other => return Err(format!("effect vehicle = {other:?} (motor_loss, false_landing or battery_gap)")),
+                other => {
+                    return Err(format!("effect vehicle = {other:?} (motor_loss, upset, obstacle_strike, false_landing or battery_gap)"));
+                }
             }
         } else if let Some(v) = s("link") {
             match v {
@@ -167,6 +211,102 @@ impl Per {
     }
 }
 
+/// The conditions a hazard needs, where the vehicle truly is (`when`), and how its rate rises
+/// with how far beyond the limit they are: 0 at the limit, the hazard's `rate` at the reference,
+/// on linearly to the cap.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum When {
+    Always,
+    /// The gust above `above_mps` (`gust_above_mps`), the rate's reference at `at_mps`, capped at
+    /// `cap_mps`; only while lower than `below_agl_m` above home, when given.
+    Gust { above_mps: f64, at_mps: f64, cap_mps: f64, below_agl_m: f64 },
+    /// The visibility below `below_m` (`visibility_below_m`), the reference at `at_m`, the cap at
+    /// `floor_m`; only while lower than `below_agl_m` above home, when given (the approach, the
+    /// drop, the climb out: where an unseen wire or tree is).
+    Visibility { below_m: f64, at_m: f64, floor_m: f64, below_agl_m: f64 },
+}
+
+impl When {
+    fn parse(t: Option<&toml::Value>) -> Result<When, String> {
+        let Some(t) = t else { return Ok(When::Always) };
+        let t = t.as_table().ok_or("when = { ... }")?;
+        let g = |k: &str| t.get(k).and_then(num);
+        if let Some(above) = g("gust_above_mps") {
+            let at = g("at_mps").ok_or("when: gust_above_mps needs at_mps (where the rate is `rate`)")?;
+            let cap = g("cap_mps").unwrap_or(at);
+            if !(at > above && cap >= at) {
+                return Err(format!("when: gust_above_mps {above} < at_mps {at} <= cap_mps {cap}"));
+            }
+            return Ok(When::Gust { above_mps: above, at_mps: at, cap_mps: cap, below_agl_m: g("below_agl_m").unwrap_or(f64::INFINITY) });
+        }
+        if let Some(below) = g("visibility_below_m") {
+            let at = g("at_m").ok_or("when: visibility_below_m needs at_m (where the rate is `rate`)")?;
+            let floor = g("floor_m").unwrap_or(at);
+            if !(at < below && floor <= at && floor >= 0.0) {
+                return Err(format!("when: visibility_below_m {below} > at_m {at} >= floor_m {floor} >= 0"));
+            }
+            return Ok(When::Visibility { below_m: below, at_m: at, floor_m: floor, below_agl_m: g("below_agl_m").unwrap_or(f64::INFINITY) });
+        }
+        Err("when: gust_above_mps or visibility_below_m".into())
+    }
+
+    /// The rate's multiple at the cap (1 without conditions).
+    fn factor_max(&self) -> f64 {
+        match *self {
+            When::Always => 1.0,
+            When::Gust { above_mps, at_mps, cap_mps, .. } => (cap_mps - above_mps) / (at_mps - above_mps),
+            When::Visibility { below_m, at_m, floor_m, .. } => (below_m - floor_m) / (below_m - at_m),
+        }
+    }
+
+    /// The rate's multiple in these conditions (0 within the limit, or with no value to read).
+    fn factor(&self, wx: &Wx, agl_m: f64) -> f64 {
+        match *self {
+            When::Always => 1.0,
+            When::Gust { above_mps, at_mps, cap_mps, below_agl_m } => {
+                if agl_m >= below_agl_m {
+                    return 0.0;
+                }
+                wx.gust_mps.map_or(0.0, |g| ((g.min(cap_mps) - above_mps) / (at_mps - above_mps)).max(0.0))
+            }
+            When::Visibility { below_m, at_m, floor_m, below_agl_m } => {
+                if agl_m >= below_agl_m {
+                    return 0.0;
+                }
+                wx.visibility_m.map_or(0.0, |v| ((below_m - v.max(floor_m)) / (below_m - at_m)).max(0.0))
+            }
+        }
+    }
+
+    fn json(&self) -> Option<Value> {
+        match *self {
+            When::Always => None,
+            When::Gust { above_mps, at_mps, cap_mps, below_agl_m } => Some(json!({
+                "gust_above_mps": above_mps, "at_mps": at_mps, "cap_mps": cap_mps,
+                "below_agl_m": below_agl_m.is_finite().then_some(below_agl_m),
+            })),
+            When::Visibility { below_m, at_m, floor_m, below_agl_m } => Some(json!({
+                "visibility_below_m": below_m, "at_m": at_m, "floor_m": floor_m,
+                "below_agl_m": below_agl_m.is_finite().then_some(below_agl_m),
+            })),
+        }
+    }
+
+    fn describe(&self) -> String {
+        match *self {
+            When::Always => String::new(),
+            When::Gust { above_mps, at_mps, below_agl_m, .. } => {
+                let low = if below_agl_m.is_finite() { format!(", below {below_agl_m} m") } else { String::new() };
+                format!(" with the gust above {above_mps} m/s{low} (the rate at {at_mps} m/s)")
+            }
+            When::Visibility { below_m, at_m, below_agl_m, .. } => {
+                let low = if below_agl_m.is_finite() { format!(", below {below_agl_m} m") } else { String::new() };
+                format!(" in visibility under {below_m} m{low} (the rate at {at_m} m)")
+            }
+        }
+    }
+}
+
 /// `[[hazard]]`: a rate per exposure, drawn from the scenario's seed.
 #[derive(Debug, Clone)]
 pub struct Hazard {
@@ -176,18 +316,71 @@ pub struct Hazard {
     /// The platforms it can strike (none named: all).
     pub platforms: Vec<String>,
     pub per: Per,
+    /// Per exposure unit (at the reference conditions, with `when`).
     pub rate: f64,
-    /// Drawn at this many times the real rate (1: the real rate).
+    /// Drawn at this many times the rate (1: as given).
     pub compress: f64,
     pub source: String,
     pub confidence: String,
-    pub after_s: [f64; 2],
+    /// What the rate rests on (`measured`, `derived`, `assumed`, `judgement`): an `assumed` or
+    /// `judgement` rate is not a real one, and a report of a compressed one says so.
+    pub basis: String,
+    /// The range a sweep can run (`rate_low`, `rate_high`): data only, logged with the hazard.
+    pub rate_low: Option<f64>,
+    pub rate_high: Option<f64>,
+    /// A per-flight hazard's typical flight, s (module doc).
+    pub flight_s: f64,
+    pub when: When,
     pub effect: Effect,
+    /// From the world's file, not the scenario's.
+    pub world: bool,
 }
 
 impl Hazard {
     fn rate_now(&self) -> f64 {
         (self.rate * self.compress).max(0.0)
+    }
+
+    /// "the real rate" or "an assumed rate", for a compressed one's report.
+    pub fn rate_words(&self) -> &'static str {
+        match self.basis.as_str() {
+            "assumed" | "judgement" => "an assumed rate",
+            _ => "the real rate",
+        }
+    }
+
+    /// Strikes per second of the vehicle's clock, before thinning (module doc); `vmax` the
+    /// vehicle's top speed, m/s.
+    fn schedule_per_s(&self, vmax: f64) -> f64 {
+        let r = self.rate_now() * self.when.factor_max();
+        match self.per {
+            Per::FlightHour | Per::VehicleHour => r / 3600.0,
+            Per::Flight => r / self.flight_s.max(1.0),
+            Per::Km => r * vmax.max(0.0) / 1000.0,
+        }
+    }
+
+    fn json(&self) -> Value {
+        let mut h = json!({
+            "per": self.per.name(), "rate": self.rate, "compress": self.compress,
+            "source": self.source, "confidence": self.confidence, "basis": self.basis,
+        });
+        if let Some(l) = self.rate_low {
+            h["rate_low"] = json!(l);
+        }
+        if let Some(x) = self.rate_high {
+            h["rate_high"] = json!(x);
+        }
+        if self.per == Per::Flight {
+            h["flight_s"] = json!(self.flight_s);
+        }
+        if let Some(w) = self.when.json() {
+            h["when"] = w;
+        }
+        if self.world {
+            h["file"] = json!(WORLD_FILE);
+        }
+        h
     }
 }
 
@@ -216,69 +409,213 @@ pub struct Obstacle {
     pub top_m: f64,
     pub from_s: f64,
     pub until_s: Option<f64>,
+    /// The notice that published it (`notice = { ... }`: a NOTAM the operator's picture did not
+    /// ingest), by value in the strike's record; None: unpublished (raised after the survey).
+    pub notice: Option<Value>,
 }
 
-/// The vehicle-side tables of an events file.
+/// A placed fog bank (the bridge's `{ weather = "fog" }` fault): read here too, so the vehicles
+/// fly in the visibility the rules read.
+#[derive(Debug, Clone)]
+pub struct Fog {
+    pub lat: f64,
+    pub lon: f64,
+    pub radius_m: f64,
+    pub visibility_m: f64,
+    pub from_s: f64,
+    pub until_s: f64,
+}
+
+/// The weather where a vehicle truly is, as the bridge's rules read it (delivery_rt.rs
+/// `weather_at`): the gust, else the mean wind; the visibility, less in a fog bank.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Wx {
+    pub gust_mps: Option<f64>,
+    pub visibility_m: Option<f64>,
+}
+
+/// The scenario's weather in the truth: its `[weather]` table (the archive, the scripted
+/// timeline over it, the baseline where the archive says nothing) and its fog banks, on the
+/// scenario's clock.
+pub struct Weather {
+    store: fleetmesh_weather::Store,
+    base_e: Option<f64>,
+    base_n: Option<f64>,
+    base_vis: Option<f64>,
+    /// Scenario unix time at the vehicles' second 0, and scenario seconds per vehicle second.
+    epoch: f64,
+    rate: f64,
+    fogs: Vec<Fog>,
+    /// What it was made from, for the log.
+    pub about: String,
+}
+
+impl std::fmt::Debug for Weather {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Weather").field("about", &self.about).field("fogs", &self.fogs.len()).finish()
+    }
+}
+
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(default)]
+struct WeatherToml {
+    wind_east_mps: Option<f64>,
+    wind_north_mps: Option<f64>,
+    visibility_m: Option<f64>,
+    archive: Option<String>,
+    timeline: Vec<fleetmesh_weather::Frame>,
+}
+
+impl Weather {
+    /// From an events file's `[weather]` table (None without one) and its fog banks: the archive
+    /// under `root` unless `FLEETMESH_WEATHER_ARCHIVE=off`, as the bridge reads it.
+    fn load(doc: &toml::Table, fogs: Vec<Fog>, root: &Path, epoch: f64, rate: f64) -> Result<Option<Weather>, String> {
+        let Some(w) = doc.get("weather") else {
+            return Ok((!fogs.is_empty()).then(|| Weather {
+                store: fleetmesh_weather::Store::default(),
+                base_e: None,
+                base_n: None,
+                base_vis: None,
+                epoch,
+                rate,
+                fogs,
+                about: "fog banks only".into(),
+            }));
+        };
+        let w: WeatherToml = w.clone().try_into().map_err(|e| format!("[weather]: {e}"))?;
+        let use_archive = std::env::var("FLEETMESH_WEATHER_ARCHIVE").map_or(true, |v| v != "off");
+        let archive = w.archive.clone().filter(|a| use_archive && root.join(a).exists());
+        let about = format!(
+            "{}{}{}",
+            archive.as_ref().map_or_else(|| "no archive".to_string(), |a| format!("archive {a}")),
+            if w.timeline.is_empty() { String::new() } else { format!(", {} scripted frames", w.timeline.len()) },
+            if fogs.is_empty() { String::new() } else { format!(", {} fog banks", fogs.len()) },
+        );
+        let mut store = fleetmesh_weather::Store::default();
+        let cfg = fleetmesh_weather::Config { archive, archive_sha256: None, timeline: w.timeline };
+        store.configure(Some(&cfg), Some(root));
+        Ok(Some(Weather { store, base_e: w.wind_east_mps, base_n: w.wind_north_mps, base_vis: w.visibility_m, epoch, rate, fogs, about }))
+    }
+
+    /// At a true position, vehicle second `now`.
+    pub fn at(&self, lat: f64, lon: f64, now: f64) -> Wx {
+        let s = now * self.rate;
+        let v = self.store.at(lat, lon, self.epoch + s, s).values;
+        let mean = match (v.wind_east_mps, v.wind_north_mps, self.base_e, self.base_n) {
+            (Some(e), Some(n), _, _) | (_, _, Some(e), Some(n)) => Some(e.hypot(n)),
+            _ => None,
+        };
+        let gust = match (v.gust_mps, mean) {
+            (Some(g), Some(m)) => Some(g.max(m)),
+            (g, m) => g.or(m),
+        };
+        let mut vis = v.visibility_m.or(self.base_vis);
+        for f in &self.fogs {
+            if s >= f.from_s && s < f.until_s && distance_m(f.lat, f.lon, lat, lon) <= f.radius_m {
+                vis = Some(vis.map_or(f.visibility_m, |b| b.min(f.visibility_m)));
+            }
+        }
+        Wx { gust_mps: gust, visibility_m: vis }
+    }
+}
+
+/// The vehicle-side tables of an events file (and the world's).
 #[derive(Debug, Clone, Default)]
 pub struct Catalog {
     pub hazards: Vec<Hazard>,
     pub faults: Vec<Fault>,
     pub obstacles: Vec<Obstacle>,
+    /// The truth's weather, once [`Catalog::with_weather`] has read it.
+    pub weather: Option<Arc<Weather>>,
+    /// The parsed events file, for the weather.
+    doc: Option<Arc<toml::Table>>,
+    fogs: Vec<Fog>,
 }
 
 fn str_of(t: &toml::Table, k: &str) -> Option<String> {
     t.get(k).and_then(toml::Value::as_str).map(str::to_string)
 }
 
+fn tables(doc: &toml::Table, k: &str) -> Vec<toml::Table> {
+    doc.get(k).and_then(toml::Value::as_array).map(|a| a.iter().filter_map(|v| v.as_table().cloned()).collect()).unwrap_or_default()
+}
+
+fn parse_hazards(doc: &toml::Table, world: bool) -> Result<Vec<Hazard>, String> {
+    let mut out = Vec::new();
+    for (i, t) in tables(doc, "hazard").iter().enumerate() {
+        let id = str_of(t, "id").unwrap_or_else(|| format!("hazard-{}", i + 1));
+        let what = |e: String| format!("hazard {id}: {e}");
+        let Some(eff) = t.get("effect").and_then(toml::Value::as_table) else { return Err(what("no effect table".into())) };
+        let Some(effect) = Effect::from_table(eff).map_err(what)? else { continue };
+        let per = match t.get("per").and_then(toml::Value::as_str) {
+            Some("flight") => Per::Flight,
+            Some("flight_hour") => Per::FlightHour,
+            Some("vehicle_hour") => Per::VehicleHour,
+            Some("km") => Per::Km,
+            Some("delivery") => return Err(what("a delivery hazard's effect is the bridge's (delivery = ...), not the vehicle's".into())),
+            other => return Err(what(format!("per = {other:?} (flight, flight_hour, vehicle_hour, km or delivery)"))),
+        };
+        let rate = t.get("rate").and_then(num).ok_or_else(|| what("rate".into()))?;
+        let compress = t.get("compress").and_then(num).unwrap_or(1.0);
+        if !(rate.is_finite() && rate >= 0.0 && compress.is_finite() && compress > 0.0) {
+            return Err(what(format!("rate {rate} and compress {compress}: rate 0 or more, compress above 0")));
+        }
+        let flight_s = t.get("flight_s").and_then(num).unwrap_or(FLIGHT_S);
+        if !(flight_s.is_finite() && flight_s > 0.0) {
+            return Err(what(format!("flight_s {flight_s}: above 0")));
+        }
+        if t.contains_key("after_s") {
+            return Err(what("after_s is gone: a per-flight hazard strikes on the clock, spread over flight_s (hazard.rs)".into()));
+        }
+        let platforms = t
+            .get("platforms")
+            .and_then(toml::Value::as_array)
+            .map(|a| a.iter().filter_map(|p| p.as_str().map(str::to_string)).collect())
+            .unwrap_or_default();
+        let when = When::parse(t.get("when")).map_err(what)?;
+        out.push(Hazard {
+            kind: str_of(t, "type").unwrap_or_else(|| effect.kind().to_string()),
+            id,
+            platforms,
+            per,
+            rate,
+            compress,
+            source: str_of(t, "source").unwrap_or_default(),
+            confidence: str_of(t, "confidence").unwrap_or_default(),
+            basis: str_of(t, "basis").unwrap_or_else(|| "measured".into()),
+            rate_low: t.get("rate_low").and_then(num),
+            rate_high: t.get("rate_high").and_then(num),
+            flight_s,
+            when,
+            effect,
+            world,
+        });
+    }
+    Ok(out)
+}
+
 impl Catalog {
     /// The vehicle's tables of an events file's text (`[[hazard]]` and `[[fault]]` whose effect is
-    /// the vehicle's, every `[[obstacle]]`); the rest is left to its readers.
+    /// the vehicle's, every `[[obstacle]]`, the fog banks for the truth's weather); the rest is
+    /// left to its readers.
     pub fn parse(text: &str) -> Result<Catalog, String> {
         let doc: toml::Table = toml::from_str(text).map_err(|e| e.to_string())?;
-        let tables = |k: &str| -> Vec<toml::Table> {
-            doc.get(k).and_then(toml::Value::as_array).map(|a| a.iter().filter_map(|v| v.as_table().cloned()).collect()).unwrap_or_default()
-        };
-        let mut cat = Catalog::default();
-        for (i, t) in tables("hazard").iter().enumerate() {
-            let id = str_of(t, "id").unwrap_or_else(|| format!("hazard-{}", i + 1));
-            let what = |e: String| format!("hazard {id}: {e}");
-            let Some(eff) = t.get("effect").and_then(toml::Value::as_table) else { return Err(what("no effect table".into())) };
-            let Some(effect) = Effect::from_table(eff).map_err(what)? else { continue };
-            let per = match t.get("per").and_then(toml::Value::as_str) {
-                Some("flight") => Per::Flight,
-                Some("flight_hour") => Per::FlightHour,
-                Some("vehicle_hour") => Per::VehicleHour,
-                Some("km") => Per::Km,
-                Some("delivery") => return Err(what("a delivery hazard's effect is the bridge's (delivery = ...), not the vehicle's".into())),
-                other => return Err(what(format!("per = {other:?} (flight, flight_hour, vehicle_hour, km or delivery)"))),
-            };
-            let rate = t.get("rate").and_then(num).ok_or_else(|| what("rate".into()))?;
-            let compress = t.get("compress").and_then(num).unwrap_or(1.0);
-            if !(rate.is_finite() && rate >= 0.0 && compress.is_finite() && compress > 0.0) {
-                return Err(what(format!("rate {rate} and compress {compress}: rate 0 or more, compress above 0")));
-            }
-            let platforms = t
-                .get("platforms")
-                .and_then(toml::Value::as_array)
-                .map(|a| a.iter().filter_map(|p| p.as_str().map(str::to_string)).collect())
-                .unwrap_or_default();
-            cat.hazards.push(Hazard {
-                kind: str_of(t, "type").unwrap_or_else(|| effect.kind().to_string()),
-                id,
-                platforms,
-                per,
-                rate,
-                compress,
-                source: str_of(t, "source").unwrap_or_default(),
-                confidence: str_of(t, "confidence").unwrap_or_default(),
-                after_s: range(t.get("after_s"), AFTER_S)?,
-                effect,
-            });
-        }
-        for (i, t) in tables("fault").iter().enumerate() {
+        let mut cat = Catalog { hazards: parse_hazards(&doc, false)?, ..Catalog::default() };
+        for (i, t) in tables(&doc, "fault").iter().enumerate() {
             let id = str_of(t, "id").unwrap_or_else(|| format!("fault-{}", i + 1));
             let what = |e: String| format!("fault {id}: {e}");
             let Some(eff) = t.get("effect").and_then(toml::Value::as_table) else { return Err(what("no effect table".into())) };
+            // a fog bank: the bridge's, read here for the truth's visibility
+            if eff.get("weather").and_then(toml::Value::as_str) == Some("fog") {
+                let c = t.get("circle").and_then(toml::Value::as_table);
+                let g = |k: &str| c.and_then(|c| c.get(k)).and_then(num);
+                if let (Some(lat), Some(lon), Some(r), Some(v)) = (g("lat"), g("lon"), g("radius_m"), eff.get("visibility_m").and_then(num)) {
+                    let from = t.get("at_s").and_then(num).unwrap_or(0.0);
+                    let until = t.get("duration_s").and_then(num).map_or(f64::INFINITY, |d| from + d);
+                    cat.fogs.push(Fog { lat, lon, radius_m: r, visibility_m: v, from_s: from, until_s: until });
+                }
+                continue;
+            }
             let Some(effect) = Effect::from_table(eff).map_err(what)? else { continue };
             let uids: Vec<u32> = t
                 .get("uids")
@@ -298,7 +635,7 @@ impl Catalog {
                 effect,
             });
         }
-        for (i, t) in tables("obstacle").iter().enumerate() {
+        for (i, t) in tables(&doc, "obstacle").iter().enumerate() {
             let id = str_of(t, "id").unwrap_or_else(|| format!("obstacle-{}", i + 1));
             let g = |k: &str| t.get(k).and_then(num).ok_or_else(|| format!("obstacle {id}: {k}"));
             cat.obstacles.push(Obstacle {
@@ -308,29 +645,79 @@ impl Catalog {
                 top_m: g("top_m")?,
                 from_s: t.get("from_s").and_then(num).unwrap_or(0.0),
                 until_s: t.get("until_s").and_then(num),
+                notice: t.get("notice").and_then(|n| serde_json::to_value(n).ok()),
                 id,
             });
         }
+        cat.doc = Some(Arc::new(doc));
         Ok(cat)
+    }
+
+    /// The world's hazards (`sim/world-hazards.toml`'s text) under this scenario's: a scenario
+    /// hazard with the same id replaces the world's (a rate of 0 turns it off).
+    pub fn with_world(mut self, world_text: &str) -> Result<Catalog, String> {
+        let doc: toml::Table = toml::from_str(world_text).map_err(|e| format!("{WORLD_FILE}: {e}"))?;
+        let world = parse_hazards(&doc, true).map_err(|e| format!("{WORLD_FILE}: {e}"))?;
+        let mut all: Vec<Hazard> = world.into_iter().filter(|w| !self.hazards.iter().any(|h| h.id == w.id)).collect();
+        all.append(&mut self.hazards);
+        self.hazards = all;
+        Ok(self)
+    }
+
+    /// The truth's weather: the events file's `[weather]` and fog banks, the archive under `root`,
+    /// on the scenario clock (`epoch`: scenario unix time at the vehicles' second 0; `rate`:
+    /// scenario seconds per vehicle second).
+    pub fn with_weather(mut self, root: &Path, epoch: f64, rate: f64) -> Result<Catalog, String> {
+        let doc = self.doc.clone().unwrap_or_default();
+        self.weather = Weather::load(&doc, self.fogs.clone(), root, epoch, rate)?.map(Arc::new);
+        Ok(self)
     }
 
     pub fn is_empty(&self) -> bool {
         self.hazards.is_empty() && self.faults.is_empty() && self.obstacles.is_empty()
     }
 
+    /// The tables of a scenario's events file over the world's, with its weather: what the
+    /// headless episode and the stand-in engine both read. `world`: the world's file (None: none).
+    pub fn load(events: Option<&Path>, world: Option<&Path>, root: &Path, epoch: f64, rate: f64) -> Result<Catalog, String> {
+        let mut cat = match events {
+            Some(p) => {
+                let text = std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?;
+                Catalog::parse(&text).map_err(|e| format!("{}: {e}", p.display()))?
+            }
+            None => Catalog::default(),
+        };
+        if let Some(w) = world
+            && let Ok(text) = std::fs::read_to_string(w)
+        {
+            cat = cat.with_world(&text)?;
+        }
+        cat.with_weather(root, epoch, rate)
+    }
+
     /// The stand-in engine's: the tables of `FLEETMESH_EVENTS` (the scenario's events file, as
-    /// scripts/scenario_env.py names it) and the seed they are drawn from,
+    /// scripts/scenario_env.py names it) over the world's (`FLEETMESH_WORLD_HAZARDS`, else
+    /// `sim/world-hazards.toml` under `FLEETMESH_ROOT`; `off`: none), with the truth's weather on
+    /// the scenario clock (`FLEETMESH_AT`, `FLEETMESH_RATE`), and the seed they are drawn from,
     /// `FLEETMESH_SCENARIO_SEED` (the scenario's own, which the bridge's draws use too); None
-    /// when there is no file or nothing in it is the vehicles'. A file that does not read is an
-    /// error: a scenario must not run without the disruptions it names.
+    /// when nothing in them is the vehicles'. A file that does not read is an error: a scenario
+    /// must not run without the disruptions it names.
     pub fn from_env() -> Result<Option<(Arc<Catalog>, u64)>, String> {
-        let Some(path) = std::env::var("FLEETMESH_EVENTS").ok().filter(|v| !v.is_empty()) else { return Ok(None) };
-        let Ok(text) = std::fs::read_to_string(&path) else { return Ok(None) };
-        let cat = Catalog::parse(&text).map_err(|e| format!("{path}: {e}"))?;
+        let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+        let root = var("FLEETMESH_ROOT").map_or_else(|| std::path::PathBuf::from("."), std::path::PathBuf::from);
+        let events = var("FLEETMESH_EVENTS").map(std::path::PathBuf::from).filter(|p| p.exists());
+        let world = match var("FLEETMESH_WORLD_HAZARDS").as_deref() {
+            Some("off") => None,
+            Some(p) => Some(std::path::PathBuf::from(p)),
+            None => Some(root.join(WORLD_FILE)),
+        };
+        let clock = fleetmesh_space::scenario_clock::from_env().unwrap_or(fleetmesh_space::scenario_clock::ScenarioStart { at: None, rate: 1.0 });
+        let epoch = clock.at_unix().unwrap_or(0.0);
+        let cat = Catalog::load(events.as_deref(), world.as_deref(), &root, epoch, clock.rate)?;
         if cat.is_empty() {
             return Ok(None);
         }
-        let seed = match std::env::var("FLEETMESH_SCENARIO_SEED").ok().filter(|s| !s.trim().is_empty()) {
+        let seed = match var("FLEETMESH_SCENARIO_SEED") {
             Some(s) => s.trim().parse::<u64>().map_err(|e| format!("FLEETMESH_SCENARIO_SEED={s}: {e}"))?,
             None => 1,
         };
@@ -343,12 +730,14 @@ impl Catalog {
         for h in &self.hazards {
             let platforms = if h.platforms.is_empty() { "every platform".to_string() } else { h.platforms.join(", ") };
             out.push(format!(
-                "hazard {} ({}): {} per {} on {platforms}{}",
+                "hazard {} ({}{}): {} per {}{} on {platforms}{}",
                 h.id,
                 h.kind,
+                if h.world { ", the world's" } else { "" },
                 h.rate,
                 h.per.name(),
-                if h.compress == 1.0 { String::new() } else { format!(", drawn at {} times the real rate", h.compress) }
+                h.when.describe(),
+                if h.compress == 1.0 { String::new() } else { format!(", drawn at {} times {}", h.compress, h.rate_words()) }
             ));
         }
         for f in &self.faults {
@@ -357,21 +746,21 @@ impl Catalog {
         for o in &self.obstacles {
             out.push(format!("obstacle {}: {:.5},{:.5}, {} m across, {} m tall, from {} s (in the truth only)", o.id, o.lat, o.lon, 2.0 * o.radius_m, o.top_m, o.from_s));
         }
+        if let Some(w) = &self.weather {
+            out.push(format!("weather in the truth: {}", w.about));
+        }
         out
     }
 }
 
 /// SplitMix64, the bridge's generator: the same stream on every host.
 #[derive(Debug, Clone)]
-struct Rng(u64);
+pub struct Rng(u64);
 
 impl Rng {
     fn next(&mut self) -> u64 {
         self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
+        mix(self.0)
     }
     fn unit(&mut self) -> f64 {
         (self.next() >> 11) as f64 / (1u64 << 53) as f64
@@ -385,15 +774,29 @@ impl Rng {
     }
 }
 
-/// A stream's seed from the scenario's and a name. Each byte is folded into the mixed output, not
-/// into SplitMix64's counter: a counter XORed with small values lets two names meet (vehicles 10
-/// and 26 drew the same values).
-fn hash(seed: u64, s: &str) -> u64 {
-    let mut r = Rng(seed ^ 0xA5A5_5A5A_1234_5678);
-    for b in s.bytes() {
-        r.0 = r.next() ^ u64::from(b);
+/// SplitMix64's output function (a bijection of u64).
+fn mix(mut z: u64) -> u64 {
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
+/// A stream's seed from the scenario's and the names that key it (each part's bytes in 8-byte
+/// words, its length after it, every word folded through the mixer: no two key lists that differ
+/// meet but by a 64-bit collision of the mixer's chain). The bridge's `delivery_rt::hash_str`
+/// XORed each byte into SplitMix64's counter, where small XORs and the counter's additions
+/// cancel: vehicles 10 and 26 drew the same values.
+pub fn key(seed: u64, parts: &[&str]) -> u64 {
+    let mut h = mix(seed ^ 0xA5A5_5A5A_1234_5678);
+    for p in parts {
+        for chunk in p.as_bytes().chunks(8) {
+            let mut w = [0u8; 8];
+            w[..chunk.len()].copy_from_slice(chunk);
+            h = mix(h ^ u64::from_le_bytes(w)).wrapping_add(0x9E37_79B9_7F4A_7C15);
+        }
+        h = mix(h ^ (p.len() as u64) ^ 0xD6E8_FEB8_6659_FD93);
     }
-    r.next()
+    h
 }
 
 /// Where the struck vehicle stands, for the record.
@@ -412,31 +815,97 @@ pub struct Status {
     pub dt: f64,
 }
 
-/// Where a strike comes from.
+/// Where a strike comes from, and its own drawn values.
 #[derive(Debug, Clone)]
 pub struct Origin {
     pub id: String,
+    /// The stable type the records use (a hazard's `type`).
     pub kind: String,
+    /// The effect's own kind ([`Effect::kind`]; `obstacle_strike` for an obstacle).
+    pub effect: &'static str,
     pub cause: Option<String>,
     /// `drawn` (a hazard) or `placed` (a fault, an obstacle).
     pub source: &'static str,
-    /// A drawn one's hazard: per, rate, compress, source, confidence.
+    /// A drawn one's hazard: per, rate, compress, source, confidence, basis.
     pub hazard: Option<Value>,
+    /// When it was due on the vehicle's clock (a drawn strike's scheduled time).
+    pub due_s: f64,
+    /// The conditions it met (a hazard with `when`).
+    pub met: Option<Value>,
+    /// A published notice of what it struck (an obstacle's `notice`).
+    pub notice: Option<Value>,
+    values: Rng,
 }
 
-/// A strike the vehicle must act on.
+impl Origin {
+    /// A value drawn for the effect (its duration, a pack's health, a bearing), from the strike's
+    /// own stream: the same in every arm.
+    pub fn draw(&mut self, r: [f64; 2]) -> f64 {
+        self.values.between(r)
+    }
+}
+
+/// A strike that bit, for what it later leads to (a pack run out, a failsafe's landing).
 #[derive(Debug, Clone)]
-pub enum Strike {
+pub struct Struck {
+    pub effect: &'static str,
+    pub kind: String,
+    pub id: String,
+    pub cause: Option<String>,
+    pub source: &'static str,
+    pub at_s: f64,
+}
+
+impl VehicleHazards {
+    /// The latest strike whose effect is one of `effects`.
+    pub fn last_struck(&self, effects: &[&str]) -> Option<&Struck> {
+        self.struck_by.iter().rev().find(|s| effects.contains(&s.effect))
+    }
+}
+
+/// What the vehicle must act on or log.
+#[derive(Debug, Clone)]
+pub enum Event {
+    /// A strike that bites.
     Effect(Effect, Origin),
     /// It hit an obstacle.
     Obstacle(Origin),
+    /// A drawn strike that found the vehicle not in the state it needs (on the ground): logged,
+    /// nothing acts.
+    Miss(Origin, &'static str),
+    /// An effect with a duration ends.
+    End(Origin),
 }
 
-/// A per-exposure hazard's running state: the exposure (h or km) left to its next strike.
+/// A hazard's strikes on one vehicle: its own stream, the next one due.
 #[derive(Debug, Clone)]
-struct Clock {
+struct Stream {
     hazard: usize,
-    left: f64,
+    rng: Rng,
+    per_s: f64,
+    next_at: f64,
+    /// The strike's thinning draw and its values' seed, drawn with its time.
+    u: f64,
+    values: u64,
+}
+
+impl Stream {
+    fn new(hazard: usize, seed: u64, id: &str, uid: u32, per_s: f64) -> Stream {
+        let mut s = Stream { hazard, rng: Rng(key(seed, &["hazard", id, &uid.to_string()])), per_s, next_at: f64::INFINITY, u: 0.0, values: 0 };
+        s.advance(0.0);
+        s
+    }
+
+    /// The next strike after `from`: its time, its thinning draw, its values' seed, in that order.
+    fn advance(&mut self, from: f64) {
+        if self.per_s <= 0.0 || !self.per_s.is_finite() {
+            self.next_at = f64::INFINITY;
+            return;
+        }
+        self.next_at = from + self.rng.exp1() / self.per_s;
+        self.u = self.rng.unit();
+        self.values = self.rng.next();
+    }
 }
 
 /// One vehicle's disruptions: its draws and what is acting on it now.
@@ -444,19 +913,17 @@ struct Clock {
 pub struct VehicleHazards {
     cat: Arc<Catalog>,
     uid: u32,
-    rng: Rng,
-    /// The hazards that can strike it, by index into the catalog.
-    mine: Vec<usize>,
-    clocks: Vec<Clock>,
-    in_flight: bool,
-    flight_from: f64,
-    /// Per-flight strikes drawn for the flight under way: (when, hazard).
-    scheduled: Vec<(f64, usize)>,
+    seed: u64,
+    /// Its top speed, m/s (a per-km hazard's schedule).
+    vmax: f64,
+    streams: Vec<Stream>,
     /// Placed faults on this vehicle not yet acted: (from when, fault index).
     placed: Vec<(f64, usize)>,
     obstacle_hit: bool,
+    /// Effects with a duration, until when.
+    ongoing: Vec<(f64, Origin)>,
     // ---- acting now ----
-    /// Propulsion gone (motor loss, a false landing, a strike): the vehicle is unpowered.
+    /// Propulsion gone (motor loss, an upset, a false landing, a strike): the vehicle is unpowered.
     pub down: bool,
     /// Coming down under a parachute.
     pub parachute: bool,
@@ -469,18 +936,20 @@ pub struct VehicleHazards {
     records: Vec<Value>,
     /// Every effect that has struck it, by type (truth).
     pub struck: Vec<String>,
+    /// Every strike that bit, oldest first: what a coming down it led to is charged to.
+    pub struck_by: Vec<Struck>,
 }
 
 impl VehicleHazards {
-    /// The hazards, faults and obstacles of `cat` that can touch vehicle `uid` (a `platform`),
-    /// drawn from `seed`; None when none can.
-    pub fn new(cat: Arc<Catalog>, seed: u64, uid: u32, platform: &str) -> Option<VehicleHazards> {
-        let mine: Vec<usize> = cat
+    /// The hazards, faults and obstacles of `cat` that can touch vehicle `uid` (a `platform`,
+    /// top speed `vmax` m/s), drawn from `seed`; None when none can.
+    pub fn new(cat: Arc<Catalog>, seed: u64, uid: u32, platform: &str, vmax: f64) -> Option<VehicleHazards> {
+        let streams: Vec<Stream> = cat
             .hazards
             .iter()
             .enumerate()
             .filter(|(_, h)| h.platforms.is_empty() || h.platforms.iter().any(|p| p == platform))
-            .map(|(i, _)| i)
+            .map(|(i, h)| Stream::new(i, seed, &h.id, uid, h.schedule_per_s(vmax)))
             .collect();
         let placed: Vec<(f64, usize)> = cat
             .faults
@@ -488,29 +957,18 @@ impl VehicleHazards {
             .enumerate()
             .filter_map(|(i, f)| f.uids.iter().position(|u| *u == uid).map(|k| (f.at_s + k as f64 * f.spacing_s, i)))
             .collect();
-        if mine.is_empty() && placed.is_empty() && cat.obstacles.is_empty() {
+        if streams.is_empty() && placed.is_empty() && cat.obstacles.is_empty() {
             return None;
         }
-        let mut rng = Rng(hash(seed, &format!("hazards:{uid}")));
-        let clocks = mine
-            .iter()
-            .filter(|i| cat.hazards[**i].per != Per::Flight)
-            .map(|i| {
-                let r = cat.hazards[*i].rate_now();
-                Clock { hazard: *i, left: if r > 0.0 { rng.exp1() / r } else { f64::INFINITY } }
-            })
-            .collect();
         Some(VehicleHazards {
             cat,
             uid,
-            rng,
-            mine,
-            clocks,
-            in_flight: false,
-            flight_from: 0.0,
-            scheduled: Vec::new(),
+            seed,
+            vmax,
+            streams,
             placed,
             obstacle_hit: false,
+            ongoing: Vec::new(),
             down: false,
             parachute: false,
             dropout_until: f64::NEG_INFINITY,
@@ -518,74 +976,66 @@ impl VehicleHazards {
             spoof: None,
             records: Vec::new(),
             struck: Vec::new(),
+            struck_by: Vec::new(),
         })
     }
 
-    fn origin_of_hazard(&self, i: usize) -> Origin {
+    /// The truth's weather where the vehicle is (none without a `[weather]` table).
+    pub fn weather(&self, lat: f64, lon: f64, now: f64) -> Option<Wx> {
+        self.cat.weather.as_ref().map(|w| w.at(lat, lon, now))
+    }
+
+    fn origin_of_hazard(&self, i: usize, due: f64, values: u64, met: Option<Value>) -> Origin {
         let h = &self.cat.hazards[i];
         Origin {
             id: h.id.clone(),
             kind: h.kind.clone(),
+            effect: h.effect.kind(),
             cause: None,
             source: "drawn",
-            hazard: Some(json!({
-                "per": h.per.name(), "rate": h.rate, "compress": h.compress,
-                "source": h.source, "confidence": h.confidence,
-            })),
+            hazard: Some(h.json()),
+            due_s: due,
+            met,
+            notice: None,
+            values: Rng(values),
         }
     }
 
-    /// One step at vehicle second `now`: the strikes due.
-    pub fn tick(&mut self, now: f64, s: &Status) -> Vec<Strike> {
+    /// One step at vehicle second `now`: the strikes due, the misses, the ends.
+    pub fn tick(&mut self, now: f64, s: &Status) -> Vec<Event> {
         let mut out = Vec::new();
-        // a flight starts: one draw per per-flight hazard against its rate
-        if s.in_flight && !self.in_flight {
-            self.flight_from = now;
-            self.scheduled.clear();
-            for k in 0..self.mine.len() {
-                let i = self.mine[k];
+        // the drawn strikes due, each judged against the vehicle's state now
+        for k in 0..self.streams.len() {
+            while self.streams[k].next_at <= now {
+                let (i, due, u, values) = (self.streams[k].hazard, self.streams[k].next_at, self.streams[k].u, self.streams[k].values);
+                self.streams[k].advance(due);
                 let h = &self.cat.hazards[i];
-                if h.per != Per::Flight {
+                let in_state = s.in_flight || (h.per == Per::VehicleHour && !h.effect.needs_flight());
+                if !in_state {
+                    // a strike on a vehicle on the ground: the same strike another arm meets in
+                    // flight. A conditional one is not logged (its conditions were not read)
+                    if h.when == When::Always {
+                        out.push(Event::Miss(self.origin_of_hazard(i, due, values, None), "not in flight"));
+                    }
                     continue;
                 }
-                let (p, after) = (h.rate_now().min(1.0), h.after_s);
-                if self.rng.unit() < p {
-                    let at = now + self.rng.between(after);
-                    self.scheduled.push((at, i));
+                let mut q = 1.0;
+                if h.per == Per::Km && self.vmax > 0.0 && s.dt > 0.0 {
+                    q *= (s.moved_m / s.dt / self.vmax).clamp(0.0, 1.0);
                 }
-            }
-        }
-        if !s.in_flight && self.in_flight {
-            // a strike drawn for a flight that ended first is lost with it
-            self.scheduled.clear();
-        }
-        self.in_flight = s.in_flight;
-        let due: Vec<usize> = self.scheduled.iter().filter(|(t, _)| *t <= now).map(|(_, i)| *i).collect();
-        self.scheduled.retain(|(t, _)| *t > now);
-        for i in due {
-            out.push(Strike::Effect(self.cat.hazards[i].effect.clone(), self.origin_of_hazard(i)));
-        }
-        // the per-exposure hazards: the exposure this step, against what is left to the next
-        for c in 0..self.clocks.len() {
-            let i = self.clocks[c].hazard;
-            let h = &self.cat.hazards[i];
-            let exposure = match h.per {
-                Per::FlightHour if s.in_flight => s.dt / 3600.0,
-                Per::VehicleHour => s.dt / 3600.0,
-                Per::Km if s.in_flight => s.moved_m / 1000.0,
-                _ => 0.0,
-            };
-            if exposure <= 0.0 {
-                continue;
-            }
-            self.clocks[c].left -= exposure;
-            if self.clocks[c].left <= 0.0 {
-                let r = h.rate_now();
-                let effect = h.effect.clone();
-                self.clocks[c].left = if r > 0.0 { self.rng.exp1() / r } else { f64::INFINITY };
-                // a strike that needs the vehicle in flight, when it is not, passes it by
-                if !effect.needs_flight() || s.in_flight {
-                    out.push(Strike::Effect(effect, self.origin_of_hazard(i)));
+                let mut met = None;
+                if h.when != When::Always {
+                    let wx = self.weather(s.lat, s.lon, now).unwrap_or_default();
+                    q *= h.when.factor(&wx, s.agl_m) / h.when.factor_max();
+                    met = Some(json!({
+                        "gust_mps": wx.gust_mps.map(|g| (g * 10.0).round() / 10.0),
+                        "visibility_m": wx.visibility_m.map(f64::round),
+                        "agl_m": (s.agl_m * 10.0).round() / 10.0,
+                    }));
+                }
+                if u < q {
+                    let effect = h.effect.clone();
+                    out.push(Event::Effect(effect, self.origin_of_hazard(i, due, values, met)));
                 }
             }
         }
@@ -595,9 +1045,21 @@ impl VehicleHazards {
             let (from, i) = self.placed[k];
             let f = &self.cat.faults[i];
             if now >= from && (!f.effect.needs_flight() || s.in_flight) {
-                out.push(Strike::Effect(
+                let values = Rng(key(self.seed, &["fault", &f.id, &self.uid.to_string()]));
+                out.push(Event::Effect(
                     f.effect.clone(),
-                    Origin { id: f.id.clone(), kind: f.kind.clone(), cause: f.cause.clone(), source: "placed", hazard: None },
+                    Origin {
+                        id: f.id.clone(),
+                        kind: f.kind.clone(),
+                        effect: f.effect.kind(),
+                        cause: f.cause.clone(),
+                        source: "placed",
+                        hazard: None,
+                        due_s: from,
+                        met: None,
+                        notice: None,
+                        values,
+                    },
                 ));
                 self.placed.remove(k);
             } else {
@@ -610,28 +1072,62 @@ impl VehicleHazards {
                 let on = now >= o.from_s && o.until_s.is_none_or(|u| now < u);
                 if on && s.agl_m <= o.top_m && distance_m(o.lat, o.lon, s.lat, s.lon) <= o.radius_m {
                     self.obstacle_hit = true;
-                    out.push(Strike::Obstacle(Origin { id: o.id.clone(), kind: "obstacle_strike".into(), cause: None, source: "placed", hazard: None }));
+                    out.push(Event::Obstacle(Origin {
+                        id: o.id.clone(),
+                        kind: "obstacle_strike".into(),
+                        effect: "obstacle_strike",
+                        cause: None,
+                        source: "placed",
+                        hazard: None,
+                        due_s: now,
+                        met: None,
+                        notice: o.notice.clone(),
+                        values: Rng(0),
+                    }));
                     break;
                 }
+            }
+        }
+        // effects with a duration that are over
+        let mut k = 0;
+        while k < self.ongoing.len() {
+            if now >= self.ongoing[k].0 {
+                let (_, o) = self.ongoing.remove(k);
+                out.push(Event::End(o));
+            } else {
+                k += 1;
             }
         }
         out
     }
 
-    /// A value drawn for an effect (its duration, a pack's health, a bearing).
-    pub fn draw(&mut self, r: [f64; 2]) -> f64 {
-        self.rng.between(r)
+    /// An effect with a duration (a dropout, a degraded or spoofed receiver) runs until `until`:
+    /// its end is logged then.
+    pub fn lasts(&mut self, until: f64, origin: &Origin) {
+        self.ongoing.push((until, origin.clone()));
     }
 
-    /// Keep the record of a strike (the vehicle's [`crate::vehicle::Vehicle`] calls this once it
-    /// has acted on it), and the effect as one that struck it.
-    pub fn record(&mut self, origin: &Origin, now: f64, callsign: &str, s: &Status, effect: Value) {
-        self.struck.push(origin.kind.clone());
+    /// Keep the record of a strike, a miss or an end (the vehicle's
+    /// [`crate::vehicle::Vehicle`] calls this once it has acted on it), and a strike's effect as
+    /// one that struck it.
+    pub fn record(&mut self, phase: &str, origin: &Origin, now: f64, callsign: &str, s: &Status, effect: Value) {
+        if phase == "strike" {
+            self.struck.push(origin.kind.clone());
+            self.struck_by.push(Struck {
+                effect: origin.effect,
+                kind: origin.kind.clone(),
+                id: origin.id.clone(),
+                cause: origin.cause.clone(),
+                source: origin.source,
+                at_s: now,
+            });
+        }
         let mut r = json!({
             "id": origin.id,
             "type": origin.kind,
             "source": origin.source,
             "where": "vehicle",
+            "phase": phase,
             "t_s": (now * 10.0).round() / 10.0,
             "uid": self.uid,
             "callsign": callsign,
@@ -641,8 +1137,17 @@ impl VehicleHazards {
             "in_flight": s.in_flight,
             "effect": effect,
         });
+        if origin.source == "drawn" {
+            r["due_s"] = json!((origin.due_s * 10.0).round() / 10.0);
+        }
         if let Some(c) = &origin.cause {
             r["cause"] = json!(c);
+        }
+        if let Some(m) = &origin.met {
+            r["met"] = m.clone();
+        }
+        if let Some(n) = &origin.notice {
+            r["notice"] = n.clone();
         }
         // how long it lasts, where it ends (a dropout, a degraded or spoofed receiver), beside the
         // other drawn values: what the measures' cause table reads (eval/measure/causes.toml)
@@ -720,9 +1225,9 @@ id = "link-loss"
 platforms = ["delivery_drone"]
 per = "flight"
 rate = 0.5
+flight_s = 300
 source = "test"
 effect = { link = "dropout", duration_s = [10, 20] }
-after_s = [5, 5]
 
 [[hazard]]
 id = "motor"
@@ -760,76 +1265,148 @@ top_m = 90
 from_s = 0
 "#;
 
+    fn events() -> String {
+        EVENTS.to_string()
+    }
+
     #[test]
     fn the_vehicles_tables_are_read_and_the_rest_left_to_their_readers() {
-        // the bridge's per-delivery hazard is an error here only if it claims a vehicle effect
-        let text = EVENTS.replace("[[hazard]]\nid = \"attempt\"\nper = \"delivery\"\nrate = 0.05\neffect = { delivery = \"failed_attempt\" }\n", "");
-        let cat = Catalog::parse(&text).expect("parses");
-        assert_eq!(cat.hazards.len(), 2, "link and motor; not the bridge's");
+        let cat = Catalog::parse(&events()).expect("parses");
+        assert_eq!(cat.hazards.len(), 2, "link and motor; the delivery one is the bridge's");
         assert_eq!(cat.faults.len(), 1, "the false landing; the hub outage is the bridge's");
         assert_eq!(cat.faults[0].kind, "common_mode");
         assert_eq!(cat.obstacles.len(), 1);
         assert_eq!(cat.hazards[1].compress, 10_000.0);
-        // a delivery hazard with no vehicle effect is passed over
-        let all = Catalog::parse(EVENTS).expect("parses");
-        assert_eq!(all.hazards.len(), 2);
+        // the world's hazards under the scenario's: the scenario's id wins
+        let world = "[[hazard]]\nid = \"motor\"\nper = \"flight_hour\"\nrate = 1.0\neffect = { vehicle = \"motor_loss\" }\n\
+                     [[hazard]]\nid = \"wind\"\nper = \"flight_hour\"\nrate = 0.1\nwhen = { gust_above_mps = 11, at_mps = 15, cap_mps = 20 }\neffect = { vehicle = \"upset\" }\n";
+        let both = Catalog::parse(&events()).and_then(|c| c.with_world(world)).expect("parses");
+        assert_eq!(both.hazards.len(), 3);
+        assert_eq!(both.hazards.iter().find(|h| h.id == "motor").map(|h| h.rate), Some(3.0e-4));
+        assert!(both.hazards.iter().any(|h| h.id == "wind" && h.world));
     }
 
     fn flying(dt: f64) -> Status {
         Status { in_flight: true, airborne: true, lat: 37.81, lon: -122.45, agl_m: 60.0, moved_m: 12.0 * dt, dt }
     }
 
-    #[test]
-    fn draws_are_repeatable_by_seed_and_differ_between_seeds() {
-        let cat = Arc::new(Catalog::parse(EVENTS).expect("parses"));
-        let strikes = |seed: u64| {
-            let mut out = Vec::new();
-            for uid in 1..=40u32 {
-                let mut h = VehicleHazards::new(cat.clone(), seed, uid, "delivery_drone").expect("selected");
-                let mut now = 0.0;
-                // ten flights of 300 s
-                for _ in 0..10 {
-                    for _ in 0..3000 {
-                        now += 0.1;
-                        for s in h.tick(now, &flying(0.1)) {
-                            if let Strike::Effect(e, o) = s {
-                                out.push((uid, (now * 10.0).round() as i64, e.kind(), o.id));
-                            }
-                        }
-                    }
-                    h.tick(now, &Status::default());
+    /// (uid, tenth of a second, type, id, phase) of every event of `hs` over `secs` at 10 Hz,
+    /// each vehicle flying when `flying(uid, t)`.
+    fn run(cat: &Arc<Catalog>, seed: u64, secs: f64, fly: impl Fn(u32, f64) -> bool) -> Vec<(u32, i64, String, String)> {
+        let mut out = Vec::new();
+        for uid in 1..=40u32 {
+            let mut h = VehicleHazards::new(cat.clone(), seed, uid, "delivery_drone", 15.0).expect("selected");
+            let mut now = 0.0;
+            while now < secs {
+                now += 0.1;
+                let s = if fly(uid, now) { flying(0.1) } else { Status { dt: 0.1, ..Status::default() } };
+                for e in h.tick(now, &s) {
+                    let (o, phase) = match &e {
+                        Event::Effect(_, o) => (o, "strike"),
+                        Event::Obstacle(o) => (o, "obstacle"),
+                        Event::Miss(o, _) => (o, "miss"),
+                        Event::End(o) => (o, "end"),
+                    };
+                    out.push((uid, (o.due_s * 10.0).round() as i64, o.kind.clone(), phase.to_string()));
                 }
             }
-            out
-        };
-        let (a, b, c) = (strikes(11), strikes(11), strikes(12));
-        assert_eq!(a, b, "the same seed draws the same day");
-        assert_ne!(a, c, "another seed another day");
-        let links = a.iter().filter(|s| s.2 == "link_loss").count();
-        // 400 flights at 0.5 per flight
-        assert!((150..250).contains(&links), "{links} link losses in 400 flights at 0.5");
-        // 400 x 300 s = 33.3 flight hours at 3 per hour (3e-4 x 10,000)
-        let motors = a.iter().filter(|s| s.2 == "motor_loss").count();
-        assert!((60..150).contains(&motors), "{motors} motor losses in 33 flight hours at 3 per hour");
-        assert!(a.iter().any(|s| s.2 == "false_landing" && s.0 == 5), "the placed fault on vehicle 5");
+        }
+        out
     }
 
     #[test]
-    fn every_vehicle_draws_its_own_stream() {
-        let firsts: std::collections::BTreeSet<u64> = (1..=2000u32).map(|u| Rng(hash(11, &format!("hazards:{u}"))).next()).collect();
-        assert_eq!(firsts.len(), 2000, "no two vehicles share a stream");
+    fn draws_are_repeatable_by_seed_and_keep_their_rates() {
+        let cat = Arc::new(Catalog::parse(&events()).expect("parses"));
+        // 40 vehicles flying 3,000 s each: 33.3 flight hours
+        let (a, b, c) = (run(&cat, 11, 3000.0, |_, _| true), run(&cat, 11, 3000.0, |_, _| true), run(&cat, 12, 3000.0, |_, _| true));
+        assert_eq!(a, b, "the same seed draws the same day");
+        assert_ne!(a, c, "another seed another day");
+        // 0.5 per 300 s flight: 400 flights' worth
+        let links = a.iter().filter(|s| s.2 == "link_loss" && s.3 == "strike").count();
+        assert!((150..250).contains(&links), "{links} link losses in 400 flights' worth at 0.5");
+        // 3 per flight hour (3e-4 x 10,000)
+        let motors = a.iter().filter(|s| s.2 == "motor_loss" && s.3 == "strike").count();
+        assert!((60..150).contains(&motors), "{motors} motor losses in 33 flight hours at 3 per hour");
+        assert!(a.iter().any(|s| s.2 == "common_mode" && s.0 == 5), "the placed fault on vehicle 5");
+    }
+
+    /// Common random numbers: two arms that keep different vehicles on the ground meet the same
+    /// strikes at the same times; one on the ground misses it and says so.
+    #[test]
+    fn two_arms_of_one_seed_meet_the_same_strikes() {
+        let cat = Arc::new(Catalog::parse(&events()).expect("parses"));
+        let busy = run(&cat, 11, 3000.0, |_, _| true);
+        // the other arm grounds the even vehicles for the second half
+        let idle = run(&cat, 11, 3000.0, |uid, t| uid % 2 == 1 || t < 1500.0);
+        let due = |v: &Vec<(u32, i64, String, String)>| -> Vec<(u32, i64, String)> {
+            v.iter().filter(|s| s.3 == "strike" || s.3 == "miss").filter(|s| s.2 != "common_mode").map(|s| (s.0, s.1, s.2.clone())).collect()
+        };
+        assert_eq!(due(&busy), due(&idle), "the same strikes due at the same times on the same vehicles");
+        let missed: Vec<_> = idle.iter().filter(|s| s.3 == "miss").collect();
+        assert!(!missed.is_empty() && missed.iter().all(|s| s.0 % 2 == 0 && s.1 >= 15_000), "only the grounded ones miss");
+    }
+
+    #[test]
+    fn no_two_vehicles_or_hazards_share_a_stream() {
+        let mut firsts = std::collections::BTreeSet::new();
+        for id in ["link-loss", "gnss-degraded", "motor-loss", "weak-pack", "wind-upset", "fog-strike"] {
+            for u in 1..=5000u32 {
+                firsts.insert(Rng(key(11, &["hazard", id, &u.to_string()])).next());
+            }
+        }
+        assert_eq!(firsts.len(), 6 * 5000, "every (hazard, vehicle) its own stream");
+        // the bridge's collision: "hazards:10" and "hazards:26"
+        assert_ne!(key(11, &["hazards:10"]), key(11, &["hazards:26"]));
+        assert_ne!(key(11, &["ab", "c"]), key(11, &["a", "bc"]), "parts are kept apart");
+    }
+
+    #[test]
+    fn a_wind_hazard_rises_with_the_gust_and_bites_only_beyond_the_limit() {
+        let w = When::Gust { above_mps: 11.0, at_mps: 15.0, cap_mps: 20.0, below_agl_m: f64::INFINITY };
+        let wx = |g: f64| Wx { gust_mps: Some(g), visibility_m: Some(10_000.0) };
+        assert_eq!(w.factor(&wx(9.0), 60.0), 0.0);
+        assert!((w.factor(&wx(13.0), 60.0) - 0.5).abs() < 1e-9);
+        assert!((w.factor(&wx(15.0), 60.0) - 1.0).abs() < 1e-9);
+        assert!((w.factor(&wx(30.0), 60.0) - w.factor_max()).abs() < 1e-9, "capped");
+        let v = When::Visibility { below_m: 1500.0, at_m: 800.0, floor_m: 0.0, below_agl_m: 30.0 };
+        let fog = Wx { gust_mps: None, visibility_m: Some(800.0) };
+        assert!((v.factor(&fog, 10.0) - 1.0).abs() < 1e-9);
+        assert_eq!(v.factor(&fog, 60.0), 0.0, "only low down");
+        // the scripted gust in the truth, as the rules read it
+        let text = "[weather]\nwind_east_mps = 3.0\nwind_north_mps = 0.5\nvisibility_m = 12000\n\
+                    [[weather.timeline]]\nat_s = 0.0\nvalues = { gust_mps = 7.0 }\n[[weather.timeline]]\nat_s = 100.0\nvalues = { gust_mps = 17.0 }\n\
+                    [[fault]]\nid = \"stratus\"\ntype = \"fog\"\nat_s = 40\nduration_s = 100\ncircle = { lat = 37.80, lon = -122.44, radius_m = 1000 }\neffect = { weather = \"fog\", visibility_m = 700.0 }\n\
+                    [[hazard]]\nid = \"wind\"\nper = \"flight_hour\"\nrate = 600\nwhen = { gust_above_mps = 11, at_mps = 15, cap_mps = 20 }\neffect = { vehicle = \"upset\" }\n";
+        let cat = Arc::new(Catalog::parse(text).and_then(|c| c.with_weather(Path::new("."), 0.0, 1.0)).expect("parses"));
+        let wx = cat.weather.as_ref().expect("weather");
+        assert_eq!(wx.at(37.80, -122.44, 50.0).gust_mps, Some(12.0));
+        assert_eq!(wx.at(37.80, -122.44, 50.0).visibility_m, Some(700.0), "in the fog bank");
+        assert_eq!(wx.at(37.90, -122.44, 50.0).visibility_m, Some(12_000.0), "outside it");
+        // 600 per flight hour at 15 m/s: in the calm first half almost nothing, past the limit plenty
+        let mut h = VehicleHazards::new(cat, 11, 1, "delivery_drone", 15.0).expect("selected");
+        let (mut calm, mut windy, mut now) = (0, 0, 0.0);
+        while now < 200.0 {
+            now += 0.1;
+            for e in h.tick(now, &Status { lat: 37.80, lon: -122.44, ..flying(0.1) }) {
+                if matches!(e, Event::Effect(Effect::Upset { .. }, _)) {
+                    if now < 35.0 { calm += 1 } else if now > 110.0 { windy += 1 }
+                }
+            }
+        }
+        assert_eq!(calm, 0, "a gust of 7 to 10.5 m/s is within the limit");
+        assert!(windy > 0, "a gust of 17 m/s is past it");
     }
 
     #[test]
     fn a_placed_fault_waits_for_flight_and_an_obstacle_strikes_once() {
-        let cat = Arc::new(Catalog::parse(EVENTS).expect("parses"));
-        let mut h = VehicleHazards::new(cat, 1, 3, "delivery_boat").expect("selected");
+        let cat = Arc::new(Catalog::parse(&events()).expect("parses"));
+        let mut h = VehicleHazards::new(cat, 1, 3, "delivery_boat", 5.0).expect("selected");
         // on the ground at 60 s: the false landing waits
-        assert!(h.tick(61.0, &Status { dt: 0.1, ..Status::default() }).iter().all(|s| !matches!(s, Strike::Effect(Effect::FalseLanding, _))));
+        assert!(h.tick(61.0, &Status { dt: 0.1, ..Status::default() }).iter().all(|s| !matches!(s, Event::Effect(Effect::FalseLanding, _))));
         let s = Status { lat: 37.80, lon: -122.44, ..flying(0.1) };
         let got = h.tick(62.0, &s);
-        assert!(got.iter().any(|s| matches!(s, Strike::Effect(Effect::FalseLanding, _))), "in the air now");
-        assert!(got.iter().any(|s| matches!(s, Strike::Obstacle(_))), "inside the crane, below its top");
-        assert!(!h.tick(62.1, &s).iter().any(|s| matches!(s, Strike::Obstacle(_))), "once");
+        assert!(got.iter().any(|s| matches!(s, Event::Effect(Effect::FalseLanding, _))), "in the air now");
+        assert!(got.iter().any(|s| matches!(s, Event::Obstacle(_))), "inside the crane, below its top");
+        assert!(!h.tick(62.1, &s).iter().any(|s| matches!(s, Event::Obstacle(_))), "once");
     }
 }

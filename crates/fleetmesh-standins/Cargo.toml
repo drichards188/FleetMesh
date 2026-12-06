@@ -8,6 +8,7 @@ license.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 jiff = "0.2"
 fleetmesh-space = { path = "../fleetmesh-space" }
+fleetmesh-weather = { path = "../fleetmesh-weather" }
 mavlink = { version = "0.18", default-features = false, features = ["std", "dialect-ardupilotmega", "mav2-message-extensions"] }
 reqwest = { version = "0.13", default-features = false, features = ["json"] }
 serde = { version = "1", features = ["derive"] }

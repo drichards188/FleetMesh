@@ -876,6 +876,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "fleetmesh-space",
+ "fleetmesh-weather",
  "jiff",
  "mavlink",
  "reqwest",
