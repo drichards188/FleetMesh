@@ -22,18 +22,19 @@ order = 4
 brief = """
 Harbour city's normal hour (the same two hubs, 54 vehicles and about a hundred parcels, on the same clear morning), with nothing scripted: what goes wrong is drawn from rates, so each seed is a different day, and the same seed the same day again.
 
-Routine trouble comes at its real rate: an aircraft's command link lost for 10 to 40 s on 8.5% of flights, its GNSS degraded on 1.7%, and 5% of first delivery attempts failing at the drop point. Two rare faults are compressed so that an hour shows them at all, and every report says so: a drone's motor loss (with its parachute) drawn at 600 times the real rate, and a pack weaker than its gauge at 130 times an assumed rate. With compression, trouble is commoner than in life: the run says how the person copes with it, not how often it happens.
+Routine trouble comes at its real rate: an aircraft's command link lost for 10 to 40 s on 8.5% of flights, its GNSS degraded on 1.7%, and 5% of first delivery attempts failing at the drop point. The rare faults are compressed so that a run shows them at all, and every report says so. Some are a part's own and some are carried by what several vehicles share, and the truth labels which: a drone's motor loss under its parachute (a part's at 400 times the real rate, or airframe batch AF-2511's at 80 times an assumed one: about half are the batch's), a pack weaker than its gauge (a part's at 90 times an assumed rate, or pack lot PB-2611's at 18 times: about three in ten), motors stopped in the air on release 5.4.0 (200 times an assumed rate) and a boat's GNSS spoofed (2,000 times an assumed rate). An inspection puts right what a batch or release carries, never a part's own: whether to stand the others down turns on the evidence the card gives (which batch, release or lot, and whether a second of it has come down). With compression, trouble is commoner than in life: the run says how the person copes with it, not how often it happens. A hub outage, a fog bank and a pop-up restriction are not drawn here.
 
 The question it asks: when the trouble is the ordinary, unplanned kind, what reaches the person, and is it what they should decide?
 """
 
 [summary]
-headline = "Harbour city's hour with drawn trouble: routine faults at their real rates, two rare ones compressed and said so"
+headline = "Harbour city's hour with drawn trouble: routine faults at their real rates, rare ones compressed and said so, some a part's own and some shared"
 bullets = [
   "Link losses (8.5% of flights), GNSS degraded (1.7%), failed first attempts (5%): real rates",
-  "A motor loss under a parachute: drawn at 600 times the real rate",
-  "A pack weaker than its gauge: drawn at 130 times an assumed rate",
-  "Each seed a different day; the street fair on Marina Green as in harbour-city",
+  "A motor loss under a parachute: a part's own (400 times the real rate) or airframe batch AF-2511's (80 times an assumed rate)",
+  "A pack weaker than its gauge: a part's own (90 times an assumed rate) or pack lot PB-2611's (18 times)",
+  "Motors stopped in the air on release 5.4.0 (200 times), a boat's GNSS spoofed (2,000 times): assumed rates",
+  "Each seed a different day; the street fair on Marina Green from 1 to 31 min as in harbour-city",
 ]
 
 # the place's baked grids (eval/headless/bake_world.py), from the repository root

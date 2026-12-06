@@ -433,10 +433,19 @@ the menu after the three above (`order` 11 to 22) and run headless with no code 
 
 **harbour-city-day** is harbour-city's hour (its fleet, places, demand and areas, read from
 `../harbour-city/`, on the same clear morning) with nothing scripted: its `events.toml` draws link losses (8.5% of flights),
-GNSS degraded (1.7%) and failed first attempts (5%) at their real rates, and a motor loss (600
-times its real rate) and a pack weaker than its gauge (130 times an assumed rate) compressed, each
-stated in the file and in every report. Each seed is a different day; the batch runs seeds 11, 12
-and 13.
+GNSS degraded (1.7%) and failed first attempts (5%) at their real rates, and compresses the rare
+ones, each stated in the file and in every report. From 2026-12-07 those are drawn both as a
+part's own fault and as a property of what several vehicles carry, labelled in the truth, at a
+stated mix: a motor loss at 400 times its real rate on any drone and at 80 times an assumed rate
+on airframe batch AF-2511 (about half drawn are the batch's); a pack weaker than its gauge
+at 90 times an assumed rate on any drone and at 18 times on pack lot PB-2611 (about three in
+ten); motors stopped in the air on release 5.4.0 at 200 times an assumed rate; and a boat's GNSS
+spoofed at 2,000 times an assumed rate. An inspection puts right what a release or batch carries,
+so a stand-down in answer to a shared fault saves the next, and one in answer to a part's own
+saves nothing. Before, the motor loss (600 times) and the weak pack (130 times) were each a
+part's own only. Not drawn: a hub outage, a fog bank and a pop-up restriction (the bridge reads
+them only as placed faults) and an area cut (the link emulator's set piece). Each seed is a
+different day.
 
 Each run's shortfall is charged to its fault (eval/measure/causes.toml, a cause for each type, read
 from the injection's own record; METRICS.md 2.9), and run.json names the disruption's type, so
