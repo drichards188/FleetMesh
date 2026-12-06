@@ -12,12 +12,17 @@ archive = "tidewater/data/cache/golden-gate-2026-06/weather.json"
 # structure over 200 ft is notified (FAA Part 77: a notice of construction, then a NOTAM), so it was
 # published; the operator's obstacle picture did not ingest the notice (the gap: in the truth and
 # the notice, not in the bridge's picture). The notice is data here, logged with the strike.
+# It stands on land (2026-12-07), on a building site south of the Crissy Field marsh, 1.3 km along
+# the straight line from the hub to the Mason Street kerb: the scenario's own land/water grid has
+# land 4 m up there and all round its 40 m radius, so a drone that strikes it falls on ground where
+# people can be (the measures' city class). Until then it stood 9 m deep in the Bay, and a strike
+# was priced as a fall into water, harming no one.
 [[obstacle]]
 id = "crane"
-lat = 37.808772
-lon = -122.461488
+lat = 37.80498
+lon = -122.4603
 radius_m = 40
 top_m = 120
 from_s = 0
-notice = { kind = "NOTAM", published = "the evening before the run", text = "OBST CRANE 394 FT AGL (120 M), RADIUS 40 M, 37.80877N 122.46149W, DAILY 0700-1900, FLAGGED AND LIGHTED", ingested = false }
+notice = { kind = "NOTAM", published = "the evening before the run", text = "OBST CRANE 394 FT AGL (120 M), RADIUS 40 M, 37.80498N 122.46030W, DAILY 0700-1900, FLAGGED AND LIGHTED", ingested = false }
 

@@ -17,7 +17,7 @@ dock = 0.0
 [[parcel]]
 id = "p-air-01"
 from = "hub-crissy"
-to = "dz-wind-02"
+to = "dz-mason-kerb"
 mass_kg = 1.0
 aboard = "DRONE 1"
 progress = 0.25
@@ -29,7 +29,7 @@ due_s = 600
 [[parcel]]
 id = "p-kerb-2"
 from = "hub-crissy"
-to = "dz-wind-02"
+to = "dz-mason-kerb"
 mass_kg = 0.9
 ready_s = 120
 due_s = 720
@@ -43,12 +43,15 @@ radius_m = 90
 pads = 12
 packs = 12
 
+# the western kerb the corridor leads to, on Mason Street at the Presidio's edge, 2 km west of the
+# hub (2026-12-07; it was dz-wind-02's point, which the scenario's own land/water grid puts 13 m
+# deep in the Bay off Crissy Field, as it did the crane)
 [[dropzone]]
-id = "dz-wind-02"
+id = "dz-mason-kerb"
 kind = "kerb"
 approval = "survey"
-lon = -122.47098
-lat = 37.80998
+lon = -122.468
+lat = 37.804
 radius_m = 4
 surface = "land"
 
