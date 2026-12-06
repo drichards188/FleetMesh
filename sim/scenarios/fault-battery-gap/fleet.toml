@@ -7,13 +7,25 @@ sim = "standin"
 spacing_m = 4
 spawn = [37.8068, -122.4462, 3, 0]
 home_hub = "hub-crissy"
-battery_pct = 75
+battery_pct = 85
+pack_batch = "PB-2611"
+
 
 [[unit]]
 platform = "delivery_drone"
-count = 5
+count = 2
 sim = "standin"
 spacing_m = 4
 spawn = [37.8069, -122.4462, 3, 0]
 home_hub = "hub-crissy"
+pack_batch = "PB-2611"
+
+[[unit]]
+platform = "delivery_drone"
+count = 3
+sim = "standin"
+spacing_m = 4
+spawn = [37.80697, -122.44605, 3, 0]
+home_hub = "hub-crissy"
+pack_batch = "PB-2702"
 

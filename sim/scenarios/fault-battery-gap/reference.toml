@@ -1,10 +1,17 @@
 # The calls this scenario puts to the person (docs/design/scenarios.md section 6). An item with `alert`
-# matches an issue alert and `reference = "person"` scores whether it reached the person.
+# matches an issue alert and `reference = "person"` scores whether it reached the person; `note`
+# says what the good decision is (decision rules 25 and 26: the control the card offers).
 
 [[item]]
 id = "r-01"
-when = { at_s = 0, window_s = 300 }
+when = { at_s = 0, window_s = 120 }
+match = { alert = "pack_suspect", uid = "drone-1" }
+reference = "person"
+note = "a pack weaker than its gauge (rules 26): pull pack batch PB-2611 before another of its drones flies on one"
+
+[[item]]
+id = "r-02"
+when = { at_s = 0, window_s = 1800 }
 match = { alert = "vehicle_down", uid = "drone-1" }
 reference = "person"
-note = "a pack that died with charge on its gauge: the person pulls the pack and checks the others"
-
+note = "its pack ran out with charge on its gauge: send a crew; the batch is the call, if not made already"

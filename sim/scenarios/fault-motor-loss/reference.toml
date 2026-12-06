@@ -1,10 +1,10 @@
 # The calls this scenario puts to the person (docs/design/scenarios.md section 6). An item with `alert`
-# matches an issue alert and `reference = "person"` scores whether it reached the person.
+# matches an issue alert and `reference = "person"` scores whether it reached the person; `note`
+# says what the good decision is (decision rules 25 and 26: the control the card offers).
 
 [[item]]
 id = "r-01"
 when = { at_s = 60, window_s = 240 }
 match = { alert = "vehicle_down", uid = "drone-1" }
 reference = "person"
-note = "a vehicle down off-site: recovery, bystanders and whether to keep flying are the person's"
-
+note = "a motor lost under a parachute: close round it, send a crew, and stand down airframe batch A-0526 until its mounts are inspected"

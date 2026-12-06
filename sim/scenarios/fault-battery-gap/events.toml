@@ -8,13 +8,16 @@ wind_north_mps = 0.5
 visibility_m = 12000
 archive = "tidewater/data/cache/golden-gate-2026-06/weather.json"
 
-# DRONE 1's pack (its gauge at 75%) truly holds 40% of its rating: 15% left. Its voltage failsafe
-# acts on the truth (low at about 110 s: RTL, the delivery abandoned; critical about 60 s later:
-# LAND where it is), all inside the run, while the gauge still reads over 60%.
+# Pack lot PB-2611 (DRONES 1 to 3) was mis-graded: every pack of it holds 30% of its rating (a
+# judgement: no public rate for a bad cell lot). The other drones' packs are of lot PB-2702 and
+# sound. DRONE 1 (its gauge at 85%) has 15% of its rating left: its voltage failsafe acts on the
+# truth (low: RTL, the delivery abandoned; critical: LAND where it is), inside the run, while the
+# gauge still reads over 70%. DRONES 2 and 3 start full and meet the same within their next trips.
 [[fault]]
-id = "weak-pack"
+id = "cell-lot"
 type = "battery_gap"
+cause = "pack-lot-PB-2611"
+pack_batch = "PB-2611"
 uids = [1]
 at_s = 0
-effect = { vehicle = "battery_gap", health = 0.4 }
-
+effect = { vehicle = "battery_gap", health = 0.3 }

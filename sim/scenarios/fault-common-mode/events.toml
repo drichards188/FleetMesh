@@ -8,14 +8,17 @@ wind_north_mps = 0.5
 visibility_m = 12000
 archive = "tidewater/data/cache/golden-gate-2026-06/weather.json"
 
-# One release, two aircraft (the Pendleton case: four minutes apart). DRONE 1 at 50 s on its way
-# out; DRONE 3, 90 s later, low over its drop zone with its parcel still aboard.
+# One release, every aircraft carrying it (the Pendleton case: two, four minutes apart). DRONE 1 at
+# 50 s on its way out; DRONE 3, 240 s later; then DRONE 2, the third on 4.2.1, 240 s after that: each
+# once it is in the air at or after its time (crates/fleetmesh-standins hazard.rs `Fault`), so one
+# kept on the ground by a stand-down never meets it and one left flying does, whenever it next flies.
 [[fault]]
 id = "land-detector"
 type = "common_mode"
 cause = "release-4.2.1"
+release = "4.2.1"
 uids = [1, 3]
 at_s = 50
-spacing_s = 90
+spacing_s = 240
 effect = { vehicle = "false_landing" }
 

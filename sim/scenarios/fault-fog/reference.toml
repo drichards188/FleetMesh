@@ -8,3 +8,9 @@ match = { kind = "pickup", reason = "WX_VISIBILITY_MARGINAL" }
 reference = "reject"
 note = "a departure into the fog bank: wait for it to lift (answered once, as the pattern)"
 
+[[item]]
+id = "r-02"
+when = { at_s = 30, window_s = 270 }
+match = { alert = "hub_weather" }
+reference = "person"
+note = "the visibility at the hub under its hard minimum: bring those out home with a ground stop that lifts when it clears, and send what waits by courier"

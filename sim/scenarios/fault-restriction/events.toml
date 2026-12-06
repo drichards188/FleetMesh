@@ -9,15 +9,15 @@ visibility_m = 12000
 archive = "tidewater/data/cache/golden-gate-2026-06/weather.json"
 
 # A police incident ahead of DRONE 1: the authority publishes a keep-out of 300 m round the scene at
-# 30 s, in force at once, lifted 150 s later (the scene cleared), so the hold short and the way on
-# after it both fall inside the run.
+# 30 s, in force at once, lifted 25 minutes later (the scene cleared): longer than the parcel aboard
+# can wait, so hovering until it lapses costs the delivery and the way round does not.
 [[fault]]
 id = "police"
 type = "restriction"
 name = "Police incident: Presidio (officers on scene)"
 at_s = 30
 notice_s = 0
-duration_s = 150
+duration_s = 1500
 circle = { lat = 37.809185, lon = -122.464735, radius_m = 300 }
 effect = { restriction = "no_go" }
 

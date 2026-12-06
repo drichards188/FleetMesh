@@ -8,10 +8,18 @@ wind_north_mps = 0.5
 visibility_m = 12000
 archive = "tidewater/data/cache/golden-gate-2026-06/weather.json"
 
+# The motor-mount fastener defect is the airframe batch's (the Irish case: across the fleet): DRONE 1
+# at 60 s, then each other drone of batch A-0526 in uid order, 240 s apart, once it is in the air at
+# or after its time (crates/fleetmesh-standins hazard.rs `Fault`). A judgement of how soon a defect
+# shared by the batch shows again, compressed to fit the run: one kept on the ground by a stand-down
+# never meets it, one left flying does.
 [[fault]]
 id = "motor-1"
 type = "motor_loss"
+cause = "batch-A-0526-motor-mounts"
+batch = "A-0526"
 uids = [1]
 at_s = 60
+spacing_s = 240
 effect = { vehicle = "motor_loss", parachute = true }
 

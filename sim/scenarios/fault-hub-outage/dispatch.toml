@@ -15,7 +15,7 @@ pad = 0.0
 dock = 0.0
 
 [demand]
-rate_per_min = 1.5
+rate_per_min = 3.0
 from_s = 20
 until_s = 240
 hubs = ["hub-crissy", "hub-marina"]
@@ -73,7 +73,8 @@ lon = -122.446
 lat = 37.8068
 radius_m = 90
 pads = 12
-packs = 12
+# charged packs on hand when its power goes: two, so waiting out a long outage runs them down
+packs = 2
 
 [[hub]]
 id = "hub-marina"

@@ -30,6 +30,8 @@ due_s = 1500
 connection = { share = 0.0, due_s = 240 }
 booked_window = { share = 0.15, due_s = 1200 }
 
+# the parcel the keep-out stands in front of: a connection due in 10 minutes, which the way round
+# makes (the hub sequences its new way with the others' first) and waiting the keep-out out does not
 [[parcel]]
 id = "p-air-01"
 from = "hub-crissy"
@@ -37,7 +39,7 @@ to = "dz-wind-02"
 mass_kg = 1.0
 aboard = "DRONE 1"
 progress = 0.25
-due_s = 280
+due_s = 600
 service = "connection"
 
 [[parcel]]

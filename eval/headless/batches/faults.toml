@@ -1,22 +1,26 @@
-# The fault scenarios (docs/design/disruptions.md, docs/design/scenarios.md): one placed fault each,
-# a few minutes, and harbour-city-day, an hour whose trouble is drawn (three seeds: three days).
+# The fault scenarios (docs/design/disruptions.md, docs/design/scenarios.md section 9): one placed
+# fault each, five minutes, no other traffic.
 #   .venv/bin/python -m eval.headless.batch --config eval/headless/batches/faults.toml
-#   .venv/bin/python -m eval.measure compare logs/headless/batches/faults --html faults.html
-# The person is the careful arm (eval/headless/careful.toml), alone and with the deterministic
-# stand-in watch officer (no model). What each shows: whether the fault occurs and is logged
-# (`delivery.event` kind `disruption`), what the engine did on its own, and what reached the officer
-# and the person. Scripts decide here: no run is evidence about people. harbour-city-day draws two
-# rare faults at compressed rates, and every report says so.
+#   .venv/bin/python -m eval.measure expert logs/headless/batches/faults --html logs/expert/faults.html
+# Five arms, each a script (eval/headless/*.toml), so no run is evidence about people:
+#   silent: nobody answers anything;
+#   careless: approves every order and acknowledges every alert, taking no protective control;
+#   careful: the person's rule table (reads each alert and takes the control its rules name);
+#   careful+fake-officer: the same person with the deterministic stand-in watch officer (no model),
+#     which settles notices, passes the rest on and recommends a control for each decision alert by
+#     its own rule table (eval/headless/officer.py FAKE_ALERT_RULES); the person ignores its advice;
+#   careful-follows+fake-officer: a person who does what the officer recommends.
+# The question each scenario asks is in its scenario.toml brief; what a good decision is, in its
+# reference.toml. harbour-city-day (an hour of drawn trouble) is measured on its own batches.
 out = "logs/headless/batches/faults"
 scenarios = [
   "fault-link-loss", "fault-gnss-degraded", "fault-gnss-spoof", "fault-motor-loss", "fault-common-mode",
   "fault-battery-gap", "fault-failed-delivery", "fault-hub-outage", "fault-obstacle", "fault-restriction",
-  "fault-fog", "fault-tower-outage", "harbour-city-day",
+  "fault-fog", "fault-tower-outage",
 ]
-scenario_seeds = { "harbour-city-day" = [11, 12, 13] }
 scales = [1.0]
-arms = ["careful"]
-officers = ["none", "fake"]
+arms = ["silent", "careless", "careful", "careful+fake-officer", "careful-follows+fake-officer"]
+officers = ["none"]
 parallel = 4
 baseline = "base/careful"
 

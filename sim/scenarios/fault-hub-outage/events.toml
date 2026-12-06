@@ -8,14 +8,19 @@ wind_north_mps = 0.5
 visibility_m = 12000
 archive = "tidewater/data/cache/golden-gate-2026-06/weather.json"
 
-# Crissy Field's power out from 45 s for 150 s (the utility's estimate says so): the hub's closing,
-# its restoration at 195 s and the fleet's return to it fall in the run.
+# Crissy Field's power out from 45 s. How long it truly lasts is drawn from the seed between 40 min
+# and 2 h (the same in every arm; nobody knows it at the time: a judgement, no public rate for hub
+# outages). The utility's first estimate is 10 min; 2 min in it revises that to 90 min (an estimate
+# that slips, as utilities' do). Each estimate reaches the person as it is posted (rules 26: the
+# revised one is a new hub_outage card), so what to do turns on believing it: keep flying on the
+# hub's few charged packs for a short outage, or move the work before they run out for a long one.
 [[fault]]
 id = "crissy-power"
 type = "hub_outage"
 hub = "hub-crissy"
 at_s = 45
-duration_s = 150
-restore_est_s = 150
+duration_s = [2400, 7200]
+restore_est_s = 600
+estimates = [[120, 5400]]
 effect = { hub = "outage", what = "power" }
 
