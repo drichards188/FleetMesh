@@ -8,12 +8,14 @@ wind_north_mps = 0.5
 visibility_m = 12000
 archive = "tidewater/data/cache/golden-gate-2026-06/weather.json"
 
+# Crissy Field's power out from 45 s for 150 s (the utility's estimate says so): the hub's closing,
+# its restoration at 195 s and the fleet's return to it fall in the run.
 [[fault]]
 id = "crissy-power"
 type = "hub_outage"
 hub = "hub-crissy"
 at_s = 45
-duration_s = 2700
-restore_est_s = 2700
+duration_s = 150
+restore_est_s = 150
 effect = { hub = "outage", what = "power" }
 

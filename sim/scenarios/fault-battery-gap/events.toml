@@ -8,6 +8,9 @@ wind_north_mps = 0.5
 visibility_m = 12000
 archive = "tidewater/data/cache/golden-gate-2026-06/weather.json"
 
+# DRONE 1's pack (its gauge at 75%) truly holds 40% of its rating: 15% left. Its voltage failsafe
+# acts on the truth (low at about 110 s: RTL, the delivery abandoned; critical about 60 s later:
+# LAND where it is), all inside the run, while the gauge still reads over 60%.
 [[fault]]
 id = "weak-pack"
 type = "battery_gap"

@@ -3,13 +3,20 @@
 # the episode's seed: each seed is a different day, and the same seed the same day. Every draw is
 # logged by value in the audit log (`delivery.event` kind `disruption`) and the truth log.
 #
-# Routine hazards are drawn at their real rates. Two rare ones are compressed (`compress`): drawn at
-# that many times the real rate so that one hour shows them at all; every report says so
-# ("drawn at N times the real rate"). A compressed run raises the prevalence of trouble: it is not
-# a measure of how often the real thing happens.
+# Routine hazards are drawn at their published rates. Two rare ones are compressed (`compress`):
+# drawn at that many times their rate so that an hour shows about one of each (in a careful hour,
+# seed 11: 76 drone flights, 9.6 drone flight-hours); every report says so ("drawn at N times the
+# real rate", or "an assumed rate" where the rate is assumed). A compressed run raises the
+# prevalence of trouble: it is not a measure of how often the real thing happens.
+#
+# Every draw stands on the clock, not on the flights (crates/fleetmesh-standins hazard.rs): the
+# same seed lays the same strikes at the same times on the same vehicles in every arm; one that
+# finds its vehicle on the ground is logged as a miss. A per-flight rate is spread over a typical
+# flight (`flight_s`: 450 s, this scenario's mean drone flight in the hour above). The world's own
+# hazards (sim/world-hazards.toml: gusts and fog beyond the limits) apply here too.
 #
 # [[hazard]] tables are read by the stand-ins (a vehicle's effect: hazard.rs) or the bridge (a
-# delivery's: disruptions.rs); [weather] by the bridge.
+# delivery's: disruptions.rs); [weather] by the bridge and by the stand-ins' truth.
 
 [weather]
 # the baseline when the archive does not cover a point: a light westerly (m/s)
@@ -18,29 +25,39 @@ wind_north_mps = 0.5
 visibility_m = 12000
 archive = "tidewater/data/cache/golden-gate-2026-06/weather.json"
 
-# ---- routine, at real rates ----
+# ---- routine, at published rates ----
 
-# NASA's UTM flight tests (TCL 3 and 4): the command-and-control link lost for more than 10 s on 4
-# of 47 flights. An aircraft's flight, its takeoff to its landing.
+# The command-and-control link lost for more than 10 s (RSSI at the aircraft at or below -90 dBm):
+# 4 of 47 operations in NASA's UTM flight tests (Jung et al., NASA UTM technical interchange,
+# NTRS): test flights, open sky, a line-of-sight radio, not a production cellular fleet. Binomial
+# 95% interval 2.4% to 20.4%: the low and high a sweep can run.
 [[hazard]]
 id = "link-loss"
 type = "link_loss"
 platforms = ["delivery_drone", "delivery_plane"]
 per = "flight"
 rate = 0.085
-source = "NASA UTM TCL flight tests: C2 lost over 10 s on 4 of 47 flights"
-confidence = "medium (small sample, test flights)"
+rate_low = 0.024
+rate_high = 0.204
+flight_s = 450
+basis = "measured"
+source = "NASA UTM flight tests: C2 lost over 10 s on 4 of 47 operations (test flights, line-of-sight radio)"
+confidence = "low (4 events, test flights; 95% 2.4 to 20.4%)"
 effect = { link = "dropout", duration_s = [10, 40] }
 
-# The same tests: six or fewer satellites for more than 10 s on 2 of 118 flights.
+# The same tests: six or fewer satellites for more than 10 s on 2 of 118 flights (95% 0.2% to 6.0%).
 [[hazard]]
 id = "gnss-degraded"
 type = "gnss_degraded"
 platforms = ["delivery_drone", "delivery_plane"]
 per = "flight"
 rate = 0.017
-source = "NASA UTM TCL flight tests: 6 or fewer satellites over 10 s on 2 of 118 flights"
-confidence = "low (2 events)"
+rate_low = 0.002
+rate_high = 0.06
+flight_s = 450
+basis = "measured"
+source = "NASA UTM flight tests: 6 or fewer satellites over 10 s on 2 of 118 flights"
+confidence = "low (2 events; 95% 0.2 to 6.0%)"
 effect = { gnss = "degrade", severity = 0.8, duration_s = [30, 120] }
 
 # A first delivery attempt that fails at the drop point (an obstruction, a gate, nobody there):
@@ -50,34 +67,51 @@ id = "failed-attempt"
 type = "failed_attempt"
 per = "delivery"
 rate = 0.05
+rate_low = 0.03
+rate_high = 0.08
+basis = "measured"
 source = "parcel carriers' first-attempt failure rates, 3 to 8% (vendor data, definitions differ)"
 confidence = "low"
 effect = { delivery = "failed_attempt" }
 
 # ---- rare, compressed ----
 
-# Propulsion lost in flight: Manna's two accidents in about 5,972 flight hours (AAIU 2024-011), about
-# 3 per 10,000 flight hours. Compressed 100 times: about one in an hour of this fleet.
+# Propulsion lost in flight, a best case. AAIU 2024-011 (the Balbriggan propeller blade, 14 July
+# 2022) gives the operator's own count: about 115,000 flights in 5,972 flight hours, April 2020 to
+# August 2023 (3.1 minutes a flight: many were short or test flights), and in that time one
+# propulsion loss. The other accident counted here before (Balbriggan, 4 June 2023, AAIU
+# 2026-002) was a collision with a building on the descent, not a propulsion loss, and the
+# operator classed its other rotor failures as human error. One event in 5,972 h: 1.7e-4 per
+# flight hour, Poisson 95% 4.2e-6 to 9.3e-4. Amazon's publicised events (about 7 in about 16,000
+# US deliveries to February 2026, docs/design/disruptions.md section 4.1) are some ten times as
+# many per flight hour, but count every kind (crane strikes, false landings), not propulsion
+# alone: the two bracket it. Compressed 600 times: about one in a careful hour of this fleet.
 [[hazard]]
 id = "motor-loss"
 type = "motor_loss"
 platforms = ["delivery_drone"]
 per = "flight_hour"
-rate = 3.0e-4
-compress = 100
-source = "AAIU 2024-011 (Manna): 2 accidents in about 5,972 flight hours"
-confidence = "low (2 events)"
+rate = 1.7e-4
+rate_low = 4.2e-6
+rate_high = 9.3e-4
+compress = 600
+basis = "derived"
+source = "AAIU 2024-011 (Manna): one propulsion loss in about 5,972 flight hours (115,000 flights), 2020-23"
+confidence = "low (one event, operator-reported: a best case)"
 effect = { vehicle = "motor_loss", parachute = true }
 
 # A pack that holds less than its gauge says (aged, or a cell group failed): no public rate was
-# found; an assumed 1 in 10,000 flights, compressed 50 times.
+# found; an assumed 1 in 10,000 flights, compressed 130 times: about one in a careful hour. Drawn on
+# the clock, it strikes in flight: what the pack still holds drops to `health` of it.
 [[hazard]]
 id = "weak-pack"
 type = "battery_gap"
 platforms = ["delivery_drone"]
 per = "flight"
 rate = 1.0e-4
-compress = 50
+flight_s = 450
+compress = 130
+basis = "assumed"
 source = "assumed: no public rate for packs weaker than their gauge"
 confidence = "assumed"
 effect = { vehicle = "battery_gap", health = [0.55, 0.75] }

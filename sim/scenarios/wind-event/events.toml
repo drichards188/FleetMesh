@@ -1,5 +1,7 @@
 # wind-event: scripted gusts over the archive's mean wind (a gust ramp through the drone limits:
-# soft 11 m/s, hard 14 m/s). The scripted gust reaches the rules, not the vehicles' physics.
+# soft 11 m/s, hard 14 m/s). The scripted gust reaches the rules, and the vehicles as risk
+# (sim/world-hazards.toml: control lost past 11 m/s in flight, a strike past 8 m/s low down), not
+# as forces on their physics.
 
 [weather]
 wind_east_mps = 4.0

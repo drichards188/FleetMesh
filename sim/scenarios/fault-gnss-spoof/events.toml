@@ -8,10 +8,12 @@ wind_north_mps = 0.5
 visibility_m = 12000
 archive = "tidewater/data/cache/golden-gate-2026-06/weather.json"
 
+# The spoofer captures both boats' receivers from 30 s for 150 s: its end (the receiver jumps back,
+# the EKF rejects it for 10 s, then resets onto the truth) and the boats' recovery fall in the run.
 [[fault]]
 id = "port-spoofer"
 type = "gnss_spoof"
 uids = [1, 2]
 at_s = 30
-effect = { gnss = "spoof", walk_mps = 2.0, bearing_deg = 100.0, max_offset_m = 600.0, duration_s = 600 }
+effect = { gnss = "spoof", walk_mps = 2.0, bearing_deg = 100.0, max_offset_m = 600.0, duration_s = 150 }
 
