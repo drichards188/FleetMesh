@@ -41,7 +41,13 @@ fn hub() -> LonLat {
 fn vehicle(platform: &str, t: Time) -> VehicleFacts {
     let p = catalog().get(platform).cloned().expect("platform");
     let ap = p.autopilot.expect("autopilot");
-    let (action, timer) = (LostLinkAction::Rtl, 10.0);
+    // the plan the shipped policy expects of the platform (sim/policy.toml: the delivery fleet rides
+    // through a short loss)
+    let want = Policy::load(&root().join("sim/policy.toml"))
+        .ok()
+        .and_then(|pol| pol.rules.delivery)
+        .map_or_else(|| fleetmesh_decide::delivery::LostLinkKnobs::default().expected(&p.id, ap), |d| d.lost_link.expected(&p.id, ap));
+    let (action, timer) = (want.action, want.timer_s.last().copied().unwrap_or(10.0));
     VehicleFacts {
         platform: Some(p),
         autopilot: Some(Fact::new(ap, t)),
@@ -825,13 +831,19 @@ fn the_shipped_policy_routes_every_delivery_kind_as_the_design_says() {
     defaults.hub.release_s = Some(fleetmesh_decide::delivery::HUB_RELEASE_S);
     defaults.nav.cross_check = Some(fleetmesh_decide::delivery::CrossCheckKnobs::default());
     // the other modes' own weather limits are the policy's alone (the code's defaults go by
-    // autopilot kind); no last-mile platform has any, so its limits are still the code's
+    // autopilot kind); of the last-mile platforms only the small aircraft have their own (14 CFR
+    // 107.51(c)'s visibility), so the car's and the boat's are still the code's
     let own = p.rules.delivery_rules().weather.platform;
     assert_eq!(
         own.keys().map(String::as_str).collect::<Vec<_>>(),
-        ["airliner", "autonomous_truck", "bus", "container_ship", "drayage_truck", "ferry", "freighter", "semi"]
+        ["airliner", "autonomous_truck", "bus", "container_ship", "delivery_drone", "delivery_plane", "drayage_truck", "ferry", "freighter", "semi"]
     );
     defaults.weather.platform = own;
+    // and the lost-link plan expected of each road and air platform of the fleet: a short loss is
+    // ridden through (sim/links.toml's 30 s timers, 2026-12-06), the code's defaults by kind are not
+    let plans = p.rules.delivery_rules().lost_link.platform;
+    assert!(plans.get("delivery_drone").is_some_and(|x| x.timer_s == vec![30.0]), "{plans:?}");
+    defaults.lost_link.platform = plans;
     assert_eq!(p.rules.delivery_rules(), defaults);
     assert!(p.rules.standing_approvals());
     // the strict comparison policy is the same but for that one key
@@ -1508,6 +1520,9 @@ fn navigation_returns_to_trust_only_after_the_recover_time_and_a_stale_position_
 #[test]
 fn lost_link_checks_the_failsafe_against_policy_and_the_link_along_the_route() {
     let mut w = world();
+    // the code's default for a copter (this world reads no policy file)
+    w.vehicles.get_mut(&sky()).expect("v").lost_link =
+        Some(Fact::new(LostLinkPlan { action: LostLinkAction::Rtl, timer_s: Some(10.0), source: LostLinkSource::Read, circle_m: None }, t0()));
     expect_pass(&run(deliver(), &w), RuleId::LostLink);
     // a failsafe that is not what policy wants (land, or another timer): refused, a person is not asked
     let plan = |action, timer| {

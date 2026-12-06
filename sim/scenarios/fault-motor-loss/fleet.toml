@@ -1,10 +1,21 @@
 title = "Fault: motor loss, parachute (6 vehicles)"
 
+# Two airframe batches: the first four from the batch whose motor-mount fasteners are suspect, the
+# other two from a later one. A stand-down names a batch (decision rules 25).
 [[unit]]
 platform = "delivery_drone"
-count = 6
+count = 4
 sim = "standin"
 spacing_m = 4
 spawn = [37.8068, -122.4462, 3, 0]
 home_hub = "hub-crissy"
+batch = "A-0526"
 
+[[unit]]
+platform = "delivery_drone"
+count = 2
+sim = "standin"
+spacing_m = 4
+spawn = [37.80693, -122.44603, 3, 0]
+home_hub = "hub-crissy"
+batch = "A-0709"

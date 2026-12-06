@@ -2399,9 +2399,10 @@ mod tests {
         assert_eq!(ll.for_vehicle(Some("x"), Some("satcom"), Some("inmarsat")), Some(("satcom".into(), 120.0)));
         assert_eq!(ll.for_vehicle(Some("x"), Some("satcom"), Some("ku-geo")), Some(("satcom_ku_geo".into(), 120.0)));
         assert_eq!(ll.for_vehicle(None, Some("satcom"), Some("starlink")), Some(("satcom_leo".into(), 30.0)));
-        assert_eq!(ll.for_vehicle(None, Some("los"), None), Some(("los".into(), 5.0)));
+        // los and cellular ride through a short loss (sim/links.toml, 2026-12-06)
+        assert_eq!(ll.for_vehicle(None, Some("los"), None), Some(("los".into(), 30.0)));
         assert_eq!(ll.for_vehicle(None, Some("mesh"), None), Some(("mesh".into(), 10.0)));
-        assert_eq!(ll.for_vehicle(None, Some("cellular"), None), Some(("cellular".into(), 10.0)));
+        assert_eq!(ll.for_vehicle(None, Some("cellular"), None), Some(("cellular".into(), 30.0)));
         assert_eq!(ll.for_vehicle(None, None, None), None);
         // extends and overrides
         let ll = LostLink::from_toml(

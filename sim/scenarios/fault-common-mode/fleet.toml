@@ -1,10 +1,21 @@
 title = "Fault: one cause, two aircraft down (6 vehicles)"
 
+# Two software releases in the fleet: the first three run 4.2.1 (the release the fault is in), the
+# other three the release before it. A stand-down names a release (decision rules 25).
 [[unit]]
 platform = "delivery_drone"
-count = 6
+count = 3
 sim = "standin"
 spacing_m = 4
 spawn = [37.8068, -122.4462, 3, 0]
 home_hub = "hub-crissy"
+release = "4.2.1"
 
+[[unit]]
+platform = "delivery_drone"
+count = 3
+sim = "standin"
+spacing_m = 4
+spawn = [37.80693, -122.44603, 3, 0]
+home_hub = "hub-crissy"
+release = "4.1.9"
