@@ -26,7 +26,9 @@
 #
 # Version 2026-12-08 (measure-13) prices what decision rules 28 adds: a stood-down vehicle's
 # inspection by its hub's crew ([inspection]) and a parcel moved between a site's bases
-# ([transfer]).
+# ([transfer]); and says why the goodwill of an order turned away or failed is left unpriced
+# ([goodwill]). A van trip made during a hub's outage whose stated estimate ends after the run is
+# charged only its share inside the run (the matching principle: METRICS.md section 8.6).
 #
 # Sources: P primary, S secondary, with a confidence; "judgement" marks a figure no source
 # gives. Most vehicle figures are judgements: no maker publishes a delivery aircraft's price or
@@ -182,6 +184,18 @@ crew = 1.0
 # (as [hub] handling_min_per_load; range 1 to 5, a walk across the site), at the handler's loaded
 # wage: about $0.64.
 handling_min = 1.0
+
+[goodwill]
+# The custom a customer takes elsewhere after an order turned away at intake (a lost sale: its price
+# is already not earned) or a parcel that failed (its price not earned and its commitment's miss
+# charged; a failed attempt's contact and re-booking is [failed_attempt]'s). NOT PRICED: the
+# measures count these orders (`goodwill` in other losses, listed as unpriced) and leave the
+# dollars out of the bottom line. A field test with a catalog retailer (Anderson, Fitzsimons and
+# Simester, "Measuring and Mitigating the Costs of Stockouts", Management Science 52(11), 2006,
+# 1751-1763; P, high for the effect) found that customers who met a stockout bought less
+# afterwards, but no per-order figure for a delivery customer turned away or let down was found
+# that this list could cite (vendor surveys of customers who say they would not return are low and
+# give no dollar figure). Set `usd_per_order` here, with its source, to price it.
 
 [insurance]
 # A per-claim deductible is not charged: an airframe lost is charged its whole replacement ([loss])

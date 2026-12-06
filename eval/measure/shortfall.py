@@ -195,8 +195,13 @@ def history(t: Table, m: Model, job: Job, p: ParcelRec | None, end_s: float) -> 
             elif e["kind"] == "look" and d.get("kept"):
                 marks.append((e["t"], e.get("seq", 0), "state", codes_cause(t, [str(c) for c in d.get("codes") or []]
                                                                              or ["DROP_NOT_CLEAR"])))
-            elif e["kind"] == "parcel" and e["state"] == "loaded":
+            elif e["kind"] == "parcel" and e["state"] in ("loaded", "courier", "diverted"):
+                # measure-13: by ground courier or by van to another hub, it is in service, as aboard;
+                # a van's parcel waits for a vehicle again once it is ready at the other hub
                 marks.append((e["t"], e.get("seq", 0), "state", SERVICE))
+                ready_in = d.get("ready_in_s")
+                if e["state"] == "diverted" and isinstance(ready_in, (int, float)):
+                    marks.append((e["t"] + float(ready_in), e.get("seq", 0), "state", t.start))
             elif e["kind"] == "parcel" and e["state"] == "ready" and d.get("retry_s") is not None:
                 marks.append((e["t"], e.get("seq", 0), "retry", SERVICE))
         for iid in p.intents:

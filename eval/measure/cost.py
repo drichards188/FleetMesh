@@ -195,6 +195,48 @@ def vehicle_losses(m: Model, outcomes: dict[str, dict[str, Any]], tr: dict[str, 
                         "cause (a hub closed, short of packs) is not a loss")}
 
 
+def outage_periods(m: Model) -> dict[str, list[dict[str, Any]]]:
+    """measure-13: each hub outage the run logged (`disruption` records of type hub_outage, decision
+    rules 26): its start, its end if it came within the run, and its stated estimates as they were
+    announced (the start's `restore_est_s` and each `revised` `estimate_s`, from that record's time),
+    by hub. The true `duration_s` is the world's and is never read: the person acted on the estimate."""
+    out: dict[str, list[dict[str, Any]]] = {}
+    open_: dict[str, dict[str, Any]] = {}
+    for d in sorted(m.disruptions, key=lambda x: x["t"]):
+        data = d.get("data") or {}
+        if data.get("type") != "hub_outage" or not data.get("hub"):
+            continue
+        hub, ph = str(data["hub"]), data.get("phase")
+        if ph == "start":
+            o = {"start_s": d["t"], "end_s": None, "estimates": []}
+            if isinstance(data.get("restore_est_s"), (int, float)):
+                o["estimates"].append((d["t"], d["t"] + float(data["restore_est_s"])))
+            out.setdefault(hub, []).append(o)
+            open_[hub] = o
+        elif ph == "revised" and hub in open_ and isinstance(data.get("estimate_s"), (int, float)):
+            open_[hub]["estimates"].append((d["t"], d["t"] + float(data["estimate_s"])))
+        elif ph == "end" and hub in open_:
+            open_.pop(hub)["end_s"] = d["t"]
+    return out
+
+
+def matched_share(outages: list[dict[str, Any]], t: float, end_s: float) -> tuple[float, float | None]:
+    """The share of a cost made at `t` for a hub's outage that the run carries (the matching
+    principle, measure-13): 1 unless an outage of the hub was in force at `t`, did not end within the
+    run, and its latest estimate stated by `t` ends after the run; then the run's part of the stated
+    period from `t` to that end. With the stated end."""
+    for o in outages:
+        if o["start_s"] > t + 1e-6 or (o["end_s"] is not None and o["end_s"] <= t):
+            continue
+        if o["end_s"] is not None:
+            return 1.0, None    # it ended within the run: the run saw the whole of it
+        stated = [e for ts, e in o["estimates"] if ts <= t + 1e-6]
+        if not stated or stated[-1] <= end_s:
+            return 1.0, None if not stated else round(stated[-1], 1)
+        return max(0.0, min(1.0, (end_s - t) / (stated[-1] - t))), round(stated[-1], 1)
+    return 1.0, None
+
+
 def other_losses(m: Model, tr: dict[str, Any] | None, costs: dict[str, Any] | None,
                  down: dict[str, Any] | None) -> dict[str, Any]:
     """measure-12: every other happening with a real cost, priced by sim/costs.toml (each figure's
@@ -240,6 +282,22 @@ def other_losses(m: Model, tr: dict[str, Any] | None, costs: dict[str, Any] | No
          f"[van] usd_per_trip, one trip per logged trip id, else per divert per {win:.0f} s window")
     lines["van"]["trips_logged"] = n_logged
     lines["van"]["trips_by_window"] = len(trips) - n_logged
+    # measure-13, the matching principle: a van trip made while its hub's outage is in force, whose
+    # latest stated estimate (the hub_outage alert's, as the person had it at the trip) ends after
+    # the run, is a cost of keeping that hub's work going for the outage: it is charged the share of
+    # the stated period from the trip to that end that falls inside the run. The full charge stays
+    # beside it (`usd_full`), the most it could be
+    if per_trip is not None and trips:
+        ends = outage_periods(m)
+        shares = [matched_share(ends.get(str(tr["from"])) or [], tr["t"], m.end_s) for tr in trips.values()]
+        lines["van"]["usd_full"] = lines["van"]["usd"]
+        lines["van"]["usd"] = round(sum(per_trip * s for s, _ in shares), 2)
+        lines["van"]["matched"] = [{"t_s": round(tr["t"], 1), "from": tr["from"], "parcels": tr["parcels"],
+                                    "share": round(s, 4), "stated_end_s": end}
+                                   for tr, (s, end) in zip(trips.values(), shares) if s < 1.0][:20]
+        if lines["van"]["matched"]:
+            lines["van"]["basis"] += ("; a trip during an outage whose stated estimate ends after the run is "
+                                      "charged its share of that period inside the run (the matching principle)")
     # measure-13: a stood-down vehicle's inspection by its hub's crew (rules 28: `inspection` started,
     # for the bridge's inspect_s), each charged the crew's time at the hub handler's loaded wage
     hub_c = c.get("hub") or {}
@@ -266,6 +324,18 @@ def other_losses(m: Model, tr: dict[str, Any] | None, costs: dict[str, Any] | No
     line("transfer", "parcels moved between two bases of one site", n_tr,
          None if tmin is None or h_wage is None or h_loaded is None else tmin / 60.0 * h_wage * h_loaded,
          "[transfer] handling_min at [hub] handler_wage_usd_per_h, loaded")
+    # measure-13: the goodwill an order turned away at intake, or a parcel that failed, takes with
+    # it beyond its price: counted, and priced only where the cost list gives a figure
+    # ([goodwill] usd_per_order; sim/costs.toml says why it gives none), so unpriced it is listed
+    from .value import declined_outcomes
+
+    n_dec = len(declined_outcomes(m))
+    n_fail = sum(1 for pid in m.jobs if m.parcels.get(pid) is not None and m.parcels[pid].failed_s is not None
+                 and m.parcels[pid].delivered_s is None)
+    line("goodwill", "goodwill of orders turned away or failed (beyond their price)", n_dec + n_fail,
+         _num((c.get("goodwill") or {}).get("usd_per_order")),
+         "[goodwill] usd_per_order an order declined at intake or a parcel failed")
+    lines["goodwill"].update({"declined": n_dec, "failed": n_fail})
     # boats aground, one episode each: a tow and a share of the boat's capital
     ag = c.get("aground") or {}
     plat = c.get("platform") or {}
@@ -326,7 +396,48 @@ def other_losses(m: Model, tr: dict[str, Any] | None, costs: dict[str, Any] | No
          _num((c.get("failed_attempt") or {}).get("usd")), "[failed_attempt] usd an attempt")
     known = [x["usd"] for x in lines.values() if x["usd"] is not None]
     return {"lines": lines, "total_usd": round(sum(known), 2),
-            "unpriced": sorted(k for k, x in lines.items() if x["usd"] is None and x["count"])}
+            "unpriced": sorted(k for k, x in lines.items() if x["usd"] is None and x["count"]),
+            "beyond_run": beyond_run(m)}
+
+
+def beyond_run(m: Model) -> dict[str, Any]:
+    """measure-13: what the run cannot score because it falls after its end, reported and never
+    priced: each hub outage still in force at the end whose latest stated estimate ends after it,
+    with the minutes left by that estimate, the hub's orders an hour in the order window and their
+    mean price (so the demand at stake in the rest of the outage), and whether a divert of the hub
+    was in force at the end. What each arm would lose then depends on packs and vehicles the run
+    does not follow."""
+    window = m.orders_until_s if m.drained else m.end_s
+    out = []
+    for hub, os_ in outage_periods(m).items():
+        for o in os_:
+            if o["end_s"] is not None or not o["estimates"] or o["estimates"][-1][1] <= m.end_s:
+                continue
+            left_s = o["estimates"][-1][1] - m.end_s
+            prices = [j.price for j in m.jobs.values() if j.frm == hub and j.ordered_s <= (window or 0.0) + 1e-6]
+            prices += [float((d.get("would_be") or {}).get("price_usd") or 0.0) for d in m.declined
+                       if d.get("from") == hub and d["parcel"] not in m.jobs]
+            per_h = len(prices) / (window / 3600.0) if window else None
+            mean = sum(prices) / len(prices) if prices else None
+            divert = None
+            for e in sorted(m.plays, key=lambda e: e["t"]):
+                p = e.get("play")
+                if e.get("type") == "play.adopted" and isinstance(p, dict) and p.get("kind") == "divert" \
+                        and p.get("hub") == hub:
+                    divert = str(p.get("id"))
+                elif e.get("type") == "play.ended" and divert is not None and str(p) == divert:
+                    divert = None
+            out.append({"hub": hub, "outage_from_s": round(o["start_s"], 1), "stated_end_s": round(o["estimates"][-1][1], 1),
+                        "minutes_after_the_run": round(left_s / 60.0, 1),
+                        "orders_per_hour_in_window": None if per_h is None else round(per_h, 1),
+                        "mean_price_usd": None if mean is None else round(mean, 2),
+                        "demand_at_stake_usd": (None if per_h is None or mean is None
+                                                else round(per_h * left_s / 3600.0 * mean, 2)),
+                        "divert_in_force_at_end": divert})
+    return {"hub_outages": out,
+            "note": ("not priced: an outage that outlasts the run by its stated estimate goes on after the measures "
+                     "stop; the demand at stake is the hub's order rate in the window over the rest of the estimate, "
+                     "and what each arm would lose of it depends on packs and vehicles the run does not follow")}
 
 
 def compute_cost(m: Model, run: dict[str, Any], value: dict[str, Any], outcomes: dict[str, dict[str, Any]],

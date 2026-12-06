@@ -137,6 +137,49 @@ def test_stand_downs_inspections_van_trips_and_transfers_from_rules_28_records(t
     assert lines["transfer"]["count"] == 1 and lines["transfer"]["usd"] == pytest.approx(27.0 * 1.427 / 60, abs=0.01)
 
 
+def test_a_van_for_an_outage_that_outlasts_the_run_is_charged_its_share_inside_the_run(tmp_path):
+    log = Log()
+    log.run_event()
+    # an outage at 100 s said to be short, revised at 200 s to 90 minutes: it outlasts the 1,800 s run
+    log.de(100, "disruption", detail="outage", id="o-1", type="hub_outage", source="placed", where="world",
+           phase="start", hub="hub-a", restore_est_s=600.0, duration_s=9999.0)
+    log.de(200, "disruption", detail="revised", id="o-1", type="hub_outage", source="placed", where="world",
+           phase="revised", hub="hub-a", estimate_s=5400.0)
+    log.job(150, "p-1", price=8.0, frm="hub-a", due_in_s=1000.0)
+    log.de(300, "parcel", parcel="p-1", detail="moved by van", state="diverted", play=1, **{"from": "hub-a"},
+           to="hub-b", by="van", trip="van-1", trip_parcels=1, ready_in_s=600.0)
+    # a second hub's van trip with no outage: charged whole
+    log.job(160, "p-2", price=8.0, frm="hub-c", due_in_s=1000.0)
+    log.de(400, "parcel", parcel="p-2", detail="moved by van", state="diverted", play=2, **{"from": "hub-c"},
+           to="hub-b", by="van", trip="van-2", trip_parcels=1, ready_in_s=600.0)
+    m = compute(log.write(tmp_path / "r", run={"end_s": 1800.0, "duration_s": 1800.0}), write=False)
+    van = m["cost"]["other_losses"]["lines"]["van"]
+    share = (1800.0 - 300.0) / (200.0 + 5400.0 - 300.0)
+    assert van["usd_full"] == 120.0 and van["usd"] == pytest.approx(60.0 * share + 60.0, abs=0.01)
+    (mt,) = van["matched"]
+    assert mt["stated_end_s"] == 5600.0 and mt["share"] == pytest.approx(share, abs=1e-4)
+    (b,) = m["cost"]["other_losses"]["beyond_run"]["hub_outages"]
+    assert b["hub"] == "hub-a" and b["minutes_after_the_run"] == pytest.approx((5600.0 - 1800.0) / 60.0, abs=0.1)
+    # each van's 600 s is in service, then its parcel waits for a vehicle at the other hub
+    assert m["value"]["delay_s_by_cause"]["service"] == pytest.approx(1200.0, abs=1.0)
+
+
+def test_goodwill_of_orders_turned_away_or_failed_is_counted_and_left_unpriced(tmp_path):
+    log = Log()
+    log.run_event()
+    log.de(200, "parcel", parcel="p-9", detail="declined", state="declined", reason="weather",
+           **{"from": "hub-a"}, to="dz-1", would_be={"price_usd": 7.0, "ordered_s": 200, "due_s": 2000})
+    log.job(10, "p-1", price=6.0)
+    log.intent(11, 1, "deliver", parcel="p-1")
+    log.failed(500, "p-1", ended="failed", intent=1)
+    m = compute(log.write(tmp_path / "r", run={"end_s": 3600.0, "duration_s": 3600.0}), write=False)
+    ol = m["cost"]["other_losses"]
+    g = ol["lines"]["goodwill"]
+    assert (g["count"], g["declined"], g["failed"], g["usd"]) == (2, 1, 1, None)
+    assert "goodwill" in ol["unpriced"]
+    assert m["risk"]["bottom_line"]["lines_usd"]["other_losses"] == pytest.approx(-ol["total_usd"])
+
+
 def test_rules_28_alert_ids_name_their_parcel():
     assert _issue_parcel({"id": "delivery:p-1"}) == "p-1"
     assert _issue_parcel({"id": "delivery_failed@delivery:p-2"}) == "p-2"

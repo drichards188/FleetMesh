@@ -122,8 +122,14 @@ def timeline(m: Model, job: Job, p: ParcelRec | None, end_s: float) -> dict[str,
                 marks.append((e["t"], e.get("seq", 0), wait_cause(list(e["data"].get("codes") or []))[0]))
             elif e["kind"] == "look" and e["data"].get("kept"):
                 marks.append((e["t"], e.get("seq", 0), "automation"))
-            elif e["kind"] == "parcel" and e["state"] == "loaded":
+            elif e["kind"] == "parcel" and e["state"] in ("loaded", "courier", "diverted"):
+                # measure-13: on its way by ground courier, or by van to another hub, is in service as
+                # a drone's trip is (until then it was charged to what it waited on before); a van's
+                # parcel waits for a vehicle again once it is ready at the other hub
                 marks.append((e["t"], e.get("seq", 0), "service"))
+                ready_in = (e.get("data") or {}).get("ready_in_s")
+                if e["state"] == "diverted" and isinstance(ready_in, (int, float)):
+                    marks.append((e["t"] + float(ready_in), e.get("seq", 0), "vehicle"))
             elif e["kind"] == "parcel" and e["state"] == "ready" and e["data"].get("retry_s") is not None:
                 marks.append((e["t"], e.get("seq", 0), "retry"))
         for iid in p.intents:

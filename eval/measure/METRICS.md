@@ -58,6 +58,16 @@ the load.
   time, which measure-12 did not see); a van trip by the trip id the bridge logs, no longer one per
   half-hour window (fault-hub-outage seed 21: the bridge ran two trips, 26 s apart, the second for
   one parcel, where the window counted one); a parcel moved between a site's bases (`transfer`).
+- **A remedy that outlasts the run is charged its share inside it** (section 8.6, the matching
+  principle): a van trip during a hub outage whose stated estimate ends after the run. measure-12
+  charged the whole trip to a run that saw a quarter of the outage it served, which on
+  fault-hub-outage seed 21 put the careful arm that kept the hub's parcels moving $62.75 behind the
+  careless one that let them sit; matched, it is $36.76 behind. What the outage costs after the run
+  is reported, not priced (`beyond_run`).
+- **The goodwill of an order turned away or failed is counted and not priced** (section 8.6,
+  sim/costs.toml [goodwill]).
+- **A parcel by courier or van is in service** (section 8.6): its time from the handover is no
+  longer charged to the wait before it.
 
 `measure-12` (2026-12-07) prices throughput with its risk, so a miss registers in money as well as
 in counts (the economic and officer-chain audits of 2026-12-06). Each change is a definition:
@@ -1705,6 +1715,34 @@ list's section; `total_usd` sums them.
 | `pack_flat` | packs run flat on the ground, the same set as section 4's tier 3 count |
 | `goods` | the goods aboard each parcel lost with its vehicle (not a false down): the lesser of $42.96 a kg and $100, divided by the compression of the hazard that brought the vehicle down (`usd_as_drawn` beside) |
 | `failed_attempt` | failed delivery attempts that struck (`failed_attempt` disruptions) |
+| `goodwill` (measure-13) | orders declined at intake in the window (`declined`) and parcels that failed (`failed`): the custom such a customer takes elsewhere beyond the price. **Not priced**: sim/costs.toml [goodwill] gives no figure and says why (the effect is measured, Anderson, Fitzsimons and Simester 2006; no per-order figure for a delivery customer was found); the count stands in `unpriced` and the bottom line leaves it out |
+
+**Remedies that outlast the run: the matching principle (measure-13).** A cost made to carry a
+hub's work through an outage belongs to the whole outage, not to the part the run happens to
+see. So a van trip made while a hub's outage is in force, whose latest estimate stated by the time
+of the trip (the outage's `restore_est_s` from its start, then each `revised` `estimate_s` from
+its record) ends after the run, is charged its share of that stated period inside the run:
+`(run end - trip) / (stated end - trip)` of `[van] usd_per_trip`. The true duration the world drew
+is never read: the person acted on the estimate. An outage that ended within the run, or whose
+estimate ends within it, charges its trips whole. `van.usd_full` keeps the whole charge (the most
+it could be) and `van.matched` each trip shared, its share and the stated end. On
+fault-hub-outage seed 21 the outage at 45 s was said at 165 s to last 90 minutes, to 5,565 s; the
+careful person's two trips at 200 and 226 s are charged 0.285 and 0.282 of $60 each, $34.01 of
+$120.
+
+What the outage goes on costing after the run is reported and not priced
+(`other_losses.beyond_run.hub_outages`): for each outage still in force at the end by its stated
+estimate, its minutes after the run, the hub's orders an hour in the order window, their mean
+price, the demand at stake (the product over those minutes) and whether a divert of the hub was in
+force at the end. What each arm would lose of that demand depends on packs and vehicles the run does
+not follow, so no arm is charged it.
+
+**Parcels on the ground by courier or van are in service (measure-13).** A parcel handed to a
+ground courier (`courier`) or put on a van to another hub (`diverted`) is on its way, as one aboard
+a vehicle is: its time from then is `service` in section 2.4 and in the shortfall's histories, no
+longer charged to what it waited on before. A van's parcel waits for a vehicle again once it is
+ready at the other hub (the record's `ready_in_s`). A courier's delivery is valued and its lateness
+measured exactly as a drone's (its `delivered` record ends the job, `by` courier).
 
 **Risk by exposure (`risk.exposure`).** For each hazard of the run's regime (run.json
 `disruptions.hazards`) whose strike brings a vehicle down whatever anyone does next (a motor lost,
