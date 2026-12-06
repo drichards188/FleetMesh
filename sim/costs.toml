@@ -131,12 +131,26 @@ usd_per_trip = 60.0
 trip_window_s = 1800
 
 [aground]
-# A boat aground (the truth's `aground`, one episode each): a tow off, about $750 on average (BoatUS
-# towing FAQ: a soft ungrounding $600 to $1,000, or $300 an hour plus $20 a foot; S, medium), and a
-# hull inspection and repair share of the boat's capital, a judgement: 0.02 (range 0, a soft
-# grounding, to 0.05).
+# A boat aground (the truth's `aground`, one episode each), priced from measure-15 by what the
+# grounding needed and how long it lasted (measure-12 charged every one a tow and 2% of the boat):
+# - a tow, only when one was needed: the world logged one (a `tow` record; none is logged yet), or
+#   the boat was still aground at the run's end. One that floated off on its own (the tide, or
+#   backing off) is charged none. A soft ungrounding about $750 (BoatUS towing FAQ: $600 to $1,000,
+#   or $300 an hour plus $20 a foot; S, medium); one aground `hard_after_h` or longer (6 h, a tide's
+#   fall and rise; a judgement) is a hard grounding, `hard_tow_factor` times that, 3 (range 2 to 10:
+#   salvage rather than a pull; a judgement).
+# - the hull: a share of the boat's capital growing with the time aground (pounding, and settling as
+#   the tide falls): `repair_share` 0.01 at touching (range 0 to 0.05) plus `repair_share_per_h`
+#   0.01 an hour aground (0.005 to 0.03), at most `repair_share_max` 0.25; judgements.
+# - a parcel aboard: `goods_share` of its goods ([goods]), 0.1 (range 0 to 0.5), a judgement for
+#   spray and a transfer at sea; its lateness is in the value already.
 tow_usd = 750.0
-repair_share = 0.02
+hard_after_h = 6.0
+hard_tow_factor = 3.0
+repair_share = 0.01
+repair_share_per_h = 0.01
+repair_share_max = 0.25
+goods_share = 0.1
 
 [pack]
 # A pack run flat on the ground (tier 3, measure-12). This platform's pack is about 0.5 kWh (10,000

@@ -136,6 +136,29 @@ def test_margins_flown_thin_are_priced_as_the_loss_they_risked():
     assert nm["usd"] == pytest.approx(sum(x["usd"] for x in k.values()), abs=0.05)
 
 
+def test_a_grounding_is_priced_by_the_tow_it_needed_the_hours_aground_and_the_parcel_aboard(tmp_path):
+    from eval.measure.cost import aground_charge, load_costs
+    from eval.measure.model import build
+    from eval.measure.logs import read_run_dir
+
+    log = Log()
+    log.run_event()
+    log.job(10, "p-1", price=10.0)
+    log.loaded(100, "p-1", uid="5")
+    d = log.write(tmp_path / "r", run={"end_s": 3600.0, "duration_s": 3600.0})
+    m = build(read_run_dir(d))
+    c = load_costs()[0]
+    plat = c["platform"]
+    # floated off on its own after 20 minutes, a parcel aboard: no tow, the hull's 1% + 1%/h, the goods
+    a = aground_charge({"uid": "5", "t": 200.0, "until": 1400.0, "platform": "delivery_boat"}, m, c, plat)
+    assert a["tow"] == "none" and a["parcels_aboard"] == ["p-1"]
+    assert a["hull_usd"] == pytest.approx(60000 * (0.01 + 0.01 * 1200 / 3600), abs=0.01)
+    assert a["goods_usd"] == pytest.approx(min(100.0, 42.96 * 1.0) * 0.1, abs=0.01)
+    # still aground at the end: a soft tow
+    b = aground_charge({"uid": "6", "t": 3000.0, "until": None, "platform": "delivery_boat"}, m, c, plat)
+    assert b["tow"] == "soft" and b["tow_usd"] == 750.0 and b["still_aground_at_end"]
+
+
 def test_compare_splits_the_priced_harm_into_what_every_arm_bore_and_its_own():
     from eval.measure.compare import HARM_LINES, harm_split
 

@@ -258,6 +258,78 @@ def matched_share(outages: list[dict[str, Any]], t: float, end_s: float) -> tupl
     return 1.0, None
 
 
+def _aboard(m: Model, uid: str, at: float) -> list[str]:
+    """The parcels loaded on vehicle `uid` at time `at`: its last parcel record by then says loaded
+    on it."""
+    out = []
+    for p in m.parcels.values():
+        if uid not in p.vehicles:
+            continue
+        last = None
+        for ev in p.events:
+            if float(ev.get("t") or 0.0) <= at:
+                last = ev
+        if last is not None and last.get("state") == "loaded" and str(last.get("uid")) == uid:
+            out.append(p.id)
+    return out
+
+
+def _tow_logged(m: Model, uid: str, a: float, b: float) -> dict[str, Any] | None:
+    """A tow the world logged for a vessel aground (a `disruption` record of the vessel, from `a` to
+    `b`, whose phase is `tow` or `refloated` by a tow); none is logged yet (METRICS.md 8.6)."""
+    for d in m.disruptions:
+        data = d.get("data") or {}
+        if str(d.get("uid")) != uid or not (a - 1.0 <= float(d["t"]) <= b + 1.0):
+            continue
+        if data.get("phase") == "tow" or (data.get("phase") == "refloated" and data.get("by") == "tow"):
+            return data
+    return None
+
+
+def aground_charge(e: dict[str, Any], m: Model, c: dict[str, Any], plat: dict[str, Any]) -> dict[str, Any]:
+    """measure-15: one grounding's charge (sim/costs.toml [aground]). A tow only when one was needed:
+    the world logged one, or the boat was still aground at the run's end (one that floated off on
+    its own, on the tide or under its own power, needs none); a hard grounding (aground past
+    `hard_after_h`) `hard_tow_factor` times a soft one. The hull: `repair_share` of the boat's
+    capital at touching plus `repair_share_per_h` an hour aground, at most `repair_share_max`. A
+    parcel aboard: `goods_share` of its goods ([goods])."""
+    ag = c.get("aground") or {}
+    uid, t0 = str(e.get("uid")), float(e.get("t") or 0.0)
+    until = e.get("until")
+    end = float(until) if until is not None else m.end_s
+    hours = max(0.0, end - t0) / 3600.0
+    tow_usd = _num(ag.get("tow_usd"))
+    logged = _tow_logged(m, uid, t0, end)
+    still = until is None
+    hard = hours >= (_num(ag.get("hard_after_h")) or 6.0)
+    if logged is not None or still:
+        factor = (_num(ag.get("hard_tow_factor")) or 1.0) if hard else 1.0
+        tow = "hard" if hard else "soft"
+        tow_charge = None if tow_usd is None else tow_usd * factor
+    else:
+        tow, tow_charge = "none", 0.0
+    cap = _num((plat.get(e.get("platform") or "") or {}).get("capital_usd"))
+    base, per_h = _num(ag.get("repair_share")), _num(ag.get("repair_share_per_h")) or 0.0
+    top = _num(ag.get("repair_share_max")) or 1.0
+    share = None if base is None else min(top, base + per_h * hours)
+    hull = cap * share if cap is not None and share is not None else 0.0
+    gd = c.get("goods") or {}
+    per_kg, cap_g, g_share = _num(gd.get("usd_per_kg")), _num(gd.get("cap_usd")), _num(ag.get("goods_share")) or 0.0
+    aboard = _aboard(m, uid, t0)
+    goods = 0.0
+    for pid in aboard:
+        j = m.jobs.get(pid)
+        kg = j.mass_kg if j is not None and j.mass_kg is not None else None
+        if kg is not None and per_kg is not None and cap_g is not None:
+            goods += min(cap_g, per_kg * float(kg)) * g_share
+    return {"uid": uid, "t_s": round(t0, 1), "hours": round(hours, 3), "still_aground_at_end": still,
+            "tow": tow, "tow_from": ("the world's tow record" if logged is not None else
+                                     "still aground at the end" if still else "floated off on its own"),
+            "tow_usd": None if tow_charge is None else round(tow_charge, 2), "hull_share": share,
+            "hull_usd": round(hull, 2), "parcels_aboard": aboard, "goods_usd": round(goods, 2),
+            "usd": None if tow_charge is None else round(tow_charge + hull + goods, 2)}
+
+
 def other_losses(m: Model, tr: dict[str, Any] | None, costs: dict[str, Any] | None,
                  down: dict[str, Any] | None) -> dict[str, Any]:
     """measure-12: every other happening with a real cost, priced by sim/costs.toml (each figure's
@@ -384,22 +456,21 @@ def other_losses(m: Model, tr: dict[str, Any] | None, costs: dict[str, Any] | No
          _num((c.get("goodwill") or {}).get("usd_per_order")),
          "[goodwill] usd_per_order an order declined at intake or a parcel failed")
     lines["goodwill"].update({"declined": n_dec, "failed": n_fail})
-    # boats aground, one episode each: a tow and a share of the boat's capital
-    ag = c.get("aground") or {}
+    # boats aground, one episode each (measure-15): a tow only when one was needed, the hull's share
+    # growing with the time aground, and the goods of a parcel aboard
     plat = c.get("platform") or {}
     eps = (t.get("aground") or []) if avail else None
     if eps is None:
         line("aground", "boats aground (tow and hull repair)", None, None, "no truth samples")
     else:
-        tow, share = _num(ag.get("tow_usd")), _num(ag.get("repair_share"))
-        each = []
-        for e in eps:
-            cap = _num((plat.get(e.get("platform") or "") or {}).get("capital_usd"))
-            each.append(None if tow is None else tow + (cap * share if cap is not None and share is not None else 0.0))
-        usd = None if any(x is None for x in each) else round(sum(each), 2)
-        lines["aground"] = {"label": "boats aground (tow and hull repair)", "count": len(eps),
-                            "unit_usd": round(each[0], 2) if each and each[0] is not None else None, "usd": usd,
-                            "basis": "[aground] tow_usd + repair_share x the boat's capital_usd"}
+        each = [aground_charge(e, m, c, plat) for e in eps]
+        usd = None if any(x["usd"] is None for x in each) else round(sum(x["usd"] for x in each), 2)
+        lines["aground"] = {"label": "boats aground (tow, hull and goods)", "count": len(eps),
+                            "unit_usd": None, "usd": usd, "episodes": each[:50],
+                            "towed": sum(1 for x in each if x["tow"] != "none"),
+                            "basis": ("[aground]: a tow when one was needed (still aground at the end, or a tow the "
+                                      "world logged), hard past hard_after_h; the hull's share of capital growing "
+                                      "with the hours aground; a parcel aboard, goods_share of its goods")}
     # packs run flat on the ground, on a vehicle not counted as down (tier 3)
     downs = {str(e.get("uid")) for e in (down or {}).get("vehicles") or []}
     pk = c.get("pack") or {}

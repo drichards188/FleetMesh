@@ -43,6 +43,13 @@ definition:
   meanwhile for a material share of its wait, is charged to `stand_down` by play, so the
   compression adjustment brings it to the real rate of the strike the stand-down answered, as its
   inspections are. measure-13 left it on `capacity`, at the compressed rate.
+- **A grounding is priced by what it needed** (section 8.6, sim/costs.toml [aground]): a tow only
+  when one was needed (the world logged one, or the boat was still aground at the end; hard, three
+  times a soft one, past 6 hours), the hull's share of capital growing an hour aground from 1% (at
+  most 25%), and 10% of the goods of a parcel aboard, each a judgement with its range. measure-12
+  charged every grounding a tow and 2% of the boat, however brief. The world logs no tow, tide or
+  depth under the keel yet; the measure reads a tow record (`disruption` phase `tow`, or
+  `refloated` by `tow`) when there is one.
 - **Margins flown thin are priced** (section 8.6, sim/costs.toml [near_miss]): a contact proxy, a
   separation below its minimum off a hub and a reserve breached in the air, each that did not end
   in a loss, cost the loss it risked: a judged probability (contact 0.1, separation 0.001, a
@@ -1774,7 +1781,7 @@ maker publishes a delivery aircraft's price or upkeep.
 | a false down (8.5) | 0.5 h of a hub worker to inspect it | judgement, range 0.25 to 2 h |
 | a ground courier (8.6) | $9.75 a parcel | DoorDash Drive's base fee within 5 miles (P, medium); Uber Direct from $7.99; range $7.99 to $9.75 |
 | a van between hubs (8.6) | $60 a trip, the parcels of one divert within 1,800 s one trip | judgement, range $40 to $80 |
-| a boat aground (8.6) | $750 tow and 2% of the boat's capital | BoatUS towing FAQ, $600 to $1,000 a soft ungrounding (S, medium); the share a judgement, range 0 to 5% |
+| a boat aground (8.6) | measure-15: a tow only when needed ($750 soft, x3 hard past 6 h), the hull 1% of capital plus 1% an hour aground (at most 25%), 10% of a parcel's goods aboard | BoatUS towing FAQ, $600 to $1,000 a soft ungrounding (S, medium); the hard factor (2 to 10), the hull shares (0 to 5% at touching, 0.5 to 3% an hour) and the goods share (0 to 50%) judgements |
 | a pack run flat on the ground (8.6) | 25% of a $585 pack: $146.25 | DJI DB2000 $2,340 for 2 kWh (S, medium), so $1.17 a Wh for a 0.5 kWh pack (derived); the share a judgement, range 0 to 1 |
 | goods lost with a vehicle (8.6) | $42.96 a kg, at most $100 | BTS Commodity Flow Survey (S, medium); UPS's default declared value $100 (S, medium) |
 | a failed first attempt (8.6) | $5 for the contact and re-booking | judgement, range $2 to $17 (a 2020 retail survey, vendor-cited, low) |
@@ -1916,7 +1923,7 @@ list's section; `total_usd` sums them.
 | `van` | van trips moving parcels between hubs (`diverted`): from measure-13 one per trip id the bridge logs (`trip` van-<n>, rules 28: one each sweep that moves parcels; `trips_logged`), else, for an older log, one per divert's play, from, to and 1,800 s window (`trips_by_window`) |
 | `inspection` (measure-13) | inspections of stood-down vehicles by a hub's crew (rules 28's `inspection` records, phase `started`): `[inspection] crew` workers for the record's `inspect_s` at the hub handler's loaded wage, charged when it starts (`done` and `crew_hours` beside); overlapping inspections of one vehicle once (`count`, `records` beside), at the real rate of the strike its stand-down answered (below) |
 | `transfer` (measure-13) | parcels moved between two bases of one site (rules 28's `transfer` records): `[transfer] handling_min` of a hub worker at the handler's loaded wage |
-| `aground` | boats aground (the truth's episodes): a tow and a share of the boat's capital |
+| `aground` | boats aground (the truth's episodes), from measure-15 by what each needed and how long it lasted (`episodes`: hours, whether still aground at the end, the tow and whose word, the hull share, the parcels aboard): a tow only when the world logged one or the boat was still aground at the end (one that floated off on its own needs none), hard past `hard_after_h`; the hull's share of capital growing with the hours aground; `goods_share` of the goods of a parcel aboard. The world logs no tow, no tide or depth under the keel, and no refloating by a tow: until it does, the tow is inferred, and the tide stands only in the hull's growth with time |
 | `pack_flat` | packs run flat on the ground, the same set as section 4's tier 3 count |
 | `goods` | the goods aboard each parcel lost with its vehicle (not a false down): the lesser of $42.96 a kg and $100, divided by the compression of the hazard that brought the vehicle down (`usd_as_drawn` beside) |
 | `failed_attempt` | failed delivery attempts that struck (`failed_attempt` disruptions) |
