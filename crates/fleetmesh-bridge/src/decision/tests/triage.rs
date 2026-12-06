@@ -44,26 +44,26 @@ async fn an_alert_goes_to_the_officer_first_and_reaches_the_person_only_as_it_sa
     // with no officer, the person sees an alert at once
     issue(&r, "drop_not_clear", "delivery:p-1");
     r.d.tick();
-    assert!(person_sees(&r, "delivery:p-1").is_some());
+    assert!(person_sees(&r, "drop_not_clear@delivery:p-1").is_some());
     // the officer comes on watch: what the person has stays theirs, what comes next goes to it
     r.d.agent_seen(&officer());
     r.d.tick();
     issue(&r, "drop_not_clear", "delivery:p-9");
-    assert!(person_sees(&r, "delivery:p-9").is_none(), "arriving: not the person's yet");
+    assert!(person_sees(&r, "drop_not_clear@delivery:p-9").is_none(), "arriving: not the person's yet");
     r.d.tick();
-    assert!(person_sees(&r, "delivery:p-1").is_some());
-    assert!(person_sees(&r, "delivery:p-9").is_none());
-    let mine = officer_sees(&r, "delivery:p-9").expect("the officer sees it");
-    assert_eq!((mine["triage"]["stage"].as_str(), mine["triage"]["item"].as_str()), (Some("with_officer"), Some("alert:delivery:p-9")));
+    assert!(person_sees(&r, "drop_not_clear@delivery:p-1").is_some());
+    assert!(person_sees(&r, "drop_not_clear@delivery:p-9").is_none());
+    let mine = officer_sees(&r, "drop_not_clear@delivery:p-9").expect("the officer sees it");
+    assert_eq!((mine["triage"]["stage"].as_str(), mine["triage"]["item"].as_str()), (Some("with_officer"), Some("alert:drop_not_clear@delivery:p-9")));
     // handled: it stays out of the person's Inbox and in the audit trail
     let v = VerdictIn { verdict: Verdict::Handled, note: "automation kept the parcel; it is tried again in 10 min".into(), recommendation: None, intents: vec![] };
-    r.d.triage_verdict(&officer(), "alert:delivery:p-9", v).expect("the policy lets it handle a drop_not_clear");
-    assert!(person_sees(&r, "delivery:p-9").is_none());
+    r.d.triage_verdict(&officer(), "alert:drop_not_clear@delivery:p-9", v).expect("the policy lets it handle a drop_not_clear");
+    assert!(person_sees(&r, "drop_not_clear@delivery:p-9").is_none());
     assert_eq!(r.d.triage_json()["counts"]["handled"], 1);
     // while it is still raised the officer's Inbox says it is handled, not with it (bd
     // fleetmesh-ic4.7: it read with_officer, and the officer triaged it again and was refused)
-    let mine = officer_sees(&r, "delivery:p-9").expect("still raised: the officer sees it");
-    assert_eq!((mine["triage"]["stage"].as_str(), mine["triage"]["item"].as_str()), (Some("handled"), Some("alert:delivery:p-9")));
+    let mine = officer_sees(&r, "drop_not_clear@delivery:p-9").expect("still raised: the officer sees it");
+    assert_eq!((mine["triage"]["stage"].as_str(), mine["triage"]["item"].as_str()), (Some("handled"), Some("alert:drop_not_clear@delivery:p-9")));
     assert!(mine["triage"]["note"].as_str().is_some_and(|n| n.contains("tried again in 10 min")), "{mine}");
     // one it may not handle; then one it leaves: the deadline sends it to the person
     // (2026-12-06: a nav_monitor became a notice the officer settles; a return automation stopped
@@ -86,7 +86,7 @@ async fn an_alert_goes_to_the_officer_first_and_reaches_the_person_only_as_it_sa
     r.clock.advance_ms(i64::from(alert_s) * 1000 + 1_000);
     r.d.agent_seen(&officer());
     r.d.tick();
-    let shown = person_sees(&r, "delivery:p-8").expect("the deadline passed: the person's");
+    let shown = person_sees(&r, "drop_not_clear@delivery:p-8").expect("the deadline passed: the person's");
     assert_eq!(shown["triage"]["stage"], "untriaged");
     r.replays();
 }
@@ -202,7 +202,7 @@ async fn a_vehicle_whose_item_is_with_the_officer_does_not_ask_for_the_person() 
     assert_eq!(state, "holding", "{why}");
     assert!(why.contains("with the watch officer"), "{why}");
     let v = VerdictIn { verdict: Verdict::Escalated, note: "the zone keeps filling".into(), recommendation: Some("Send it to another zone".into()), intents: vec![] };
-    r.d.triage_verdict(&officer(), "alert:delivery:p-9", v).expect("an escalation");
+    r.d.triage_verdict(&officer(), "alert:drop_not_clear@delivery:p-9", v).expect("an escalation");
     let (state, why) = row(&r);
     assert_eq!(state, "attention", "passed on: the person's ({why})");
 }
@@ -217,19 +217,50 @@ async fn an_officer_that_polls_without_answering_goes_off_watch_until_it_acts() 
     r.d.tick();
     issue(&r, "drop_not_clear", "delivery:p-3");
     r.d.tick();
-    assert!(person_sees(&r, "delivery:p-3").is_none(), "with the officer");
+    assert!(person_sees(&r, "drop_not_clear@delivery:p-3").is_none(), "with the officer");
     let within = r.d.lock().engine.policy().officer.as_ref().expect("[officer]").answer_within_s.expect("answer_within_s");
     for _ in 0..=within / 10 {
         r.clock.advance_ms(10_000);
         r.d.agent_seen(&officer());
         r.d.tick();
     }
-    let shown = person_sees(&r, "delivery:p-3").expect("unanswered: the person's");
+    let shown = person_sees(&r, "drop_not_clear@delivery:p-3").expect("unanswered: the person's");
     assert_eq!(shown["triage"]["why"], "officer_absent", "{shown}");
     assert_eq!(r.d.triage_json()["counts"]["on_watch"], false, "polls alone do not keep it on watch");
     r.d.agent_acted(&officer());
     r.d.agent_seen(&officer());
     r.d.tick();
     assert_eq!(r.d.triage_json()["counts"]["on_watch"], true, "back once it acts");
+    r.replays();
+}
+
+/// Rules 28 (TRIAGE_ROUNDS_SINCE): a parcel's alert that turns from a notice the officer settled
+/// into a failure is a new alert (its kind in its id), triaged afresh, and the change is logged; a
+/// change of severity under the same id is a new round.
+#[tokio::test(start_paused = true)]
+async fn an_alert_that_changes_its_kind_or_severity_is_triaged_again() {
+    let r = rig();
+    r.vehicle(7, Firmware::Copter, "delivery_drone", (LAT, LON));
+    r.d.agent_seen(&officer());
+    r.d.tick();
+    issue(&r, "drop_not_clear", "delivery:p-7");
+    r.d.tick();
+    let v = VerdictIn { verdict: Verdict::Handled, note: "tried again later".into(), recommendation: None, intents: vec![] };
+    r.d.triage_verdict(&officer(), "alert:drop_not_clear@delivery:p-7", v).expect("handled");
+    issue(&r, "delivery_failed", "delivery:p-7");
+    r.d.agent_seen(&officer());
+    r.d.tick();
+    r.d.tick();
+    let mine = officer_sees(&r, "delivery_failed@delivery:p-7").expect("a new alert");
+    assert_eq!(mine["triage"]["stage"], "with_officer", "not carried over from the notice: {mine}");
+    assert!(r.log.text().lines().any(|l| l.contains("\"phase\":\"changed\"") && l.contains("\"from_kind\":\"drop_not_clear\"")), "the change is logged");
+    // its severity rises under the same id: a new round
+    r.d.rt().controls.severity.insert("delivery:p-7".into(), crate::decision::alerts::Severity::High);
+    r.d.agent_seen(&officer());
+    r.d.tick();
+    r.d.tick();
+    assert!(r.log.text().lines().any(|l| l.contains("\"triage.closed\"") && l.contains("changed: delivery_failed")), "the old round closed");
+    let routed = r.log.text().lines().filter(|l| l.contains("\"triage.routed\"") && l.contains("delivery_failed@delivery:p-7")).count();
+    assert_eq!(routed, 2, "routed again");
     r.replays();
 }

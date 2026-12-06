@@ -2802,6 +2802,10 @@ mod plays {
         let old = Rig::with_policy(p);
         assert!(!old.log.text().contains("answer_within_s"));
         assert!(RulesConfig::default().officer_advises());
+        // TRIAGE_ROUNDS_SINCE is the bridge's (the kind in an alert's id, a new round on a change):
+        // the same version, read by its own name
+        assert!(RulesConfig::default().triage_rounds());
+        assert!(!RulesConfig { rules_version: fleetmesh_decide::TRIAGE_ROUNDS_SINCE - 1, ..RulesConfig::default() }.triage_rounds());
     }
 
     /// Rules 28 (DOWN_EVIDENCE_SINCE) is the bridge's, logged by value (a `down` event's `cause`

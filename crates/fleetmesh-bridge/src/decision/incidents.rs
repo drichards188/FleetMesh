@@ -341,7 +341,7 @@ impl super::Decision {
 
     /// The codes behind a delivery's alert: the checks that refused or held its last try.
     fn alert_codes(&self, id: &str) -> Vec<String> {
-        let Some(p) = id.strip_prefix("delivery:") else { return Vec::new() };
+        let Some(p) = super::alerts::subject(id).strip_prefix("delivery:") else { return Vec::new() };
         let rt = self.rt();
         let Some(r) = rt.parcels.get(p) else { return Vec::new() };
         r.failure.as_ref().or(r.ends.last()).map(|e| e.codes.clone()).unwrap_or_default()

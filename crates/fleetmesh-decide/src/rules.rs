@@ -826,6 +826,16 @@ pub const ALERT_CONTROLS_SINCE: u32 = 28;
 ///   older rules and found by their markers under an older header.
 pub const OFFICER_ADVISES_SINCE: u32 = 28;
 
+/// Rules 28: triage can change its mind (the audit's B7). An alert whose kind changes on the same
+/// subject (an order's alert from `not_moving` to `task_failed`, a parcel's from `drop_not_clear`
+/// to `delivery_failed`) is a new alert, its kind in its id (`<kind>@op:<id>`,
+/// `<kind>@delivery:<parcel>`), so neither the officer's verdict nor the person's "Seen" on the
+/// first carries to the second; an item whose severity changes under the same id is closed
+/// (`triage.closed`, why "changed") and routed again, a new triage round; and every change of
+/// kind or severity on a subject is logged (an `alert` record, phase `changed`). The bridge's;
+/// replay reads the closings and routings as it reads any.
+pub const TRIAGE_ROUNDS_SINCE: u32 = 28;
+
 
 /// The fields each rules version added to what a log carries: (the version that added it, where
 /// it is). Replay flags a log whose `run.started` claims an older version but that carries one of
@@ -1102,6 +1112,12 @@ impl RulesConfig {
     /// advice after ([`OFFICER_ADVISES_SINCE`]).
     pub fn officer_advises(&self) -> bool {
         self.at_least(OFFICER_ADVISES_SINCE)
+    }
+
+    /// Rules 28: whether triage can change its mind: the kind in an alert's id, a new round on a
+    /// change of severity ([`TRIAGE_ROUNDS_SINCE`]).
+    pub fn triage_rounds(&self) -> bool {
+        self.at_least(TRIAGE_ROUNDS_SINCE)
     }
 }
 

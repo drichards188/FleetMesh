@@ -41,12 +41,12 @@ async fn a_failed_parcel_is_ordered_again_with_fresh_tries() {
     r.d.test_parcel("p-5", "hub-presidio", "dz-harbour-17", 1.0, 1);
     r.d.test_parcel_back("p-5", "hub-presidio");
     r.d.test_parcel_back("p-5", "hub-presidio");
-    assert_eq!(controls(&r, "delivery:p-5"), ["order_again", "ack"]);
-    r.d.alert_control(&op1(), "delivery:p-5", "order_again", ControlBody::default()).await.expect("ordered again");
+    assert_eq!(controls(&r, "delivery_failed@delivery:p-5"), ["order_again", "ack"]);
+    r.d.alert_control(&op1(), "delivery_failed@delivery:p-5", "order_again", ControlBody::default()).await.expect("ordered again");
     let (state, returns, _, _, _, failure) = r.d.test_parcel_view("p-5").expect("p-5");
     assert_eq!((state, returns, failure.is_none()), ("ready", 0, true));
     assert_eq!(actions(&r, "alert.order_again"), 1);
-    assert!(r.d.current_alerts().iter().all(|a| a.id != "delivery:p-5"), "the card closes");
+    assert!(r.d.current_alerts().iter().all(|a| a.id != "delivery_failed@delivery:p-5"), "the card closes");
     r.replays();
 }
 

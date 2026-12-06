@@ -124,7 +124,7 @@ async fn an_issue_is_an_alert_saying_what_happened_what_automation_did_and_what_
         },
     );
     let alerts = r.d.current_alerts();
-    let a = alerts.iter().find(|a| a.id == "delivery:p-9").expect("the issue is in the inbox");
+    let a = alerts.iter().find(|a| a.id == "drop_not_clear@delivery:p-9").expect("the issue is in the inbox");
     assert_eq!((a.kind, a.severity, a.uid, a.intent_id), ("drop_not_clear", alerts::Severity::Medium, 7, Some(3)));
     let i = a.issue.as_ref().expect("its three parts");
     assert!(i.problem.contains("not delivered") && i.did.contains("bringing it back") && i.recommend.contains("tries p-9 again"), "{i:?}");
@@ -132,7 +132,7 @@ async fn an_issue_is_an_alert_saying_what_happened_what_automation_did_and_what_
     // it says it once in the log, and goes from the inbox after its time
     assert!(r.log.text().contains("drop_not_clear: p-9 was not delivered"), "logged as a delivery event");
     r.clock.advance_ms(301_000);
-    assert!(!r.d.current_alerts().iter().any(|a| a.id == "delivery:p-9"));
+    assert!(!r.d.current_alerts().iter().any(|a| a.id == "drop_not_clear@delivery:p-9"));
     r.replays();
 }
 

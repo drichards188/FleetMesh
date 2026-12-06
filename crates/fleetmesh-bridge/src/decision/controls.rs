@@ -34,6 +34,7 @@ use fleetmesh_decide::plays::{Play, PlayKind};
 use fleetmesh_decide::{AgentId, LonLat, Time, Uid as DUid};
 use serde_json::{Value, json};
 
+use super::alerts::Severity;
 use super::delivery_rt::{DISPATCHER, Issue, NAV_MONITOR, PState, ParcelSpec, Stage, TryEnd};
 use super::snapshot::{bridge_uid, duid};
 use super::{Actor, Decision, DecisionError};
@@ -64,6 +65,9 @@ pub const LIFT_CODES: [&str; 5] = ["WX_VISIBILITY_MARGINAL", "WX_GUST_LIMIT_MARG
 pub struct ControlsState {
     /// The alerts logged as raised, by id, with their kind (rules 25: with or without an officer).
     pub alerts_logged: BTreeMap<String, &'static str>,
+    /// Rules 28: each alert subject's latest kind and severity (`alerts::subject`), for the record
+    /// of a change.
+    pub alert_kinds: BTreeMap<String, (&'static str, Severity)>,
     /// The closures in the area set, by play id: the area's id.
     pub closures: BTreeMap<u64, String>,
     /// Parcels handed to couriers: when each is delivered (ms).
@@ -1177,7 +1181,7 @@ impl Decision {
         match (a.kind, control) {
             // rules 28: the loops that did not close (`responses.rs`)
             ("delivery_failed", "order_again") if r28 => {
-                let p = id.strip_prefix("delivery:").unwrap_or(id).to_string();
+                let p = super::alerts::subject(id).strip_prefix("delivery:").unwrap_or(id).to_string();
                 let out = self.order_again(by, id, &p, now)?;
                 self.publish();
                 Ok(out)
@@ -1396,7 +1400,7 @@ impl Decision {
             }
             // rules 28: the controls that change these alerts' outcomes (`responses.rs`)
             "delivery_failed" if self.rules.alert_controls() => {
-                let p = a.id.strip_prefix("delivery:").unwrap_or_default();
+                let p = super::alerts::subject(&a.id).strip_prefix("delivery:").unwrap_or_default();
                 if self.rt().parcels.get(p).is_some_and(|r| r.state == super::delivery_rt::PState::Failed) {
                     out.push(alert_control(&a.id, "order_again", format!("Order {p} again"), "it is made up again at its hub and offered at once, with fresh tries (a new trip's cost)"));
                 }
@@ -1489,6 +1493,31 @@ impl Decision {
             (raised, cleared)
         };
         let el = (self.scenario_s(self.clock.now()) * 10.0).round() / 10.0;
+        // rules 28: every change of kind or severity on a subject is recorded
+        if self.rules.triage_rounds() {
+            let changed: Vec<(String, (&'static str, Severity), &super::alerts::Alert)> = {
+                let mut rt = self.rt();
+                let mut out = Vec::new();
+                for a in alerts {
+                    let s = super::alerts::subject(&a.id).to_string();
+                    let was = rt.controls.alert_kinds.insert(s.clone(), (a.kind, a.severity));
+                    if let Some(w) = was.filter(|w| *w != (a.kind, a.severity)) {
+                        out.push((s, w, a));
+                    }
+                }
+                out
+            };
+            for (s, (kind, sev), a) in changed {
+                let uid = (a.uid != 0).then(|| duid(a.uid));
+                self.log_delivery(
+                    "alert",
+                    uid.as_ref(),
+                    None,
+                    &format!("alert on {s} changed: {kind} ({sev:?}) to {} ({:?})", a.kind, a.severity),
+                    json!({ "phase": "changed", "id": a.id, "subject": s, "from_kind": kind, "kind": a.kind, "from_severity": sev, "severity": a.severity, "t_s": el }),
+                );
+            }
+        }
         for a in raised {
             let uid = (a.uid != 0).then(|| duid(a.uid));
             let detail = format!("alert {} raised: {}", a.kind, a.issue.as_ref().map_or(a.detail.as_str(), |i| i.problem.as_str()));

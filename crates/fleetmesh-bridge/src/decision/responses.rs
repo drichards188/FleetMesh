@@ -129,7 +129,7 @@ impl Decision {
                 r.failure = None;
                 r.not_before_ms = now.0;
             }
-            rt.issues.remove(alert);
+            rt.issues.remove(super::alerts::subject(alert));
         }
         self.log_delivery(
             "parcel",

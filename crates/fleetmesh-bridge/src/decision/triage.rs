@@ -276,6 +276,31 @@ impl Triage {
             }
         }
         self.before_watch.retain(|k| current.contains(k));
+        // rules 28: an item whose kind or severity changed under the same key is a new one: the old
+        // round closes and it is routed again
+        if rules.is_some_and(RulesConfig::triage_rounds) {
+            let now_in: BTreeMap<&String, &TriageInput> = items.held.iter().chain(items.alerts.iter()).map(|(k, i, _)| (k, i)).collect();
+            let changed: Vec<(String, String)> = self
+                .active
+                .iter()
+                .filter_map(|(k, r)| {
+                    let i = now_in.get(k)?;
+                    (i.kind != r.input.kind || i.severity != r.input.severity).then(|| {
+                        (k.clone(), format!("changed: {} {} to {} {}", r.input.kind, r.input.severity.as_deref().unwrap_or("-"), i.kind, i.severity.as_deref().unwrap_or("-")))
+                    })
+                })
+                .collect();
+            for (k, why) in changed {
+                let mut r = self.active.remove(&k).expect("listed");
+                if matches!(r.stage, Stage::Officer { .. }) {
+                    out.push(EventBody::TriageClosed { item: k.clone(), why: why.clone() });
+                }
+                r.ended = Some((now, why));
+                self.history.push_back(r);
+                // it is the officer's again if it was the person's only because it came before
+                self.before_watch.remove(&k);
+            }
+        }
         // items that left the Inbox
         let gone: Vec<String> = self.active.keys().filter(|k| !current.contains(*k)).cloned().collect();
         for k in gone {

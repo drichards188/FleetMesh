@@ -88,9 +88,9 @@ async fn a_parcel_failed_through_its_returns_is_raised_as_a_failure() {
     let r = rig();
     r.d.test_parcel("p-5", "hub-presidio", NEAR, 1.0, 1);
     r.d.test_parcel_back("p-5", "hub-presidio");
-    assert!(alert(&r, "delivery:p-5").is_none(), "back once: tried again later");
+    assert!(alert(&r, "delivery_failed@delivery:p-5").is_none(), "back once: tried again later");
     r.d.test_parcel_back("p-5", "hub-presidio");
-    let a = alert(&r, "delivery:p-5").expect("raised");
+    let a = alert(&r, "delivery_failed@delivery:p-5").expect("raised");
     assert_eq!(a.kind, "delivery_failed");
     assert!(a.detail.contains("will not be sent again"), "{}", a.detail);
     r.replays();

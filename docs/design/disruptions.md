@@ -792,3 +792,13 @@ but its change feed's poll for `[officer] answer_within_s` (240 s) is off watch,
 person's, until it acts again; polls alone kept a stuck officer on watch. The drivers' batching
 is the policy's `[officer.wake]` (gather orders 20 s and alerts 60 s; start a turn 130 s, a slow
 turn, before the earliest deadline), which the drivers read from `get_policy`.
+
+**Triage that can change its mind** (`TRIAGE_ROUNDS_SINCE`; the audit's B7). Under rules 27 an
+order's alert kept its id (`op:<id>`) from `not_moving` to `task_failed`, and a parcel's
+(`delivery:<parcel>`) from `drop_not_clear` to `delivery_failed`, so the officer's "handled" and
+the person's "Seen" on the notice carried to the failure, which nobody was shown. From rules 28
+those alerts carry their kind in their id (`<kind>@op:<id>`, `<kind>@delivery:<parcel>`): a change
+of kind is a new alert, triaged and shown afresh. An item whose severity changes under the same id
+closes its round (`triage.closed`, why `changed: ...`) and is routed again, and every change of
+kind or severity on a subject is recorded (an `alert` record, phase `changed`, with `from_kind`
+and `from_severity`).

@@ -120,6 +120,12 @@ fn op_alert(op: &OpSnapshot) -> Option<(&'static str, Severity)> {
 }
 
 /// All current alerts, most severe first, then oldest first.
+/// Rules 28: what an alert is about, without the kind its id may carry (`<kind>@<subject>`): the
+/// issue's key, the order's or the parcel's alert.
+pub fn subject(id: &str) -> &str {
+    id.split_once('@').map_or(id, |(_, s)| s)
+}
+
 pub fn alerts(
     vehicles: &[std::sync::Arc<VehicleCell>],
     ops: &[OpSnapshot],

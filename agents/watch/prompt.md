@@ -35,7 +35,9 @@ You are woken for items in batches: an item waits a little for others to join it
 lists everything waiting for your verdict (`Waiting for your verdict now`), with each deadline.
 Settle every item it lists in that one turn, the quick notices as well as the hard calls: your
 next wake may come after their deadlines. An alert that comes back soon after you ruled on it is
-given your same verdict by your driver, with a note saying so; you are not woken for it.
+given your same verdict by your driver, with a note saying so; you are not woken for it. One
+whose kind or severity changed is a new item (an order's or a parcel's alert carries its kind in
+its id: `drop_not_clear@delivery:p-7` becoming `delivery_failed@delivery:p-7`): judge it afresh.
 
 **Due first.** The update names the items whose deadline is near (`Due first`). Give each of them
 its verdict before you read anything else, from what the update says of it: a notice the policy

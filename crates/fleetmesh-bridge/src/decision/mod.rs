@@ -2384,6 +2384,13 @@ impl Decision {
             down.extend(fleet.iter().filter(|(_, c)| c.read(|v| v.damage.is_some_and(|d| d.mobility && d.how.is_some()))).map(|(u, _)| *u));
             alerts.retain(|a| !(down.contains(&a.uid) && matches!(a.kind, "damaged" | "left_task" | "task_failed" | "not_moving" | "ack_timeout")));
         }
+        // rules 28: the kind in the id of the alerts whose subject several kinds share (an order's,
+        // a parcel's), so a change of kind is a new alert
+        if self.rules.triage_rounds() {
+            for a in alerts.iter_mut().filter(|a| a.id.starts_with("op:") || a.id.starts_with("delivery:")) {
+                a.id = format!("{}@{}", a.kind, a.id);
+            }
+        }
         alerts.sort_by(|a, b| a.severity.cmp(&b.severity).then(a.since_t.total_cmp(&b.since_t)));
         alerts
     }

@@ -244,6 +244,10 @@ officer cannot settle goes to the person at once, its advice after (`officer::ro
 replay re-derives under the log's rules; an escalation on an advised item is accepted), presence
 is read from its answers as well as its polls, and the policy grows `[officer] answer_within_s`
 and `[officer.wake]`, dropped under older rules and found by their markers.
+`TRIAGE_ROUNDS_SINCE`: an order's and a parcel's alerts carry their kind in their id, so a change
+of kind is a new alert triaged afresh; a change of severity under one id closes the round and
+routes it again; each change is recorded. The bridge's: replay reads the closings and routings as
+it reads any.
 Replay
 flags a log whose version is older than a
 marker it contains (an event that
