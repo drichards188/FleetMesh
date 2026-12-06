@@ -861,6 +861,20 @@ pub const REPEAT_DAMPING_SINCE: u32 = 28;
 /// bridge's; the picture it builds is logged by value with each decision.
 pub const OWN_IN_GAPS_SINCE: u32 = 28;
 
+/// Rules 28: visibility is read where the order goes (the audit's item 7; the runner's finding that
+/// fog anywhere held every order everywhere: 810 of 831 held orders at 4 sites). The weather rule
+/// took the lowest visibility of every fresh sample in the run; from rules 28 it takes the lowest
+/// within [`VIS_ALONG_M`] of the order's own points (the vehicle, its hub, its drop: the points the
+/// rules 6 ground and water checks read), and where no sample is that near, the one nearest to
+/// them. Its fact names where it was read and whether that was along the route. Wind, gusts and
+/// rain are read as before.
+pub const VIS_ALONG_ROUTE_SINCE: u32 = 28;
+
+/// Rules 28: how far from the order's points a visibility sample still counts, m: the weather
+/// grid's spacing (sim/scenarios' `[terrain]`, about a kilometre), so the cell an order crosses is
+/// read and no other.
+pub const VIS_ALONG_M: f64 = 1_000.0;
+
 
 /// The fields each rules version added to what a log carries: (the version that added it, where
 /// it is). Replay flags a log whose `run.started` claims an older version but that carries one of
@@ -1161,6 +1175,11 @@ impl RulesConfig {
     /// ([`OWN_IN_GAPS_SINCE`]).
     pub fn own_in_gaps(&self) -> bool {
         self.at_least(OWN_IN_GAPS_SINCE)
+    }
+
+    /// Rules 28: whether visibility is read along the order's route ([`VIS_ALONG_ROUTE_SINCE`]).
+    pub fn vis_along_route(&self) -> bool {
+        self.at_least(VIS_ALONG_ROUTE_SINCE)
     }
 }
 

@@ -1139,6 +1139,32 @@ fn wx_with(w: &mut WorldSnapshot, f: impl FnOnce(&mut WxFact)) {
     di(w).weather = vec![s];
 }
 
+/// Rules 28 (VIS_ALONG_ROUTE_SINCE): fog 20 km away holds nothing here; fog at the hub does;
+/// under rules 27 the lowest visibility anywhere held the order.
+#[test]
+fn rules_28_reads_visibility_where_the_order_goes() {
+    let mut w = world();
+    let mut far = calm(t0());
+    far.at = LonLat::new(hub().lon + 0.25, hub().lat);
+    far.visibility_m = Some(300.0);
+    di(&mut w).weather = vec![calm(t0()), far.clone()];
+    expect_pass(&run(deliver(), &w), RuleId::Weather);
+    let r27 = RulesConfig { rules_version: fleetmesh_decide::VIS_ALONG_ROUTE_SINCE - 1, ..RulesConfig::default() };
+    expect(&run_with(deliver(), &w, &r27), RuleId::Weather, Outcome::Fail, Some("WX_VISIBILITY"));
+    // fog at the hub is read
+    let mut fog = calm(t0());
+    fog.visibility_m = Some(1200.0);
+    di(&mut w).weather = vec![fog, far];
+    expect(&run(deliver(), &w), RuleId::Weather, Outcome::Hold, Some("WX_VISIBILITY_MARGINAL"));
+    // with no sample near, the nearest one is read
+    let mut only_far = calm(t0());
+    only_far.at = LonLat::new(hub().lon + 0.25, hub().lat);
+    only_far.visibility_m = Some(1200.0);
+    di(&mut w).weather = vec![only_far];
+    expect(&run(deliver(), &w), RuleId::Weather, Outcome::Hold, Some("WX_VISIBILITY_MARGINAL"));
+    assert!(RulesConfig::default().vis_along_route());
+}
+
 #[test]
 fn drone_weather_limits_hold_above_soft_and_refuse_above_hard_at_the_exact_values() {
     let mut w = world();

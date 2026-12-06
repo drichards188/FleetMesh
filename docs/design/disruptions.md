@@ -821,6 +821,15 @@ B7). A degraded traffic picture (`traffic_picture_degraded`) and a fleet wait (`
 (600 s, a judgement); under rules 27 they went 20 or 30 s after it and came back as new alerts,
 each triaged and counted again.
 
+**Visibility where the order goes** (`VIS_ALONG_ROUTE_SINCE`; part of the audit's item 7). The
+weather rule took the lowest visibility of every fresh sample, so fog over one site held every
+order at every site (810 of 831 held orders at 4 sites in the runner's harbour-city-day). From
+rules 28 it reads visibility within `VIS_ALONG_M` (1 km, the weather grid's spacing, a judgement)
+of the order's own points (the vehicle, its hub, its drop: the points the rules 6 ground and water
+checks read), and where no sample is that near, the sample nearest them; its fact names the place
+read with "(along the route)". The bridge's lift of a weather stop at a hub reads visibility near
+that hub the same way. Wind, gusts and rain are read as before.
+
 **Our own drone in a link gap is not traffic** (`OWN_IN_GAPS_SINCE`; the audit's B1, the "ghost"
 non-cooperative tracks). The cause was the bridge's: the tracker drops sensors' detections of our
 own vehicles against where the bridge knows them, if that is under five seconds old, and in a

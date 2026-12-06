@@ -1001,7 +1001,22 @@ pub fn weather(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -> V
         let near_route = |w: &WxFact| along.as_ref().is_none_or(|pts| pts.iter().any(|p| haversine_m(*p, w.at) <= crate::rules::FLOOD_NEAR_M));
         let wind = wx.iter().map(|w| w.wind_mps()).fold(0.0, f64::max);
         let gust = wx.iter().map(|w| w.gust_mps).fold(0.0, f64::max);
-        let vis = wx.iter().filter_map(|w| w.visibility_m).fold(f64::INFINITY, f64::min);
+        // rules 28: visibility where the order goes (within VIS_ALONG_M of its points, else the
+        // sample nearest them), not the lowest anywhere
+        let vis_pts: Option<Vec<LonLat>> = cfg.vis_along_route().then(|| order_points(spec, v, world, cfg));
+        let vis_wx: Vec<&WxFact> = match &vis_pts {
+            None => wx.to_vec(),
+            Some(pts) => {
+                let dist = |w: &WxFact| pts.iter().map(|p| haversine_m(*p, w.at)).fold(f64::INFINITY, f64::min);
+                let near: Vec<&WxFact> = wx.iter().copied().filter(|w| w.visibility_m.is_some() && dist(w) <= crate::rules::VIS_ALONG_M).collect();
+                if near.is_empty() {
+                    wx.iter().copied().filter(|w| w.visibility_m.is_some()).min_by(|a, b| dist(a).total_cmp(&dist(b))).into_iter().collect()
+                } else {
+                    near
+                }
+            }
+        };
+        let vis = vis_wx.iter().filter_map(|w| w.visibility_m).fold(f64::INFINITY, f64::min);
         let precip = wx.iter().filter_map(|w| w.precip_mmh).fold(0.0, f64::max);
         // rules 10: where the worst of each was read (the first such sample)
         let at_worst = |v: &dyn Fn(&WxFact) -> Option<f64>, worst: f64| {
@@ -1009,7 +1024,10 @@ pub fn weather(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -> V
         };
         let wind_at = at_worst(&|w| Some(w.wind_mps()), wind);
         let gust_at = at_worst(&|w| Some(w.gust_mps), gust);
-        let vis_at = at_worst(&|w| w.visibility_m, vis);
+        let vis_at = match &vis_pts {
+            None => at_worst(&|w| w.visibility_m, vis),
+            Some(_) => vis_wx.iter().find(|w| w.visibility_m == Some(vis)).and_then(|w| place_near(world, w.at)).map(|p| format!("{p} (along the route)")),
+        };
         let precip_at = at_worst(&|w| w.precip_mmh, precip);
         let wx_fact = |code: &str, key: &str, value: f64, unit: &str, soft: Option<f64>, hard: Option<f64>, at: &Option<String>| {
             let f = CheckFact::new(code, key).value(value, unit).limits(soft, hard);

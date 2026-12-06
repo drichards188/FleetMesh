@@ -871,10 +871,34 @@ impl Decision {
                 // no picture: nothing says it cleared
                 return Some("no fresh weather sample".into());
             }
+            // rules 28: visibility where the hub's orders go (VIS_ALONG_ROUTE_SINCE): near the hub,
+            // else the sample nearest it, as the rule reads it at the order's points
+            let vis = match self.places.hubs.get(hub).filter(|_| self.rules.vis_along_route()) {
+                None => fresh.iter().filter_map(|w| w.visibility_m).fold(f64::INFINITY, f64::min),
+                Some(h) => {
+                    let at = h.at();
+                    let dist = |w: &fleetmesh_decide::delivery::WxFact| fleetmesh_decide::geo::haversine_m(at, w.at);
+                    let near = fresh
+                        .iter()
+                        .filter(|w| dist(w) <= fleetmesh_decide::VIS_ALONG_M)
+                        .filter_map(|w| w.visibility_m)
+                        .fold(f64::INFINITY, f64::min);
+                    if near.is_finite() {
+                        near
+                    } else {
+                        fresh
+                            .iter()
+                            .filter(|w| w.visibility_m.is_some())
+                            .min_by(|a, b| dist(a).total_cmp(&dist(b)))
+                            .and_then(|w| w.visibility_m)
+                            .unwrap_or(f64::INFINITY)
+                    }
+                }
+            };
             (
                 fresh.iter().map(|w| w.wind_mps()).fold(0.0, f64::max),
                 fresh.iter().map(|w| w.gust_mps).fold(0.0, f64::max),
-                fresh.iter().filter_map(|w| w.visibility_m).fold(f64::INFINITY, f64::min),
+                vis,
                 fresh.iter().filter_map(|w| w.precip_mmh).fold(0.0, f64::max),
             )
         };
