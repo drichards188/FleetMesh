@@ -36,17 +36,29 @@ the person. Here the same officer runs beside any operator arm, so that "the per
     fake-instant
            the same fake on the old instant charge (a check of its rules, never a result).
 
-Where the fake differs from the model officer's prompt (agents/watch/prompt.md), as of 2026-12-06,
-so a fake result is read for what it is: it posts no situation summary; it names no odd ones out
-in a pattern (an item of another cause at the hub, or an urgent parcel, gets the pattern's line
-like the rest, where the prompt keeps an urgent parcel outside any play); it turns a held order
-down without reading its `stake` (the prompt escalates instead when a cut-off is near and the miss
-large); it reads no order's detail, so every escalation it makes without a rule is "Not read:";
-and it settles every notice the policy lets it settle without weighing whether the facts can be
-trusted (the prompt's fourth test). What it does as the prompt says: settle the policy's notices,
-look up the parcel before settling a failed delivery and escalate an urgent or medical one, turn
-down only for the policy's codes and never an urgent parcel or a last try, soonest deadline
-first, one play per pattern from its table, the controls its rule table names on decision alerts.
+Where the fake differs from the model officer's prompt (agents/watch/prompt.md), as of 2026-12-07,
+so a fake result is read for what it is. Differences left, none of which changes what a scripted
+person does with a card: it posts no situation summary (no script reads it); it reads no order's
+detail, so every escalation it makes without a rule is "Not read:" (the follower then decides by
+its own careful rules, as with no stance); it settles every notice the policy lets it settle
+without weighing whether the facts can be trusted (the prompt's fourth test; its kind list says
+the same notices are the officer's); on a `play_expired` it gives "Not read:" advice, where the
+prompt asks whether what the play guarded against still stands; it recommends a failed return be
+landed where it is (`[land]`) and a suspect fix be held (`[hold]`), stances the prompt leaves to
+the officer; and for weather past a limit it recommends the ground stop and names the courier
+condition in its line, but does not come back to recommend the couriers once the weather has
+stood that long. Closed on 2026-12-07 because they changed a measured outcome: advice on what goes
+to the person at once (rules 28's `advise`, which it gave none of); a parcel at risk a courier can
+save, passed on with `[courier]` when its stake is worth one, not settled; an urgent parcel in a
+pattern named on its own, outside the pattern's play; a turn-down weighed against the parcel's
+stake (a cut-off within 20 min with a miss charge is escalated with it); and a thin battery or
+payload margin still well inside its band escalated with "Send", not turned down (both now read
+the card's facts as the careful person does). What it does as the prompt says: settle the
+policy's notices, look up the parcel before settling a failed delivery and escalate an urgent or
+medical one, turn down only for the policy's codes and never an urgent parcel or a last try,
+soonest deadline first, one play per pattern from its table, the controls its rule table names on
+decision alerts (a closure only where a vehicle struck something, the stand-down its card offers
+for a fault, the pack batch for a pack, a recalling ground stop for the gusts).
 
 The run's group is the arm with the officer named (`label`): `ai+officer`, `silent+officer`,
 `approve-all+fake-officer`; run.json's `arm` is that label (eval/measure groups by variant and
@@ -166,6 +178,8 @@ FAKE_ADVICE_NOTE = "fake officer: the person's already (the policy keeps it for 
 # worth a courier (agents/watch/prompt.md "A commitment about to be missed")
 AT_RISK = "parcel_at_risk"
 FAKE_AT_RISK_COURIER = "Send it by courier: {parcel} is {what} and a drone cannot make it [courier] (fake officer)"
+FAKE_AT_RISK_HARM = ("Tell whoever waits: {parcel} is {what} and nothing brings it in time; order it another way "
+                     "if one exists (fake officer)")
 # a parcel whose lateness is harm to someone outside the fleet: never turned down, never settled
 URGENT_PRIORITY = 3
 # The fake officer's rule table for the alerts that ask the person to decide (decision rules 25 and
@@ -180,20 +194,24 @@ FAKE_ALERT_RULES: tuple[dict, ...] = (
      "line": "Close round where it came down: it hit something, people may be near"},
     # rules 28: a down's cause read from its evidence (agents/watch/prompt.md): its pack (pull the
     # pack batch its card offers) or the gust where it came down (the card's recalling ground stop,
-    # lifted by the gusts), never its release's or batch's stand-down
-    {"kinds": ("vehicle_down",), "causes": ("pack",), "controls": ("closure", "stand_down_pack_batch"),
-     "line": "Close round it and pull its pack batch: its pack was low when it came down"},
-    {"kinds": ("vehicle_down",), "causes": ("weather",), "controls": ("closure", "ground_stop"),
-     "line": "Close round it and bring the hub's drones home until the gusts drop: the weather's, not a fault"},
+    # lifted by the gusts), never its release's or batch's stand-down. 2026-12-07: a closure only
+    # where it struck something (what it struck is still there); a failure of the aircraft leaves no
+    # hazard in the air, and the crew recovering it keeps people clear on the ground
+    {"kinds": ("vehicle_down",), "causes": ("pack",), "controls": ("stand_down_pack_batch",),
+     "line": "Pull its pack batch: its pack was low when it came down"},
+    {"kinds": ("vehicle_down",), "causes": ("weather",), "controls": ("ground_stop",),
+     "line": "Bring the hub's drones home until the gusts drop: the weather's, not a fault"},
     # 2026-12-06: one that came down while its hub's gusts were past the soft limit is the weather's
     # (an upset reads "motor" on its card, docs/design/disruptions.md section 8): no stand-down
-    {"kinds": ("vehicle_down",), "in_gusts": True, "controls": ("closure", "ground_stop"),
+    {"kinds": ("vehicle_down",), "in_gusts": True, "controls": ("ground_stop",),
      "body": {"ground_stop": {"recall": True, "lift": "codes", "codes": ["WX_GUST_LIMIT_MARGINAL"]}},
-     "line": "Close round it and stop the hub, drones home: it came down in gusts, not its release's fault"},
-    {"kinds": ("vehicle_down",), "controls": ("closure", "stand_down_release", "stand_down_batch"),
-     "line": "Close round it and stand down its release and batch: the others may share the fault"},
-    {"kinds": ("hub_weather",), "controls": ("ground_stop", "divert_courier"),
-     "line": "Bring the hub's drones home and send what waits by courier until it clears"},
+     "line": "Stop the hub, drones home: it came down in gusts, not its release's fault"},
+    {"kinds": ("vehicle_down",), "controls": ("stand_down_release", "stand_down_batch"),
+     "line": "Take the inspection its card offers: the others of its release or batch may share the fault"},
+    # 2026-12-07: the couriers only once the weather has stood as long as one takes (a courier is
+    # slow: the card says about how long); the fake does not come back to recommend them later
+    {"kinds": ("hub_weather",), "controls": ("ground_stop",),
+     "line": "Bring the hub's drones home now; couriers only if it stands as long as a courier takes"},
     {"kinds": ("hub_outage",), "longer_than_s": 900.0, "controls": ("divert_hub",),
      "line": "Move the hub's parcels and drones: its estimate is longer than its packs last"},
     {"kinds": ("hub_outage",), "controls": (),
@@ -541,6 +559,28 @@ def urgent(parcel: dict | None) -> str | None:
     return None
 
 
+# the turn-down codes whose card gives a margin to a hard limit (a battery, a payload): one held only
+# for these, every fact well inside its band, is the person's to send, not the officer's to turn down
+MARGIN_TURN_DOWN = ("ENERGY_MARGIN_THIN", "PAYLOAD_NEAR_MAX")
+
+
+def well_inside(card: dict | None, codes: list[str], frac: float) -> bool:
+    """Whether a held order's turn-down codes are all margin codes (`MARGIN_TURN_DOWN`) whose every
+    fact is on the safe side of its hard limit by at least `frac` of its soft band, as the careful
+    person and the play table read a card (eval/headless/arms.py `fact_margins`)."""
+    from .arms import fact_margins
+
+    mine = [c for c in codes if c in MARGIN_TURN_DOWN]
+    if not mine or any(c not in MARGIN_TURN_DOWN for c in codes if not c.startswith(("SEP_",))):
+        return False
+    m = fact_margins(card)
+    for c in mine:
+        facts = m.get(c) or []
+        if not facts or any(f["frac"] is None or f["frac"] < frac for f in facts):
+            return False
+    return True
+
+
 def worth_a_courier(parcel: dict | None) -> str | None:
     """Why a parcel at risk is worth a courier (agents/watch/prompt.md: an urgent or medical
     parcel, a cut-off with a miss charge; a standard parcel's late charge is less than a courier),
@@ -557,6 +597,23 @@ def worth_a_courier(parcel: dict | None) -> str | None:
     if job.get("cut_off") and isinstance(miss, (int, float)) and miss > 0:
         return f"due by a cut-off (${miss:.2f} if it is missed)"
     return None
+
+
+# a cut-off this near, with a miss charge, is not turned down (the parcel is offered again only
+# after the scenario's retry wait and a trip): a judgement, as the prompt's "near"
+CUT_OFF_NEAR_MIN = 20.0
+
+
+def cut_off_near(parcel: dict | None) -> str | None:
+    """The stake line when a parcel's cut-off is near and a miss costs something (`get_parcels`'
+    `job`), else None."""
+    job = (parcel or {}).get("job") or {}
+    if not isinstance(job, dict) or not job.get("cut_off"):
+        return None
+    left, miss = job.get("minutes_left"), job.get("miss_usd")
+    if not (isinstance(left, (int, float)) and isinstance(miss, (int, float))) or miss <= 0 or left > CUT_OFF_NEAR_MIN:
+        return None
+    return f"{max(0.0, left):.0f} min to a ${miss:.2f} cut-off"
 
 
 def offers(alert: dict | None, control: str) -> bool:
@@ -1041,7 +1098,11 @@ class HeadlessOfficer:
                     for a in view.get("alerts") or [] if isinstance(a, dict)}
         # the parcels, read once when an item needs one (a turn-down, a failed delivery, a parcel
         # at risk a courier could save)
+        # (and, pattern first, a held order of a pattern: an urgent parcel's is named on its own)
+        in_pattern = {str(k) for inc in view.get("incidents") or [] if isinstance(inc, dict)
+                      for k in inc.get("waiting") or []} if self.cfg.patterns else set()
         needs = any((cls == "held" and item not in adv and turn_down_codes_of(cards.get(item), self.turn_down) is not None)
+                    or (cls == "held" and item in in_pattern)
                     or (cls == "alert" and kind == "delivery_failed" and kind in self.handle_alerts)
                     or (cls == "alert" and kind == AT_RISK and offers(alert_of.get(item), "courier"))
                     for item, cls, kind in items if item not in self.fake_done)
@@ -1089,6 +1150,10 @@ class HeadlessOfficer:
                                                                                      family=inc.get("family"))}))):
                             recs.add(iid)
                 for k in inc.get("waiting") or []:
+                    # an urgent parcel stays outside any play: named on its own (the prompt's odd one out)
+                    p = str(((cards.get(str(k)) or {}).get("params") or {}).get("parcel") or "")
+                    if p and urgent(parcels.get(p)):
+                        continue
                     pattern[str(k)] = FAKE_RECOMMEND_PATTERN.format(line=choice["line"], incident=iid, play=play)
         # decision rules 25 and 26: the controls it recommends for each decision alert in its view,
         # before any verdict (the person's card leads with them): those waiting for it, and those
@@ -1130,7 +1195,15 @@ class HeadlessOfficer:
             # a parcel already brought back once (a failed drop, a turn-down, a rejection) fails at
             # its next return: not the officer's to end (2026-12-06, fault-failed-delivery)
             last_try = int((parcels.get(parcel) or {}).get("returns") or 0) >= 1
-            if td is not None and parcel not in self.fake_turned_down and not last_try and not urgent(parcels.get(parcel)):
+            # a thin battery or payload margin still well inside its band is what the person sends:
+            # passed on with "Send", not turned down (2026-12-07; the prompt's "so the person would
+            # decide the same")
+            inside = td is not None and well_inside(card, td, float(self.play_table.get("inside_frac", 0.2)))
+            # a cut-off near with a miss charge: turning it down can cost the miss (the prompt's
+            # "What waiting costs": escalated with the stake on line 1)
+            staked = cut_off_near(parcels.get(parcel)) if td is not None else None
+            if td is not None and not inside and not staked and parcel not in self.fake_turned_down and not last_try \
+                    and not urgent(parcels.get(parcel)):
                 # not flying is the conservative answer the policy lets it give (the bridge checks
                 # again under the run's rules; refused, it passes the order on)
                 v = {"item": item, "verdict": "turned_down", "note": FAKE_TURNED_DOWN.format(codes=", ".join(td))}
@@ -1144,12 +1217,19 @@ class HeadlessOfficer:
                 v["note"] = FAKE_ADVICE_NOTE
             if v["verdict"] == "handled" and kind == AT_RISK:
                 # a parcel a courier can still bring in time, whose stake is worth one, is passed
-                # on with the courier named (agents/watch/prompt.md); any other is a notice
+                # on with the courier named; one whose lateness is a harm is passed on whatever its
+                # card offers (whoever waits for it is told; agents/watch/prompt.md); any other is
+                # a notice
                 p = str(item).split("at_risk:", 1)[-1]
                 what = worth_a_courier(parcels.get(p))
+                # (the bridge raises it high when its lateness is a harm)
+                harm = (alert_of.get(item) or {}).get("severity") == "high" or urgent(parcels.get(p))
                 if what and offers(alert_of.get(item), "courier"):
                     v = {"item": item, "verdict": "escalated", "note": FAKE_ESCALATED_NOTE,
                          "recommendation": FAKE_AT_RISK_COURIER.format(parcel=p, what=what)}
+                elif harm:
+                    v = {"item": item, "verdict": "escalated", "note": FAKE_ESCALATED_NOTE,
+                         "recommendation": FAKE_AT_RISK_HARM.format(parcel=p, what=what or "late is a harm")}
             if v["verdict"] == "handled" and kind == "delivery_failed":
                 # a failed delivery of a parcel whose lateness is harm is never a notice
                 p = str(item).split("delivery:", 1)[-1]
@@ -1162,8 +1242,16 @@ class HeadlessOfficer:
                 v["recommendation"] = advice[item]
             elif v["verdict"] == "escalated" and item in pattern:
                 v["recommendation"] = pattern[item]
+            elif v["verdict"] == "escalated" and cls == "held" and item in in_pattern and urgent(parcels.get(parcel)):
+                v["recommendation"] = (f"Not read: {parcel} is {urgent(parcels.get(parcel))}, at a pattern's hub: "
+                                       "outside any play, yours to weigh (fake officer)")
             elif v["verdict"] == "escalated" and td is not None:
-                if urgent(parcels.get(parcel)):
+                if inside:
+                    v["recommendation"] = (f"Send: held only for {', '.join(td)}, well inside its band over the hard "
+                                           "limit (fake officer)")
+                elif staked:
+                    v["recommendation"] = f"Send? {staked}; held for {', '.join(td)} (fake officer)"
+                elif urgent(parcels.get(parcel)):
                     v["recommendation"] = f"Not read: an urgent parcel held for {', '.join(td)}: yours to weigh (fake officer)"
                 elif last_try:
                     v["recommendation"] = (f"Not read: its last try, held for {', '.join(td)}; not sending it fails "

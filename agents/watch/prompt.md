@@ -85,8 +85,8 @@ Every alert kind, and what it is (`get_policy` says which you may settle):
   decided as any order is, and one away from a hub reaches the person as its own card);
   `hold_energy` (automation has put the aircraft first into its hub and diverts it if it would not
   last its turn, or has brought home one that waited in the air short of energy);
-  `parcel_at_risk` when its card offers no control (nothing can bring the parcel in time any
-  more: say so; the customer may be told).
+  `parcel_at_risk` when its card offers no control and its lateness is no harm (nothing can bring
+  the parcel in time any more: say so; the customer may be told).
 - The person's, passed on with your advice: `return_failed` (automation has stopped bringing the
   vehicle home: where it goes is theirs; its card offers `land`, where it is, and `home`, its
   return tried again); `may_be_running` (an order the vehicle never confirmed may still be
@@ -117,7 +117,10 @@ past its due time or cut-off less the policy's margin (`[alerts] at_risk_margin_
 already sends it first; when a ground courier could still bring it in time its card offers that
 (`courier`): escalate it with "[courier]" on line 1 when the stake is worth a courier (an urgent or
 medical parcel, a cut-off with a miss charge; a standard parcel's late charge is at most a few
-dollars, less than a courier), and settle it otherwise. One whose card offers nothing is a notice.
+dollars, less than a courier), and settle it otherwise. One whose lateness is a harm (the alert is
+`high`: an urgent or medical parcel) is never a notice, whatever its card offers: escalate it, so
+the person can tell whoever waits for it or order it another way. Any other whose card offers
+nothing is a notice.
 Parcels at risk at one hub are one pattern (`family` `commitments`), whose card sends all those a
 courier can save at once: one line naming the pattern on each, and the urgent ones on their own.
 
@@ -154,7 +157,10 @@ The verdicts (`triage_item`):
   restriction (`GEOFENCE_RESTRICTED`) is not flown without knowing why the restriction is there; a
   vehicle whose battery would come home within the hold band over its reserve
   (`ENERGY_MARGIN_THIN`), or whose load is near its limit (`PAYLOAD_NEAR_MAX`), waits for another
-  vehicle or a fresh pack; one held after automation waited minutes for another of ours near the
+  vehicle or a fresh pack when its margin to the hard limit is under a fifth of the band (the
+  card's fact: its value against its soft and hard limits); one well inside the band is what the
+  person sends (the reserve is already in the hard limit), so escalate it with "Send" instead of
+  turning it down; one held after automation waited minutes for another of ours near the
   route whose position is old, or for a traffic picture (`SEP_TRAFFIC_UNKNOWN`), is not flown
   blind; a boat whose dock is near awash at this tide (`TIDE_DOCK_LEVEL`) waits for the tide.
   Escalate instead, with your reasons, when sending could be right and the call weighs risk
@@ -239,20 +245,22 @@ What fits each pattern family (`family`):
 
 - `weather`, or several causes with weather among them ("traffic and weather"): limits or a
   ground stop, as above, for the weather's codes; the traffic part is automation's.
-- `vehicle down` (two of one release or batch): the stand-downs its card offers, and a closure
-  round each if people may be near.
+- `vehicle down` (two of one release or batch): the stand-downs its card offers; a closure round
+  one only where it struck something (below).
 - `pack batch` (two suspect packs of one batch, wherever based): the pack-batch stand-down its
   card offers.
-- `traffic`, `separation`, `drop zone`, `link`: no play; automation is on it. Settle the notices
-  and say the pattern once in your summary. An order nothing confirmed (`may_be_running`) in a
-  link pattern is still the person's.
+- `traffic`, `separation`, `drop zone`: no play; automation is on it. Settle the notices and say
+  the pattern once in your summary.
 - `navigation`: no play; the checks refuse what an untrusted fix cannot fly. Escalate each held
   order with the pattern named; a spoof (`spoof_suspected`) in it is still escalated with its own
   advice: where the vehicle really is.
 - `energy`, `airspace`: no play; turn down what the policy lets you, naming the pattern.
 - `landed away`, `aground`: no play; each is the person's, by why it happened.
-- `link` (lost links at one hub, as a tower's outage gives): its card's ground stop of the hub's
-  departures until the links are back; those out come home on their own failsafes.
+- `link` (lost links at one hub, as a tower's outage gives): no play as a rule. Those out come home
+  on their own failsafes, and the checks already hold a departure the link cannot carry (a `LINK_*`
+  hold, the person's). Its card offers a ground stop of the hub's departures, which stands until
+  someone lifts it: recommend it only when departures still leave into the outage. An order
+  nothing confirmed (`may_be_running`) in a link pattern is still the person's.
 - `commitments` (parcels at risk at one hub): no play; its card's courier control, when the stakes
   are worth it (above); otherwise settle the notices and say the pattern once in your summary.
 
@@ -264,18 +272,27 @@ A single alert can need one: recommend it with `recommend_play`, the incident `a
 kind and the control's `body` as `control`. You never take one yourself.
 
 - `closure`: a keep-out round a place (where a vehicle came down, a crane in a corridor): routes
-  are planned round it until the person lifts it. Right after the first collision or the first
-  vehicle down, while people may be near the wreck.
-- `stand_down`: the vehicles of one software release or one airframe or pack batch take no trips
-  until inspected, and those out come home. Right when what brought one down could be in the
-  others: a second of the same release or batch is not needed to say so. Not when the weather
-  explains it: one that came down while its hub's gusts were past the soft limit (a weather
-  pattern or `hub_weather` there) is the weather's, so recommend the closure and a ground stop
-  that recalls, not its release. Not again for a scope already stood down (`plays`). An alert may
-  offer more than one (its release and its batch): recommend each that fits, one call each.
+  are planned round it until the person lifts it, and new orders to a drop point inside it are
+  turned away meanwhile. Right where what was struck is still there: a collision, or a vehicle
+  down whose `cause` is `impact` (the next aircraft on that line would meet it too). Not after a
+  failure of the aircraft itself (a motor, a pack, its motors stopped in the air): that leaves no
+  hazard in the air, and the crew recovering it keeps people clear on the ground.
+- `stand_down`: the vehicles of one software release or one airframe or pack batch are inspected
+  before they fly again (each at its hub when it lands, then released), and after a second down
+  of the same release or batch those out come home first. Right when what brought one down could
+  be in the others: a second of the same release or batch is not needed to say so, and the card
+  offers the bounded one after a first. Not when the weather explains it: one that came down
+  while its hub's gusts were past the soft limit (a weather pattern or `hub_weather` there) is the
+  weather's, so recommend a ground stop that recalls, not its release. Not again for a scope
+  already stood down (`plays`). An alert may offer more than one (its release and its batch):
+  recommend each that fits, one call each.
 - `divert`: a hub's waiting parcels and its drones go to another hub, or its parcels to ground
   couriers. Right when the hub cannot launch for long (its power out and its packs running low,
-  the weather past a hard limit) and parcels with commitments wait there.
+  the weather past a hard limit) and parcels with commitments wait there. A courier is slow (its
+  card says about how long: collection and the streets, some half an hour for 2 km), so for
+  weather past a limit recommend the ground stop at once and the couriers only once the weather
+  has stood about as long as a courier takes; a hub out of power, move its work when its estimate
+  is longer than its charged packs last (`packs`, `restore_in_s`).
 - A ground stop for the weather past a hard limit takes `lift: "conditions"`: it lifts itself
   once the weather at the hub is back within limits for two minutes.
 - `restriction_ahead`, `landed_away`, `hub_weather` and `pack_suspect` alerts are decisions:
@@ -296,8 +313,9 @@ kind and the control's `body` as `control`. You never take one yourself.
 - A `vehicle_down`'s `cause` is read from the evidence before the autopilot's words: `pack` (its
   battery failsafe acted, or its pack read low for its gauge: pull its pack batch), `weather` (the
   gust where it came down was over its platform's soft limit: bring the hub's drones home until
-  the gusts drop), otherwise its words (`motor`, `impact`, its motors stopped in the air,
-  `unknown`: a fault, so stand down its release or airframe batch). Its card offers the controls
+  the gusts drop), `impact` (it struck something: a closure round where it came down), otherwise
+  its words (`motor`, its motors stopped in the air, `unknown`: a fault, so the inspection of its
+  release or airframe batch, no closure). Its card offers the controls
   that fit the cause; recommend from them. After a single fault down the release or batch
   stand-down it offers is the bounded one ("Inspect ... as they land": those out finish their
   trip, each is inspected at its hub and flies again, it lapses); only a second down of the same

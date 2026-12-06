@@ -261,6 +261,10 @@ class PatternEpisode:
                                "waiting": ["intent:1", "intent:2"], "items": [], "codes": ["WX_GUST_LIMIT_MARGINAL"],
                                "others": ["intent:3"]}],
                 "recommended_plays": [{"incident": "weather@hub-a"}] if self.recommended else [], "plays": []}}
+        if tool == "get_parcels":
+            # 2026-12-07: the urgent parcel of a pattern is named on its own
+            return {"ok": True, "is_error": False, "structured": {"parcels": [
+                {"id": "p-0001", "priority": 1}, {"id": "p-0002", "priority": 3}, {"id": "p-0003", "priority": 1}]}}
         return {"ok": True, "is_error": False, "structured": {}}
 
 
@@ -282,14 +286,16 @@ def test_the_fake_officer_answers_a_pattern_first(patterns):
     tools = [t for t, _ in officer.sim.calls]
     verdicts = {a["item"]: a for t, a in officer.sim.calls if t == "triage_item"}
     if patterns:
-        assert tools == ["get_inbox", "recommend_play", "triage_item", "triage_item", "triage_item"]
-        rec = officer.sim.calls[1][1]
+        # its parcels read first (an urgent parcel stays outside the pattern's play)
+        assert tools == ["get_inbox", "get_parcels", "recommend_play", "triage_item", "triage_item", "triage_item"]
+        rec = officer.sim.calls[2][1]
         # the gust well inside its hard limit (2.5 of a 3 m/s band): a limits play for its code
         assert rec["incident"] == "weather@hub-a" and rec["kind"] == "limits" and rec["why"]
         assert rec["control"]["codes"] == ["WX_GUST_LIMIT_MARGINAL"] and rec["limits"]["max_trip_m"] == 3000.0
         assert "pattern weather@hub-a" in verdicts["intent:1"]["recommendation"]
         assert verdicts["intent:1"]["recommendation"].startswith("Send under the limits play")
         assert verdicts["intent:3"]["recommendation"] == FAKE_RECOMMEND_HELD, "the odd one out on its own"
+        assert "outside any play" in verdicts["intent:2"]["recommendation"], "the urgent one on its own"
     else:
         assert "recommend_play" not in tools
         assert all(v["recommendation"] == FAKE_RECOMMEND_HELD for v in verdicts.values())
@@ -360,17 +366,28 @@ def test_the_fake_officers_rule_table_for_decision_alerts():
             "controls": [ctl("closure", kind="closure"), ctl("stand_down_release", kind="stand_down", scope={"release": "4.2.1"}),
                          ctl("ground_stop", kind="ground_stop"), ctl("ack", path="/api/alerts/down:1/ack")]}
     plays, line = fake_alert_advice(down)
-    assert [c["id"] for c in plays] == ["closure", "stand_down_release"], "the batch one is not offered; no ground stop"
-    assert "[closure] [stand_down_release]" in line
+    # 2026-12-07: a fault down takes the inspection its card offers and no closure (a failure of the
+    # aircraft leaves no hazard in the air); the batch one is not offered; no ground stop
+    assert [c["id"] for c in plays] == ["stand_down_release"]
+    assert "[stand_down_release]" in line
+    plays, line = fake_alert_advice({**down, "cause": "impact"})
+    assert [c["id"] for c in plays] == ["closure"], "what it struck is still there"
     # 2026-12-06: in gusts past the soft limit at its hub it is the weather's: a recalling ground
     # stop lifted by the gusts, no stand-down; and a scope already stood down is not advised again
     gusty = {**down, "controls": [{**c, "body": {**c["body"], "hub": "hub-a"}} for c in down["controls"]]}
     plays, line = fake_alert_advice(gusty, {"hub-a"})
-    assert [c["id"] for c in plays] == ["closure", "ground_stop"] and "gusts" in line
-    assert plays[1]["body"] == {"kind": "ground_stop", "hub": "hub-a", "recall": True, "lift": "codes",
+    assert [c["id"] for c in plays] == ["ground_stop"] and "gusts" in line
+    assert plays[0]["body"] == {"kind": "ground_stop", "hub": "hub-a", "recall": True, "lift": "codes",
                                 "codes": ["WX_GUST_LIMIT_MARGINAL"]}
-    plays, _ = fake_alert_advice(down, plays=[{"kind": "stand_down", "scope": "delivery drone release 4.2.1"}])
-    assert [c["id"] for c in plays] == ["closure"]
+    plays, line = fake_alert_advice(down, plays=[{"kind": "stand_down", "scope": "delivery drone release 4.2.1"}])
+    assert plays == [] and "in force already" in line
+    # rules 28: a down on its pack pulls the pack batch; a suspect fix is kept stopped
+    pack = {"id": "down:2", "kind": "vehicle_down", "cause": "pack",
+            "controls": [ctl("closure", kind="closure"), ctl("stand_down_pack_batch", kind="stand_down", scope={"pack_batch": "PB-1"})]}
+    assert [c["id"] for c in fake_alert_advice(pack)[0]] == ["stand_down_pack_batch"]
+    spoof = {"id": "spoof:4", "kind": "spoof_suspected", "controls": [ctl("hold", path="/api/alerts/spoof:4/hold")]}
+    plays, line = fake_alert_advice(spoof)
+    assert plays == [] and "[hold]" in line
     hub = {"id": "hub:a", "kind": "hub_outage", "restore_in_s": 600,
            "controls": [ctl("divert_hub", kind="divert", to="hub-b"), ctl("divert_courier", kind="divert", to="courier")]}
     assert fake_alert_advice(hub)[0] == [], "back soon by its estimate: keep flying"
