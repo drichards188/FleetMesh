@@ -124,6 +124,11 @@ def test_the_update_lists_everything_waiting_by_pattern():
     assert lines[3].startswith("- intent:2") and lines[4].startswith("- intent:1")
     assert lines[5] == "Not part of a pattern (each on its own):"
     assert lines[6].startswith("- intent:3") and "30 s to its deadline" in lines[6]
+    # rules 22: what waiting costs its parcel is on the line, as the card shows it
+    staked = inbox()
+    staked["pending"][2]["stake"] = {"line": "connection: 12 min to its cut-off; $6.80 at stake, $15.00 more if it is missed"}
+    assert "at stake: connection: 12 min to its cut-off" in render_waiting(staked, T0).split("\n")[6]
+    assert "at stake" not in text, "no stake, no line"
     flat = render_waiting(inbox(), T0, patterns=False)
     assert "Pattern" not in flat and len(flat.split("\n")) == 6
     assert "Due first" not in render_waiting(inbox(), T0 - 60), "a minute earlier nothing is near its deadline"

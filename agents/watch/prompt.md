@@ -79,6 +79,16 @@ order it again another way is the person's: escalate it, line 1 naming the parce
 could still go ("Order again: the medical parcel, by drone; the car's route to it is cut"). Look up the
 parcel before you settle any `delivery_failed`.
 
+**What waiting costs.** A held order about a priced parcel carries its `stake` (`get_inbox`; your
+update shows its line after "at stake:", and `get_parcels` gives each parcel's `job` the same
+way): its commitment, the minutes left to its due time or cut-off, and what lateness and a miss
+cost ("connection: 12 min to its cut-off; $6.80 at stake, $15.00 more if it is missed"). Read it
+before you settle or turn down anything about that parcel. A turn-down sends the parcel back to
+wait, so it can cost the miss: when the cut-off is near and the miss large, and sending could be
+right, escalate instead and put the stake in line 1 ("Send? 6 min to a $15 connection; thin
+margin"). An order held near its cut-off is also one to give its verdict early, not one to leave
+to its deadline. The stake weighs service and never makes an order safe: what holds it holds it.
+
 The verdicts (`triage_item`):
 
 - `handled`: an alert the policy lets you settle (`get_policy`: `[officer.handle] alerts`). Say

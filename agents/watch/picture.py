@@ -273,6 +273,8 @@ def waiting_of(inbox: dict) -> list[dict]:
             out.append({"item": tri["item"], "class": "held", "kind": str(card.get("kind")),
                         "uids": card.get("uids") or [], "codes": _codes_of(card),
                         "proposed_by": ((card.get("source") or {}).get("id") if isinstance(card.get("source"), dict) else None),
+                        # what waiting costs its parcel (the bridge's `stake`, rules 22: its line in words)
+                        "stake": ((card.get("stake") or {}).get("line") if isinstance(card.get("stake"), dict) else None),
                         "deadline_t": tri.get("deadline_t")})
     for a in inbox.get("alerts") or []:
         tri = a.get("triage") if isinstance(a, dict) else None
@@ -300,7 +302,8 @@ def _waiting_line(w: dict, now: float) -> str:
     if w["class"] == "held":
         codes = ", ".join(w.get("codes") or []) or "no codes"
         by = w.get("proposed_by") or "a person"
-        return f"{w['item']}: a held {w['kind']} on {w.get('uids')} proposed by {by} ({codes}){left}"
+        stake = f"; at stake: {w['stake']}" if w.get("stake") else ""
+        return f"{w['item']}: a held {w['kind']} on {w.get('uids')} proposed by {by} ({codes}){left}{stake}"
     who = w.get("callsign") or (w.get("uids") or ["?"])[0]
     return (f"{w['item']}: alert {w['kind']} ({w.get('severity')}) on {who}, the bridge's detail "
             f"{quote(w.get('detail', ''))}{left}")

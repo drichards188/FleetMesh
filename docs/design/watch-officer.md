@@ -270,6 +270,14 @@ would have run out sooner; the batch reported it as failed with the error "runni
 SIGTERM ended the runner before it wrote anything down. The runner now writes a stop down as the
 run's error ("stopped by SIGTERM") and closes the episode and the officer.
 
+**What waiting costs** (rules 22, 2026-12-05): each held order about a priced parcel carries its
+`stake` (delivery-orders.md section 13), and the update shows its line after the order ("at stake:
+connection: 12 min to its cut-off; $6.80 at stake, $15.00 more if it is missed"; agents/watch/
+picture.py, both drivers). The prompt has the officer read it before settling or turning down
+anything about that parcel: a turn-down sends the parcel back to wait and can cost the miss, so a
+large miss near its cut-off with sending possibly right is escalated with the stake in line 1, and
+such an order gets its verdict early. The stake weighs service; it never makes an order safe.
+
 ## 10. Measurement (phase 8)
 
 The two arms on the same scenario and seed: the person alone (AI: none), and the person with the
