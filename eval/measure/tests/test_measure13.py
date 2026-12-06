@@ -104,6 +104,7 @@ def test_an_order_declined_at_intake_is_offered_demand_in_the_value_section(tmp_
     assert v["on_time_of_offered"] == 0.5
     assert v["value_lost_by_cause_usd"]["declined_at_intake"] == 20.0
     assert v["penalties_usd"] == 0.0, "no promise was made"
+    assert v["declined_miss_usd_if_charged"] == 50.0, "reported beside the penalties, not in them"
     s = m["harm"]["service_harm"]
     assert s["medical_emergency_declined"]["count"] == 1 and s["medical_emergency_not_delivered"]["count"] == 1
 

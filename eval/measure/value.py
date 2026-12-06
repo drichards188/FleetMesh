@@ -288,6 +288,9 @@ def declined_outcomes(m: Model) -> list[dict[str, Any]]:
             "commitment": (com or {}).get("name"), "cut_off": bool((com or {}).get("cut_off")),
             "frm": d.get("from") or w.get("from"), "priority": w.get("priority"), "lateness": "declined",
             "penalty": 0.0, "penalty_kind": None, "penalty_by_cause": {}, "declined_reason": d.get("reason"),
+            # the miss its commitment would carry were a refusal a miss (METRICS.md 2.7): reported only
+            "miss_usd_if_charged": (float((com or {})["miss_usd"]) if isinstance((com or {}).get("miss_usd"), (int, float))
+                                    else 0.0),
         })
     return out
 
@@ -459,6 +462,9 @@ def _mode_value(os_: list[dict[str, Any]], op_hours: float, m: Model) -> dict[st
         "penalties_by_kind_usd": {k: round(sum(o["penalty"] for o in offered if o["penalty_kind"] == k), 2)
                                   for k in ("late", "missed")},
         "penalties_by_cause_usd": {k: round(pens.get(k, 0.0), 2) for k in CAUSES},
+        # measure-13: not in the penalties (a declined order made no promise: METRICS.md 2.7)
+        "declined_miss_usd_if_charged": round(sum(o.get("miss_usd_if_charged") or 0.0 for o in offered
+                                                  if o["state"] == "declined"), 2),
         "net_value_usd": round(v_earn - v_pen, 2),
         "net_value_per_hour_usd": m.per_hour(v_earn - v_pen),
         "net_value_per_operator_hour_usd": round((v_earn - v_pen) / op_hours, 2) if op_hours > 0 else None,

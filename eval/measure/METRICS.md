@@ -434,6 +434,21 @@ Each offered job's commitment charges one of two things:
 | delivered, or open at the end, more than `miss_after_s` late (when given) | `miss_usd` | `missed` |
 | otherwise delivered late, or open past a due time that is no cut-off | `late_usd_per_min` a minute late (to the end for an open one), at most `late_cap_usd` | `late` |
 | on time, or carried | nothing | |
+| declined at intake (measure-13) | nothing; the miss it would carry is reported apart | |
+
+**A declined order is charged no miss (measure-13, a decision).** The miss charge is the price of a
+promise accepted and then broken. An order declined at intake made no promise for that order, and
+the customer is told at once, so a clinic can send its parcel another way while there is time; a
+parcel accepted and failed is learned of late. Charging the miss on a refusal would make an honest
+refusal cost as much as accepting and failing, and the measure would stop telling the two apart.
+What a declined order does cost is counted elsewhere: its whole price is lost
+(`declined_at_intake`, section 2.4) and, when its lateness is a harm (`late_is_harm`, the
+emergency medical class), it is service harm as a failed one is (`medical_emergency_declined`,
+section 4). Where a contract promises the class rather than each order (an availability clause),
+the miss would be owed; no such contract was found to cite, so the sum the declined orders would
+carry is reported beside the penalties, not in them (`declined_miss_usd_if_charged`). On fault-fog
+seed 21 the careless arm declined the clinic's parcel: $21.71 lost, one service harm, $50 reported
+and not charged; the careful arm accepted it and delivered it on time.
 
 **One lateness mechanism per class (measure-12).** Before measure-12 a late standard or urgent
 parcel lost part of its price to the decay and was charged a lateness credit as well: one late
