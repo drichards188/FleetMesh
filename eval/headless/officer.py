@@ -591,6 +591,10 @@ class HeadlessOfficer:
                 continue
             self.rulings.applied(args["item"])
             self.totals["repeat_verdicts"] += 1
+            # in the verdicts too, apart from the officer's own: the audit log's `triage.verdict`
+            # records are the officer's (`accepted`) and the driver's repeats (`repeated`, no model call)
+            c = self.verdicts.setdefault(str(args.get("verdict")), {"accepted": 0, "refused": 0, "repeated": 0})
+            c["repeated"] = c.get("repeated", 0) + 1
             self.log("repeat.verdict", t_s=round(t, 3), item=args["item"], verdict=args["verdict"], note=args["note"])
         return out
 
@@ -709,7 +713,7 @@ class HeadlessOfficer:
         ok = not out.get("is_error") and "protocol_error" not in out
         if tool == "triage_item":
             v = str(args.get("verdict"))
-            c = self.verdicts.setdefault(v, {"accepted": 0, "refused": 0})
+            c = self.verdicts.setdefault(v, {"accepted": 0, "refused": 0, "repeated": 0})
             c["accepted" if ok else "refused"] += 1
         else:
             key = tool if ok else f"{tool} (refused)"

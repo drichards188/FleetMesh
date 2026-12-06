@@ -152,7 +152,8 @@ def test_the_officer_thinks_while_the_operator_carries_on():
     # the person sees the escalated order at their next stop and approves it after handling_s
     assert ep.approved == [(30.0, 5)]
     spend = officer.summary()["officer_spend"]
-    assert spend["verdicts"] == {"escalated": {"accepted": 1, "refused": 0}, "handled": {"accepted": 1, "refused": 0}}
+    assert spend["verdicts"] == {"escalated": {"accepted": 1, "refused": 0, "repeated": 0},
+                                 "handled": {"accepted": 1, "refused": 0, "repeated": 0}}
     assert spend["wakes"] >= 2 and spend["turns"] == spend["wakes"]
     # its first turn ran from 0 to 4 (2 s, the call, 2 s), the second from 14 to 19
     assert spend["busy_s"] >= 9.0 - 1e-6
@@ -475,14 +476,20 @@ def test_the_fake_officer_over_a_real_episode(tmp_path):
         assert v["verdict"] == ("handled" if cls == "alert" and kind in handle else "escalated"), v
     spend = run["officer_spend"]
     assert spend["verdicts"].get("escalated", {}).get("refused", 0) == 0
-    assert sum(c["accepted"] for c in spend["verdicts"].values()) == len(verdicts)
-    # each turn: get_inbox 2 s after its wake, then a verdict every 0.5 s, done 2 s after the last
+    # every verdict in the log is the officer's own (in a turn) or the driver's repeat of one on an
+    # alert that came back within its window (no model call); the spend record has both
+    own = sum(c["accepted"] for c in spend["verdicts"].values())
+    repeated = sum(c.get("repeated", 0) for c in spend["verdicts"].values())
+    assert repeated == spend["repeat_verdicts"] and own + repeated == len(verdicts)
     turns = lines(out / "model_calls.jsonl")
+    assert own == sum(1 for t in turns for c in t["calls"] if c["name"] == "triage_item" and not c["is_error"])
+    # each turn: get_inbox 2 s after its wake, then a verdict every 0.5 s, done 2 s after the last;
+    # none past the run's end (its order window and drain)
     assert turns and all(t["actor"] == "officer" and t["model"] == "fake" for t in turns)
     for t in turns:
         assert t["calls"][0]["name"] == "get_inbox" and t["calls"][0]["t_s"] == pytest.approx(t["t_s"] + 2.0)
         for k, c in enumerate(t["calls"][1:], 1):
-            assert c["t_s"] == pytest.approx(min(t["t_s"] + 2.0 + 0.5 * k, 720.0))
+            assert c["t_s"] == pytest.approx(min(t["t_s"] + 2.0 + 0.5 * k, run["end_s"]))
     assert lines(out / "officer.jsonl")[0]["kind"] == "connected"
     # the person decides only what the officer passed on (escalated) or left (untriaged)
     for d in lines(out / "decisions.jsonl"):
