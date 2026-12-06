@@ -91,7 +91,9 @@ alert kind, held code, pattern family and disruption, and the load behind each c
   gains no authority over another's order: the dispatcher (the bridge's own automation, agent
   `dispatcher`) withdraws its own proposal, which it may already do (`AgentPort::withdraw`, owner
   only), with the officer's reason. The job's next proposal waits the scenario's `retry_after_s`
-  (a pickup's vehicle waits as long before it is offered a parcel), and the turn-down counts as
+  (under rules 28 the vehicle waited with it, a turned-down delivery's parcel still aboard; from
+  rules 29, `TURN_DOWN_AS_REJECTION_SINCE`, it ends as a person's rejection does: the parcel stays
+  at its hub or comes back, and the vehicle is free at once), and the turn-down counts as
   one of the parcel's tries, so a parcel that never improves fails after its tries (a
   `delivery_failed` issue) rather than being offered for ever. Only the dispatcher's orders, never an operator's or another
   agent's, and never a safety order (`land_now`, `abort`, `return_to_hub`, `hold`): withdrawing
