@@ -103,6 +103,9 @@ script_handling_s = { order = 10.0, alert = 20.0, pattern = 30.0, control = 15.0
 #                     to be called and a play to be taken (a judgement)
 [alerts]
 at_risk_margin_s = 600.0
+# a degraded traffic picture or a fleet wait stays one alert until quiet this long, s (rules 28,
+# a judgement: under rules 27 they went after 20 or 30 s and came back as new alerts)
+repeat_quiet_s = 600.0
 
 # Rules 28 (policy schema 12): the ways round a drone take the time they take in a city
 # (2026-12-06, the audit's B9; judgements each): a courier is called and comes to the hub

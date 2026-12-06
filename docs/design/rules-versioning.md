@@ -250,7 +250,8 @@ routes it again; each change is recorded. The bridge's: replay reads the closing
 it reads any. `COURIER_TIMES_SINCE`: a courier and a van take the policy's `[couriers]` times,
 a waiting parcel's earliest arrival reads its hub's queue, and the courier and van records carry
 their times and trips; the section is dropped under older rules and found by its marker
-(`policy.couriers`).
+(`policy.couriers`). `REPEAT_DAMPING_SINCE`: a degraded picture and a fleet wait stay one alert
+until quiet for `[alerts] repeat_quiet_s`; the bridge's.
 Replay
 flags a log whose version is older than a
 marker it contains (an event that

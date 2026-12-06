@@ -3174,10 +3174,19 @@ impl Decision {
                     intent: None,
                     track_ids: Vec::new(),
                 },
-                30_000,
+                self.repeat_tail_ms(30_000),
                 now,
             );
         }
+    }
+
+    /// Rules 28: how long a flapping alert stays after its condition was last seen, ms: the policy's
+    /// `[alerts] repeat_quiet_s` ([`fleetmesh_decide::REPEAT_DAMPING_SINCE`]), else `older`.
+    fn repeat_tail_ms(&self, older: i64) -> i64 {
+        if self.rules.repeat_damping() {
+            return (self.alerts_policy().repeat_quiet_s * 1000.0) as i64;
+        }
+        older
     }
 
     /// The hub a vehicle is at, if it is at one.
@@ -6455,7 +6464,7 @@ impl Decision {
                     intent: None,
                     track_ids: Vec::new(),
                 },
-                20_000,
+                self.repeat_tail_ms(20_000),
                 now,
             );
         }

@@ -340,11 +340,14 @@ pub struct AlertsPolicy {
     /// A parcel is at risk (`parcel_at_risk`) once its earliest feasible arrival is later than its
     /// due time, or its cut-off, less this, s: room to hand it to a courier or take a play.
     pub at_risk_margin_s: f64,
+    /// A degraded traffic picture or a fleet wait stays one alert until its condition has been
+    /// quiet this long, s ([`crate::rules::REPEAT_DAMPING_SINCE`]).
+    pub repeat_quiet_s: f64,
 }
 
 impl Default for AlertsPolicy {
     fn default() -> Self {
-        AlertsPolicy { at_risk_margin_s: 600.0 }
+        AlertsPolicy { at_risk_margin_s: 600.0, repeat_quiet_s: 600.0 }
     }
 }
 
@@ -353,6 +356,9 @@ impl AlertsPolicy {
     pub fn validate(&self) -> Result<(), String> {
         if !(self.at_risk_margin_s.is_finite() && (0.0..=7200.0).contains(&self.at_risk_margin_s)) {
             return Err("alerts.at_risk_margin_s must be 0 to 7200".into());
+        }
+        if !(self.repeat_quiet_s.is_finite() && (0.0..=7200.0).contains(&self.repeat_quiet_s)) {
+            return Err("alerts.repeat_quiet_s must be 0 to 7200".into());
         }
         Ok(())
     }

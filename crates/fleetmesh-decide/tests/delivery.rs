@@ -2861,6 +2861,10 @@ mod plays {
         let old = Rig::with_policy(p);
         assert!(!old.log.text().contains("at_risk_margin_s"), "rules 27 never had them");
         assert!(RulesConfig::default().silent_signals());
+        // REPEAT_DAMPING_SINCE: the bridge's, its quiet time among the same logged figures
+        assert!(r.log.text().contains("\"repeat_quiet_s\""));
+        assert!(RulesConfig::default().repeat_damping());
+        assert!(!RulesConfig { rules_version: fleetmesh_decide::REPEAT_DAMPING_SINCE - 1, ..RulesConfig::default() }.repeat_damping());
     }
 
     #[test]

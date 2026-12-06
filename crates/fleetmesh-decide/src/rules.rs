@@ -845,6 +845,12 @@ pub const TRIAGE_ROUNDS_SINCE: u32 = 28;
 /// dropped from the logged policy under older rules and found by its marker (`policy.couriers`).
 pub const COURIER_TIMES_SINCE: u32 = 28;
 
+/// Rules 28: a condition that comes and goes is one alert, not one each time (the audit's B7 on
+/// `traffic_picture_degraded` and `fleet_conflict`): those two stay shown until their condition has
+/// been quiet for `[alerts] repeat_quiet_s`, where they went after 20 or 30 s and came back as new
+/// alerts, each triaged and counted again. The bridge's, logged by value.
+pub const REPEAT_DAMPING_SINCE: u32 = 28;
+
 
 /// The fields each rules version added to what a log carries: (the version that added it, where
 /// it is). Replay flags a log whose `run.started` claims an older version but that carries one of
@@ -1134,6 +1140,11 @@ impl RulesConfig {
     /// ([`COURIER_TIMES_SINCE`]).
     pub fn courier_times(&self) -> bool {
         self.at_least(COURIER_TIMES_SINCE)
+    }
+
+    /// Rules 28: whether a flapping picture or fleet wait stays one alert ([`REPEAT_DAMPING_SINCE`]).
+    pub fn repeat_damping(&self) -> bool {
+        self.at_least(REPEAT_DAMPING_SINCE)
     }
 }
 

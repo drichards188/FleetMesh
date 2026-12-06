@@ -815,6 +815,12 @@ turn, `ROUND_TURN_S`). Each `parcel` event of state `courier` carries its time (
 distance and its trip (`trips` 1); each of state `diverted` by van carries its trip (`trip`
 `van-<n>`, one each sweep that moves parcels) and how many rode it (`trip_parcels`).
 
+**A condition that comes and goes is one alert** (`REPEAT_DAMPING_SINCE`; part of the audit's
+B7). A degraded traffic picture (`traffic_picture_degraded`) and a fleet wait (`fleet_conflict`,
+`return_held`) stay shown until their condition has been quiet for `[alerts] repeat_quiet_s`
+(600 s, a judgement); under rules 27 they went 20 or 30 s after it and came back as new alerts,
+each triaged and counted again.
+
 **What the record keeps** (the audit's logging asks; the record only, deciding nothing). The fleet
 identity beside the audit log (`<log>.fleet.json`) carries `release`, `airframe_batch` and
 `pack_batch` for every vehicle in the fleet file (null where the file names none: a scenario
