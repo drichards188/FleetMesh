@@ -1234,3 +1234,16 @@ tow called (`tow_called`), the tow reaching it (`tow`) and its refloating (`refl
 or the tide), each with how long it has been aground, the depth of water and the tide where it lies,
 its draft and what is under its keel. In this model the tow reaches the boat and takes it off at one
 time, `TOW_S` after the call.
+
+**An aircraft short of energy goes home first, or lands before its failsafe does**
+(`ENERGY_FIRST_SINCE`). On harbour-city-marine-layer seed 21 a drone short of energy was put first
+at its hub, but on its way in the traffic monitor stopped it four times in five minutes for other
+drones whose predicted tracks, widened by their uncertainty, came near its way, until its battery
+failsafe set it down 1 km from Pier 39. Now an aircraft on its return with less hover left than the
+hub's energy lead keeps on past traffic whose own predicted track, without its uncertainty, stays
+outside the minimum (said once, a `traffic` event with `energy_first`); with the uncertainty the
+picture is still conservative for one with energy to spare, and the minimum itself is never given
+up. One that still waits in the air after being brought home short of energy has its landing where
+it is proposed once going home would leave it under half its reserve: a precautionary landing,
+decided as any landing away from a hub is (by the person), announced on its `hold_energy` card;
+turned down or left, it is automation's again.

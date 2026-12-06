@@ -1219,6 +1219,20 @@ pub const WEATHER_HOME_SINCE: u32 = 31;
 /// bridge's.
 pub const WAIT_CONTROLS_SINCE: u32 = 31;
 
+/// Rules 31: an aircraft short of energy on its way home is not held for traffic's uncertainty, and
+/// one that still cannot get home is landed before its battery failsafe. Rules 17 to 30 put an
+/// aircraft short of energy first at its hub, but the traffic monitor held its return for other
+/// drones' predicted tracks widened by their uncertainty, again and again, and on
+/// harbour-city-marine-layer seed 21 DRONE 2 hovered for them until its battery failsafe set it down
+/// 1 km from Pier 39 (audit 2, finding 9). From rules 31 an aircraft on its return with less hover
+/// left above its reserve and its way in than the hub's energy lead keeps on home past traffic whose
+/// own predicted track, without its uncertainty, stays outside the minimum (`traffic` event,
+/// `energy_first`); and one brought home short of energy and still waiting in the air, once going
+/// home would leave it under half its reserve, has its landing where it is proposed by the
+/// dispatcher (a landing away is the person's to approve), announced on its `hold_energy` card. The
+/// bridge's.
+pub const ENERGY_FIRST_SINCE: u32 = 31;
+
 /// Rules 28: how far from the order's points a visibility sample still counts, m: the weather
 /// grid's spacing (sim/scenarios' `[terrain]`, about a kilometre), so the cell an order crosses is
 /// read and no other.
@@ -1699,6 +1713,12 @@ impl RulesConfig {
     /// ([`WAIT_CONTROLS_SINCE`]).
     pub fn wait_controls(&self) -> bool {
         self.at_least(WAIT_CONTROLS_SINCE)
+    }
+
+    /// Rules 31: whether an aircraft short of energy goes home first past traffic's uncertainty,
+    /// and is landed when it cannot ([`ENERGY_FIRST_SINCE`]).
+    pub fn energy_first(&self) -> bool {
+        self.at_least(ENERGY_FIRST_SINCE)
     }
 }
 

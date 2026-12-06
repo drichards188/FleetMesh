@@ -51,6 +51,15 @@ only_codes = ["NAV_NO_FIX", "NAV_UNTRUSTED", "NAV_RECOVERING", "NAV_DEGRADED_ACC
 action = "approve"
 reason = "bringing the vehicle home or holding it is the conservative answer"
 
+# Decision rules 31: a landing automation asks for (a vehicle short of energy that cannot get home
+# with half its reserve left, or one the navigation monitor would set down): the conservative
+# answer, approved; a crew recovers it.
+[[rule]]
+name = "land-when-asked"
+kinds = ["land_now"]
+action = "approve"
+reason = "a landing automation asks for is the conservative answer: down now, under control, rather than by its failsafe later"
+
 [[rule]]
 name = "traffic-near-route"
 any_codes = ["SEP_TRAFFIC_CONFLICT", "SEP_TRAFFIC_NONCOOP"]

@@ -347,7 +347,11 @@ bridge's. `WAIT_CONTROLS_SINCE`: `nav_wait` offers an aircraft's `land` or a boa
 `play_expired` card names its play (`play`); a tow done starts the boat's dead reckoning again at its
 dock and lifts a stop its cross-check put on it; a boat aground, the tow called, the tow reaching it
 and its refloating (by the tow or the tide) are `disruption` events carrying the water under its
-keel and the tide; the bridge's.
+keel and the tide; the bridge's. `ENERGY_FIRST_SINCE`: an aircraft on its return with less
+hover left above its reserve and its way in than the hub's energy lead keeps on home past traffic
+whose own predicted track, without its uncertainty, stays outside the minimum, and one brought home
+short of energy and still waiting in the air has its landing where it is proposed by the dispatcher
+once going home would leave it under half its reserve (`LAND_SHORT_RESERVE_FRAC`); the bridge's.
 
 Replay
 flags a log whose version is older than a

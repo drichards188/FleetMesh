@@ -148,6 +148,12 @@ pub struct ControlsState {
     /// the water under it was last logged, ms) and when they were last looked at to see one float.
     pub aground_since: BTreeMap<DUid, (i64, i64)>,
     pub aground_look_ms: i64,
+    /// Rules 31 ([`fleetmesh_decide::ENERGY_FIRST_SINCE`]): aircraft short of energy told they keep
+    /// on home past traffic's uncertainty (once each), and those landed where they were before their
+    /// battery failsafe.
+    pub energy_first_said: BTreeSet<DUid>,
+    pub energy_landed: BTreeSet<DUid>,
+    pub energy_land_asked: BTreeMap<DUid, fleetmesh_decide::IntentId>,
     /// Rules 28: the parcels raised at risk of missing their commitment, and when they were last
     /// looked at (ms).
     pub at_risk: BTreeMap<String, super::signals::AtRisk>,

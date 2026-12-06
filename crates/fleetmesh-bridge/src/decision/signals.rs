@@ -475,7 +475,16 @@ impl Decision {
         for (uid, stage, parcel, waits, since) in waiting {
             let Some(b) = bridge_uid(&uid) else { continue };
             let airborne = self.world.vehicles().into_iter().find(|c| c.uid == b).is_some_and(|c| c.read(|v| v.airborne() && v.damage.is_none()));
-            if !airborne || self.rt().controls.air_short.contains(&uid) {
+            if !airborne {
+                continue;
+            }
+            if self.rt().controls.air_short.contains(&uid) {
+                // rules 31: brought home short of energy and still waiting in the air for its way:
+                // landed where it is once going home would leave it under half its reserve,
+                // before its battery failsafe sets it down wherever it is then
+                if self.rules.energy_first() && (waits.is_none() || waits == Some(ENERGY_LAND)) && !(self.rules.own_failsafe_left() && self.own_failsafe_has(&uid)) {
+                    self.land_short(&uid, parcel.as_deref(), stage, since, now).await;
+                }
                 continue;
             }
             // rules 30: one its own battery failsafe takes to a hub, or lands where it is, is left
@@ -534,6 +543,14 @@ impl Decision {
             );
         }
         // one back on the ground may be watched again on its next wait
+        let landed: Vec<DUid> = self.rt().controls.energy_landed.iter().cloned().collect();
+        for u in landed {
+            let grounded = bridge_uid(&u).and_then(|b| self.world.vehicles().into_iter().find(|c| c.uid == b)).is_none_or(|c| c.read(|v| !v.airborne()));
+            if grounded {
+                self.rt().controls.energy_landed.remove(&u);
+                self.rt().controls.energy_first_said.remove(&u);
+            }
+        }
         let short: Vec<DUid> = self.rt().controls.air_short.iter().cloned().collect();
         for u in short {
             let grounded = bridge_uid(&u).and_then(|b| self.world.vehicles().into_iter().find(|c| c.uid == b)).is_none_or(|c| c.read(|v| !v.airborne()));
@@ -543,6 +560,94 @@ impl Decision {
         }
     }
 }
+
+impl Decision {
+    /// Rules 31 ([`fleetmesh_decide::ENERGY_FIRST_SINCE`]): an aircraft brought home short of
+    /// energy and still waiting in the air for its way, once going home would leave it under
+    /// [`LAND_SHORT_RESERVE_FRAC`] of its reserve: the dispatcher proposes its landing where it is
+    /// (a precautionary landing, decided as any landing is: away from a hub, the person's), and
+    /// proposes nothing else for it while that stands; the person is told (`hold_energy`). A landing
+    /// turned down or left to expire gives it back to automation.
+    async fn land_short(&self, uid: &DUid, parcel: Option<&str>, stage: Stage, since: i64, now: Time) {
+        let asked = self.rt().controls.energy_land_asked.get(uid).copied();
+        if let Some(id) = asked {
+            let state = self.intent_state(id).map(|(s, _)| s);
+            use fleetmesh_decide::State;
+            if matches!(state, Some(State::Rejected | State::Expired | State::Voided | State::Failed | State::Aborted) | None) {
+                let mut rt = self.rt();
+                rt.controls.energy_land_asked.remove(uid);
+                if let Some(j) = rt.jobs.get_mut(uid).filter(|j| j.waits_person == Some(ENERGY_LAND)) {
+                    j.waits_person = None;
+                    j.not_before_ms = now.0;
+                }
+            }
+            return;
+        }
+        if self.rt().controls.energy_landed.contains(uid) {
+            return;
+        }
+        let Some(home) = self.home_hub(uid, None) else { return };
+        let Some((battery, reserve, spare, draw)) = self.spare_energy(uid, &home) else { return };
+        if spare + reserve * (1.0 - LAND_SHORT_RESERVE_FRAC) > 0.0 {
+            return;
+        }
+        let Some(b) = bridge_uid(uid) else { return };
+        let name = self.callsign_of(uid);
+        let req = super::IntentRequest {
+            task: "land_now".into(),
+            uids: vec![b],
+            params: Default::default(),
+            constraints: Default::default(),
+            rationale: Some(format!(
+                "dispatcher: {name} is short of energy ({battery:.0}%): going home to {home} would leave it under {:.0}% of its {reserve:.0}% reserve; it lands where it is before its battery failsafe does",
+                LAND_SHORT_RESERVE_FRAC * 100.0
+            )),
+            group: None,
+        };
+        let Some(id) = self.propose(super::delivery_rt::DISPATCHER, req, "land_now").await else { return };
+        {
+            let mut rt = self.rt();
+            rt.controls.energy_landed.insert(uid.clone());
+            rt.controls.energy_land_asked.insert(uid.clone(), id);
+            if let Some(j) = rt.jobs.get_mut(uid) {
+                j.waits_person = Some(ENERGY_LAND);
+            }
+        }
+        let waited_min = (now.0 - since).max(0) as f64 / 60_000.0;
+        let what = if stage == Stage::Return { "its way home" } else { "its way to its drop" };
+        let a = self.auto();
+        self.raise(
+            format!("hold_energy:{uid}"),
+            Issue {
+                kind: "hold_energy",
+                uid: Some(uid.clone()),
+                problem: format!("{name} has waited {waited_min:.0} min in the air for {what} and is short of energy ({battery:.0}%): going home would leave it under {:.0}% of its reserve", LAND_SHORT_RESERVE_FRAC * 100.0),
+                did: format!("the dispatcher proposed its landing where it is (i{}), before its battery failsafe sets it down wherever it is then; it proposes nothing else for it meanwhile", id.0),
+                recommend: "approve the landing (a crew recovers it and what it carries), or turn it down to let automation keep trying its way home".into(),
+                at_wall_s: crate::clock::wall(),
+                until_ms: Some(now.0 + (a.issue_show_s * 1000.0) as i64),
+                intent: Some(id),
+                track_ids: Vec::new(),
+            },
+        );
+        self.log_delivery(
+            "hold",
+            Some(uid),
+            parcel,
+            &format!("{name} short of energy while waiting in the air: its landing where it is proposed (i{})", id.0),
+            json!({ "phase": "energy_land", "battery_pct": battery, "reserve_pct": reserve, "spare_pct": spare, "left_s": (spare / draw).round(), "intent": id.0 }),
+        );
+    }
+}
+
+/// Rules 31: how much of its reserve an aircraft must still have on reaching home for the
+/// dispatcher not to land it where it is instead ([`Decision::land_short`]): a half, a judgement
+/// (the reserve is what covers a go-around, a wind stronger than forecast and the gauge's own
+/// error; arriving on less than half of it is what a precautionary landing avoids).
+pub const LAND_SHORT_RESERVE_FRAC: f64 = 0.5;
+
+/// A job whose vehicle's precautionary landing is proposed (rules 31).
+pub const ENERGY_LAND: &str = "energy_land";
 
 #[cfg(test)]
 impl Decision {

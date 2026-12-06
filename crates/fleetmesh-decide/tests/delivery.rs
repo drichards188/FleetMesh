@@ -3013,6 +3013,9 @@ mod plays {
     // WAIT_CONTROLS_SINCE is the bridge's: the waiting cards offer their controls
     assert!(RulesConfig::default().wait_controls());
     assert!(!RulesConfig { rules_version: fleetmesh_decide::WAIT_CONTROLS_SINCE - 1, ..RulesConfig::default() }.wait_controls());
+    // ENERGY_FIRST_SINCE is the bridge's: short of energy, home first or down before the failsafe
+    assert!(RulesConfig::default().energy_first());
+    assert!(!RulesConfig { rules_version: fleetmesh_decide::ENERGY_FIRST_SINCE - 1, ..RulesConfig::default() }.energy_first());
     // RETURN_EXPIRED_AGAIN_SINCE is the bridge's: a return left unanswered is proposed again
         assert!(RulesConfig::default().return_expired_again());
         assert!(!RulesConfig { rules_version: fleetmesh_decide::RETURN_EXPIRED_AGAIN_SINCE - 1, ..RulesConfig::default() }.return_expired_again());

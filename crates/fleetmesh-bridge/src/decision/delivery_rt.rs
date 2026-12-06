@@ -3309,6 +3309,15 @@ impl Decision {
         (d <= hub_catchment(hub.radius_m)).then(|| hub.id.clone())
     }
 
+    /// Rules 31 ([`fleetmesh_decide::ENERGY_FIRST_SINCE`]): whether `uid` is short of energy for
+    /// its way home: less hover left above its reserve and its way in to its home hub than the hub's
+    /// energy lead.
+    pub(super) fn energy_critical(&self, uid: &DUid) -> bool {
+        let lead = self.rules.delivery_rules().hub.energy_lead();
+        let Some(home) = self.home_hub(uid, None) else { return false };
+        self.spare_energy(uid, &home).is_some_and(|(_, _, spare, draw)| spare / draw < lead)
+    }
+
     /// Rules 31: whether `uid` is an aircraft in the air, undamaged.
     pub(super) fn aloft(&self, uid: &DUid) -> bool {
         let Some(b) = bridge_uid(uid) else { return false };
@@ -6545,6 +6554,33 @@ impl Decision {
                     .conflicts
                     .is_empty()
                 {
+                    continue;
+                }
+            }
+            // rules 31: an aircraft on its way home short of energy (less hover left above its
+            // reserve and its way in than the hub's energy lead) does not stop for traffic whose
+            // own predicted track, without its uncertainty, stays outside the minimum: giving way
+            // to the uncertainty again and again left one to its battery failsafe away from a hub
+            if self.rules.energy_first()
+                && job.stage == Stage::Return
+                && platform.domain == fleetmesh_decide::Domain::Air
+                && self.energy_critical(&uid)
+            {
+                let nominal = fleetmesh_decide::delivery::TrafficKnobs { sigma_factor: 0.0, ..k.clone() };
+                if fleetmesh_decide::traffic::assess(&samples, &ahead, speed, platform.domain, true, &b.picture, world.t, &nominal, d.separation.surface_surface_m, relevant)
+                    .conflicts
+                    .is_empty()
+                {
+                    let said = self.rt().controls.energy_first_said.insert(uid.clone());
+                    if said {
+                        self.log_delivery(
+                            "traffic",
+                            Some(&uid),
+                            job.parcel.as_deref(),
+                            &format!("{uid} keeps on home, short of energy: {}, but its own predicted track stays outside the minimum, so it does not stop for the uncertainty", c.words()),
+                            json!({ "response": "energy_first", "track": c.track, "code": c.code, "dt_s": c.dt_s, "ratio": c.ratio }),
+                        );
+                    }
                     continue;
                 }
             }
