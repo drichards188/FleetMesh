@@ -1333,3 +1333,31 @@ async fn a_pack_on_a_charger_where_it_stands_charges_until_full() {
     assert!(!v.st.armed, "disarmed on the ground meanwhile");
     assert!(battery_pct(&v) - at > 20.0, "charged once disarmed: {at:.2} % to {:.2} %", battery_pct(&v));
 }
+
+/// Decision rules 30 (HOME_AT_HUB_SINCE): a home moved in the air (MAV_CMD_DO_SET_HOME, the
+/// location given, at the home's own altitude) is where its RTL lands it, as ArduPilot's battery
+/// and lost-link failsafes go home: the bridge moves a returning vehicle's home to the hub it sends
+/// it to.
+#[tokio::test]
+async fn a_home_moved_in_the_air_is_where_rtl_lands() {
+    let (mut v, _sink) = offline(spec("copter"), 30.0).await;
+    v.st.armed = true;
+    v.set_mode("GUIDED");
+    let (lat, lon, alt) = v.st.home;
+    let east = lon + 300.0 / (111_320.0 * lat.to_radians().cos());
+    let set = MavMessage::COMMAND_LONG(COMMAND_LONG_DATA {
+        target_system: SYSID,
+        target_component: 1,
+        command: MavCmd::MAV_CMD_DO_SET_HOME,
+        param5: lat as f32,
+        param6: east as f32,
+        param7: alt as f32,
+        ..Default::default()
+    });
+    v.handle(&set);
+    assert!(distance_m(v.st.home.0, v.st.home.1, lat, east) < 2.0, "home moved 300 m east");
+    v.set_mode("RTL");
+    step_until(&mut v, 300.0, |v| !v.st.armed);
+    assert!(!v.st.armed, "landed and disarmed");
+    assert!(distance_m(v.st.lat, v.st.lon, lat, east) < 5.0, "down at the new home, {:.0} m from it", distance_m(v.st.lat, v.st.lon, lat, east));
+}

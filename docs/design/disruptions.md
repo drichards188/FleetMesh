@@ -1052,3 +1052,13 @@ release and a landing where it is ended at the bridge's 5 m mark, so the bridge 
 (a charger it could not take, its job over) while the aircraft was still descending. Now, where the
 vehicle has a fresh `landed_state` (EXTENDED_SYS_STATE, which the bridge asks aircraft for since
 rules 28), the landing is over only when it says ON_GROUND; with none, the 5 m mark as before.
+
+**A failsafe goes where the bridge sent the vehicle** (`HOME_AT_HUB_SINCE`). A vehicle's home was
+where it armed, so a drone diverted to another hub flew its battery failsafe's RTL back toward its
+arming home. Now a return to a hub moves the vehicle's home there as it starts
+(MAV_CMD_DO_SET_HOME at the point it lands, at its present home's altitude so its heights keep
+their datum), unless its home is already within 50 m of it (a hub's pads lie within its radius, a
+judgement). ArduPilot takes the command armed and in the air, and its RTL, battery and lost-link
+failsafes go to home; the stand-ins take it the same way. Rally points at the hubs were the other
+way (ArduPilot's RTL goes to the nearest of them or home); the stand-ins' RTL does not read them,
+and a rally point nearest the vehicle is not always the hub it was sent to, so home it is.

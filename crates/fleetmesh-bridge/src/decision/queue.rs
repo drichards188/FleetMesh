@@ -223,6 +223,8 @@ impl Decision {
         order.look = self.drop_look_hook(&released.task);
         // rules 30: a landing it orders is over at the vehicle's own touchdown
         order.touchdown = self.rules.touchdown();
+        // rules 30: a return to a hub moves the vehicle's home there, for its own failsafe
+        order.home_at_hub = self.rules.home_at_hub();
         // a pickup by a vehicle already on the hub's pads loads it there
         self.pickup_in_place(&released.task, &mut order);
         let tasking = self.world.tasks.dispatch(AuthorizedOrder {

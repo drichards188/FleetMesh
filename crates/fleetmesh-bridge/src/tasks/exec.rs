@@ -139,7 +139,14 @@ pub struct OpCtx {
     /// decision rules 30 (`fleetmesh_decide::TOUCHDOWN_SINCE`): a landing is over at the
     /// vehicle's own touchdown ([`Vehicle::down`] by its land detector), not at the 5 m mark
     pub touchdown: bool,
+    /// decision rules 30 (`fleetmesh_decide::HOME_AT_HUB_SINCE`): a return to a hub moves the
+    /// vehicle's home there as it starts (`home_at`)
+    pub home_at_hub: bool,
 }
+
+/// Decision rules 30: a home already this near where a return lands the vehicle is left as it is,
+/// m (a hub's pads lie within its radius; a judgement).
+const HOME_KEEP_M: f64 = 50.0;
 
 /// Start the op. A panic inside it fails the op instead of leaving it hanging.
 pub fn spawn(ctx: OpCtx) {
@@ -1560,6 +1567,11 @@ impl Task<'_> {
             (_, true) => "at the route's end, loitering",
             _ => "at the route's end, holding",
         };
+        // decision rules 30: a return moves the vehicle's home to where it lands it, so its own
+        // failsafe return (a battery's, a lost link's) goes there and not to where it armed
+        if action == "home" && self.ctx.home_at_hub && self.ctx.resume == Resume::Fresh {
+            self.home_at(end_lat, end_lon).await;
+        }
         self.run_mission_to(items, candidates, done, progress).await?;
         // the drop-time look, before anything is let go
         if let Some(look) = &look {
@@ -1639,6 +1651,31 @@ impl Task<'_> {
 
     /// Grab (a parcel loaded at the hub) or release it: MAV_CMD_DO_GRIPPER, answered by the
     /// vehicle's gripper servo (ArduPilot's own `GRIP_GRAB` and `GRIP_RELEASE` PWM).
+    /// Decision rules 30 (`fleetmesh_decide::HOME_AT_HUB_SINCE`): the vehicle's home moved to
+    /// `lat`, `lon` (MAV_CMD_DO_SET_HOME, param1 0: the location given), at its present home's
+    /// altitude so the height its missions and its ground are reckoned from stays where it was.
+    /// ArduPilot takes it armed and in the air (GCS_MAVLINK::handle_command_do_set_home), and its
+    /// RTL and battery and lost-link failsafes go to home; the stand-ins take it the same way. A
+    /// home already within [`HOME_KEEP_M`] is left; a refusal or no answer leaves the return to
+    /// fly on with the home it had, said in its detail.
+    async fn home_at(&self, lat: f64, lon: f64) {
+        let (home, alt) = self.v().read(|v| (v.home, v.home_alt));
+        let Some(alt) = alt else { return };
+        if home.is_some_and(|(hl, ho)| geo::haversine_m(hl, ho, lat, lon) < HOME_KEEP_M) {
+            return;
+        }
+        let took = move |m: &MavMessage| {
+            matches!(m, MavMessage::HOME_POSITION(h) if geo::haversine_m(f64::from(h.latitude) / 1e7, f64::from(h.longitude) / 1e7, lat, lon) < 2.0)
+        };
+        let p = [0.0, 0.0, 0.0, 0.0, lat as f32, lon as f32, alt as f32];
+        if let Err(e) = self.command_long(apm::MavCmd::MAV_CMD_DO_SET_HOME, &p, took).await {
+            let why = match e {
+                Stop::Failed(s) | Stop::LinkLost(s) | Stop::Unfinished(s) | Stop::NotRunning(s) => s,
+            };
+            self.op().narrate(format!("its home stays where it was ({why})"));
+        }
+    }
+
     async fn grip(&self, grab: bool) -> Result {
         let want = move |m: &MavMessage| match m {
             MavMessage::SERVO_OUTPUT_RAW(s) => {

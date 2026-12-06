@@ -268,6 +268,9 @@ pub struct TaskOrder {
     /// decision rules 30 (`fleetmesh_decide::TOUCHDOWN_SINCE`): a landing it orders is over when
     /// the vehicle's own land detector says it is down (fresh), not at the 5 m mark
     pub touchdown: bool,
+    /// decision rules 30 (`fleetmesh_decide::HOME_AT_HUB_SINCE`): a return to a hub moves the
+    /// vehicle's home there as it starts, so its own failsafe return goes where it was sent
+    pub home_at_hub: bool,
 }
 
 impl TaskOrder {
@@ -317,6 +320,7 @@ impl TaskOrder {
             look: None,
             stack: true,
             touchdown: false,
+            home_at_hub: false,
         })
     }
 }
@@ -440,6 +444,7 @@ impl TaskManager {
                 ahead: order.ahead.clone(),
                 look: order.look.clone(),
                 touchdown: order.touchdown,
+                home_at_hub: order.home_at_hub,
             };
             exec::spawn(ctx);
         }

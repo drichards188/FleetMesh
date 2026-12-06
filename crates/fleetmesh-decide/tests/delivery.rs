@@ -2964,6 +2964,9 @@ mod plays {
         // TOUCHDOWN_SINCE is the bridge's: a landing at a hub is over at the vehicle's own touchdown
         assert!(RulesConfig::default().touchdown());
         assert!(!RulesConfig { rules_version: fleetmesh_decide::TOUCHDOWN_SINCE - 1, ..RulesConfig::default() }.touchdown());
+        // HOME_AT_HUB_SINCE is the bridge's: a return to a hub moves the vehicle's home there
+        assert!(RulesConfig::default().home_at_hub());
+        assert!(!RulesConfig { rules_version: fleetmesh_decide::HOME_AT_HUB_SINCE - 1, ..RulesConfig::default() }.home_at_hub());
     }
 
     /// Rules 28 (SILENT_SIGNALS_SINCE): the bridge's signals for what went silent; the policy logs

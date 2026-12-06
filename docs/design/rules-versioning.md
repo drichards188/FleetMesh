@@ -299,6 +299,9 @@ Rules 30 (2026-12-06, disruptions.md section 8.11), one named constant for each 
 `TOUCHDOWN_SINCE`: a landing the bridge orders (a return to a hub, a delivery that lands to
 release, a landing where it is) is over when the vehicle's own land detector says ON_GROUND, where
 it has a fresh `landed_state`; with none, the 5 m mark as before; the bridge's.
+`HOME_AT_HUB_SINCE`: a return to a hub moves the vehicle's home there as it starts
+(MAV_CMD_DO_SET_HOME, at its present home's altitude), unless it is already within 50 m, so its own
+failsafe return goes where it was sent; the bridge's.
 
 Replay
 flags a log whose version is older than a

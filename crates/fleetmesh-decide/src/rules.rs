@@ -1039,6 +1039,17 @@ pub const WEATHER_ORDERS_WAIT_SINCE: u32 = 29;
 /// over only when that says ON_GROUND; with none, the 5 m mark as before. The bridge's.
 pub const TOUCHDOWN_SINCE: u32 = 30;
 
+/// Rules 30: a return to a hub moves the vehicle's home there, so its own failsafe return goes where
+/// the bridge sent it. A vehicle's home was where it armed, so a drone the bridge diverted for
+/// energy to another hub flew its battery failsafe's RTL back toward its arming home: on
+/// harbour-city seed 21 (careful) DRONE 11, diverted to Pier 39 and over it, turned for Marina
+/// Green 1.7 km away at 3,911 s and came down short. From rules 30 the task layer sends
+/// MAV_CMD_DO_SET_HOME (the hub's point where it lands, at its present home's altitude) as a
+/// return starts, unless its home is already within 50 m of it. ArduPilot takes it armed and in
+/// the air, and its RTL, battery and lost-link failsafes go to home; the stand-ins take it the same
+/// way (rally points, the other way, the stand-ins' RTL does not read). The bridge's.
+pub const HOME_AT_HUB_SINCE: u32 = 30;
+
 /// Rules 28: how far from the order's points a visibility sample still counts, m: the weather
 /// grid's spacing (sim/scenarios' `[terrain]`, about a kilometre), so the cell an order crosses is
 /// read and no other.
@@ -1441,6 +1452,11 @@ impl RulesConfig {
     /// ([`TOUCHDOWN_SINCE`]).
     pub fn touchdown(&self) -> bool {
         self.at_least(TOUCHDOWN_SINCE)
+    }
+
+    /// Rules 30: whether a return to a hub moves the vehicle's home there ([`HOME_AT_HUB_SINCE`]).
+    pub fn home_at_hub(&self) -> bool {
+        self.at_least(HOME_AT_HUB_SINCE)
     }
 }
 
