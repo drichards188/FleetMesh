@@ -1194,6 +1194,17 @@ pub const CARRIER_EVIDENCE_SINCE: u32 = 31;
 /// power-cycle; the release is the engine's and replayed).
 pub const PACK_SWAP_SINCE: u32 = 31;
 
+/// Rules 31: an aircraft is not left hovering for a play or past a hard limit. Rules 8 to 30 held
+/// an aircraft in the air whose delivery a play withdrew until the play let it go, proposing it
+/// every 30 s (refused each time while the gust at its drop was past the hard limit), so on
+/// wind-event four drones hovered 9 to 11 min in gusts past the hard limit until their energy
+/// brought them home, and the card's recalling ground stop was hidden while the pattern's stop,
+/// which recalls nothing, was in force (audit 2, finding 4). From rules 31 an aircraft in the air
+/// whose delivery a play withdraws comes home with its parcel at once (not a try; offered again
+/// once the play lets it go), and a stop in force hides the card's only where it recalls too or the
+/// card's does not. The bridge's.
+pub const WEATHER_HOME_SINCE: u32 = 31;
+
 /// Rules 28: how far from the order's points a visibility sample still counts, m: the weather
 /// grid's spacing (sim/scenarios' `[terrain]`, about a kilometre), so the cell an order crosses is
 /// read and no other.
@@ -1661,6 +1672,13 @@ impl RulesConfig {
     /// ([`PACK_SWAP_SINCE`]).
     pub fn pack_swap(&self) -> bool {
         self.at_least(PACK_SWAP_SINCE)
+    }
+
+    /// Rules 31: whether an aircraft whose delivery a play withdrew comes home rather than hover
+    /// for it, and a recalling stop is offered beside one that does not recall
+    /// ([`WEATHER_HOME_SINCE`]).
+    pub fn weather_home(&self) -> bool {
+        self.at_least(WEATHER_HOME_SINCE)
     }
 }
 

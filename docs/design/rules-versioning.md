@@ -338,7 +338,11 @@ recalls; an isolated weak pack offers its own vehicle in for a pack from outside
 bridge's. `PACK_SWAP_SINCE`: the inspection of a vehicle stood down for its pack batch, or whose own
 pack read low, fits it a pack from outside the batch from its hub's stock (the hub's swap time;
 MAV_CMD_BATTERY_RESET with param3 1, which the stand-ins read as a pack of another cell lot) before
-it is released, and with none in stock it waits stood down; the bridge's.
+it is released, and with none in stock it waits stood down; the bridge's. `WEATHER_HOME_SINCE`:
+an aircraft in the air whose delivery a play withdrew comes home with its parcel at once (not a
+try, offered again once the play lets it go) instead of waiting in the air for the play, and a
+ground stop in force hides the card's only where it recalls too or the card's does not; the
+bridge's.
 
 Replay
 flags a log whose version is older than a

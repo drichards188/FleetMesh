@@ -239,7 +239,10 @@ The plays:
   conditions has been back inside its soft limit for five minutes, as the checks read the weather,
   so a stop for fog ends when the fog does, not when the wind drops. For a boat's current, which
   the weather feed does not read, give `for_s` (say 1800) so the person looks again. With `recall`
-  it brings the hub's drones in the air home with their parcels.
+  it brings the hub's drones in the air home with their parcels; without it, a drone in the air
+  whose delivery the stop holds still comes home with its parcel rather than wait aloft. At a hard
+  limit (`hub_weather`) recommend the card's stop that recalls, even with a stop in force that does
+  not: the card offers it then.
 
 What fits each pattern family (`family`):
 

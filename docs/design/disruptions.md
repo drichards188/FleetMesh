@@ -1210,3 +1210,11 @@ its hub's stock, in the hub's swap time (the airframe is inspected too where the
 its release or batch), and only then is it released; the pack taken out stays off charge. A hub with
 no charged pack keeps it stood down until one is ready, said once (`inspection` with phase
 `waits`). Its `inspection` events carry `pack_swap`.
+
+**No aircraft hovers for a play** (`WEATHER_HOME_SINCE`). The pattern's ground stop recalls
+nothing; while it was in force a `hub_weather` card at the hard limit could not offer the stop that
+does, and an aircraft in the air whose delivery the stop withdrew waited where it was, proposed
+again every 30 s and refused each time for the gust at its drop, until its energy brought it home
+nine to eleven minutes later. Now that aircraft comes home with its parcel at once (a `recalled`
+event with `aloft`; not a try, the parcel offered again once the play lets it go), and a stop in
+force hides the card's only where it recalls as well, so the person can still bring the rest in.

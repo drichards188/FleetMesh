@@ -2795,6 +2795,30 @@ impl Decision {
                     );
                     return;
                 }
+                // rules 31: an aircraft in the air whose delivery a play withdrew comes home with
+                // its parcel now (not a try; offered again once the play lets it go), not left
+                // hovering for the play
+                if job.by_play && self.rules.weather_home() && self.aloft(uid) {
+                    let spec = self.rt().parcels.get(&p).map(|r| r.spec.clone());
+                    let plays = self.plays_in_force();
+                    let holding = spec.as_ref().and_then(|s| self.play_holding(&plays, &s.from, &s.to, s.mass_kg, s.priority));
+                    if let Some(play) = holding.and_then(|h| plays.into_iter().find(|pl| pl.id == h)) {
+                        let reason = format!("play {} by {} holds its delivery: it comes home with its parcel rather than wait in the air", play.id, play.by);
+                        let at_s = self.elapsed(&self.rt(), now);
+                        {
+                            let mut rt = self.rt();
+                            rt.jobs.remove(uid);
+                            rt.recalled.insert(p.clone(), (play.id, play.by.to_string(), play.hub.clone()));
+                            *rt.recall_counts.entry(play.id).or_insert(0) += 1;
+                            if let Some(r) = rt.parcels.get_mut(&p) {
+                                r.ended(TryEnd { stage: "deliver", ended: "recalled", codes: Vec::new(), detail: reason.clone(), vehicle: Some(uid.to_string()), intent: Some(id.0), at_s });
+                            }
+                        }
+                        self.log_delivery("recalled", Some(uid), Some(&p), &format!("{uid} is brought home with {p}: {reason}"), json!({ "play": play.id, "hub": play.hub, "aloft": true }));
+                        self.propose_return(uid, now, Some(&p)).await;
+                        return;
+                    }
+                }
                 // not released: try again twice, then bring it home. A refusal is final, except
                 // one for a predicted conflict with moving traffic, whose fix is a short delay
                 // (delivery-rules.md section 8: the dispatcher re-proposes with the fix)
@@ -3281,6 +3305,12 @@ impl Decision {
         let pos = self.world.vehicles().into_iter().find(|c| c.uid == b).and_then(|c| c.read(|v| v.pos))?;
         let (hub, d) = self.places.nearest_hub(LonLat::new(pos.1, pos.0))?;
         (d <= hub_catchment(hub.radius_m)).then(|| hub.id.clone())
+    }
+
+    /// Rules 31: whether `uid` is an aircraft in the air, undamaged.
+    pub(super) fn aloft(&self, uid: &DUid) -> bool {
+        let Some(b) = bridge_uid(uid) else { return false };
+        self.world.vehicles().into_iter().find(|c| c.uid == b).is_some_and(|c| c.read(|v| v.airborne() && v.damage.is_none()))
     }
 
     /// The detail of the failed op of an intent, if one failed.

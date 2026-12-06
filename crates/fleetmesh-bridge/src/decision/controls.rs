@@ -1793,6 +1793,11 @@ impl Decision {
             let b = &c["body"];
             let hub = b["hub"].as_str().unwrap_or_default();
             match b["kind"].as_str() {
+                // rules 31: one in force that recalls nothing does not hide one that recalls
+                Some("ground_stop") if self.rules.weather_home() => {
+                    let recall = b["recall"].as_bool().unwrap_or(false);
+                    !plays.iter().any(|p| p.kind == PlayKind::GroundStop && p.hub == hub && (p.recall || !recall))
+                }
                 Some("ground_stop") => !plays.iter().any(|p| p.kind == PlayKind::GroundStop && p.hub == hub),
                 Some("divert") => !plays.iter().any(|p| p.kind == PlayKind::Divert && p.hub == hub),
                 // rules 31: by what it does: one in force hides it only where it names every vehicle

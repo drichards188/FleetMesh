@@ -3007,6 +3007,9 @@ mod plays {
     // PACK_SWAP_SINCE is the bridge's: a pack pulled is replaced by one from outside its batch
     assert!(RulesConfig::default().pack_swap());
     assert!(!RulesConfig { rules_version: fleetmesh_decide::PACK_SWAP_SINCE - 1, ..RulesConfig::default() }.pack_swap());
+    // WEATHER_HOME_SINCE is the bridge's: no aircraft hovers for a play
+    assert!(RulesConfig::default().weather_home());
+    assert!(!RulesConfig { rules_version: fleetmesh_decide::WEATHER_HOME_SINCE - 1, ..RulesConfig::default() }.weather_home());
     // RETURN_EXPIRED_AGAIN_SINCE is the bridge's: a return left unanswered is proposed again
         assert!(RulesConfig::default().return_expired_again());
         assert!(!RulesConfig { rules_version: fleetmesh_decide::RETURN_EXPIRED_AGAIN_SINCE - 1, ..RulesConfig::default() }.return_expired_again());
