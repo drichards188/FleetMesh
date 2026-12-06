@@ -1444,3 +1444,68 @@ stop's overstay is not split from the stop; the eight-site AI officer has not ru
 Checked against eval/measure tests (synthetic logs: every cause, a disruption added from the table
 alone, a missed connection's penalty), agents and headless tests, and both batches (every run's
 causes sum to its shortfall to the cent).
+
+## 2026-12-05: What goes wrong is drawn from rates or placed, logged by value, and answered (rules 21)
+
+decision-stakes.md step 2 and the scenario half of step 4. Nothing went wrong in a run unless a
+scenario scripted it, the few set pieces were not logged as what they were, and no run could say
+what struck it, at what rate, or whether the rate was raised to show it. The person studied here
+handles exceptions; the exceptions have to arrive as they do in service.
+
+**The draw** (docs/design/disruptions.md section 3.1). Events files take `[[hazard]]` (a rate per
+flight, flight hour, vehicle hour, km or delivery, with its source and confidence), `[[fault]]`
+(an effect placed at a time on named vehicles or the world, with a `cause` several share) and
+`[[obstacle]]` (a structure in the truth only). The stand-ins draw the vehicles' (hazard.rs) from
+the scenario seed and each vehicle's own stream, so a seed is a day and the same seed the same day;
+the bridge draws the failed attempts by parcel and attempt. A rare hazard may be drawn at `compress`
+times its real rate; run.json, the measures' header, every run report and every comparison say so
+("drawn at 100 times the real rate"); routine ones are never compressed in the shipped scenarios.
+Every injection is a `delivery.event` of kind `disruption` (type, id, source, phase, what it
+touched, the drawn values, a drawn one's rate and compression); replay never reads it.
+
+**The faults, truth against picture.** Built: a command link dropout (the radio silent; the
+vehicle's own failsafe acts), a receiver degraded or spoofed (one vehicle's), a motor or propeller
+lost (with a parachute it comes down at 5 m/s, without one it falls; it says "Potential Thrust
+Loss", "Parachute: Released", "Crash: Disarming"), a false landing in the air (the Pendleton
+case), a pack that holds less than its rating (the gauge counts against the rating, the truth runs
+out first; the voltage tells), an obstacle the survey missed, a drop point unusable on arrival, a
+hub that reports its power out, a restriction published during the run, and fog over a circle.
+The engine, the officer and the person see only the telemetry, the hub's report and the notice.
+
+**What the bridge does (rules 21, `FAULT_RESPONSE_SINCE`).** A vehicle's own words that it came
+down, or an aircraft disarming well up, are its damage fact: no order moves it
+(`ORDER_VEHICLE_DOWN`), the dispatcher offers it nothing, its route no longer holds a corridor,
+the parcel aboard fails with it, and one `vehicle_down` goes straight to the person; two at a hub
+are one incident. A hub that reports itself out is closed to orders while it is
+(`ORDER_HUB_CLOSED`; its parcels wait, its chargers stop, returns go to the nearest open hub) and
+`hub_outage` goes straight to the person. A restriction joins the area set when published; a
+vehicle whose way ahead enters it is held short and `restriction_ahead` goes straight to the
+person. Older rules drop the damage fact before logging, and replay flags it under a rules 20 or
+older header; rules 19 and 22 logs from main replay exactly.
+
+**The scenarios.** Twelve five-minute fault scenarios (sim/scenarios/fault-*), one placed fault
+each, with what happens, what the engine does, what reaches whom and the good decision in each
+brief, a reference file, and a medical parcel or a connection at stake; and harbour-city-day,
+harbour-city's hour with link losses, degraded GNSS and failed attempts drawn at real rates and a
+motor loss (x100) and a weak pack (x50) compressed. eval/headless/batches/faults.toml runs them
+with the careful arm alone and with the fake officer, harbour-city-day on three seeds.
+
+**What the batch showed** (30 runs, under a second each for the short ones and about 75 s for an
+hour). Every fault struck at its time and was logged; every alert the briefs name appeared and
+reached whom they say; each short scenario's shortfall was charged to its own fault by the cause
+table (a cause per type, eval/measure/causes.toml), the penalties beside it (a missed medical
+parcel $50, a connection $15); the drone that came down for a pack weaker than its gauge
+delivered first, so its run lost a vehicle but no value. Left alone, the crane brought down a
+second drone four minutes after the first. In harbour-city-day the drawn link losses were 4 to 9
+an hour, failed attempts 2 to 5 and GNSS 0 to 3; seed 13 drew the compressed faults (a motor loss
+and one or two weak packs), seeds 11 and 12 none.
+
+**Not built, and what is wrong.** A voltage check against the gauge (the evidence a weak pack
+gives); wires at the drop point, a drop point wrong in the picture, the wind the forecast misses;
+outside parties' requests; a demand shift as a symptom; a payload release that fails; a
+common-mode fault drawn per release (it is placed, and grouped by hub, not by platform and
+release); the live stack's audit record of the vehicles' draws (the stand-ins print them). The
+vehicles' draws follow each vehicle's flights, so two arms on one seed diverge once their
+decisions do: a seed is the same day for one arm, not across arms. A derived alert (a lost link,
+the navigation monitor's) is in the log only through its routing, so the careful arm alone cannot
+score it. Fog's pattern ends in a ground stop whose lift waits on the gusts.

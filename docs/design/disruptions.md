@@ -102,6 +102,103 @@ asks = "the line is de-energised for recovery; is anything else of yours flying 
 - What the bridge does in response (new alerts, a new grounding rule) is behaviour and is gated as
   a rule (rules-versioning.md). The world events are inputs, not rules.
 
+### 3.1 What is built (2026-12-05)
+
+The sketch above is the design; this is what runs. One events file is read by three processes,
+each taking its own tables and effects and leaving the rest: the link emulator its `[[event]]`
+link effects, the stand-ins (crates/fleetmesh-standins `hazard.rs`, and `gnss.rs` for area GNSS
+events) the vehicles' effects, and the bridge (crates/fleetmesh-bridge `decision/disruptions.rs`)
+the world's.
+
+```toml
+# drawn: a rate per exposure, from the episode's seed (each seed a day; the same seed, the same day)
+[[hazard]]
+id = "motor-loss"
+type = "motor_loss"                  # the stable type the log and the measures use
+platforms = ["delivery_drone"]       # none named: every platform
+per = "flight_hour"                  # flight | flight_hour | vehicle_hour | km | delivery
+rate = 3.0e-4
+compress = 100                       # drawn at 100 times the real rate; said in every report
+source = "AAIU 2024-011 (Manna)"
+confidence = "low (2 events)"
+effect = { vehicle = "motor_loss", parachute = true }
+
+# placed: an effect at a time on named vehicles (the i-th at at_s + i x spacing_s), or on the world
+[[fault]]
+id = "land-detector"
+type = "common_mode"
+cause = "release-4.2.1"              # the cause several symptoms share
+uids = [1, 3]
+at_s = 50
+spacing_s = 120
+effect = { vehicle = "false_landing" }
+
+# a structure in the truth only (raised after the survey): an aircraft inside it below its top
+# strikes it
+[[obstacle]]
+id = "crane"
+lat = 37.8079
+lon = -122.4591
+radius_m = 40
+top_m = 120
+from_s = 0
+```
+
+The effects: the vehicle's `motor_loss` (with or without a parachute), `false_landing`,
+`battery_gap` (`health`: what the pack holds of its rating), `link = "dropout"`,
+`gnss = "degrade" | "spoof"`; the bridge's `delivery = "failed_attempt"` (per delivery, or placed
+on a `parcel`), `hub = "outage"` (with `hub`, `duration_s`, `restore_est_s`),
+`restriction = "no_go" | "restricted"` (a `circle` or `polygon`, `notice_s`, `duration_s`) and
+`weather = "fog"` (a `circle`, `visibility_m`, `duration_s`). A vehicle's effect waits until it
+is in the state it needs (an aircraft in the air, a surface vehicle under way). A per-flight
+hazard is one draw against the rate at each takeoff, striking at a time drawn within `after_s` of
+it; the others are Poisson processes over their exposure.
+
+The vehicles act as their autopilots would and say what ArduPilot says: "Potential Thrust Loss",
+"Parachute: Released", "Crash: Disarming" (or ArduPlane's "Crash detected"), "Disarming motors"
+in the air. A weak pack reports the rated pack's count while its truth runs out; its voltage
+follows the truth. The bridge sees only that telemetry.
+
+Every injection is logged by value in the audit log as a `delivery.event` of kind `disruption`
+(replay ignores it: no rule reads it): its `type`, `id`, `source` (`drawn`, `placed`, or
+`scenario` for the set pieces), `where` (`vehicle` or `world`), `phase` (`strike`, `start`,
+`end`), `t_s`, and what it touched (`uid` and `callsign`, `lat`, `lon`, `agl_m`; `parcel`, `zone`
+and `attempt`; `hub`; a restriction's `ring`; a fog's `circle` and `visibility_m`), the drawn
+values (`effect`: a dropout's duration, a pack's health, a spoof's bearing), its `cause`, and a
+drawn one's `hazard` (`per`, `rate`, `compress`, `source`, `confidence`). The headless episode
+logs the vehicles' records within a second (`logged_s`); a live stack's stand-ins print them
+(`disruption {...}` in their log) and do not reach the audit log yet. The truth log carries each
+vehicle's active effects (`disruptions`), every type that struck it (`struck`), its true charge
+(`battery_true_pct`) and its pack's health.
+
+run.json's `disruptions` and the measures' header (`disruption_regime`) give the regime: each
+hazard with its rate, source, confidence and compression, the placed faults, what struck by type
+and source; a run report and a comparison print every compressed hazard as "drawn at N times the
+real rate".
+
+The bridge's response is rules 21 (`FAULT_RESPONSE_SINCE`, rules-versioning.md): a vehicle that
+came down is its damage fact, refused any order that moves it (`ORDER_VEHICLE_DOWN`), offered
+nothing by the dispatcher, flies no route the fleet's spacing reads, has the parcel aboard failed
+with it, and is raised once as `vehicle_down`, straight to the person; two down at one hub are one
+incident (a common cause). A hub that reports itself out is closed to orders while it is
+(`ORDER_HUB_CLOSED`, returns to the nearest open hub, its parcels wait, its chargers stop) and
+raised as `hub_outage`, straight to the person. A pop-up restriction joins the area set when
+published; a vehicle whose way ahead enters it is held short and raised as `restriction_ahead`.
+
+The measures charge each fault (eval/measure/causes.toml, METRICS.md 2.9): a cause per type, read
+from its record by `where = { type = ... }`, scoped to the vehicle it struck (the parcel aboard),
+the hub, the parcel, or the whole fleet for fog and a link cut that names a cause, for its
+duration and `after_s` more. The injected causes come first in the precedence, so a parcel a fault
+touched is charged to it and not to the conditions or the decisions it led to. run.json's
+`disruption` names the run's type (its placed faults, or what it draws), which the page for
+experts groups by.
+
+Not built: `[[cause]]` as one table with symptoms (a cause is a `cause` tag on the faults and set
+pieces that share it), `[[gap]]` beyond the battery and the obstacle (the wind the forecast
+misses, a mass, a drop point wrong in the picture), `[[request]]`, a demand symptom, a payload
+release that fails, a common-mode fault drawn per release, and the live stack's audit record of
+the vehicles' draws.
+
 ## 4. The catalog
 
 "Who" says whether a fixed policy can decide the response or a person had to judge. "Here" says
@@ -111,23 +208,23 @@ whether FleetMesh has it: **yes**, **part** or **no**.
 
 | disruption | rate | source | who | here |
 | --- | --- | --- | --- | --- |
-| motor or propeller loss, flight termination, parachute | about 3e-4 per flight-hour, 2e-5 per flight | Manna: 2 accidents in about 115,000 flights and 5,972 h, 2020-23 (AAIU 2024-011, P; derived, low) | vehicle acts; person for recovery, bystanders, the regulator, whether to ground | no |
-| common-mode fault after a software change: several vehicles, minutes apart | rare; per release, not per hour | Amazon MK30, Pendleton, 16 Dec 2024: "erroneously determined it had touched down" in the air, all six motors stopped, a second aircraft the same way four minutes later (NTSB WPR25LA063, P, high on facts) | person: fleet stand-down | no |
+| motor or propeller loss, flight termination, parachute | about 3e-4 per flight-hour, 2e-5 per flight | Manna: 2 accidents in about 115,000 flights and 5,972 h, 2020-23 (AAIU 2024-011, P; derived, low) | vehicle acts; person for recovery, bystanders, the regulator, whether to ground | yes (`motor_loss`, with or without a parachute; rules 21 `vehicle_down`) |
+| common-mode fault after a software change: several vehicles, minutes apart | rare; per release, not per hour | Amazon MK30, Pendleton, 16 Dec 2024: "erroneously determined it had touched down" in the air, all six motors stopped, a second aircraft the same way four minutes later (NTSB WPR25LA063, P, high on facts) | person: fleet stand-down | part (a placed `false_landing` on named vehicles with a `cause`; not drawn per release) |
 | latent fleet-wide defect from a maintenance change | per procedure change | Manna, Balbriggan, 14 Jul 2022: propeller bolt fatigue after a new tightening procedure; the pilot's tablet showed "crit", then "Potential Motor Failure", then "Parachute Deployed" within about 5 s (AAIU 2024-011, P) | person: which aircraft to ground | no |
 | unexplained fault, parachute landing on or by a road | about 1 per 80,000 deliveries, publicised events only | Zipline, Texas, 26 Jul and 4 Sep 2026 (S; derived, low) | person when it lands in traffic | no |
 | publicised off-nominal events of all kinds | about 1 per 2,000 to 3,000 deliveries | Amazon, about 7 events in about 16,000 US deliveries to Feb 2026 (S; derived, low) | mixed | no |
 | battery heat or fire after impact | no rate | Tolleson 2025, Huntington Woods 2026 (S) | person: fire service, site | no |
-| battery drains faster than reported | no public rate | a gap; Zipline modelled a 1.5% flight failure rate in wind of 15 m/s or more on its older aircraft (UCAR slides, P, medium) | policy if seen; a gap if not | part (battery model, no gap) |
+| battery drains faster than reported | no public rate | a gap; Zipline modelled a 1.5% flight failure rate in wind of 15 m/s or more on its older aircraft (UCAR slides, P, medium) | policy if seen; a gap if not | yes (`battery_gap`: the pack holds less than its rating; its voltage tells, which the bridge does not read yet) |
 | upper bound for small aircraft | 32 to 334 mishaps per 100,000 flight-hours | US DoD 2003 reliability study of Predator, Hunter, Pioneer; power and propulsion 37%, human error 17% (via NATO paper, S, medium) | | |
 
 ### 4.2 Link and navigation
 
 | disruption | rate | source | who | here |
 | --- | --- | --- | --- | --- |
-| command-and-control link lost over 10 s | 8.5% of flights (4 of 47), short-range radio, open sky | NASA UTM flight tests (P, medium) | policy (lost-link failsafe) | yes |
-| GNSS degraded (6 or fewer satellites over 10 s) | 1.7% of flights (2 of 118) | same | policy | yes |
-| GNSS interference and spoofing | rising: 28.1 to 60.1 signal-loss events per 1,000 aircraft since 2021 (IATA, as cited); Europe 3,115 GNSS and 550 spoofing reports in 2024 | GAO-26-108439 (P); EVAIR (S) | policy for loss; person for spoofing, because the vehicle believes its position | yes (coastal-boat) |
-| cellular congestion, tower out | no rate found | | policy | yes (harbour-city) |
+| command-and-control link lost over 10 s | 8.5% of flights (4 of 47), short-range radio, open sky | NASA UTM flight tests (P, medium) | policy (lost-link failsafe) | yes (set pieces; drawn per flight, `link = "dropout"`) |
+| GNSS degraded (6 or fewer satellites over 10 s) | 1.7% of flights (2 of 118) | same | policy | yes (set pieces; drawn per flight, `gnss = "degrade"`) |
+| GNSS interference and spoofing | rising: 28.1 to 60.1 signal-loss events per 1,000 aircraft since 2021 (IATA, as cited); Europe 3,115 GNSS and 550 spoofing reports in 2024 | GAO-26-108439 (P); EVAIR (S) | policy for loss; person for spoofing, because the vehicle believes its position | yes (coastal-boat; one receiver's, `gnss = "spoof"`) |
+| cellular congestion, tower out | no rate found | | policy | yes (harbour-city; an area power cut as one cause, fault-tower-outage) |
 
 In the Bay, interference is rare and usually announced; the scenarios treat it as a set piece.
 
@@ -138,26 +235,26 @@ In the Bay, interference is rare and usually announced; the scenarios treat it a
 | hours not flyable | 100 largest cities: 64.3% flyable for common drones, 99.5% for weather-resistant ones; global median 23.6% and 85% | Nature Scientific Reports 2021 and its correction (P, medium); precipitation the main limit, fog not modelled | policy | part |
 | storm interaction, weather delay | 2% of flights meet a storm; 3% are delayed by weather | Zipline's UCAR slides, Apr 2024 (P, medium) | policy for launch holds; person for pop-up convection | part (wind-event) |
 | local effect the forecast misses | no rate | the same slides: forecasts down to 300 m miss the San Bruno Mountain eddy | a gap | no |
-| marine stratus and fog | SFO under 500 instrument hours a year, about 6%; May to October, burning off late morning | NOAA (S, medium); poor visibility in 4.4% of US recreational boating incidents (USCG 2024, P, high) | policy, as a cause with many symptoms | part (`visibility_m`) |
+| marine stratus and fog | SFO under 500 instrument hours a year, about 6%; May to October, burning off late morning | NOAA (S, medium); poor visibility in 4.4% of US recreational boating incidents (USCG 2024, P, high) | policy, as a cause with many symptoms | part (a placed fog bank over a circle, which the weather rule reads; no demand symptom) |
 | wind ramp through the limits | | wind-event | policy, plays | yes |
 
 ### 4.4 Airspace and obstacles
 
 | disruption | rate | source | who | here |
 | --- | --- | --- | --- | --- |
-| obstacle raised after the survey (a crane) | no rate | Tolleson, 1 Oct 2025: scan clear at 06:58, crane up by 08:00, first drone struck at 09:49, a second struck the stopped crane; nothing passed the first strike to the second aircraft (NTSB preliminary, S) | person: keep flying the corridor or not; and telling the rest of the fleet | no |
+| obstacle raised after the survey (a crane) | no rate | Tolleson, 1 Oct 2025: scan clear at 06:58, crane up by 08:00, first drone struck at 09:49, a second struck the stopped crane; nothing passed the first strike to the second aircraft (NTSB preliminary, S) | person: keep flying the corridor or not; and telling the rest of the fleet | yes (`[[obstacle]]`, in the truth only) |
 | wires at the drop point | three known cases; no rate | Waco 2025, Huntington Woods 2026, Browns Plains 2022: backyard wires 9 to 18 ft up, the MK30 lowers to about 13 ft (S) | person | no |
 | drop point wrong in the picture | no rate | Balbriggan, 4 Jun 2023: the observer moved the pin; on a 2D map the pilot took an apartment block for grass; logs normal until impact (AAIU 2026-002, P) | a gap | no |
 | uncooperative low aircraft (a paramotor) | no rate | Nampa, Idaho, Nov 2026 (S) | policy keeps clear; person hears of it | part (traffic) |
-| pop-up restriction | | | policy, keep-out | no (phase 5) |
+| pop-up restriction | | | policy, keep-out | yes (rules 21: it joins the area set when published) |
 
 ### 4.5 Hub and ground
 
 | disruption | rate | source | who | here |
 | --- | --- | --- | --- | --- |
 | drop zone occupied | | harbour-city | policy | yes |
-| failed first delivery attempt | 3 to 8% of parcels | vendor data, definitions differ (S, low) | policy | no |
-| hub outage (power, chargers, pads) | no rate | | person: where the fleet goes | no |
+| failed first delivery attempt | 3 to 8% of parcels | vendor data, definitions differ (S, low) | policy | yes (drawn per delivery, or placed on a parcel) |
+| hub outage (power, chargers, pads) | no rate | | person: where the fleet goes | yes (placed; rules 21 closes the hub, `hub_outage`) |
 | road closure, traffic jam | not found | | policy for routing; person for a long closure | no |
 
 ### 4.6 Water
@@ -233,15 +330,19 @@ larger fleets and longer sessions, as well.
 
 1. The `[[hazard]]` table and its draw, with the vehicle effects the stand-ins lack: motor loss
    and flight termination, a common-mode fault by platform and software version, a payload
-   release that fails.
+   release that fails. **Built (section 3.1)**, but for the payload release and a common-mode
+   fault drawn per release (it is placed).
 2. The truth and picture layers: a forecast for the checks beside the truth the vehicles fly in
    (scenarios.md open question 1 notes that scripted gusts reach the rules but not the
    vehicles' physics today), battery truth against report, obstacles in the truth only.
+   **Battery truth and obstacles built**; the forecast beside the truth is not.
 3. `[[cause]]` with symptoms, starting with marine stratus and a tower outage, and a common-mode
-   fault.
+   fault. **Part**: fault-fog, fault-tower-outage and fault-common-mode share a `cause` tag; the
+   person sees them as one pattern only as far as incidents group them (by family and hub).
 4. `[[request]]` from outside parties, with the console's way to answer one.
 5. The first scenario that runs on background rates at real values, with set pieces and planted
-   items at 5% or less (evaluation.md section 6).
+   items at 5% or less (evaluation.md section 6). **Built**: harbour-city-day (routine hazards
+   at real rates, a motor loss and a weak pack compressed and said so).
 
 ## 7. Open questions
 

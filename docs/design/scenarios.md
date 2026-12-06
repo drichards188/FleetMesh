@@ -383,3 +383,47 @@ against one over the Marina Green at the same gust).
    All three run in daylight.
 6. Whether the tide at `hub-pier` docks is realistic enough from tidewater's 15 m terrain;
    bay-region's 90 m terrain is coarse for harbour shoals.
+
+## 9. The fault scenarios, and an hour of drawn trouble (2026-12-05)
+
+Short scenarios, one fault type each, placed rather than drawn so that every run shows it
+(docs/design/disruptions.md section 3.1). Each is small (a few drones at Crissy Field, or two
+boats at the Pier 39 dock), runs five minutes, has no other traffic, and says in its own
+`scenario.toml` brief what happens, what the engine does on its own, what reaches the watch
+officer and the person and why, and what a good decision is. Each gives the parcel the fault puts
+at risk a commitment (sim/prices.toml), so its cost shows in net value and penalties. They are in
+the menu after the three above (`order` 11 to 22) and run headless with no code naming them:
+
+    .venv/bin/python -m eval.headless.run fault-link-loss --arm careful --officer fake
+    .venv/bin/python -m eval.headless.batch --config eval/headless/batches/faults.toml
+
+| scenario | the fault (placed) | the engine on its own | what reaches the person | reference |
+| --- | --- | --- | --- | --- |
+| fault-link-loss | 40 s: DRONE 1's radio drops out for 25 s | its own failsafe brings it home; the dispatcher ends its delivery | `lost_link` and `left_task`, notices the officer settles | the officer's |
+| fault-gnss-degraded | 40 s: DRONE 1's receiver degraded for 2 min | its EKF failsafe lands it; the navigation monitor proposes a landing | `nav_monitor` (the officer may not settle it) and the `land_now` | the person's |
+| fault-gnss-spoof | from 30 s: the boat under way spoofed, walked east at 2 m/s | rules 19: its own sensors contradict it; held in `HOLD` | `spoof_suspected` | the person's |
+| fault-motor-loss | 60 s: DRONE 1 loses a motor, parachute out | rules 21: its damage fact; no order moves it | `vehicle_down`, straight to the person | the person's |
+| fault-common-mode | 50 s and 170 s: DRONES 1 and 3 (one release) disarm in the air | rules 21, each down, its parcel lost with it | two `vehicle_down` items, one pattern (two down at a hub) | the person's: a stand-down |
+| fault-battery-gap | DRONE 1's pack holds 40% of its rating, gauge at 75% | its energy check passes on the gauge; it falls on its way home | `vehicle_down`, its gauge well above empty | the person's |
+| fault-failed-delivery | DRONE 1's drop point unusable on arrival | it waits 40 s, keeps the parcel, comes home | `drop_not_clear`, a notice the officer settles | the officer's |
+| fault-hub-outage | 45 s: Crissy Field's power out (45 min) | rules 21: the hub closed to orders, returns to Marina Green, its parcels wait | `hub_outage`, straight to the person | the person's |
+| fault-obstacle | a crane in the truth only, in the corridor west | DRONE 1 strikes it at about 70 s; rules 21, down; unless stopped, the next drone for the kerb strikes it at about 4 min | `vehicle_down`, then a second: one pattern (two down at a hub, rules 21) | the person's: stop the corridor |
+| fault-restriction | 30 s: a no-go circle published ahead of DRONE 1 | rules 21: in the area set at once; DRONE 1 held short; its delivery refused | `restriction_ahead`, straight to the person | the person's: send it round |
+| fault-fog | 40 s: marine stratus, 1,100 m over the hub for 3.5 min | each departure held (`WX_VISIBILITY_MARGINAL`) | the held departures, and the hub's pattern (a ground stop play) | reject the departures |
+| fault-tower-outage | 60 s: an area power cut, every link within 1.5 km for 90 s | each failsafe brings its drone home | a `lost_link` for each drone, notices | the officer's |
+
+**harbour-city-day** is harbour-city's hour (its fleet, places, demand and areas, read from
+`../harbour-city/`) with nothing scripted: its `events.toml` draws link losses (8.5% of flights),
+GNSS degraded (1.7%) and failed first attempts (5%) at their real rates, and a motor loss (100
+times its real rate) and a pack weaker than its gauge (50 times an assumed rate) compressed, each
+stated in the file and in every report. Each seed is a different day; the batch runs seeds 11, 12
+and 13.
+
+Each run's shortfall is charged to its fault (eval/measure/causes.toml, a cause for each type, read
+from the injection's own record; METRICS.md 2.9), and run.json names the disruption's type, so
+`python -m eval.measure expert <batch>` gives each scenario a section of its own.
+
+What the short ones do not show: a derived alert (a lost link, a left task, the navigation
+monitor's) is in the log only through its routing, so a run with no officer cannot score it
+(METRICS.md); the fog's pattern ends in a ground stop whose lift is written for gusts; a fault's
+cost falls after the run where the run is shorter than the trip (the boat's booked window).

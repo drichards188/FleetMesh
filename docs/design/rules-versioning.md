@@ -166,6 +166,12 @@ Rules 20 adds no field, as rules 6 did not: the watch officer may turn down an o
 code `[officer.handle.turn_down]` lists with our own spacing beside it (`TURN_DOWN_SPACING_SINCE`,
 docs/design/watch-officer.md section 9), and replay checks each turn-down under the log's rules, so
 such a turn-down in a log that claims rules 19 is found as one outside the policy.
+Rules 21 marks a vehicle's damage fact in a decision's inputs
+(`check.result.inputs.vehicles.damage`: a vehicle that came down, docs/design/disruptions.md
+section 3.1: `FAULT_RESPONSE_SINCE`), flagged in a log that claims rules 20 or older; a run under
+older rules drops the fact before the decision is logged. Its other behaviour (a hub that reports
+itself out closed in the places the checks read, a restriction published during a run in the area
+set) changes only inputs that are logged by value, so it needs no marker of its own.
 Replay
 flags a log whose version is older than a
 marker it contains (an event that
