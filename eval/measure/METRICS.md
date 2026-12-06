@@ -30,6 +30,9 @@ definition:
   decided, an acknowledgement only where the card offered nothing else, a decision to leave it with
   its reason. `recall` is answered in time (the headline); `recall_seen` (measure-13's `recall`)
   is beside it. The careless script's decision-alert recall there is 0 of 5, seen 5 of 5.
+- **One list of decision alerts** (section 3.9): the person's cards in Needs you read the decision
+  alerts from important.toml, as the calls do; flood.py's own list lacked `parcel_at_risk` (high)
+  and `play_expired` (medium), so where commitments went wrong the cards were undercounted.
 
 `measure-14` (2026-12-07) reads what decision rules 30 records, and changes the meanings below:
 
@@ -988,7 +991,9 @@ would not.
   incident is a **pattern card** that folds the person's items of it; every held order and alert not
   folded is a **single** card (an alert folded into a swarm counts as the swarm's and is not counted
   here). A card is in **Needs you** when it asks the person to decide now: a held order; a decision
-  alert (`return_failed` at medium or above, `may_be_running`, `silent_long` and `spoof_suspected` at high); a pattern
+  alert, read from important.toml's `[class.decision_alert] alerts` at its severity or above (from
+  measure-15: flood.py held its own list, which lacked `parcel_at_risk` and `play_expired`, so the
+  cards and the calls of section 3.10 disagreed); a pattern
   card with one of those among its items, or with none of the person's items and a play the officer
   recommends. Anything else is **For information**. A card **reaches** a place when it appears there
   (or moves there) at a line.
@@ -1051,9 +1056,9 @@ a courier could still bring in time) it is throughput, priced in section 2.9, an
 can help, so both are notices. `play_expired` (medium, its only severity) says a protective play (a
 ground stop, a closure, a stand-down) ran out with no one lifting it: whether what it guarded
 against still stands is the person's call, and silence decides it the unguarded way. A
-`parcel_at_risk` also warns of its parcel's harm (`[harm.warnings] parcel`). Neither kind is in the
-console's Needs you list yet (web/src/inboxOrder.ts), so section 3.9's cards do not count them as
-decisions; the bridge marks a parcel at risk a courier can save as a decision.
+`parcel_at_risk` also warns of its parcel's harm (`[harm.warnings] parcel`). The console's Needs
+you list (web/src/inboxOrder.ts) names both, and from measure-15 section 3.9's cards read this
+table too, so a card in Needs you and a decision-alert call are the same set.
 
 **Items in every arm.** From measure-12 the alerts are the bridge's `alert` records (raised and
 cleared, written in every arm), so the person alone and the person with an officer have the same

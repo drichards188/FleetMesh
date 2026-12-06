@@ -24,14 +24,26 @@ from typing import Any
 from .model import Item, Model, alert_items
 from .stats import summary
 
-# web/src/inboxOrder.ts DECISION_ALERTS: the alerts that ask the person to decide now, at this
-# severity or above; every other alert is a notice (For information)
-DECISION_ALERTS = {"return_failed": "medium", "may_be_running": "high", "silent_long": "high",
-                   "spoof_suspected": "high",
-                   # decision rules 25 (incidents.md section 7) and 26 (a pack whose voltage
-                   # disagrees with its gauge): the bridge's DECISION_KINDS, the console's too
-                   "vehicle_down": "high", "hub_outage": "high", "restriction_ahead": "high",
-                   "landed_away": "high", "hub_weather": "high", "pack_suspect": "high"}
+IMPORTANT_PATH = Path(__file__).with_name("important.toml")
+SEVERITY_RANK = {"info": -1, "low": 0, "medium": 1, "high": 2, "critical": 3}
+
+
+def _decision_alerts(path: Path = IMPORTANT_PATH) -> dict[str, str]:
+    """The alerts that ask the person to decide now, each at the severity from which it does
+    (important.toml `[class.decision_alert] alerts`; web/src/inboxOrder.ts DECISION_ALERTS names the
+    same): read from the table, never held here, so the cards of section 3.9 and the calls of section
+    3.10 cannot drift apart (measure-15: a list kept here lacked parcel_at_risk and play_expired)."""
+    try:
+        t = tomllib.loads(path.read_text())
+    except (OSError, tomllib.TOMLDecodeError):
+        return {}
+    got = (((t.get("class") or {}).get("decision_alert") or {}).get("alerts")) or {}
+    return {str(k): str(v) for k, v in got.items()}
+
+
+# the alerts that ask the person to decide now, at this severity or above; every other alert is a
+# notice (For information)
+DECISION_ALERTS = _decision_alerts()
 WINDOW_S = 300.0   # the peak's window
 TAIL_S = 1800.0    # how long after an item a vehicle's harm is tied to it, without a parcel (impact.py)
 TIER_1_2 = ("contact_proxy", "vehicle_lost", "vehicle_down_repaired", "vehicle_down_over_people", "landed_away_over_people",
@@ -42,8 +54,9 @@ TIER_3 = ("separation_below_minimum", "reserve_breached", "landed_away_from_hub"
 
 
 def decision_alert(kind: Any, severity: Any) -> bool:
+    """Whether an alert of this kind and severity asks the person to decide now (important.toml)."""
     at = DECISION_ALERTS.get(str(kind))
-    return at is not None and (severity == "high" or (severity == "medium" and at == "medium"))
+    return at is not None and SEVERITY_RANK.get(str(severity), -2) >= SEVERITY_RANK.get(at, 2)
 
 
 def _per(n: float | None, hours: float, d: int = 3) -> float | None:
@@ -292,11 +305,10 @@ TURN_DOWN_SPACING_SINCE = 23
 WAITED_OUT = ("SEP_TRAFFIC_CONFLICT", "SEP_TRAFFIC_NONCOOP", "SEP_TRAFFIC_UNKNOWN", "SEP_SHIP_CPA", "SEP_SHIP_AHEAD",
               "SEP_PICTURE_DEGRADED")
 PATTERN_LIMITS_SINCE = 27
-# measure-12: what an important call is, frozen in the measures (never read from the run's policy)
-IMPORTANT_PATH = Path(__file__).with_name("important.toml")
+# measure-12: what an important call is, frozen in the measures (never read from the run's policy),
+# in IMPORTANT_PATH (above)
 CALL_CLASSES = ("decision_alert", "safety_order", "stop_or_override")
 NOT_CALL_CLASSES = ("default_answers", "other_held", "notice")
-SEVERITY_RANK = {"low": 0, "medium": 1, "high": 2, "critical": 3}
 
 
 def turn_down_codes(held: list[str], listed: list[str], rules_version: int | None) -> bool:

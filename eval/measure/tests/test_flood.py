@@ -38,6 +38,9 @@ def test_cards_by_the_consoles_rules():
     assert c["alert:a"][:2] == ("single", "info") and c["alert:b"][:2] == ("single", "needs")
     assert "alert:c" not in c, "folded into a swarm"
     assert decision_alert("silent_long", "high") and not decision_alert("silent_long", "medium")
+    # measure-15: read from important.toml, so the cards and the calls agree (rules 28's two kinds)
+    assert decision_alert("parcel_at_risk", "high") and not decision_alert("parcel_at_risk", "medium")
+    assert decision_alert("play_expired", "medium") and not decision_alert("play_expired", "info")
 
 
 def officer_run(tmp_path, with_inbox=True):
