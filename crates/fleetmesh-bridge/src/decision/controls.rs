@@ -1389,8 +1389,12 @@ impl Decision {
         let Some(a) = alerts.iter().find(|a| a.id == id) else {
             return Err(DecisionError::new(404, format!("no alert {id} now")));
         };
-        let detail = json!({ "alert": id, "kind": a.kind, "uid": a.uid, "note": note }).to_string();
-        self.record_action(by, "alert.ack", &detail)?;
+        let mut detail = json!({ "alert": id, "kind": a.kind, "uid": a.uid, "note": note });
+        // rules 31: what the card offered when it was acknowledged (for the measure)
+        if self.rules.wait_controls() {
+            detail["controls"] = json!(self.offered_ids(a));
+        }
+        self.record_action(by, "alert.ack", &detail.to_string())?;
         self.rt().controls.acked.insert(id.to_string(), (by.operator().to_string(), self.clock.now().0));
         self.publish();
         Ok(json!({ "alert": id, "acked": true }))
@@ -1487,6 +1491,16 @@ impl Decision {
     }
 
     // ---- what each alert offers ------------------------------------------------------------
+
+    /// Rules 31: the ids of the controls an alert's card offers now, `ack` among them where it may
+    /// be acknowledged.
+    fn offered_ids(&self, a: &super::alerts::Alert) -> Vec<String> {
+        let mut ids: Vec<String> = self.controls_for(a).iter().filter_map(|c| c["id"].as_str().map(str::to_string)).collect();
+        if self.is_decision(a) && !ids.iter().any(|i| i == "ack") {
+            ids.push("ack".into());
+        }
+        ids
+    }
 
     /// The controls that fit an alert: each a label in plain words, why, and the request that
     /// takes it (`method`, `path`, `body`).
@@ -1941,13 +1955,13 @@ impl Decision {
         for a in raised {
             let uid = (a.uid != 0).then(|| duid(a.uid));
             let detail = format!("alert {} raised: {}", a.kind, a.issue.as_ref().map_or(a.detail.as_str(), |i| i.problem.as_str()));
-            self.log_delivery(
-                "alert",
-                uid.as_ref(),
-                None,
-                &detail,
-                json!({ "phase": "raised", "id": a.id, "kind": a.kind, "severity": a.severity, "callsign": a.callsign, "t_s": el, "decision": self.is_decision(&a), "issue": a.issue }),
-            );
+            let mut data = json!({ "phase": "raised", "id": a.id, "kind": a.kind, "severity": a.severity, "callsign": a.callsign, "t_s": el, "decision": self.is_decision(&a), "issue": a.issue });
+            // rules 31: what its card offers as it is raised, for the measure's answers (an
+            // acknowledgement is an answer only where the card offered nothing else)
+            if self.rules.wait_controls() {
+                data["controls"] = json!(self.offered_ids(&a));
+            }
+            self.log_delivery("alert", uid.as_ref(), None, &detail, data);
         }
         for (id, kind) in cleared {
             // rules 28: why, as what withdrew it said, else as its kind says

@@ -569,7 +569,15 @@ impl super::Decision {
                 parcel.as_deref(),
                 &format!("{name} came down {place}: {}{}", d.how.unwrap_or(""), cause.map_or(String::new(), |c| format!(" (cause: {c})"))),
                 if r28 {
-                    json!({ "how": d.how, "cause": cause, "at": d.at.map(|(lat, lon)| [lon, lat]), "parcel": parcel, "over_people": near_people.is_some(), "near_people": near_people })
+                    let mut rec = json!({ "how": d.how, "cause": cause, "at": d.at.map(|(lat, lon)| [lon, lat]), "parcel": parcel, "over_people": near_people.is_some(), "near_people": near_people });
+                    // rules 31: whether it came down away from every hub (outside a hub's radius and
+                    // the measures' margin), as the bridge places it, for the measure
+                    if self.rules.wait_controls()
+                        && let Some((h, m)) = at.and_then(|(_, _, p)| self.places.nearest_hub(p))
+                    {
+                        rec["off_hub"] = json!(m > h.radius_m + super::controls::AT_HUB_MARGIN_M);
+                    }
+                    rec
                 } else {
                     json!({ "how": d.how, "at": d.at.map(|(lat, lon)| [lon, lat]), "parcel": parcel, "over_people": near_people.as_ref().map(|_| true), "near_people": near_people })
                 },
