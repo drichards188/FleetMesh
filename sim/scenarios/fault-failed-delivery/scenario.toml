@@ -1,0 +1,32 @@
+name = "fault-failed-delivery"
+title = "Fault: a failed delivery attempt"
+tidewater = "golden-gate-weather"
+at = "2026-06-14T17:00:00Z"
+rate = 1
+duration_s = 300
+seed = 41
+fleet = "fleet.toml"
+dispatch = "dispatch.toml"
+events = "events.toml"
+areas = "areas"
+reference = "reference.toml"
+policy = "sim/policy.toml"
+# the main menu (eval/launcher.py): where it is listed, and what it says. One fault, placed (not drawn),
+# so the demonstration always shows it; no other traffic, so the fault is alone
+order = 17
+brief = """
+Six drones at the Crissy Field hub, three out on deliveries at the start. The first drone's drop point is not usable when it gets there: something is on the pad and nobody is there to clear it (3 to 8% of parcels fail their first attempt, vendor data, definitions differ; the drawn version strikes per delivery at a stated rate). What happens: over the zone the drone's look finds it not clear; it waits 40 s (this scenario's automation; two minutes by default) and looks again. What the engine does on its own: nothing is let go over a zone that does not look clear; after the wait the drone keeps the parcel and comes home, and automation offers the parcel again after the retry interval. What reaches the watch officer: a drop_not_clear notice, which the policy lets it settle. What reaches the person: nothing with the officer on watch; without one, the notice. A good decision is none at once; if the second attempt fails too, contact the customer or choose another approved spot. At stake: its parcel is a connection (a sailing at 4 min: void past the cut-off and $15 to rebook), so the fault's cost shows in the run's net value and penalties.
+"""
+
+[summary]
+headline = "A drop point is blocked on arrival: the drone keeps its parcel, comes home, and tries again later"
+bullets = [
+  "about 2 min: DRONE 1 reaches dz-wind-02 and finds it not usable",
+  "it waits 40 s over it, keeps the parcel and comes home",
+  "drop_not_clear: a notice the officer settles",
+]
+
+# the place's baked grids (eval/headless/bake_world.py), from the repository root
+[terrain]
+land_water = "sim/terrain/golden-gate.water.grid.gz"
+surface = "sim/terrain/golden-gate.grid.gz"

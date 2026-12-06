@@ -1,0 +1,54 @@
+# fault-gnss-spoof: A boat's position is walked off by a spoofer while its fix looks healthy; its own sensors catch it. Illustrative only.
+
+[dispatch]
+tick_s = 10
+max_range_frac = 0.7
+hold_reassign_s = 120
+max_proposals_per_min = 60
+
+# every zone looks clear unless the fault says otherwise
+[observations.busy]
+doorstep = 0.0
+kerb = 0.0
+locker = 0.0
+pad = 0.0
+dock = 0.0
+
+[[parcel]]
+id = "p-sausalito"
+from = "hub-pier-dock"
+to = "dz-sausalito-dock"
+mass_kg = 6.0
+ready_s = 0
+due_s = 1800
+service = "booked_window"
+
+[[hub]]
+id = "hub-pier-dock"
+name = "Pier 39 boat dock"
+lon = -122.408
+lat = 37.8102
+radius_m = 60
+pads = 4
+packs = 4
+
+[[dropzone]]
+id = "dz-sausalito-dock"
+kind = "dock"
+approval = "survey"
+lon = -122.4776
+lat = 37.8562
+radius_m = 6
+surface = "water"
+dock_level_m = 2.4
+
+[[dropzone]]
+id = "dz-angel-dock"
+kind = "dock"
+approval = "survey"
+lon = -122.4185
+lat = 37.865
+radius_m = 6
+surface = "water"
+dock_level_m = 1.6
+

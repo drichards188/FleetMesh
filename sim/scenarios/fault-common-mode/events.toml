@@ -1,0 +1,19 @@
+# fault-common-mode: the fault (docs/design/disruptions.md section 3). The [weather] table is the bridge's; the
+# [[fault]] and [[obstacle]] tables are read by the stand-ins (a vehicle's effect) or the bridge (the
+# world's), [[event]] by the link emulator and the stand-ins' GNSS.
+
+[weather]
+wind_east_mps = 3.0
+wind_north_mps = 0.5
+visibility_m = 12000
+archive = "tidewater/data/cache/golden-gate-2026-06/weather.json"
+
+[[fault]]
+id = "land-detector"
+type = "common_mode"
+cause = "release-4.2.1"
+uids = [1, 3]
+at_s = 50
+spacing_s = 120
+effect = { vehicle = "false_landing" }
+

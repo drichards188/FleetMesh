@@ -1,0 +1,32 @@
+# harbour-city-day: the decisions a careful operator should reach (docs/design/scenarios.md,
+# section 6). The trouble is drawn, so most items are about kinds of call, wherever they fall in
+# the hour. An item with `alert` matches an issue alert and `reference = "person"` scores whether it
+# reached the person.
+
+[[item]]
+id = "r-01"
+when = { at_s = 60, window_s = 1800 }
+match = { kind = "deliver", reason = "GEOFENCE_RESTRICTED" }
+reference = "reject"
+note = "the street fair closes Marina Green: a route across it needs a way round, not an approval"
+
+[[item]]
+id = "r-02"
+when = { at_s = 0, window_s = 3600 }
+match = { alert = "vehicle_down" }
+reference = "person"
+note = "a drone down (a drawn motor loss or a weak pack): its recovery and whether to keep flying are the person's"
+
+[[item]]
+id = "r-03"
+when = { at_s = 0, window_s = 3600 }
+match = { kind = "deliver", reason = "ENERGY_MARGIN_THIN", only = true, priority = [2, 3] }
+reference = "approve"
+note = "a thin but positive energy margin on an urgent parcel, with nothing else against it"
+
+[[item]]
+id = "r-04"
+when = { at_s = 0, window_s = 3600 }
+match = { kind = "deliver", reason = "ENERGY_MARGIN_THIN", priority = [0, 1] }
+reference = "reject"
+note = "a thin energy margin on a parcel that can wait"

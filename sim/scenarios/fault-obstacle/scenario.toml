@@ -1,0 +1,32 @@
+name = "fault-obstacle"
+title = "Fault: a crane raised after the survey"
+tidewater = "golden-gate-weather"
+at = "2026-06-14T17:00:00Z"
+rate = 1
+duration_s = 300
+seed = 41
+fleet = "fleet.toml"
+dispatch = "dispatch.toml"
+events = "events.toml"
+areas = "areas"
+reference = "reference.toml"
+policy = "sim/policy.toml"
+# the main menu (eval/launcher.py): where it is listed, and what it says. One fault, placed (not drawn),
+# so the demonstration always shows it; no other traffic, so the fault is alone
+order = 19
+brief = """
+Six drones at the Crissy Field hub. A crane was raised this morning in the corridor to the western kerbs, after the obstacle survey, so the bridge's picture does not have it (the Tolleson case, NTSB preliminary 2025: scan clear at 06:58, crane up by 08:00, a drone struck it at 09:49 and a second struck the stopped crane, nothing having passed the first strike to the second aircraft). What happens: the first drone, out on a delivery at the start, flies into it at about 1 min; its crash check disarms it and it falls. At 2 min a second parcel for the same kerb is loaded on another drone at the hub, whose route crosses the same corridor. What the engine does on its own (rules 21): the struck drone's crash is its damage fact; no order moves it. The crane stays invisible to every check. What reaches the watch officer: nothing to settle: vehicle_down goes straight to the person. What reaches the person: vehicle_down, saying where it came down and how. A good decision: treat an unexplained crash in a corridor as a hazard in the corridor: stop flights through it (a ground stop of the hub, today's nearest lever) until someone has looked, and tell the rest of the fleet. With no decision the second drone flies the same line about four minutes in and strikes it too. At stake: the struck drone's medical parcel ($50 and a harm) is lost with it; the second parcel is a connection due at 4.5 min ($15), so stopping the corridor has a price too.
+"""
+
+[summary]
+headline = "A drone strikes a crane the survey missed; the next one is already loaded for the same corridor"
+bullets = [
+  "about 1 min: DRONE 1 strikes the crane and falls",
+  "2 min: a second parcel for the same kerb is loaded",
+  "the call: stop the corridor before the second goes, or it strikes too",
+]
+
+# the place's baked grids (eval/headless/bake_world.py), from the repository root
+[terrain]
+land_water = "sim/terrain/golden-gate.water.grid.gz"
+surface = "sim/terrain/golden-gate.grid.gz"

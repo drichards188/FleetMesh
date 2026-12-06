@@ -1,0 +1,77 @@
+{
+ "type": "FeatureCollection",
+ "name": "fault scenarios",
+ "description": "The operating area of the short fault scenarios (docs/design/disruptions.md): the Golden Gate's, as harbour-city's.",
+ "features": [
+  {
+   "type": "Feature",
+   "properties": {
+    "id": "gg-ops",
+    "name": "Golden Gate operating area",
+    "kind": "approved"
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       -122.53,
+       37.77
+      ],
+      [
+       -122.39,
+       37.77
+      ],
+      [
+       -122.39,
+       37.88
+      ],
+      [
+       -122.53,
+       37.88
+      ],
+      [
+       -122.53,
+       37.77
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "id": "alcatraz",
+    "name": "Alcatraz Island",
+    "kind": "no_go"
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       -122.4255,
+       37.8245
+      ],
+      [
+       -122.4195,
+       37.8245
+      ],
+      [
+       -122.4195,
+       37.829
+      ],
+      [
+       -122.4255,
+       37.829
+      ],
+      [
+       -122.4255,
+       37.8245
+      ]
+     ]
+    ]
+   }
+  }
+ ]
+}

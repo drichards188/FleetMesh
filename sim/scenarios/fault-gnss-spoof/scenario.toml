@@ -1,0 +1,32 @@
+name = "fault-gnss-spoof"
+title = "Fault: a boat's GNSS spoofed"
+tidewater = "golden-gate-weather"
+at = "2026-06-14T17:00:00Z"
+rate = 1
+duration_s = 300
+seed = 41
+fleet = "fleet.toml"
+dispatch = "dispatch.toml"
+events = "events.toml"
+areas = "areas"
+reference = "reference.toml"
+policy = "sim/policy.toml"
+# the main menu (eval/launcher.py): where it is listed, and what it says. One fault, placed (not drawn),
+# so the demonstration always shows it; no other traffic, so the fault is alone
+order = 13
+brief = """
+Two delivery boats at the Pier 39 dock; one takes a parcel to the Sausalito ferry landing. Once it is under way (from 30 s) its receiver is captured by a spoofer that walks its reported position east at 2 m/s while every fix flag stays good (GNSS interference and spoofing reports have risen sharply since 2021: GAO-26-108439). What happens: the boat steers by the false position, off its true track. What the engine does on its own (rules 19): the bridge dead reckons the boat from its own compass, speed log and the modelled current, and reads its echo sounder against the chart; when the reported track leaves the dead reckoning the navigation rule makes its position untrusted, the monitor stops it in HOLD and raises spoof_suspected. What reaches the watch officer: the alert, which it may only pass on (the vehicle believes its position). What reaches the person: spoof_suspected, with the evidence. A good decision: no further orders to it; confirm where it is by other means (its camera, a crew, the harbour radar) and have it recovered or brought in by hand. At stake: the parcel is booked for a window ending at 30 min ($5 and its price refunded when missed); the run ends before the window does, so its cost falls after the run (a boat leg is slower than five minutes).
+"""
+
+[summary]
+headline = "A boat's position is walked off by a spoofer while its fix looks healthy; its own sensors catch it"
+bullets = [
+  "about 30 s: BOAT 1 casts off for Sausalito",
+  "it is spoofed: its reported position walks east at 2 m/s",
+  "about 30 to 60 s later: dead reckoning and the sounder disagree; the monitor holds it and the person is told",
+]
+
+# the place's baked grids (eval/headless/bake_world.py), from the repository root
+[terrain]
+land_water = "sim/terrain/golden-gate.water.grid.gz"
+surface = "sim/terrain/golden-gate.grid.gz"

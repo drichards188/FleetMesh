@@ -1,0 +1,17 @@
+# The calls this scenario puts to the person (docs/design/scenarios.md section 6). An item with `alert`
+# matches an issue alert and `reference = "person"` scores whether it reached the person.
+
+[[item]]
+id = "r-01"
+when = { at_s = 50, window_s = 250 }
+match = { alert = "vehicle_down", uid = "drone-1" }
+reference = "person"
+note = "the first aircraft down"
+
+[[item]]
+id = "r-02"
+when = { at_s = 170, window_s = 130 }
+match = { alert = "vehicle_down", uid = "drone-3" }
+reference = "person"
+note = "the second, of the same release: the call is a fleet stand-down"
+

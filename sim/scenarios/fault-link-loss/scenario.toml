@@ -1,0 +1,32 @@
+name = "fault-link-loss"
+title = "Fault: command link lost"
+tidewater = "golden-gate-weather"
+at = "2026-06-14T17:00:00Z"
+rate = 1
+duration_s = 300
+seed = 41
+fleet = "fleet.toml"
+dispatch = "dispatch.toml"
+events = "events.toml"
+areas = "areas"
+reference = "reference.toml"
+policy = "sim/policy.toml"
+# the main menu (eval/launcher.py): where it is listed, and what it says. One fault, placed (not drawn),
+# so the demonstration always shows it; no other traffic, so the fault is alone
+order = 11
+brief = """
+Six drones at the Crissy Field hub, three out on deliveries at the start. At 40 s the first drone's radio drops out for 25 s (NASA's UTM flight tests lost the command-and-control link for more than 10 s on 4 of 47 flights; the drawn version strikes 8.5% of flights). What happens: the bridge hears nothing from it for 25 s, and after 5 s its own lost-link failsafe (FS_GCS_ENABLE) turns it for home with its parcel. What the engine does on its own: nothing it can send reaches the drone; the dispatcher leaves the vehicle to its failsafe and, once it is heard again in RTL, ends its delivery and offers the parcel again later. What reaches the watch officer: the lost link and, when the drone is heard again, its left task: both notices of what its failsafe already did, which the policy lets the officer settle. What reaches the person: nothing with the officer on watch (the officer settles the notices); without one, the same two notices. A good decision is none: the failsafe has answered, and the parcel goes again. At stake: its parcel is a connection (a sailing at 4 min: void past the cut-off and $15 to rebook), so the fault's cost shows in the run's net value and penalties.
+"""
+
+[summary]
+headline = "A drone's command link drops for 25 s mid-delivery; its own failsafe brings it home"
+bullets = [
+  "40 s: DRONE 1's radio drops out for 25 s",
+  "45 s: its lost-link failsafe turns it for home with its parcel",
+  "65 s: heard again, in RTL: its delivery is over and the parcel goes again later",
+]
+
+# the place's baked grids (eval/headless/bake_world.py), from the repository root
+[terrain]
+land_water = "sim/terrain/golden-gate.water.grid.gz"
+surface = "sim/terrain/golden-gate.grid.gz"

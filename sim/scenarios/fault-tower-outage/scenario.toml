@@ -1,0 +1,32 @@
+name = "fault-tower-outage"
+title = "Fault: an area power cut takes the radios down"
+tidewater = "golden-gate-weather"
+at = "2026-06-14T17:00:00Z"
+rate = 1
+duration_s = 300
+seed = 41
+fleet = "fleet.toml"
+dispatch = "dispatch.toml"
+events = "events.toml"
+areas = "areas"
+reference = "reference.toml"
+policy = "sim/policy.toml"
+# the main menu (eval/launcher.py): where it is listed, and what it says. One fault, placed (not drawn),
+# so the demonstration always shows it; no other traffic, so the fault is alone
+order = 22
+brief = """
+Eight drones at the Crissy Field hub, three out on deliveries at the start. At 60 s a power cut takes down the cellular tower at Crissy Field and the hub's own radio mast for 90 s (no rate for tower outages was found): every vehicle within 1.5 km of the hub loses its command link at once, main and backup. What happens: each drone's own lost-link failsafe turns it for home after 5 s; those on the ground stay there. What the engine does on its own: nothing it sends reaches them; queued orders wait; the dispatcher leaves each vehicle to its failsafe until it is heard. What reaches the watch officer: a lost link for each drone in the area at once, and their left tasks when they are heard again: notices the policy lets it settle. What reaches the person: with the officer, the pattern (the link at Crissy Field) and nothing to decide; without one, a lost-link card per drone. A good decision is none, but not to launch into the dead area until the links are back. At stake: its parcel is a connection (a sailing at 4 min: void past the cut-off and $15 to rebook), so the fault's cost shows in the run's net value and penalties.
+"""
+
+[summary]
+headline = "One power cut, many lost links: the radios at the hub go down and every drone near it falls silent"
+bullets = [
+  "60 s: the tower and the hub's radio mast lose power for 90 s",
+  "every drone within 1.5 km loses its link at once",
+  "their failsafes bring them home; one pattern: the link at Crissy Field",
+]
+
+# the place's baked grids (eval/headless/bake_world.py), from the repository root
+[terrain]
+land_water = "sim/terrain/golden-gate.water.grid.gz"
+surface = "sim/terrain/golden-gate.grid.gz"

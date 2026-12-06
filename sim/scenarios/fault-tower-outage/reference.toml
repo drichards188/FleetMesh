@@ -1,0 +1,10 @@
+# The calls this scenario puts to the person (docs/design/scenarios.md section 6). An item with `alert`
+# matches an issue alert and `reference = "person"` scores whether it reached the person.
+
+[[item]]
+id = "r-01"
+when = { at_s = 60, window_s = 120 }
+match = { alert = "lost_link" }
+reference = "officer"
+note = "lost links their failsafes answer: notices, one pattern"
+

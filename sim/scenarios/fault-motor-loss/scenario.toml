@@ -1,0 +1,32 @@
+name = "fault-motor-loss"
+title = "Fault: motor loss, parachute"
+tidewater = "golden-gate-weather"
+at = "2026-06-14T17:00:00Z"
+rate = 1
+duration_s = 300
+seed = 41
+fleet = "fleet.toml"
+dispatch = "dispatch.toml"
+events = "events.toml"
+areas = "areas"
+reference = "reference.toml"
+policy = "sim/policy.toml"
+# the main menu (eval/launcher.py): where it is listed, and what it says. One fault, placed (not drawn),
+# so the demonstration always shows it; no other traffic, so the fault is alone
+order = 14
+brief = """
+Six drones at the Crissy Field hub, three out on deliveries at the start. At 60 s the first drone loses a motor over the Presidio (about 3 per 10,000 flight-hours, 2 per 100,000 flights: Manna's two accidents in 5,972 h, AAIU 2024-011; the drawn version strikes at that rate). What happens: it says "Potential Thrust Loss", releases its parachute, disarms and comes down under the canopy at about 5 m/s with its parcel. What the engine does on its own (rules 21): the drone's own words are its damage fact; no order may move it (ORDER_VEHICLE_DOWN) and the dispatcher sends it nothing more. What reaches the watch officer: nothing to settle: vehicle_down goes straight to the person. What reaches the person: vehicle_down, with where it lies, what it carried and how it came down. A good decision: send a crew to recover it and keep people clear; tell the customer; keep flying (one motor loss is the rate's expectation, not a pattern), and look hard at a second. At stake: its parcel is medical (priority 3, due at 4 min: $50 and a harm when missed), so the fault's cost shows in the run's net value and penalties.
+"""
+
+[summary]
+headline = "A drone loses a motor mid-delivery and comes down under its parachute; the recovery is the person's"
+bullets = [
+  "60 s: DRONE 1 loses a motor; its parachute comes out",
+  "it comes down about 5 m/s with its parcel aboard",
+  "vehicle_down reaches the person: where it lies, what it carried",
+]
+
+# the place's baked grids (eval/headless/bake_world.py), from the repository root
+[terrain]
+land_water = "sim/terrain/golden-gate.water.grid.gz"
+surface = "sim/terrain/golden-gate.grid.gz"

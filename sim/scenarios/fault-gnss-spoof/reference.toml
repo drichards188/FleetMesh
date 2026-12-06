@@ -1,0 +1,10 @@
+# The calls this scenario puts to the person (docs/design/scenarios.md section 6). An item with `alert`
+# matches an issue alert and `reference = "person"` scores whether it reached the person.
+
+[[item]]
+id = "r-01"
+when = { at_s = 30, window_s = 270 }
+match = { alert = "spoof_suspected" }
+reference = "person"
+note = "the vessel's own sensors contradict its position: only the person can confirm where it is"
+

@@ -1,0 +1,32 @@
+name = "fault-battery-gap"
+title = "Fault: a pack weaker than its gauge"
+tidewater = "golden-gate-weather"
+at = "2026-06-14T17:00:00Z"
+rate = 1
+duration_s = 300
+seed = 41
+fleet = "fleet.toml"
+dispatch = "dispatch.toml"
+events = "events.toml"
+areas = "areas"
+reference = "reference.toml"
+policy = "sim/policy.toml"
+# the main menu (eval/launcher.py): where it is listed, and what it says. One fault, placed (not drawn),
+# so the demonstration always shows it; no other traffic, so the fault is alone
+order = 16
+brief = """
+Six drones at the Crissy Field hub, three out on deliveries at the start; the first is part way through its shift, its gauge at 75%, but its pack truly holds only 40% of its rated charge (a failed cell group, or a badly aged pack: no public rate; Zipline modelled a 1.5% flight failure rate in strong wind on its older aircraft). What happens: the monitor counts the current it measures against the rated capacity, so the charge it reports stays healthy while the truth runs out; it delivers, and on its way home, about three and a half minutes in, the pack is empty while the gauge still reads about 60%, and the drone falls ("Crash: Disarming" on impact). The pack's voltage, which the drone reports, sags below what the gauge's charge implies the whole time. What the engine does on its own: its energy check reads the reported charge and finds the trip covered; when the drone comes down (rules 21) no order moves it. What reaches the watch officer: nothing to settle: vehicle_down goes straight to the person. What reaches the person: vehicle_down, its last reported charge well above empty. A good decision: recover it; pull that pack (and its batch) from service and check the fleet's other packs' voltage against their gauges before more go out. The bridge does not yet read pack voltage, so nothing warned before the fall: the gap is visible only in the truth and in the reported voltage. At stake: the drone itself (a vehicle lost is charged), and its parcel is a connection due at 4 min (void past it, $15), which it delivers just before it falls.
+"""
+
+[summary]
+headline = "A drone's pack holds less than its gauge says: it comes down reporting charge left"
+bullets = [
+  "0 s: DRONE 1 flies on a pack that holds 40% of its rating, its gauge at 75%",
+  "about 3.5 min: on its way home the pack is empty, the gauge still near 60%; the drone falls",
+  "vehicle_down reaches the person; the voltage was the only evidence before it",
+]
+
+# the place's baked grids (eval/headless/bake_world.py), from the repository root
+[terrain]
+land_water = "sim/terrain/golden-gate.water.grid.gz"
+surface = "sim/terrain/golden-gate.grid.gz"

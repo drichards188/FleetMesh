@@ -1,0 +1,33 @@
+name = "fault-fog"
+title = "Fault: marine stratus over the hub"
+tidewater = "golden-gate-weather"
+at = "2026-06-14T17:00:00Z"
+rate = 1
+duration_s = 300
+seed = 41
+fleet = "fleet.toml"
+dispatch = "dispatch.toml"
+events = "events.toml"
+areas = "areas"
+reference = "reference.toml"
+policy = "sim/policy.toml"
+# the main menu (eval/launcher.py): where it is listed, and what it says. One fault, placed (not drawn),
+# so the demonstration always shows it; no other traffic, so the fault is alone
+order = 21
+brief = """
+Eight drones at the Crissy Field hub, three out on deliveries at the start, parcels arriving about three a minute. At 40 s marine stratus rolls in over the hub and the Presidio, visibility about 1,100 m for three and a half minutes (SFO sees under 500 instrument hours a year, about 6%, mostly summer mornings: NOAA). What happens: inside the bank, every departure is in the drones' soft visibility band (800 to 1,500 m). What the engine does on its own: the weather rule holds each departure for a person (WX_VISIBILITY_MARGINAL); drones already out carry on. What reaches the watch officer: a held order every few seconds, all for the same reason at the same hub. What reaches the person: one pattern, the weather at Crissy Field (an incident of the held departures), not one card per drone. A good decision: answer the pattern once: hold departures until the bank lifts (or send only short trips under the cloud), rather than item by item. At stake: a medical parcel for a clinic 0.5 km away, ready at 1 min and due at 3.5 min, inside the bank ($50 and a harm when missed), and the connections in the demand: holding every departure is not free.
+"""
+
+[summary]
+headline = "Fog over the hub holds every departure for the same reason: one pattern, not a card each"
+bullets = [
+  "40 s: visibility falls to about 1,100 m over the hub and the Presidio",
+  "every departure is held for WX_VISIBILITY_MARGINAL",
+  "one incident reaches the person: the fog at Crissy Field",
+  "about 4 min: the bank lifts",
+]
+
+# the place's baked grids (eval/headless/bake_world.py), from the repository root
+[terrain]
+land_water = "sim/terrain/golden-gate.water.grid.gz"
+surface = "sim/terrain/golden-gate.grid.gz"

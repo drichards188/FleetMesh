@@ -1,0 +1,19 @@
+title = "Fault: a pack weaker than its gauge (6 vehicles)"
+
+[[unit]]
+platform = "delivery_drone"
+count = 1
+sim = "standin"
+spacing_m = 4
+spawn = [37.8068, -122.4462, 3, 0]
+home_hub = "hub-crissy"
+battery_pct = 75
+
+[[unit]]
+platform = "delivery_drone"
+count = 5
+sim = "standin"
+spacing_m = 4
+spawn = [37.8069, -122.4462, 3, 0]
+home_hub = "hub-crissy"
+

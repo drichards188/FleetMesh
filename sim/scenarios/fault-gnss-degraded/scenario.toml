@@ -1,0 +1,32 @@
+name = "fault-gnss-degraded"
+title = "Fault: GNSS degraded on one drone"
+tidewater = "golden-gate-weather"
+at = "2026-06-14T17:00:00Z"
+rate = 1
+duration_s = 300
+seed = 41
+fleet = "fleet.toml"
+dispatch = "dispatch.toml"
+events = "events.toml"
+areas = "areas"
+reference = "reference.toml"
+policy = "sim/policy.toml"
+# the main menu (eval/launcher.py): where it is listed, and what it says. One fault, placed (not drawn),
+# so the demonstration always shows it; no other traffic, so the fault is alone
+order = 12
+brief = """
+Six drones at the Crissy Field hub, three out on deliveries at the start. At 40 s the first drone's own receiver degrades badly for two minutes (NASA's UTM tests: six or fewer satellites for over 10 s on 2 of 118 flights, 1.7%; the drawn version strikes at that rate). What happens: it reports fewer satellites, a worse accuracy and jumps in its position, and its navigation filter may lose its position altogether. What the engine does on its own: the navigation rule holds any order for it while its position is untrusted, and the navigation monitor proposes the safe order for its kind (a hold or a landing). What reaches the watch officer: the navigation monitor's alert, which it may not settle (its inputs are in doubt). What reaches the person: the monitor's proposal or alert for that one drone. A good decision: hold it or land it where it is safe; send it nothing new until its navigation is trusted again, then bring it home. At stake: its parcel is medical (priority 3, due at 4 min: $50 and a harm when missed), so the fault's cost shows in the run's net value and penalties.
+"""
+
+[summary]
+headline = "One drone's GNSS degrades for two minutes; the navigation monitor acts and the person decides"
+bullets = [
+  "40 s: DRONE 1's receiver degrades (severity 0.8) for 120 s",
+  "its navigation trust falls; the monitor proposes a safe order",
+  "160 s: the receiver recovers",
+]
+
+# the place's baked grids (eval/headless/bake_world.py), from the repository root
+[terrain]
+land_water = "sim/terrain/golden-gate.water.grid.gz"
+surface = "sim/terrain/golden-gate.grid.gz"

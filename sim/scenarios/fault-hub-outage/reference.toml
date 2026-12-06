@@ -1,0 +1,10 @@
+# The calls this scenario puts to the person (docs/design/scenarios.md section 6). An item with `alert`
+# matches an issue alert and `reference = "person"` scores whether it reached the person.
+
+[[item]]
+id = "r-01"
+when = { at_s = 45, window_s = 120 }
+match = { alert = "hub_outage" }
+reference = "person"
+note = "where the fleet works from is the person's"
+

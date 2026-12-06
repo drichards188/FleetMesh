@@ -1,0 +1,18 @@
+# fault-obstacle: the fault (docs/design/disruptions.md section 3). The [weather] table is the bridge's; the
+# [[fault]] and [[obstacle]] tables are read by the stand-ins (a vehicle's effect) or the bridge (the
+# world's), [[event]] by the link emulator and the stand-ins' GNSS.
+
+[weather]
+wind_east_mps = 3.0
+wind_north_mps = 0.5
+visibility_m = 12000
+archive = "tidewater/data/cache/golden-gate-2026-06/weather.json"
+
+[[obstacle]]
+id = "crane"
+lat = 37.808772
+lon = -122.461488
+radius_m = 40
+top_m = 120
+from_s = 0
+

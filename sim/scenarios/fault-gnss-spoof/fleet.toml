@@ -1,0 +1,11 @@
+title = "Fault: a boat's GNSS spoofed (2 vehicles)"
+
+[[unit]]
+platform = "delivery_boat"
+count = 2
+sim = "standin"
+spacing_m = 20
+spawn = [37.8106, -122.408, 0, 90]
+home_hub = "hub-pier-dock"
+moored = true
+

@@ -1,0 +1,18 @@
+title = "Fault: a hub loses power (7 vehicles)"
+
+[[unit]]
+platform = "delivery_drone"
+count = 4
+sim = "standin"
+spacing_m = 4
+spawn = [37.8068, -122.4462, 3, 0]
+home_hub = "hub-crissy"
+
+[[unit]]
+platform = "delivery_drone"
+count = 3
+sim = "standin"
+spacing_m = 4
+spawn = [37.8057, -122.4372, 3, 0]
+home_hub = "hub-marina"
+

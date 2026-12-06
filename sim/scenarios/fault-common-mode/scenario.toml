@@ -1,0 +1,32 @@
+name = "fault-common-mode"
+title = "Fault: one cause, two aircraft down"
+tidewater = "golden-gate-weather"
+at = "2026-06-14T17:00:00Z"
+rate = 1
+duration_s = 300
+seed = 41
+fleet = "fleet.toml"
+dispatch = "dispatch.toml"
+events = "events.toml"
+areas = "areas"
+reference = "reference.toml"
+policy = "sim/policy.toml"
+# the main menu (eval/launcher.py): where it is listed, and what it says. One fault, placed (not drawn),
+# so the demonstration always shows it; no other traffic, so the fault is alone
+order = 15
+brief = """
+Six drones at the Crissy Field hub, all on the same software release, three out on deliveries at the start. At 50 s the first drone's land detector trips in the air and it disarms and falls; at 170 s the third does the same (the Pendleton case, NTSB WPR25LA063: an MK30 "erroneously determined it had touched down" in the air, all six motors stopped, and a second aircraft did the same four minutes later; here two minutes apart to fit the demonstration). What happens: each says "Disarming motors" well up in the air and falls with no parachute (an autopilot that believes it has landed releases none). What the engine does on its own (rules 21): each disarm aloft is a damage fact; no order moves either, and the dispatcher sends them nothing more. What reaches the watch officer: nothing to settle: each vehicle_down goes straight to the person. What reaches the person: two vehicle_down items two minutes apart, both of the same platform and release. A good decision: after the second, a fleet stand-down of that platform and release (a ground stop of the hub, today's nearest lever) until the cause is known; recover both. At stake: the first carries a medical parcel ($50 and a harm when missed), the third a connection ($15), so the cost shows in the run's net value and penalties.
+"""
+
+[summary]
+headline = "Two drones of one software release fall minutes apart: one cause, and the person must see the pattern"
+bullets = [
+  "50 s: DRONE 1 disarms in the air and falls",
+  "170 s: DRONE 3 does the same",
+  "two vehicle_down items: the pattern is the platform and the release, not the hub",
+]
+
+# the place's baked grids (eval/headless/bake_world.py), from the repository root
+[terrain]
+land_water = "sim/terrain/golden-gate.water.grid.gz"
+surface = "sim/terrain/golden-gate.grid.gz"

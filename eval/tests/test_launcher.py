@@ -6,7 +6,10 @@ import pytest
 
 from eval import launcher as L
 
-NAMES = ["harbour-city", "wind-event", "coastal-boat"]
+NAMES = ["harbour-city", "wind-event", "coastal-boat", "harbour-city-day", "wind-event-stakes",
+         "fault-link-loss", "fault-gnss-degraded", "fault-gnss-spoof", "fault-motor-loss", "fault-common-mode",
+         "fault-battery-gap", "fault-failed-delivery", "fault-hub-outage", "fault-obstacle", "fault-restriction",
+         "fault-fog", "fault-tower-outage"]
 
 
 @pytest.fixture(scope="module")
