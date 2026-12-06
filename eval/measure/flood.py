@@ -283,6 +283,11 @@ def compute_flood(m: Model, run: dict[str, Any], snaps: list[dict[str, Any]] | N
 # for (crates/fleetmesh-decide officer.rs SPACING_CODES, rules.rs TURN_DOWN_SPACING_SINCE)
 SPACING_CODES = ("SEP_HUB_ZONE", "SEP_MARGINAL", "SEP_ROUTE_CONFLICT")
 TURN_DOWN_SPACING_SINCE = 23
+# other traffic and a stale picture, which from rules 27 may stand beside such a code too
+# (officer.rs WAITED_OUT, rules.rs PATTERN_LIMITS_SINCE)
+WAITED_OUT = ("SEP_TRAFFIC_CONFLICT", "SEP_TRAFFIC_NONCOOP", "SEP_TRAFFIC_UNKNOWN", "SEP_SHIP_CPA", "SEP_SHIP_AHEAD",
+              "SEP_PICTURE_DEGRADED")
+PATTERN_LIMITS_SINCE = 27
 # measure-12: what an important call is, frozen in the measures (never read from the run's policy)
 IMPORTANT_PATH = Path(__file__).with_name("important.toml")
 CALL_CLASSES = ("decision_alert", "safety_order", "stop_or_override")
@@ -294,8 +299,9 @@ def turn_down_codes(held: list[str], listed: list[str], rules_version: int | Non
     """Whether an order held for `held` may be turned down by its codes, as the bridge and replay
     judge it (crates/fleetmesh-decide officer.rs `TurnDown::allows_codes`) under the log's rules."""
     spacing = isinstance(rules_version, int) and rules_version >= TURN_DOWN_SPACING_SINCE
+    traffic = isinstance(rules_version, int) and rules_version >= PATTERN_LIMITS_SINCE
     return (any(c in listed for c in held)
-            and all(c in listed or (spacing and c in SPACING_CODES) for c in held))
+            and all(c in listed or (spacing and c in SPACING_CODES) or (traffic and c in WAITED_OUT) for c in held))
 
 
 def reserved(i: Item, m: Model, off: dict[str, Any]) -> str | None:
