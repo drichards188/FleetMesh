@@ -284,7 +284,7 @@ def name_of(point: str, option: str) -> str:
 
 def whatif(run_dir: Path, what: tuple[str, ...] = ("person", "officer"), max_points: int | None = None,
            jobs: int = 4, nulls: int = 8, delay_s: float = 5.0, min_usd: float = 1.0, keep: bool = False,
-           say=print) -> dict:
+           say=print, only: tuple[str, ...] = ()) -> dict:
     run_dir = run_dir.resolve()
     run = json.loads((run_dir / "run.json").read_text())
     if not run.get("ok"):
@@ -324,11 +324,12 @@ def whatif(run_dir: Path, what: tuple[str, ...] = ("person", "officer"), max_poi
     out["base"] = {"usd": base_out["usd"], "lines_usd": base_out["lines_usd"]}
 
     points: list[dict] = []
+    mine = [p for p in person_points(ref_dec) if not only or p["point"].startswith(only)]
     if "person" in what:
-        points += sample(person_points(ref_dec), max_points)
+        points += sample(mine, max_points)
     elif "advice" in what:
         # only where the officer took a stance on the item the person decided
-        points += sample([p for p in person_points(ref_dec) if p.get("advised")], max_points)
+        points += sample([p for p in mine if p.get("advised")], max_points)
     if "officer" in what:
         points += sample(officer_points(calls), max_points)
     points.sort(key=lambda p: p["t_s"])
@@ -547,6 +548,8 @@ def main(argv: list[str] | None = None) -> int:
                          "took a stance on), officer (what it settled itself); default person,officer")
     ap.add_argument("--max", type=int, default=None, dest="max_points",
                     help="at most this many of the person's points and of the officer's, spread over the run")
+    ap.add_argument("--only", default="", help="only the person's points on these kinds of item, by prefix: "
+                                               "alert,incident (the protective actions), intent (held orders)")
     ap.add_argument("--jobs", type=int, default=4, help="runs at once (default 4, at most 8)")
     ap.add_argument("--nulls", type=int, default=8, help="decisions run again as taken but later, for the noise floor")
     ap.add_argument("--delay-s", type=float, default=5.0, help="how much later (default 5 s)")
@@ -563,6 +566,7 @@ def main(argv: list[str] | None = None) -> int:
         for d in paths:
             w = whatif(d, what=tuple(x.strip() for x in a.what.split(",") if x.strip()), max_points=a.max_points,
                        jobs=min(8, a.jobs), nulls=a.nulls, delay_s=a.delay_s, min_usd=a.min_usd, keep=a.keep,
+                       only=tuple(x.strip() for x in a.only.split(",") if x.strip()),
                        say=lambda m: print(m, file=sys.stderr, flush=True))
             if w.get("error"):
                 (d.resolve() / OUT_NAME).write_text(json.dumps(w, indent=1) + "\n")
