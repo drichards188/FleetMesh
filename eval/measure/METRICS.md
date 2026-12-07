@@ -1534,6 +1534,61 @@ match was, `mixed` when they split, else `unanswered` or `open`; the match count
 `scored`) count reference items. An item the log never produced is a **missed scenario step**, not
 an error.
 
+### 5.1 Ground truth by what-if (`whatif.json`, eval/headless/whatif.py; 2026-12-07)
+
+The ledger above says what followed a decision and the reference scores the few items a scenario
+marks. Neither says whether a decision was right. The what-if does, for the run in hand: an
+episode is deterministic, so the same hour is run again with one decision changed and everything
+after it left to the same people and rules, and both futures are priced by the same bottom line
+(section 8.6, `risk.bottom_line.usd`). `python -m eval.headless.whatif <run dir>` writes
+`whatif.json` beside the run; it is not part of `measures.json` and no measure reads it.
+
+- **Decision points.** The table arms record each in decisions.jsonl under `whatif`: its `point`
+  (`<item>#<n>`, the n-th time the person decided the item), the `options` it had, the one `taken`,
+  the one the officer `advised` (None where it took no stance) and the instant. A held order:
+  `approve`, `reject`, `leave`. An alert: `leave`, `ack`, `control:<id>` for each control offered
+  (`later` is a look-again, how it was taken and never an alternative; the officer's advice is the
+  controls it recommended or tagged, else the control its line begins by naming, "Ground stop with
+  recall: ..."; advice that rules a control out or says to leave it, "no courier", is `nocontrol`, scored as the better of `leave` and
+  `ack`; a line that names no control and rules none out is no stance). A pattern answered with a play:
+  `none`, `recommended`, `own`. A verdict of the officer that kept an item from the person
+  (`handled`, `turned_down`; model_calls.jsonl, each call's `point`): the alternative is
+  `escalated`, the item passed on and decided by the person.
+- **A fork** is the run's own configuration (run.json `config`) with `--force <point>=<option>`.
+  With a scripted officer or none that is the whole of it. A model officer is not deterministic and
+  is not called: its recorded calls are served again at their instants up to the decision
+  (officer.py `ReplayOfficer`) and the scripted officer takes the watch from there, in the option
+  taken and in each alternative alike, so that the branches differ by the decision only. The
+  recorded run is first served again whole, and nothing is drawn from it unless that gives the same
+  decisions (`reproduced`). A fork whose decisions before its point differ from the run's is left
+  out (`same_before`).
+- **The noise floor** (`floor_usd`). An hour is chaotic: a vehicle freed a minute early takes
+  another parcel and the rest of the hour differs. Some of the person's decisions that had an
+  alternative (`--nulls`, 8, spread over the run) are run again as taken but 5 s later; the floor
+  is the median change in the bottom line among those that changed the hour at all, at least
+  `--min-usd` ($1). The median, because where five seconds decide the outcome (a pack standing
+  down before or after it fails) that change is the decision's stake, not churn, and because one
+  null in a few flips a vehicle's loss (`null_changes_usd` lists them all). The floor is a typical
+  size of churn, not a bound on it: a difference a little above it in one run is weak evidence.
+- **Verdicts.** The person's decision is `right` when the option taken is within the floor of the
+  best option run, else `wrong` by `regret_usd`. The officer's advice on it likewise
+  (`advice_verdict`, `advice_regret_usd`; `followed` when the person took it). What the officer
+  settled is `missed` when passing it on would have gained more than the floor (`passing_on_usd`),
+  `right` when it would have lost more than the floor, else `no difference`. `no alternative`: the
+  item offered nothing else to do. Each option lists the parcels whose fate differs from the option
+  taken (`parcels_changed`, the first eight, and the item's own), so a reader sees whether a
+  difference is the decision's own parcel or the hour's churn.
+- **The summary** counts the person's decisions, the officer's advice (once per item and stance,
+  with how many were followed and how many of those were wrong) and what the officer settled. Its
+  dollars count an item once, at its largest regret, however many times it was decided.
+- **What it is not.** The truth of this simulated hour under this price list, not of an operation.
+  Hindsight on one draw: a precaution that cost $8 of deliveries is `wrong` in an hour where the
+  failure it guarded against did not come, and right in the hour where it did, so a rate is read
+  over seeds and scenarios, never from one run. It judges an option by what followed with the same
+  people deciding everything after, so a good call can be undone by a later one. It scores the
+  decisions made, not the items nobody got to, and not an escalation the officer could have settled
+  (the flood side). `--max` samples the points evenly over the run; `points_found` says of how many.
+
 ## 6. Comparing runs (`compare`)
 
 - **Groups** are (variant, arm) from run.json; **pairs** are (scenario, seed, scale, sites). The

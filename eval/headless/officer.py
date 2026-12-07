@@ -65,6 +65,14 @@ weak pack out of service, a recalling ground stop for the gusts), and (rules 31)
 pattern (`incident:<id>`) where most of its waiting items take the same one, the odd ones out given
 theirs first.
 
+A recorded officer served again (`ReplayOfficer`, 2026-12-07; the what-if, eval/headless/whatif.py):
+`make_officer(replay_from=<run dir>)` makes no model call. It polls as an officer does and makes
+the recorded run's calls that changed something (model_calls.jsonl, each with its instant `at`)
+again at their instants; with a limit (`replay_calls`, `replay_until_s`) the fake officer takes the
+watch from that instant, because the calls recorded after it name the items of a world that has
+since changed. A verdict can be forced the same way in a replay or in the fake
+(`force = {"officer:<item>#<n>": "escalated"}`, its n-th verdict on the item).
+
 The run's group is the arm with the officer named (`label`): `ai+officer`, `silent+officer`,
 `approve-all+fake-officer`; run.json's `arm` is that label (eval/measure groups by variant and
 arm), `operator_arm` the operator's arm, and `officer` what the officer was.
@@ -761,6 +769,10 @@ class HeadlessOfficer:
         # calls (`call_step_s`)
         self.charged_calls = 0
         self.charged_call_s = 0.0
+        # the what-if (eval/headless/whatif.py): the verdict forced at a point (`officer:<item>#<n>`,
+        # its n-th verdict on the item), and how many verdicts each item has had
+        self.force: dict[str, str] = {}
+        self.verdict_n: dict[str, int] = {}
 
     def call_step_s(self) -> float:
         """The simulated seconds between two tool calls inside a turn: the run's token charge per
@@ -1116,6 +1128,17 @@ class HeadlessOfficer:
         officer through the bridge's `/mcp`."""
         at = min(max(at, rt.t), rt.end_s)
         rt.advance_to(at)
+        point = forced = None
+        if tool == "triage_item" and isinstance(args, dict) and args.get("item") is not None:
+            # a verdict is a decision point of the what-if: its n-th on this item, forced where asked
+            item = str(args["item"])
+            n = self.verdict_n.get(item, 0)
+            self.verdict_n[item] = n + 1
+            point = f"officer:{item}#{n}"
+            forced = self.force.get(point)
+            if forced is not None:
+                args = {"item": item, "verdict": forced,
+                        "note": f"what-if: this verdict forced to {forced} (eval/headless/whatif.py)"}
         try:
             out = self.sim.mcp_http(self.agent, (self.agent, "0.1"), tool, args)
             out = {k: v for k, v in out.items() if k != "ok"}
@@ -1132,6 +1155,14 @@ class HeadlessOfficer:
                 "result": excerpt(json.dumps(out.get("structured", out.get("protocol_error")), default=str), RESULT_EXCERPT)}
         if settled is not None:
             call["settled"] = len(settled)
+        # the instant in full (a replay serves the call at exactly this instant), and its point
+        call["at"] = rt.t
+        if point is not None:
+            call["point"] = point
+            if settled is not None:
+                call["settled_items"] = list(settled)
+        if forced is not None:
+            call["forced"] = forced
         rec.calls.append(call)
         return out
 
@@ -1608,8 +1639,114 @@ class HeadlessOfficer:
         return servers.get("fleetmesh") == "connected" and any(str(t).startswith("mcp__fleetmesh__") for t in tools)
 
 
-def make_officer(cfg: OfficerConfig, clock: str = "charged", keep_prompts: bool = True) -> HeadlessOfficer | None:
+# the tools that change nothing (a replay does not serve them again; the polls keep it on watch)
+READ_TOOLS = ("get_", "explain_", "preview_")
+
+
+def recorded_calls(run_dir: Path | str) -> list[dict]:
+    """The officer's tool calls of a run that changed something, in the order it made them, each
+    with the instant it was served at (`at`; `t_s`, rounded to the millisecond, in a run from
+    before 2026-12-07)."""
+    out: list[dict] = []
+    path = Path(run_dir) / "model_calls.jsonl"
+    if not path.exists():
+        return out
+    with open(path) as f:
+        for line in f:
+            rec = json.loads(line) if line.strip() else {}
+            if rec.get("actor") != "officer":
+                continue
+            for c in rec.get("calls") or []:
+                if isinstance(c, dict) and not str(c.get("name")).startswith(READ_TOOLS):
+                    out.append({**c, "at": float(c["at"] if "at" in c else c["t_s"])})
+    return out
+
+
+class ReplayOfficer(HeadlessOfficer):
+    """The officer of a run that was, served again (the what-if, eval/headless/whatif.py): it polls
+    as an officer does and makes the recorded run's calls again at their instants, the first
+    `calls` of them and none from `until_s` on; from `until_s` the fake officer takes the watch
+    (the recorded calls name the items of a world that has since changed). With neither limit it
+    serves the whole run again, which a deterministic episode answers as it did."""
+
+    def __init__(self, cfg: OfficerConfig, run_dir: Path | str, calls: int | None = None,
+                 until_s: float | None = None, clock: str = "charged", keep_prompts: bool = True):
+        super().__init__(cfg, clock=clock, keep_prompts=keep_prompts)
+        self.source = str(run_dir)
+        self.recorded = recorded_calls(run_dir)
+        if calls is not None:
+            self.recorded = self.recorded[: max(0, int(calls))]
+        self.until_s = None if until_s is None else float(until_s)
+        self.i = 0
+        self.replaying = True
+        self.served = 0
+        self.rec: TurnRecord | None = None
+
+    def describe(self) -> dict:
+        return {**super().describe(), "replayed": {"from": self.source, "calls": len(self.recorded),
+                                                    "served": self.served, "until_s": self.until_s,
+                                                    "then": "fake" if self.until_s is not None else None}}
+
+    def next_stop(self, t: float) -> float | None:
+        nxt = super().next_stop(t)
+        if self.replaying and nxt is not None:
+            if self.i < len(self.recorded):
+                nxt = min(nxt, max(self.recorded[self.i]["at"], t + 1e-6))
+            if self.until_s is not None and self.until_s > t + 1e-9:
+                nxt = min(nxt, self.until_s)
+        return nxt
+
+    def poll(self, t: float) -> None:
+        if t + 1e-9 >= self.next_poll:
+            super().poll(t)
+        if not self.replaying:
+            return
+        rt = type("At", (), {"t": t, "end_s": float("inf"), "advance_to": staticmethod(lambda _t: None)})()
+        while self.i < len(self.recorded) and self.recorded[self.i]["at"] <= t + 1e-9:
+            c = self.recorded[self.i]
+            self.i += 1
+            if self.rec is None:
+                self.n += 1
+                self.rec = TurnRecord(n=self.n, wake=0, purpose="replay", t_s=round(t, 3), model="replay",
+                                      charge_basis="replay")
+            self._serve(rt, t, str(c["name"]), c.get("input") or {}, self.rec)
+            self.served += 1
+        if self.until_s is not None and t + 1e-9 >= self.until_s:
+            self.replaying = False
+            self.log("replay.end", t_s=round(t, 3), served=self.served, then="fake")
+        if self.rec is not None and (not self.replaying or self.i >= len(self.recorded)):
+            self.rec.end_s = round(t, 3)
+            self.rec.stop = "success"
+            self.rec.text = f"replay of {self.source}: {len(self.rec.calls)} calls"
+            self._record_turn(self.rec, "")
+            self.rec = None
+
+    def due(self, t: float) -> Wake | None:
+        return None if self.replaying else super().due(t)
+
+    def close(self) -> None:
+        if self.rec is not None:
+            self.rec.stop = "success"
+            self._record_turn(self.rec, "")
+            self.rec = None
+        super().close()
+
+
+def make_officer(cfg: OfficerConfig, clock: str = "charged", keep_prompts: bool = True,
+                 replay_from: str | None = None, replay_calls: int | None = None,
+                 replay_until_s: float | None = None, force: dict[str, str] | None = None) -> HeadlessOfficer | None:
+    mine = {k: v for k, v in (force or {}).items() if k.startswith("officer:")}
+    if replay_from:
+        # the recorded officer, then the fake (whatif.py)
+        cfg.kind, cfg.patterns = "fake", patterns_of(cfg.kind)
+        cfg.timing = "model"
+        off: HeadlessOfficer = ReplayOfficer(cfg, replay_from, calls=replay_calls, until_s=replay_until_s,
+                                             clock=clock, keep_prompts=keep_prompts)
+        off.force = mine
+        return off
     if cfg.kind == "none":
+        if mine:
+            raise ValueError("a forced verdict needs an officer on the run")
         return None
     if cfg.kind not in OFFICERS:
         raise ValueError(f"unknown officer {cfg.kind!r} (one of {', '.join(OFFICERS)})")
@@ -1617,9 +1754,11 @@ def make_officer(cfg: OfficerConfig, clock: str = "charged", keep_prompts: bool 
         cfg.kind, cfg.patterns = base_kind(cfg.kind), False
     if cfg.kind == "fake-instant":
         cfg.kind, cfg.timing = "fake", "instant"
-    return HeadlessOfficer(cfg, clock=clock, keep_prompts=keep_prompts)
+    off = HeadlessOfficer(cfg, clock=clock, keep_prompts=keep_prompts)
+    off.force = mine
+    return off
 
 
 __all__ = ["OFFICERS", "OfficerConfig", "HeadlessOfficer", "Intervals", "own_time", "label", "parse_label",
-           "make_officer", "waiting_items", "fake_verdict", "policy_officer", "PreflightError", "BackendCrashed",
+           "make_officer", "ReplayOfficer", "recorded_calls", "waiting_items", "fake_verdict", "policy_officer", "PreflightError", "BackendCrashed",
            "base_kind", "patterns_of", "Budgets", "WINDOW_S", "wakes_per_hour"]

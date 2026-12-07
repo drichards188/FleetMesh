@@ -1587,3 +1587,39 @@ figures while keeping their differences from each other.
   little to do and are applied to a busy person too. It is a borrowed person, not a validated one:
   results are to be reported as a sweep over the ranges, and only people at the console settle it.
 
+
+## 2026-12-07: ground truth for decisions by running them again (the what-if)
+
+The owner asked how often the watch officer's recommendations are the wrong call. Nothing measured
+it: the reference scores routing on the few items a scenario marks, and the advice measure counts
+agreement, not rightness. The owner then asked for ground truth that compares a decision with what
+would have happened and what did.
+
+- **A headless hour is deterministic, so the truth of a decision is the hour run again with that
+  decision changed** and everything after it left to the same people and rules, both futures
+  priced by the same bottom line. `python -m eval.headless.whatif <run dir>` does it for every
+  decision the person made, every stance the officer took on one, and every item the officer
+  settled itself (alternative: passed on to the person), and writes `whatif.json` (METRICS.md 5.1).
+- **What made it possible:** each table-arm decision now records its point, options, the one
+  taken and the one advised; `--force <point>=<option>` forces one; run.json carries the run's
+  whole `config`; and a recorded model officer can be served again call for call with no model
+  spend (`ReplayOfficer`), the scripted officer taking the watch from the decision on in every
+  branch. All 14 recorded model runs tried reproduced their decisions exactly under replay.
+- **The noise floor is measured, not chosen:** decisions taken as they were but 5 s later. In the
+  wind event one such null in eight flips a vehicle's loss ($12,000 to $18,000) and the typical one
+  moves the hour by $30 to $80, so a verdict near the floor in one run is weak.
+- **First reading, model officer (Sonnet), seed 41, the ideal person, 12 fault scenarios and two
+  hours (wind event, marine layer; the hours sampled at 15 points a kind):** of 19 recommendations
+  scored, 11 were within the floor of the best option and 8 were not ($1,272 in all), and the
+  person had followed 6 of those 8. One is the GNSS fault (hold a landed drone that could have
+  flown on, $116). Four are ground stops and a recommended play for weather that cost more in
+  deliveries than they saved in these draws ($18 to $657). Three are send or don't-send lines on
+  held orders ($20 to $60). Of 52 items the officer settled itself, 46 made no difference, 1 was
+  better settled, and 5 would have gone better passed on ($366 in all, all in the two hours, two of
+  them barely above the floor).
+- **Read with care.** It is hindsight on one draw under this price list: a ground stop is `wrong`
+  in an hour where the gust it guarded against broke nothing. Whether the price list undervalues
+  the protection or the officer and the careful table are too quick to ground is the question the
+  result raises, and one seed cannot answer it. 11 further recommendations took no stance the
+  parser could read, advice on items the person never decided is unscored, and the two other hours
+  were not run. Follow-up in bd `fleetmesh-ae6` (seeds, the flood side, undecided items).

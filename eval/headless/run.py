@@ -101,12 +101,13 @@ import sys
 import time
 import tomllib
 import traceback
+import dataclasses
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from . import REPO
-from .arms import (ARMS, Action, Arm, hold_codes, intent_id, make_arm, matrix_cell, parcel_of, request_of,
+from .arms import (ARMS, Action, Arm, hold_codes, intent_id, make_arm, matrix_cell, parcel_of, parse_force, request_of,
                    risk_class, view_body)
 from .officer import OFFICERS, WINDOW_S, Budgets, OfficerConfig, base_kind, label, make_officer, wakes_per_hour
 from .sim import BINARY, Sim
@@ -809,6 +810,21 @@ class RunConfig:
     officer_triage_lead_s: float | None = None
     officer_repeat_window_s: float = WINDOW_S
     officer_heartbeat_s: float = OfficerConfig.heartbeat_s
+    # the what-if (eval/headless/whatif.py): decisions forced (`<point>` -> option), and the officer
+    # of a run that was, served again: its first `replay_calls` calls and none from `replay_until_s`,
+    # where the fake officer takes the watch
+    force: dict[str, str] = field(default_factory=dict)
+    replay_from: str | None = None
+    replay_calls: int | None = None
+    replay_until_s: float | None = None
+
+    def as_config(self) -> dict:
+        """What a run of the same configuration is made from again (run.json `config`): every
+        field but where it was written and how it was run here."""
+        d = dataclasses.asdict(self)
+        for k in ("out", "port_slot", "quiet", "preflight_from", "binary"):
+            d.pop(k, None)
+        return d
 
     @property
     def label(self) -> str:
@@ -952,7 +968,7 @@ def build_arm(cfg: RunConfig) -> Arm:
         return ModelArm(backend, clock=cfg.clock, max_calls=cfg.max_calls, max_tokens=cfg.max_tokens,
                         max_usd=cfg.max_usd, batch_max=cfg.batch_max, keep_prompts=cfg.keep_prompts)
     return make_arm(cfg.arm, handling_s=cfg.handling_s, clock=cfg.clock, ai_factory=ai, table=cfg.careful_table,
-                    person=cfg.person, person_sets=cfg.person_sets)
+                    person=cfg.person, person_sets=cfg.person_sets, force=cfg.force)
 
 
 class Stepper:
@@ -1069,7 +1085,12 @@ def run_episode(cfg: RunConfig) -> dict:
         "clock": cfg.clock, "operator": None, "operators": 0 if cfg.arm == "silent" else 1,
         "binary": str(binary), "binary_sha256": sha256_file(binary), "git": git_state(),
         "started": _now_rfc3339(), "wall_s": None, "error": "running",
+        # the run's whole configuration, so the what-if can run it again with one decision changed
+        "config": cfg.as_config(),
     }
+    if cfg.force or cfg.replay_from:
+        info["whatif"] = {"force": dict(cfg.force), "replay_from": cfg.replay_from, "replay_calls": cfg.replay_calls,
+                          "replay_until_s": cfg.replay_until_s}
     _write_json(run_dir / "run.json", info)
     sim: Sim | None = None
     arm: Arm | None = None
@@ -1190,7 +1211,9 @@ def run_episode(cfg: RunConfig) -> dict:
                 arm.preflight()  # type: ignore[attr-defined]
             info["operator"] = arm.describe()
         # the watch officer, if any (its CLI's version and login checked here too)
-        officer = make_officer(cfg.officer_config(end_s), clock=cfg.clock, keep_prompts=cfg.keep_prompts)
+        officer = make_officer(cfg.officer_config(end_s), clock=cfg.clock, keep_prompts=cfg.keep_prompts,
+                               replay_from=cfg.replay_from, replay_calls=cfg.replay_calls,
+                               replay_until_s=cfg.replay_until_s, force=cfg.force)
         if officer is not None:
             if not isinstance(policy_doc.get("officer"), dict):
                 raise ValueError(f"{info['policy']} has no [officer]: an officer arm needs one (rules 7)")
@@ -1518,6 +1541,10 @@ def add_run_args(ap: argparse.ArgumentParser) -> None:
                     help="the ai arm: accept a Claude Code login other than a subscription (may bill an API account)")
     ap.add_argument("--no-keep-prompts", action="store_true", help="the ai arm: do not keep each prompt's text")
     ap.add_argument("--careful-table", default=None, help="the careful arm's rule table (default eval/headless/careful.toml)")
+    ap.add_argument("--force", dest="force", action="append", default=[], metavar="POINT=OPTION",
+                    help="the what-if (eval/headless/whatif.py): force one decision of a table arm "
+                         "(intent:12=reject, alert:landed:1#1=control:hold, incident:3=none) or one verdict of the "
+                         "fake officer (officer:alert:x#0=escalated); the rest of the run is as it would be")
     ap.add_argument("--no-views", action="store_true",
                     help="do not post the console's view events (POST /api/operator/view) for the arm's handling")
     ap.add_argument("--preflight-from", default=None,
@@ -1601,6 +1628,7 @@ def main(argv: list[str] | None = None) -> int:
                     batch_max=a.batch_max, call_timeout_s=a.call_timeout_s, allow_other_auth=a.allow_other_auth,
                     keep_prompts=not a.no_keep_prompts, quiet=a.quiet, preflight_from=a.preflight_from,
                     careful_table=a.careful_table, person=a.person, person_sets=parse_overrides(a.person_sets),
+                    force=parse_force(a.force),
                     views=not a.no_views, officer=a.officer,
                     officer_model=a.officer_model, officer_effort=a.officer_effort,
                     officer_strong_model=a.officer_strong_model, officer_escalation=not a.officer_no_escalation,

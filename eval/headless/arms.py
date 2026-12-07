@@ -43,6 +43,13 @@ takes the officer's stance on an item with a published probability: each arm dec
 table, or by the follower's rules then its own where it takes the stance. An archetype is its
 table and its place in each published range.
 
+The what-if (eval/headless/whatif.py, 2026-12-07): each decision a table arm makes is a point
+(`<item>#<n>`, the n-th time this person decides the item) recorded with the options it had, the
+one taken and the one the officer advised (decisions.jsonl `whatif`); `make_arm(force=...)`, the
+runner's `--force <point>=<option>`, makes one point take another option (or `delay:<s>`, the same
+decision later) and leaves every other decision to the table, so a run with one decision forced is
+the same hour up to that decision and what would have followed it after.
+
 What the script arms do with the rest of the Inbox, decided deliberately:
 
 - **Held orders** (`pending`): approve-all approves, reject-all rejects, each with a stated
@@ -743,6 +750,31 @@ class _Task:
     reason: str = ""
     rule: str = ""
     path: str | None = None
+    # the decision point this task is (`<key>#<n>`: the n-th time this person decides this item),
+    # what the what-if recorded of it, and whether a forced delay was served (whatif.py)
+    point: str | None = None
+    about: dict | None = None
+    delayed: bool = False
+
+
+def parse_force(pairs: list[str] | dict[str, str] | None) -> dict[str, str]:
+    """`<point>=<option>` pairs as a map: a point is `<item>#<n>` (the n-th time the person decides
+    the item, from 0; `#0` where not said) or `officer:<item>#<n>` (the officer's n-th verdict on
+    it), an option one of the point's (eval/headless/whatif.py)."""
+    if isinstance(pairs, dict):
+        pairs = [f"{k}={v}" for k, v in pairs.items()]
+    out: dict[str, str] = {}
+    for pair in pairs or []:
+        point, sep, option = str(pair).rpartition("=")
+        if not sep or not point.strip() or not option.strip():
+            raise ValueError(f"a forced decision is <point>=<option>, not {pair!r}")
+        point = point.strip()
+        out[point if "#" in point else f"{point}#0"] = option.strip()
+    return out
+
+
+ORDER_OPTIONS = ("approve", "reject", "leave")
+FORCED_REASON = "what-if: this decision forced to {option} (eval/headless/whatif.py)"
 
 
 class CarefulArm(Arm):
@@ -802,6 +834,32 @@ class CarefulArm(Arm):
         self.trend: dict[str, list[tuple[float, float]]] = {}
         self.epoch = 0.0
         self.courier_fallback_s: float | None = None
+        # the what-if (eval/headless/whatif.py): each decision point's option where one is forced,
+        # and how many times each item has been decided
+        self.force: dict[str, str] = {}
+        self.occ: dict[str, int] = {}
+
+    # ---- the what-if's decision points ----
+
+    def _point(self, key: str) -> str:
+        """The next decision point of an item: `<key>#<n>`."""
+        n = self.occ.get(key, 0)
+        self.occ[key] = n + 1
+        return f"{key}#{n}"
+
+    def _forced(self, point: str | None) -> str | None:
+        """The option forced at this point, a delay apart (`_delay` serves it)."""
+        f = self.force.get(point) if point else None
+        return None if f is None or f.startswith("delay:") else f
+
+    def _delay(self, cur: _Task) -> bool:
+        """A forced `delay:<s>`: the same decision, that much later (the what-if's null)."""
+        f = self.force.get(cur.point) if cur.point else None
+        if f is None or not f.startswith("delay:") or cur.delayed:
+            return False
+        cur.delayed = True
+        cur.due += float(f.split(":", 1)[1])
+        return True
 
     def begin(self, ctx: dict) -> None:
         super().begin(ctx)
@@ -885,7 +943,8 @@ class CarefulArm(Arm):
                     continue
             start = max(self.free_at, t)
             self.notices_read.add((aid, str(a.get("kind"))))
-            return _Task("alert", f"alert:{aid}", start, start + self._dur("alert", f"alert:{aid}", start), card=a)
+            return _Task("alert", f"alert:{aid}", start, start + self._dur("alert", f"alert:{aid}", start), card=a,
+                         point=self._point(f"alert:{aid}"))
         return None
 
     def _notice_task(self, inbox: dict, t: float) -> _Task | None:
@@ -922,13 +981,43 @@ class CarefulArm(Arm):
         offered0 = {str(c.get("id")): c for c in now.get("controls") or [] if isinstance(c, dict)}
         now_epoch = self.epoch + t
         courier_s = courier_s_of(now, self.courier_fallback_s)
-        advised = bool(self._recommended_controls(inbox, aid, offered0))
+        recommended = self._recommended_controls(inbox, aid, offered0)
+        advised = bool(recommended)
         r = alert_rule(now, self._table_for(task.key, advised), advised=advised,
                        now_epoch=now_epoch, courier_s=courier_s, inbox=inbox)
+        # the decision point (whatif.py): leave it, acknowledge it, or take one of its controls;
+        # what the officer advised; and the option forced, in place of the table's rule
+        ids = [k for k in offered0 if k != "ack"]
+        about = {"point": task.point, "options": ["leave"] + (["ack"] if "ack" in offered0 else [])
+                 + [f"control:{k}" for k in ids],
+                 "advised": ("control:" + "+".join(str(c.get("id")) for c in recommended)) if recommended else None,
+                 "t_s": t}
+        if not recommended:
+            # advice that rules a control out, or says to leave it, says to take none ("Tell the
+            # recipient it is late; no courier"); a line that says neither is no stance
+            tri = now.get("triage") if isinstance(now.get("triage"), dict) else {}
+            line = (str(tri.get("recommendation") or "").strip().splitlines()[:1] or [""])[0].lower()
+            named = [k for k in ids if line.startswith((k.replace("_", " "), str(offered0[k].get("label") or k).lower()))]
+            if named:
+                # a control named in words where its tag is not given ("Ground stop with recall: ...")
+                about["advised"] = f"control:{named[0]}"
+            elif (any(f"no {k.replace('_', ' ')}" in line for k in ids)
+                    or line.startswith(("leave", "nothing", "no action", "acknowledge"))):
+                about["advised"] = "nocontrol"
+        forced = self._forced(task.point)
+        if forced is not None:
+            about["forced"] = forced
+            why = FORCED_REASON.format(option=forced)
+            if forced.startswith("control:"):
+                r = {"name": "forced", "reason": why, "controls": forced.split(":", 1)[1].split("+"), "ack": True}
+            else:
+                r = {"name": "forced", "reason": why, "ack": forced == "ack"}
+        extra["whatif"] = about
         reason = str(r.get("reason") or "").strip()
         if r.get("nav") and now.get("nav") not in r["nav"]:
             # not yet: look again after a while (the time spent reading is spent)
             self.alerts_done[aid] = t + float(r.get("relook_s", 30.0))
+            about["taken"] = "later"
             return [Action("leave", task.key, reason=f"{reason} (its navigation is {now.get('nav')}: look again)",
                            handling_s=read_s, card=now, extra={**extra, "rule": r["name"]})]
         self.alerts_done[aid] = float("inf")
@@ -949,10 +1038,13 @@ class CarefulArm(Arm):
             if pick is not None and offered[pick] not in wanted:
                 wanted.append(offered[pick])
         start = max(self.free_at, t)
+        acks = bool(r.get("ack", not wanted)) and "ack" in offered
+        about["taken"] = ("control:" + "+".join(str(c.get("id")) for c in wanted) if wanted else "ack" if acks
+                          else "later" if self.alerts_done[aid] != float("inf") else "leave")
         for c in wanted:
             self.followups.append(_Task("control", task.key, start, start + self.hk["control"], card=now,
                                         body=c.get("body") or {}, reason=f"{reason} ({c.get('label')})",
-                                        rule=r["name"], path=str(c.get("path"))))
+                                        rule=r["name"], path=str(c.get("path")), about=about))
             start += self.hk["control"]
         out: list[Action] = []
         if r.get("ack", not wanted) and "ack" in offered and wanted:
@@ -961,7 +1053,7 @@ class CarefulArm(Arm):
             # weather) waits until it is made. The record carries the read's time.
             self.followups.append(_Task("ack", task.key, start, start, card=now, reason=reason, rule=r["name"],
                                         body={"read_s": read_s, "read_started_s": task.start,
-                                              "read_due_s": task.due}))
+                                              "read_due_s": task.due}, about=about))
         elif r.get("ack", not wanted) and "ack" in offered:
             out.append(Action("ack", task.key, reason=reason, handling_s=read_s, card=now,
                               body={"note": reason} if r.get("note") and reason else None,
@@ -1066,8 +1158,10 @@ class CarefulArm(Arm):
                 body["lift"] = play["lift"]
         return body
 
-    def _play_task(self, inbox: dict, t: float = 0.0) -> tuple[dict, dict, str] | None:
-        """An incident whose pattern this person answers with a play now: (incident, body, why)."""
+    def _play_task(self, inbox: dict, t: float = 0.0) -> tuple[dict, dict, str, dict] | None:
+        """An incident whose pattern this person answers with a play now: (incident, body, why,
+        and the decision point as the what-if records it: no play, the officer's recommended one or
+        this person's own)."""
         in_force = {(p.get("hub"), p.get("kind")) for p in inbox.get("plays") or [] if isinstance(p, dict)}
         hubs_in_force = {h for h, _ in in_force}
         recs = {r.get("incident"): r for r in inbox.get("recommended_plays") or [] if isinstance(r, dict)}
@@ -1098,14 +1192,30 @@ class CarefulArm(Arm):
                 continue
             body = self._from_recommendation(rec, inc, tbl) if rec is not None else None
             why = f"the officer's recommended {rec.get('kind')} for {iid}" if body is not None and rec is not None else ""
-            if body is None:
+            key = f"incident:{iid}"
+            about = {"point": f"{key}#{self.occ.get(key, 0)}",
+                     "options": ["none"] + (["recommended"] if body is not None else []) + ["own"],
+                     "advised": "recommended" if body is not None else None, "taken": "recommended", "t_s": t}
+            forced = self._forced(about["point"])
+            if forced is not None:
+                about["forced"] = forced
+                if forced == "none":
+                    self._point(key)
+                    self.played[iid] = t
+                    continue
+            if body is None or forced == "own":
                 body = self._from_table(inc, cards, t, tbl)
                 why = f"the table's {(body or {}).get('kind')} for {iid}"
+                about["taken"] = "own"
             if body is None:
                 # no play answers it: its items are decided one by one, as before
+                if forced is not None:
+                    self._point(key)
                 self.played[iid] = t
                 continue
-            return inc, body, f"{str(play.get('reason') or 'one decision for the pattern').strip()} ({why})"
+            if forced is not None:
+                why += "; " + FORCED_REASON.format(option=forced)
+            return inc, body, f"{str(play.get('reason') or 'one decision for the pattern').strip()} ({why})", about
         return None
 
     # ---- the interface ----
@@ -1140,6 +1250,8 @@ class CarefulArm(Arm):
                     continue
                 if t + 1e-9 < cur.due:
                     break
+                if self._delay(cur):
+                    break
                 self.free_at = cur.due
                 self.current = None
                 spent = cur.due - cur.start
@@ -1147,7 +1259,8 @@ class CarefulArm(Arm):
                 if cur.kind == "play":
                     self.counts["plays"] += 1
                     out.append(Action("adopt_play", cur.key, reason=cur.reason, handling_s=spent, body=cur.body,
-                                      extra={**extra, "rule": cur.rule, "incident": cur.incident}))
+                                      extra={**extra, "rule": cur.rule, "incident": cur.incident,
+                                             "whatif": cur.about}))
                     continue
                 if cur.kind == "alert":
                     out.extend(self._answer_alert(cur, inbox, t))
@@ -1162,15 +1275,25 @@ class CarefulArm(Arm):
                     out.append(Action("ack", cur.key, reason=cur.reason, handling_s=float(read.get("read_s") or 0.0),
                                       card=cur.card, extra={"started_s": read.get("read_started_s"),
                                                             "due_s": read.get("read_due_s"), "acked_s": cur.due,
-                                                            "table": self.table["name"], "rule": cur.rule}))
+                                                            "table": self.table["name"], "rule": cur.rule,
+                                                            "whatif": cur.about}))
                     continue
                 if cur.kind == "control":
                     self.counts["controls"] += 1
                     out.append(Action("control", cur.key, reason=cur.reason, handling_s=spent, card=cur.card,
-                                      body=cur.body, extra={**extra, "rule": cur.rule, "path": cur.path}))
+                                      body=cur.body, extra={**extra, "rule": cur.rule, "path": cur.path,
+                                                            "whatif": cur.about}))
                     continue
                 card = pend[cur.key]  # the card as it stands when the decision lands
-                r = careful_rule(card, self._table_for(cur.key, officer_says(card) is not None))
+                says = officer_says(card)
+                r = careful_rule(card, self._table_for(cur.key, says is not None))
+                # the decision point (whatif.py): send it, turn it down, or leave it to its deadline
+                about = {"point": cur.point, "options": list(ORDER_OPTIONS), "advised": says, "taken": r["action"],
+                         "t_s": t}
+                forced = self._forced(cur.point)
+                if forced in ORDER_OPTIONS:
+                    about.update({"forced": forced, "taken": forced})
+                    r = {**r, "action": forced, "rule": "forced", "reason": FORCED_REASON.format(option=forced)}
                 self.attempted.add(cur.key)
                 self.counts["decided"] += 1
                 self.counts["by_rule"][r["rule"]] = self.counts["by_rule"].get(r["rule"], 0) + 1
@@ -1182,17 +1305,19 @@ class CarefulArm(Arm):
                     body = {"note": r["reason"]}
                 out.append(Action(r["action"], cur.key, reason=r["reason"], seen_s=self.seen.get(cur.key),
                                   handling_s=spent, card=card, body=body,
-                                  extra={**extra, "rule": r["rule"], "cell": r["cell"], "margins": r["margins"]}))
+                                  extra={**extra, "rule": r["rule"], "cell": r["cell"], "margins": r["margins"],
+                                         "whatif": about}))
                 continue
             play = self._play_task(inbox, t)
             if play is not None:
-                inc, body, reason = play
+                inc, body, reason, about = play
                 iid = str(inc.get("id"))
                 self.played[iid] = t
                 start = max(self.free_at, t)
                 self.current = _Task("play", f"incident:{iid}", start,
                                      start + self._dur("pattern", f"incident:{iid}", start), incident=iid,
-                                     body=body, reason=reason, rule=f"play:{inc.get('family')}")
+                                     body=body, reason=reason, rule=f"play:{inc.get('family')}",
+                                     point=self._point(f"incident:{iid}"), about=about)
                 continue
             # decision rules 25: the controls decided on, then an alert that asks for a decision
             if self.followups:
@@ -1210,7 +1335,8 @@ class CarefulArm(Arm):
                 break
             k = waiting[0]
             start = max(self.free_at, self.seen[k])
-            self.current = _Task("item", k, start, start + self._dur("order", k, start), card=pend[k])
+            self.current = _Task("item", k, start, start + self._dur("order", k, start), card=pend[k],
+                                 point=self._point(k))
             self.opened(k, pend[k], start)
         return out
 
@@ -1237,12 +1363,16 @@ class CarefulArm(Arm):
 
 def make_arm(name: str, handling_s: float = 10.0, clock: str = "charged",
              ai_factory: Callable[[], Arm] | None = None, table: str | Path | None = None,
-             person: str = "ideal", person_sets: dict[str, Any] | None = None) -> Arm:
+             person: str = "ideal", person_sets: dict[str, Any] | None = None,
+             force: dict[str, str] | None = None) -> Arm:
     """`person`: `ideal` (the table arms as scripted: fixed times, nothing missed, advice always or
     never taken) or `fitted` (eval/headless/person.toml, the archetype of the arm's name)."""
     if person not in PERSONS:
         raise ValueError(f"unknown person {person!r} (one of {', '.join(PERSONS)})")
     fit = (lambda arch: load_person(arch, person_sets)) if person == "fitted" else (lambda arch: None)
+    mine = {k: v for k, v in (force or {}).items() if not k.startswith("officer:")}
+    if mine and name not in ("careful", "cautious", "careless", "careful-follows"):
+        raise ValueError(f"a forced decision needs a table arm (careful, cautious, careless, careful-follows), not {name}")
     if name == "silent":
         return SilentArm()
     if name == "approve-all":
@@ -1250,15 +1380,19 @@ def make_arm(name: str, handling_s: float = 10.0, clock: str = "charged",
     if name == "reject-all":
         return ScriptArm("reject", handling_s, clock)
     if name == "careful":
-        return CarefulArm(load_table(table), handling_s, clock, person=fit("careful"))
+        arm = CarefulArm(load_table(table), handling_s, clock, person=fit("careful"))
+        arm.force = mine
+        return arm
     if name == "cautious":
         arm = CarefulArm(load_table(CAUTIOUS_TABLE), handling_s, clock, person=fit("cautious"))
         arm.name = "cautious"
+        arm.force = mine
         return arm
     if name in ("careless", "careful-follows"):
         arm = CarefulArm(load_table(CARELESS_TABLE if name == "careless" else FOLLOWS_TABLE), handling_s, clock,
                          person=fit(name))
         arm.name = name
+        arm.force = mine
         return arm
     if name == "ai":
         if ai_factory is None:
