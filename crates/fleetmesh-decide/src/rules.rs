@@ -1271,6 +1271,16 @@ pub const PATTERN_VERDICTS_SINCE: u32 = 31;
 /// holds as before. The bridge's.
 pub const HOLDS_APART_SINCE: u32 = 31;
 
+/// Rules 31: a pack charged in place is swapped onto its vehicle only while the vehicle still waits
+/// for it. Rules 28 to 30 proposed the swap when the charge was due whatever the vehicle did since,
+/// and made its job the swap: on harbour-city-day seed 21 DRONE 31 had left on a delivery with the
+/// charge it took meanwhile, was ordered to swap packs in the air, and with its delivery's job gone
+/// nothing released its parcel: it hovered over the drop zone for 18 min until its battery failsafe
+/// set it down short of its hub. From rules 31 one given other work since (a job that is not the
+/// swap's wait) or in the air is left to it (`hub` event, `charge_in_place` with `left`). The
+/// bridge's.
+pub const SWAP_WAITING_ONLY_SINCE: u32 = 31;
+
 /// Rules 28: how far from the order's points a visibility sample still counts, m: the weather
 /// grid's spacing (sim/scenarios' `[terrain]`, about a kilometre), so the cell an order crosses is
 /// read and no other.
@@ -1775,6 +1785,12 @@ impl RulesConfig {
     /// another of ours holding ([`HOLDS_APART_SINCE`]).
     pub fn holds_apart(&self) -> bool {
         self.at_least(HOLDS_APART_SINCE)
+    }
+
+    /// Rules 31: whether a pack charged in place is swapped onto its vehicle only while it still
+    /// waits for it ([`SWAP_WAITING_ONLY_SINCE`]).
+    pub fn swap_waiting_only(&self) -> bool {
+        self.at_least(SWAP_WAITING_ONLY_SINCE)
     }
 }
 

@@ -368,7 +368,9 @@ holding in the air within the vertical minimum (a fixed wing's loiter circle cou
 reaching twice its radius from where it is, the new one's its radius; one held earlier in the same
 look included) keeps on where the traffic's own predicted track, without its uncertainty, stays
 outside the minimum (`traffic` event, `holds_apart`), and holds as before where it does not; the
-bridge's.
+bridge's. `SWAP_WAITING_ONLY_SINCE`: a pack charged in place is swapped onto its vehicle only while
+the vehicle still waits for it; one given other work since, or in the air, is left to it (`hub`
+event, `charge_in_place` with `left`); the bridge's.
 
 Replay
 flags a log whose version is older than a

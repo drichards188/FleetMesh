@@ -456,12 +456,26 @@ impl Decision {
         }
         let ready: Vec<(DUid, String)> = self.rt().controls.charging_in_place.iter().filter(|(_, (t, _))| *t <= now.0).map(|(u, (_, h))| (u.clone(), h.clone())).collect();
         for (uid, hub) in ready {
-            {
+            // rules 31: only one still waiting for it: one given other work since, or in the air,
+            // keeps it (it left on the charge it took)
+            let left = {
                 let mut rt = self.rt();
                 rt.controls.charging_in_place.remove(&uid);
+                let left = self.rules.swap_waiting_only() && rt.jobs.get(&uid).is_some_and(|j| j.stage != Stage::Swap);
                 if rt.jobs.get(&uid).is_some_and(|j| j.stage == Stage::Swap && j.intent.is_none()) {
                     rt.jobs.remove(&uid);
                 }
+                left
+            };
+            if left || (self.rules.swap_waiting_only() && self.aloft(&uid)) {
+                self.log_delivery(
+                    "hub",
+                    Some(&uid),
+                    None,
+                    &format!("{}'s own pack would be charged at {} now, but it has left on other work: no swap", self.callsign_of(&uid), self.hub_name(&hub)),
+                    json!({ "hub": hub, "charge_in_place": true, "left": true }),
+                );
+                continue;
             }
             let Some(b) = bridge_uid(&uid) else { continue };
             let req = super::IntentRequest {

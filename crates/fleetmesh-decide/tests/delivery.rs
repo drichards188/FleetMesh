@@ -3013,6 +3013,9 @@ mod plays {
     // WAIT_CONTROLS_SINCE is the bridge's: the waiting cards offer their controls
     assert!(RulesConfig::default().wait_controls());
     assert!(!RulesConfig { rules_version: fleetmesh_decide::WAIT_CONTROLS_SINCE - 1, ..RulesConfig::default() }.wait_controls());
+    // SWAP_WAITING_ONLY_SINCE is the bridge's: a pack charged in place goes on only a vehicle still waiting
+    assert!(RulesConfig::default().swap_waiting_only());
+    assert!(!RulesConfig { rules_version: fleetmesh_decide::SWAP_WAITING_ONLY_SINCE - 1, ..RulesConfig::default() }.swap_waiting_only());
     // HOLDS_APART_SINCE is the bridge's: one giving way is not held on top of another of ours holding
     assert!(RulesConfig::default().holds_apart());
     assert!(!RulesConfig { rules_version: fleetmesh_decide::HOLDS_APART_SINCE - 1, ..RulesConfig::default() }.holds_apart());
