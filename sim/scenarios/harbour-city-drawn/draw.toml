@@ -1,0 +1,283 @@
+# harbour-city-drawn: what the seed draws (eval/headless/draw.py). Each seed is a different day.
+#
+# Why. A situation written by hand has its right answer written in: every build-up we scripted
+# ended in a breach, the faulty batch was the same on every seed, and an alert always meant the
+# thing was real, so acting was always right and the people's tables and the officer's were
+# written by the hands that wrote the day. Here nobody writes the day. The seed draws whether the
+# gust builds and backs off or breaches, whether a fog bank is thin or thick and where, whether a
+# fault is a part's own or shared and by which batch, lot or release, whether a defect notice
+# names the right carrier, the wrong one or none, what else happens in the world and how much is
+# at stake in the parcels. What was drawn is the day's truth (drawn.json, run.json `generated`),
+# kept from the person and the officer, who see only what the bridge shows them.
+#
+# The mix is a design mix, not how often such days happen: trouble is far more prevalent here
+# than in a real month, so that an hour holds decisions worth scoring, and about as many where
+# acting is right as where it is not. Every report says so. The hazards' own rates and
+# compressions are stated in the events file as before, and the measures charge each at its real
+# rate.
+#
+# Every range is `[low, high]`, drawn uniformly. A level's `p` is its share of days.
+name = "drawn-day-1"
+fleet = "../harbour-city/fleet.toml"
+dispatch = "../harbour-city/dispatch.toml"
+# trouble is placed no earlier than this and no later than this long before the orders stop (s)
+window_s = [180, 600]
+# the platforms the gust, the fog and a restriction are about (their hubs and routes)
+aircraft = ["delivery_drone"]
+
+# the baseline where the archive does not cover a point, and the day's real weather
+[weather]
+wind_east_mps = 3.0
+wind_north_mps = 0.5
+visibility_m = 12000
+archive = "tidewater/data/cache/golden-gate-2026-06/weather.json"
+
+# ---- the gust -------------------------------------------------------------------------------
+# A delivery drone's limits: a gust of 8 m/s at a drop zone is marginal for the descent and 10 its
+# hard limit; 11 in cruise is marginal and 14 the hard limit (sim/policy.toml). The world's hazards
+# bite from 8 m/s low down and from 11 in cruise (sim/world-hazards.toml). A gust rises from
+# `ambient_mps`, may pause on a shoulder on the way (so the trend does not give the peak away),
+# holds its peak and falls back.
+[gust]
+ambient_mps = 5.0
+onset_s = [240, 2400]
+rise_s = [180, 600]
+hold_s = [120, 900]
+fall_s = [240, 900]
+# the shoulder: on this share of gusty days the rise pauses at this fraction of the way, this long
+shoulder_p = 0.5
+shoulder_frac = [0.55, 0.85]
+shoulder_s = [120, 420]
+
+[[gust.level]]
+name = "calm"          # the archive's own gust
+p = 0.40
+
+[[gust.level]]
+name = "brush"         # marginal at the drop zones, short of the cruise limit
+p = 0.20
+peak_mps = [8.5, 10.8]
+
+[[gust.level]]
+name = "near"          # marginal in cruise: builds toward the hard limit and backs off short of it
+p = 0.20
+peak_mps = [11.5, 13.8]
+
+[[gust.level]]
+name = "breach"        # past the hard limit
+p = 0.20
+peak_mps = [14.3, 17.0]
+
+# ---- fog at a hub ----------------------------------------------------------------------------
+# A bank over one drone hub. The rules hold a flight under 5 statute miles (8,047 m) for a person
+# and refuse it under 3 (4,828 m, 14 CFR 107.51(c)); the world's hazard bites only low down under
+# 1,500 m. So a thin bank stops the hub by rule while flying in it would have lost nothing, and a
+# thick one is the danger the rule is for.
+[fog]
+onset_s = [240, 2400]
+duration_s = [600, 2400]
+radius_m = [900, 3000]
+
+[[fog.level]]
+name = "none"
+p = 0.55
+
+[[fog.level]]
+name = "haze"          # marginal: a person weighs it
+p = 0.15
+visibility_m = [5000, 7900]
+
+[[fog.level]]
+name = "thin"          # under the rule's limit, over the hazard's
+p = 0.15
+visibility_m = [1600, 4600]
+
+[[fog.level]]
+name = "thick"         # under the hazard's too
+p = 0.15
+visibility_m = [500, 1400]
+
+# ---- faults a part carries alone, and faults a carrier shares -----------------------------------
+# A fault is a part's own (standing others down saves nothing) or a property of what several
+# vehicles carry (standing those down saves the next). The part's own hazards are always drawn
+# (the `always` hazards below). Each shared hazard is present on `p` of days, and then its carrier
+# is drawn among the drones' carriers of its kind (the fleet file's `release`, `batch`,
+# `pack_batch`): which batch is faulty is no longer the same on every seed.
+[[shared]]
+kind = "batch"
+p = 0.5
+[shared.hazard]
+id = "motor-loss-batch"
+type = "motor_loss"
+platforms = ["delivery_drone"]
+per = "flight_hour"
+rate = 1.7e-3
+compress = 80
+basis = "assumed"
+source = "assumed: ten times AAIU 2024-011's propulsion-loss rate for a batch carrying a latent mount defect (no public rate)"
+confidence = "assumed"
+effect = { vehicle = "motor_loss", parachute = true }
+
+[[shared]]
+kind = "pack_batch"
+p = 0.4
+[shared.hazard]
+id = "weak-pack-lot"
+type = "battery_gap"
+platforms = ["delivery_drone"]
+per = "flight"
+rate = 5.0e-4
+flight_s = 450
+compress = 18
+basis = "assumed"
+source = "assumed: five times the part's own rate for a lot of weak cells (no public rate)"
+confidence = "assumed"
+effect = { vehicle = "battery_gap", health = [0.55, 0.75] }
+
+[[shared]]
+kind = "release"
+p = 0.4
+[shared.hazard]
+id = "false-landing-release"
+type = "false_landing"
+platforms = ["delivery_drone"]
+per = "flight_hour"
+rate = 1.0e-3
+compress = 200
+basis = "assumed"
+source = "assumed: NTSB WPR25LA063 (Amazon MK30, Pendleton, 2024) shows the case, not its rate"
+confidence = "assumed"
+effect = { vehicle = "false_landing" }
+
+# ---- a defect notice -----------------------------------------------------------------------------
+# A notice names a carrier (the fleet file's `suspect`: the card says "a known defect notice names
+# ..." and offers its stand-down). It is evidence whatever the truth, so it is drawn right or
+# wrong: `true` names a carrier that is faulty today (a day with none: no notice), `false` one
+# that is not.
+[notice]
+none_p = 0.5
+true_p = 0.25
+false_p = 0.25
+
+# ---- the world ------------------------------------------------------------------------------------
+# Each is there on `p` of days, at a drawn time and place.
+[hub_outage]
+p = 0.25
+what = ["power"]
+# a short one is waited out, a long one is worth a divert: which it is, is drawn
+duration_s = [[300, 900], [2400, 5400]]
+# the first estimate of when it is back, as a multiple of the truth: an estimate can be wrong
+estimate_x = [0.5, 2.0]
+
+[restriction]
+p = 0.35
+radius_m = [200, 500]
+duration_s = [600, 2400]
+kinds = ["no_go", "restricted"]
+names = ["Police incident (officers on scene)", "Emergency helicopter landing", "Structure fire (crews working)", "Film shoot with its own aircraft"]
+
+[tower_cut]
+p = 0.25
+radius_m = [500, 1200]
+duration_s = [120, 600]
+
+[gnss_area]
+p = 0.30
+radius_m = [300, 600]
+severity = [0.4, 0.9]
+duration_s = [120, 480]
+
+[crowd]
+p = 0.5
+count = [3, 8]
+duration_s = [180, 480]
+
+# ---- what is at stake ------------------------------------------------------------------------------
+# The parcels: how many, how many urgent or medical, how many with a commitment (a connection to
+# make, a booked window). The dispatch file's own values where a key is not drawn.
+[demand]
+rate_per_min = [1.3, 2.1]
+urgent_share = [0.20, 0.40]
+medical_share = [0.01, 0.06]
+connection_share = [0.03, 0.12]
+booked_window_share = [0.10, 0.25]
+
+# ---- drawn every day at their own rates (as harbour-city-day) -------------------------------------
+[[always.hazard]]
+id = "link-loss"
+type = "link_loss"
+platforms = ["delivery_drone", "delivery_plane"]
+per = "flight"
+rate = 0.085
+rate_low = 0.024
+rate_high = 0.204
+flight_s = 450
+basis = "measured"
+source = "NASA UTM flight tests: C2 lost over 10 s on 4 of 47 operations (test flights, line-of-sight radio)"
+confidence = "low (4 events, test flights; 95% 2.4 to 20.4%)"
+effect = { link = "dropout", duration_s = [10, 40] }
+
+[[always.hazard]]
+id = "gnss-degraded"
+type = "gnss_degraded"
+platforms = ["delivery_drone", "delivery_plane"]
+per = "flight"
+rate = 0.017
+rate_low = 0.002
+rate_high = 0.06
+flight_s = 450
+basis = "measured"
+source = "NASA UTM flight tests: 6 or fewer satellites over 10 s on 2 of 118 flights"
+confidence = "low (2 events; 95% 0.2 to 6.0%)"
+effect = { gnss = "degrade", severity = 0.8, duration_s = [30, 120] }
+
+[[always.hazard]]
+id = "failed-attempt"
+type = "failed_attempt"
+per = "delivery"
+rate = 0.05
+rate_low = 0.03
+rate_high = 0.08
+basis = "measured"
+source = "parcel carriers' first-attempt failure rates, 3 to 8% (vendor data, definitions differ)"
+confidence = "low"
+effect = { delivery = "failed_attempt" }
+
+[[always.hazard]]
+id = "motor-loss"
+type = "motor_loss"
+platforms = ["delivery_drone"]
+per = "flight_hour"
+rate = 1.7e-4
+rate_low = 4.2e-6
+rate_high = 9.3e-4
+compress = 400
+basis = "derived"
+source = "AAIU 2024-011 (Manna): one propulsion loss in about 5,972 flight hours (115,000 flights), 2020-23"
+confidence = "low (one event, operator-reported: a best case)"
+effect = { vehicle = "motor_loss", parachute = true }
+
+[[always.hazard]]
+id = "weak-pack"
+type = "battery_gap"
+platforms = ["delivery_drone"]
+per = "flight"
+rate = 1.0e-4
+flight_s = 450
+compress = 90
+basis = "assumed"
+source = "assumed: no public rate for packs weaker than their gauge"
+confidence = "assumed"
+effect = { vehicle = "battery_gap", health = [0.55, 0.75] }
+
+[[always.hazard]]
+id = "boat-spoof"
+type = "gnss_spoof"
+platforms = ["delivery_boat"]
+per = "flight_hour"
+rate = 1.0e-4
+compress = 2000
+basis = "assumed"
+source = "assumed: no public rate for spoofing of small vessels in a US harbour (EVAIR 2024 counts aviation reports in Europe)"
+confidence = "assumed"
+effect = { gnss = "spoof", walk_mps = 1.5, max_offset_m = 500.0, duration_s = [600, 1200] }

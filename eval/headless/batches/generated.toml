@@ -1,0 +1,30 @@
+# The scored hour (2026-12-07): generated days, never scripted ones.
+#
+# harbour-city-drawn has no events file of its own: each seed draws a day from its draw.toml
+# (eval/headless/draw.py): the gust (calm, or a peak short of, at or past a limit), a fog bank over
+# one hub (none, haze, under the rule's limit, under the hazard's), which batch, lot or release
+# carries a shared fault today (if any), a defect notice that is right or wrong, a hub outage, a
+# closed route, a tower cut, a crowd, and how much is at stake in the parcels. The day's truth is in
+# each run (run.json `generated`), kept from the person and the officer.
+#
+#   cargo build --release -p fleetmesh-headless -p fleetmesh-decide -p fleetmesh-bridge --bins
+#   .venv/bin/python -m eval.headless.batch --config eval/headless/batches/generated.toml
+#   .venv/bin/python -m eval.measure expert logs/headless/batches/generated --html logs/headless/batches/generated/expert.html
+#   .venv/bin/python -m eval.headless.whatif logs/headless/batches/generated/base/careful+fake-officer/* --only alert,incident
+#   .venv/bin/python -m eval.headless.whatif --summary logs/headless/batches/generated/base/*/*
+#
+# Seeds 101 on: none was used to build the generator or tune a table (1 to 6 were looked at while
+# building it). The mix is a design mix, not real prevalence: say so beside every figure.
+#
+# The arms are scripts, so no run is evidence about people.
+out = "logs/headless/batches/generated"
+scenarios = ["harbour-city-drawn"]
+seeds = "101-108"
+scales = [1.0]
+sites = [1]
+arms = ["careful", "careless", "careful+fake-officer"]
+parallel = 8
+baseline = "base/careful"
+
+[[variant]]
+name = "base"

@@ -1,0 +1,42 @@
+name = "harbour-city-drawn"
+title = "Harbour city: a drawn day"
+tidewater = "golden-gate-weather"
+# harbour-city's morning; the seed draws the gust and the fog over it (draw.toml)
+at = "2026-06-15T15:00:00Z"
+rate = 1
+duration_s = 3600
+# each seed is a different day: the draws (events.toml) come from it, and the same seed draws the
+# same day again
+seed = 11
+# the run reads a copy the seed draws (eval/headless/draw.py): its events, fleet and dispatch are
+# written there from draw.toml and harbour-city's own files
+fleet = "../harbour-city/fleet.toml"
+dispatch = "../harbour-city/dispatch.toml"
+events = "events.toml"
+traffic = "../harbour-city/traffic.toml"
+areas = "../harbour-city/areas"
+policy = "sim/policy.toml"
+# No `order`: not on the main menu yet (a live stack needs the day written first:
+# `python -m eval.headless.draw harbour-city-drawn --seed N --out DIR`). A headless run draws its own.
+brief = """
+Harbour city's hour with nothing written by hand: each seed draws a different day (draw.toml). The gust may build and back off or pass the limit; a fog bank over a hub may be thin or thick; a fault may be a part's own or shared by a batch, lot or release that differs by day; a defect notice may name the right carrier or the wrong one; a hub may lose power, a route may close, a tower may drop. What was drawn is kept from the person and the officer.
+
+The mix is a design mix, not how often such days happen: trouble is far more prevalent than in a real month, so an hour holds decisions worth scoring, and about as many where acting is right as where it is not.
+
+The question it asks: when nobody knows the right answer in advance, how often is acting right, and how often is letting it ride?
+"""
+
+[summary]
+headline = "A day drawn from its seed: weather, shared faults, notices, outages and stakes all vary, and the truth is hidden"
+bullets = [
+  "The gust: calm, marginal, near the limit or past it, with a shape that does not give the peak away",
+  "Fog over one hub: none, haze, under the rule's limit or under the hazard's",
+  "Shared faults: present or not, and in a batch, lot or release that differs by day",
+  "A defect notice that may be right or wrong; a hub outage, a closed route, a tower cut, a crowd",
+  "A design mix of trouble, not real prevalence; each hazard still charged at its real rate",
+]
+
+# the place's baked grids (eval/headless/bake_world.py), from the repository root
+[terrain]
+land_water = "sim/terrain/golden-gate.water.grid.gz"
+surface = "sim/terrain/golden-gate.grid.gz"

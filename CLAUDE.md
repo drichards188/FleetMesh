@@ -39,7 +39,10 @@ has no transport meaning as scheduled for removal, not as design to extend.
   (`eval/headless/person.toml`; `--person ideal` is the fixed-time script as before); `--officer ai|fake`
   adds the watch officer to any arm; `--water off` runs in still water. `python -m eval.headless.whatif
   <run dir>` runs a finished run again with each decision changed and says which were right
-  (`whatif.json`; `--force <point>=<option>` forces one in any run). Two ways to grow the fleet,
+  (`whatif.json`; `--force <point>=<option>` forces one in any run). The scored hour is generated, not scripted: `harbour-city-drawn` has a
+  `draw.toml` and each seed draws its day (gust, fog, which carrier is faulty, a defect notice right
+  or wrong, outages, stakes; `eval/headless/draw.py`, truth in run.json `generated`;
+  `batches/generated.toml`); a scripted scenario shows a capability and is never quoted as a score. Two ways to grow the fleet,
   which compose: `--scale K` puts K times the vehicles and demand on the same hubs; `--sites N`
   copies the drone hubs N times, each with its scale-1 fleet and demand, fitted to the place by the
   constraints and outcomes in `sim/sites.toml` (a scenario's own `sites.toml` and

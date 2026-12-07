@@ -355,6 +355,8 @@ def collect(paths: list[Path | str], recompute: bool = False, measures_dir: Path
             "short_run": _short(m), "scored_to_end_only": bool(h.get("scored_to_end_only")),
             "orders_until_s": h.get("orders_until_s"), "drain_s": h.get("drain_s"),
             "compression": _g(h, "disruption_regime", "compression") or [],
+            # a day drawn from its seed (eval/headless/draw.py), or a situation written by hand
+            "generated": bool(_g(h, "disruption_regime", "generated")),
             "assumed_rates": _g(h, "disruption_regime", "assumed_rates") or [],
             "stops": _g(m, "shortfall", "ground_stops", "stops") or [],
             "misses": _g(m, "important", "misses") or [],
@@ -798,7 +800,9 @@ def _share_cell(x: dict[str, Any]) -> str:
 
 def html_expert(data: dict[str, Any], batch: dict[str, Any] | None = None) -> str:
     groups, runs = data["groups"], data["runs"]
-    scenarios = sorted({g["scenario"] for g in groups})
+    # the generated days first: they are what is scored; a scripted situation is a demonstration
+    drawn = {r["scenario"] for r in runs if r.get("generated")}
+    scenarios = sorted({g["scenario"] for g in groups}, key=lambda x: (x not in drawn, x))
     many_ops = len({g["operator_arm"] for g in groups}) > 1
     many_variants = len({g["variant"] for g in groups}) > 1
     scales = len({g["scale"] for g in groups}) > 1
@@ -825,6 +829,7 @@ def html_expert(data: dict[str, Any], batch: dict[str, Any] | None = None) -> st
         gs = [g for g in groups if g["scenario"] == s]
         pr = [r for r in data.get("paired") or [] if r["scenario"] == s]
         P.append(f"<h2>Scenario {_e(s)}</h2>")
+        P.append(f"<p class='{'note' if s in drawn else 'warn'}'>{_e(GENERATED if s in drawn else SCRIPTED)}</p>")
         if any(g.get("short_run") for g in gs):
             P.append("<p class='warn'>Its runs have less than an hour of orders: every figure is the run's total, never "
                      "an hour's, since a short run's rate would be an extrapolation.</p>")
@@ -839,6 +844,16 @@ def html_expert(data: dict[str, Any], batch: dict[str, Any] | None = None) -> st
     P.append(_meta(runs, batch, data.get("excluded") or [], data.get("seeds_dropped") or []))
     return ("<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'><title>FleetMesh: the person and the AI "
             f"watch officer as the fleet grows</title><style>{CSS}{EXTRA_CSS}</style></head><body>{''.join(P)}</body></html>\n")
+
+
+# said over each scenario's section: which kind of situation it is, and what its figures can carry
+GENERATED = ("A generated situation: each seed drew a different day (its weather, which faults were shared and by "
+             "what, a defect notice right or wrong, outages, the parcels at stake), and nobody wrote its right answers. "
+             "These are the figures to weigh. The mix of trouble is a design mix, far more prevalent than in a real "
+             "month: read rates as rates on days like these, never as a forecast of a real operation.")
+SCRIPTED = ("A scripted situation: its trouble was placed by hand, the same on every seed, by the people who wrote "
+            "the rules and the officer's tables. It shows that a capability works. Its figures are a demonstration, "
+            "not a score: weigh the generated situations.")
 
 
 # the seeds the AI officer's prompt was tuned on (eval/headless/officer.py, docs/design/evaluation.md):
@@ -1280,6 +1295,9 @@ def text_expert(data: dict[str, Any]) -> str:
         gs = [g for g in data["groups"] if g["scenario"] == s]
         short = any(g.get("short_run") for g in gs)
         lines.append("")
+        lines.append(f"SCENARIO {s}: " + ("GENERATED (each seed a drawn day: the figures to weigh)"
+                                          if any(r.get("generated") for r in data["runs"] if r["scenario"] == s)
+                                          else "SCRIPTED (a demonstration, not a score)"))
         if short:
             lines.append(f"SCENARIO {s}: less than an hour of orders, so totals in the run, never an hour's")
         order = (data.get("causes") or {}).get("causes_in_order") or []

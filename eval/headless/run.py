@@ -554,8 +554,14 @@ def disruption_regime(scenario_dir: Path, world: str | None = None) -> dict:
     kind = ("+".join(placed) if placed else
             "drawn: " + ", ".join(f"{h['type'] or h['id']}" + (f" x{h['compress']:g}" if h["compress"] != 1.0 else "")
                                   for h in drawn) if drawn else None)
+    from .draw import truth_of
+    day = truth_of(scenario_dir)
+    if day:
+        # one type for every day a generator draws: the reports group its seeds together
+        kind = f"generated: {day.get('generator') or 'a drawn day'}"
     return {
         "type": kind,
+        "generated": bool(day),
         "hazards": hazards,
         "world_hazards": world_from,
         # said in every report: a hazard whose rate no published count gives
@@ -566,7 +572,8 @@ def disruption_regime(scenario_dir: Path, world: str | None = None) -> dict:
         # said in every report: a compressed hazard raises the prevalence of trouble
         "compression": [f"{h['id']} drawn at {h['compress']:g} times "
                         f"{'an assumed' if h['rate_is'] else 'the real'} rate" for h in compressed],
-        "regime": ("background hazards at real rates" if hazards and not compressed else
+        "regime": ("a generated day: a design mix of trouble, not its real prevalence" if day else
+                   "background hazards at real rates" if hazards and not compressed else
                    "background hazards, some compressed" if compressed else
                    "placed faults only" if faults or ev.get("obstacle") else "set pieces only"),
     }
@@ -1123,9 +1130,22 @@ def run_episode(cfg: RunConfig) -> dict:
         # early), and its areas
         copied = cfg.sites > 1
         areas_dir = None
+        seed = sc["seed"] if cfg.seed is None else int(cfg.seed)
+        # a scenario with a draw file is written by the seed (eval/headless/draw.py): the day it
+        # draws is the scenario the run reads, and its truth is kept in the run (`generated`)
+        src_dir = sc["dir"]
+        from .draw import is_drawn, one_line, write as write_day
+        if is_drawn(sc["dir"]):
+            src_dir = run_dir / ("drawn" if cfg.sites > 1 else "scenario")
+            truth = write_day(sc["dir"], seed, src_dir)
+            info["generated"] = {**truth, "day": one_line(truth)}
+        info["situation"] = "generated" if is_drawn(sc["dir"]) else "scripted"
         if cfg.sites > 1:
             from .sites import write as write_sites
-            about = write_sites(sc["dir"], int(cfg.sites), scenario_dir, overrides=site_sets)
+            about = write_sites(src_dir, int(cfg.sites), scenario_dir, overrides=site_sets)
+            if src_dir != sc["dir"]:
+                # the day's truth beside the copy the run reads (the first site's day: sites_not_copied)
+                shutil.copyfile(src_dir / "drawn.json", scenario_dir / "drawn.json")
             info["scenario_dir"] = "scenario"
             # the sites placed (short of those asked where they did not fit: sites_fit says why)
             info["sites"] = about["sites"]
@@ -1141,9 +1161,12 @@ def run_episode(cfg: RunConfig) -> dict:
             # the copy holds its areas under their own name (sites.py write)
             areas_dir = scenario_dir / Path(sc["areas"]).name
             _write_json(run_dir / "run.json", info)
+        elif src_dir != sc["dir"]:
+            info["scenario_dir"] = "scenario"
+            areas_dir = scenario_dir / "areas"
+            copied = True
         else:
             scenario_dir = sc["dir"]
-        seed = sc["seed"] if cfg.seed is None else int(cfg.seed)
         info["seed"] = seed
         # what the scenario puts on the world, and at what compression (stated in every report)
         info["disruptions"] = disruption_regime(Path(scenario_dir), cfg.env.get("FLEETMESH_WORLD_HAZARDS"))
@@ -1159,7 +1182,7 @@ def run_episode(cfg: RunConfig) -> dict:
         orders_until = sc["duration_s"] if cfg.end_s is None else float(cfg.end_s)
         own_end = orders_end_s(Path(scenario_dir), sc["duration_s"])
         if orders_until < own_end - 1e-9:
-            stop_orders_at(sc["dir"], run_dir / "scenario", orders_until, copied)
+            stop_orders_at(src_dir, run_dir / "scenario", orders_until, copied)
             if not copied:
                 areas_dir = (sc["dir"] / sc["areas"]).resolve()
                 scenario_dir = run_dir / "scenario"

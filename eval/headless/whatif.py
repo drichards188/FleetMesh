@@ -300,6 +300,9 @@ def whatif(run_dir: Path, what: tuple[str, ...] = ("person", "officer"), max_poi
     forks = Forks(run_dir, cfg, jobs, keep, replay=model)
     out: dict[str, Any] = {"version": VERSION, "run": str(run_dir), "scenario": run["scenario"], "seed": run.get("seed"),
                            "arm": run.get("arm"), "officer": (run.get("officer") or {}).get("kind"),
+                           # a day drawn from its seed, or a situation written by hand (run.json)
+                           "situation": run.get("situation") or "scripted",
+                           "day": (run.get("generated") or {}).get("day"),
                            "how": ("the recorded officer's calls served again to each decision, the scripted officer "
                                    "after it, in every option" if model else "the same run again with one decision forced")}
     # the run again as it was: needed where its decisions carry no points (a run from before
@@ -404,7 +407,7 @@ def whatif(run_dir: Path, what: tuple[str, ...] = ("person", "officer"), max_poi
     for p in points:
         judge(p, floor)
     out["points"] = points
-    out["summary"] = summarise_points(points)
+    out["summary"] = summarise_points(points, out["floor_usd"])
     (run_dir / OUT_NAME).write_text(json.dumps(out, indent=1) + "\n")
     return out
 
@@ -465,7 +468,45 @@ def judge(p: dict, floor: float) -> None:
     p["followed"] = p["taken"] in cands
 
 
-def summarise_points(points: list[dict]) -> dict:
+RIDE = ("leave", "ack", "none", "later")
+
+
+def stakes(points: list[dict], floor: float) -> dict:
+    """Whether the person's alerts and plays had anything riding on them, and which way: of each
+    point's options, those that act (a control, a play) against those that let it ride (leave it,
+    acknowledge it, no play). A point is `staked` when its best and worst options differ by more
+    than the noise floor; then acting was right, riding was right, or the best of each was within
+    the floor (`either`). An item is counted once, at the decision with the most at stake."""
+    best: dict[str, dict] = {}
+    for p in points:
+        if p["who"] != "person" or not str(p["point"]).startswith(("alert", "incident")):
+            continue
+        usd = {o: (0.0 if o == p["taken"] else r.get("vs_taken_usd")) for o, r in p["results"].items()}
+        usd = {o: v for o, v in usd.items() if v is not None}
+        act = [v for o, v in usd.items() if o not in RIDE]
+        ride = [v for o, v in usd.items() if o in RIDE]
+        if len(usd) < 2:
+            continue
+        spread = max(usd.values()) - min(usd.values())
+        kind = ("none" if spread <= floor else "either" if not act or not ride or abs(max(act) - max(ride)) <= floor
+                else "act" if max(act) > max(ride) else "ride")
+        took = "ride" if p["taken"] in RIDE else "act"
+        row = {"spread_usd": round(spread, 2), "answer": kind, "took": took}
+        if spread >= best.get(str(p["item"]), {"spread_usd": -1})["spread_usd"]:
+            best[str(p["item"])] = row
+    rows = list(best.values())
+    staked = [r for r in rows if r["answer"] != "none"]
+    sided = [r for r in staked if r["answer"] in ("act", "ride")]
+    return {"items": len(rows), "staked": len(staked),
+            "act_right": sum(1 for r in sided if r["answer"] == "act"),
+            "ride_right": sum(1 for r in sided if r["answer"] == "ride"),
+            "either": len(staked) - len(sided),
+            "took_act": sum(1 for r in sided if r["took"] == "act"),
+            "took_the_right_kind": sum(1 for r in sided if r["took"] == r["answer"]),
+            "at_stake_usd": round(sum(r["spread_usd"] for r in staked), 2)}
+
+
+def summarise_points(points: list[dict], floor: float | None = None) -> dict:
     def tally(xs: list[dict], key: str, usd: str) -> dict:
         c: dict[str, Any] = {"n": len(xs)}
         for x in xs:
@@ -485,7 +526,8 @@ def summarise_points(points: list[dict]) -> dict:
             last[(p["item"], p["advised"])] = p
     advice = list(last.values())
     officer = [p for p in points if p["who"] == "officer"]
-    return {"person": tally(person, "verdict", "regret_usd"),
+    return {**({} if floor is None else {"stakes": stakes(points, floor)}),
+            "person": tally(person, "verdict", "regret_usd"),
             "advice": {**tally(advice, "advice_verdict", "advice_regret_usd"),
                        "no_stance": sum(1 for p in person if p.get("advice_verdict") == "no stance"),
                        "followed": sum(1 for p in advice if p.get("followed")),
@@ -501,14 +543,24 @@ def summarise(paths: list[Path]) -> dict:
         if not f.exists():
             continue
         w = json.loads(f.read_text())
+        if "situation" not in w:
+            try:
+                rj = json.loads((Path(w["run"]) / "run.json").read_text())
+                w["situation"], w["day"] = rj.get("situation") or "scripted", (rj.get("generated") or {}).get("day")
+            except (OSError, ValueError):
+                pass
+        if w.get("points") is not None and w.get("floor_usd") is not None:
+            w["summary"] = summarise_points(w["points"], w["floor_usd"])
         rows.append({"run": w["run"], "scenario": w["scenario"], "seed": w.get("seed"), "arm": w.get("arm"),
                      "officer": w.get("officer"), "reproduced": w.get("reproduced"), "error": w.get("error"),
-                     "floor_usd": w.get("floor_usd"), "summary": w.get("summary")})
+                     "floor_usd": w.get("floor_usd"), "summary": w.get("summary"),
+                     "situation": w.get("situation"), "day": w.get("day")})
     total: dict[str, dict] = {}
     for r in rows:
         if not r["summary"]:
             continue
-        t = total.setdefault(str(r["arm"]), {})
+        # generated days and scripted situations are never summed together
+        t = total.setdefault(f"{r.get('situation') or 'scripted'}: {r['arm']}", {})
         for part, c in r["summary"].items():
             tp = t.setdefault(part, {})
             for k, v in c.items():
@@ -521,6 +573,8 @@ def render(w: dict) -> str:
         return f"{w['scenario']} {w.get('arm')}: {w['error']}"
     lines = [f"{w['scenario']} seed {w.get('seed')} {w.get('arm')}: bottom line ${w['base']['usd']:,.2f}, "
              f"noise floor ${w['floor_usd']:,.2f} ({w['how']})"]
+    if w.get("day"):
+        lines.append(f"  the day drawn: {w['day']}")
     for p in w["points"]:
         opts = ", ".join(f"{o} {r['vs_taken_usd']:+,.2f}" if "vs_taken_usd" in r and o != p["taken"]
                          else f"{o} (failed)" if "error" in r else f"[{o}]" for o, r in p["results"].items())
@@ -531,6 +585,8 @@ def render(w: dict) -> str:
                 f" | advised {p['advised']}: {p['advice_verdict']}" + (", followed" if p.get("followed") else "")
             lines.append(f"  {p['t_s']:7.0f} s  person  {str(p['taken']):<11} {str(p['item']):<34} {p['verdict']:<13} {opts}{adv}")
     s = w["summary"]
+    if s.get("stakes"):
+        lines.append(f"  at stake (alerts and plays, once an item): {s['stakes']}")
     lines.append(f"  the person: {s['person']}")
     lines.append(f"  the officer's advice: {s['advice']}")
     lines.append(f"  what the officer settled: {s['officer_settled']}")
