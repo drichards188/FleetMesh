@@ -5,8 +5,12 @@
 //! (the current then carries it), MIS_DONE_BEHAVE's loiter at the mission's end, the mission
 //! reset on a disarm outside AUTO, arming refused in RTL.
 //!
-//! Movement: heads for the goal at the mission's speed (the catalog cruise, or a
-//! DO_CHANGE_SPEED), speeds up and slows at its catalog handling (`accel_mps2`, `decel_mps2`;
+//! Movement: makes good the leg to the goal at the mission's speed (the catalog cruise, or a
+//! DO_CHANGE_SPEED): it steers for a point a little ahead on the line from the leg's start, the
+//! heading crabbed into the current's set, as ArduRover's navigation tracks the line on its GPS
+//! (AR_WPNav's cross-track correction; until 2026-12-07 it pointed its bow at the waypoint and a
+//! cross current carried it hundreds of metres down-current of the planned line, onto a shoal the
+//! route had kept clear of). It speeds up and slows at its catalog handling (`accel_mps2`, `decel_mps2`;
 //! ACCEL_MPS2 for a platform without them), turns at the catalog rate (or, with a
 //! `turn_radius_m`, no tighter than that at its speed: a ship turns only under way), brakes to
 //! stop at a point it holds; drifts with the current and runs aground (marine.rs).
@@ -30,9 +34,16 @@ use crate::kinematics::{State, Want, integrate, turn_and_change_speed};
 /// A hull's acceleration and braking, m/s/s (estimate).
 const ACCEL_MPS2: f64 = 0.5;
 
+/// How far ahead on its leg it steers for, s at its speed (an L1-style look-ahead: NAVL1_PERIOD's
+/// order), and at least LOOK_MIN_M (estimate).
+const LOOK_S: f64 = 10.0;
+const LOOK_MIN_M: f64 = 20.0;
+
 pub struct Boat {
     nav: Nav,
     stopping: StopNow,
+    /// the leg it is making good: (from, to) (lat, lon)
+    leg: Option<((f64, f64), (f64, f64))>,
 }
 
 impl Boat {
@@ -40,8 +51,45 @@ impl Boat {
         Boat {
             nav: Nav::new(true, "LOIT_RADIUS"),
             stopping: StopNow::default(),
+            leg: None,
         }
     }
+
+    /// The leg to `to`: from the waypoint it reached last when that was this leg's start (the
+    /// line the route was planned on), else from where it is (a new mission, a new mode).
+    fn leg_to(&mut self, at: (f64, f64), to: (f64, f64)) -> (f64, f64) {
+        match self.leg {
+            Some((from, was)) if was == to => from,
+            prev => {
+                let reached = prev.is_some_and(|(_, was)| distance_m(was.0, was.1, self.nav.origin.0, self.nav.origin.1) < 1.0);
+                let from = if reached { self.nav.origin } else { at };
+                self.leg = Some((from, to));
+                from
+            }
+        }
+    }
+}
+
+/// The heading that makes good the line `from` -> `to` at `speed` through the water: the bearing
+/// of a point `look` m ahead of it on the line (`to` itself once nearer), turned into the water's
+/// `set` (east, north m/s) by the angle that cancels its cross component (all it can, if the set
+/// is the stronger).
+fn making_good(at: (f64, f64), from: (f64, f64), to: (f64, f64), speed: f64, look: f64, set: (f64, f64)) -> f64 {
+    let (tn, te) = rover::local(from, to);
+    let (pn, pe) = rover::local(from, at);
+    let len = tn.hypot(te);
+    let course = if len < 1.0 || distance_m(at.0, at.1, to.0, to.1) <= look {
+        bearing_deg(at.0, at.1, to.0, to.1)
+    } else {
+        let along = ((pn * tn + pe * te) / len + look).clamp(0.0, len) / len;
+        (te * along - pe).atan2(tn * along - pn).to_degrees().rem_euclid(360.0)
+    };
+    if speed < 0.5 {
+        return course;
+    }
+    let (s, c) = course.to_radians().sin_cos();
+    let right = set.0 * c - set.1 * s;
+    (course + (-right / speed).clamp(-1.0, 1.0).asin().to_degrees()).rem_euclid(360.0)
 }
 
 impl Default for Boat {
@@ -119,6 +167,8 @@ impl Behavior for Boat {
             integrate(t.st, t.dt, 0.0, 0.0);
             return;
         }
+        let set = t.water.filter(|c| c.in_area()).map_or((0.0, 0.0), |c| (c.current_east(), c.current_north()));
+        let at = (t.st.lat, t.st.lon);
         let st = &*t.st;
         let brake = |d: f64| (2.0 * decel * (d - 1.0).max(0.0)).sqrt();
         let (heading, speed) = match goal {
@@ -131,7 +181,9 @@ impl Behavior for Boat {
             } => {
                 let d = distance_m(st.lat, st.lon, lat, lon);
                 let v = if stop { speed.min(brake(d)) } else { speed };
-                (bearing_deg(st.lat, st.lon, lat, lon), v)
+                let look = (speed * LOOK_S).max(LOOK_MIN_M).max(h.turn_radius_m.unwrap_or(0.0));
+                let from = self.leg_to(at, (lat, lon));
+                (making_good(at, from, (lat, lon), v, look, set), v)
             }
             Goal::Loiter { lat, lon, radius } => {
                 // outside the loiter radius: back to the point, and stop there
@@ -224,5 +276,26 @@ mod tests {
         want.extend(pass);
         want.push("Mission Complete");
         assert_eq!(s.said, want);
+    }
+
+    /// A 2 km leg due north at 3 m/s through a 0.75 m/s set to the east: it holds the line within
+    /// a few metres (pointing at the waypoint, it was carried some 400 m off it).
+    #[test]
+    fn it_makes_good_its_leg_across_a_current() {
+        use super::super::rover::{ahead, local};
+        let from = (37.80, -122.40);
+        let to = ahead(from.0, from.1, 0.0, 2000.0);
+        let (mut at, mut worst) = (from, 0.0_f64);
+        for _ in 0..1200 {
+            let h = super::making_good(at, from, to, 3.0, 30.0, (0.75, 0.0)).to_radians();
+            let (n, e) = (3.0 * h.cos(), 3.0 * h.sin() + 0.75);
+            at = ahead(at.0, at.1, e.atan2(n).to_degrees(), n.hypot(e));
+            worst = worst.max(local(from, at).1.abs());
+            if crate::geo::distance_m(at.0, at.1, to.0, to.1) < 5.0 {
+                break;
+            }
+        }
+        assert!(crate::geo::distance_m(at.0, at.1, to.0, to.1) < 5.0, "it gets there");
+        assert!(worst < 5.0, "{worst:.1} m off its line");
     }
 }
