@@ -1589,6 +1589,39 @@ after it left to the same people and rules, and both futures are priced by the s
   decisions made, not the items nobody got to, and not an escalation the officer could have settled
   (the flood side). `--max` samples the points evenly over the run; `points_found` says of how many.
 
+### 5.2 Generated days, and what is at stake (`generated`, `stakes`; 2026-12-07)
+
+A scripted situation has its right answer written in, so only a **generated** one is scored. A
+scenario with a `draw.toml` is written by its seed (eval/headless/draw.py): the gust's level and
+shape, a fog bank over one hub, whether each shared fault is present and which batch, lot or
+release has it, a defect notice (right, wrong or none), a hub outage, a restriction on a route, a
+tower cut, a GNSS patch, a crowd, and the demand's stakes. Each is drawn from its own stream of
+the seed; places and carriers come from the scenario's fleet and dispatch files.
+
+- run.json `situation` is `generated` or `scripted`; `generated` holds the day's truth and `day`
+  its one line. The header's `disruption_regime.type` is `generated: <name>` for every seed, so
+  the page for experts puts the seeds in one section, labels it the figures to weigh, and labels a
+  scripted scenario a demonstration, not a score.
+- **The mix is a design mix, not real prevalence**: trouble is far more common than in a real
+  month. A rate from generated days is a rate on days like these, never a forecast. Each hazard
+  is still charged at its real rate.
+- `stakes` (whatif.json `summary.stakes`): over the person's alerts and plays, an item once at
+  the decision with the most at stake. `staked`: its best and worst options differ by more than
+  the noise floor. Then `act_right` (the best control or play beat the best of leave, acknowledge
+  or no play by more than the floor), `ride_right` (the reverse) or `either`. `took_act` and
+  `took_the_right_kind` are over the items with a side. `--summary` never adds generated days to
+  scripted ones.
+- **What the generator is for:** at least a third of items staked, and acting right on about as
+  many as riding. First reading, seeds 1 to 6, the careful script with the scripted officer: 63
+  items, 22 staked, acting right on 10, riding on 8, either on 4; the script acted on 17 of the 18
+  with a side and took the right kind on 11. The earlier drawn hour (harbour-city-day, six seeds):
+  24 items, 17 staked, acting right on 13, riding on 2.
+- **Limits.** Two of the six days had a noise floor over $1,000 (a vehicle lost or not on a 5 s
+  delay), so their dollars are a lottery and their verdicts weak; counts are steadier than
+  dollars. The gust is the same over the whole place (the fog is local). The only false evidence
+  drawn is the defect notice. Seeds 1 to 6 were looked at while building; `batches/generated.toml`
+  uses 101 on.
+
 ## 6. Comparing runs (`compare`)
 
 - **Groups** are (variant, arm) from run.json; **pairs** are (scenario, seed, scale, sites). The

@@ -1623,3 +1623,24 @@ would have happened and what did.
   result raises, and one seed cannot answer it. 11 further recommendations took no stance the
   parser could read, advice on items the person never decided is unscored, and the two other hours
   were not run. Follow-up in bd `fleetmesh-ae6` (seeds, the flood side, undecided items).
+
+## 2026-12-07: the scored situation is generated, never scripted
+
+The owner saw that everyone in the testbed dives for action, asked whether the situations vary
+enough that acting is sometimes wrong, and then asked for a generator whose product is what gets
+scored. The scored hour had no weather, the same faulty batch, lot and release on every seed, and
+no false evidence; every scripted build-up ended in a breach.
+
+- **A scenario with a `draw.toml` is written by its seed** (eval/headless/draw.py; METRICS.md 5.2).
+  The first is `harbour-city-drawn`. The day's truth is kept in the run and from the person and
+  the officer.
+- **Scripted scenarios stay as demonstrations** of a capability and are labelled so on the page for
+  experts; their figures are not quoted as scores, and the what-if never sums them with generated
+  days.
+- **The mix is a design mix, stated beside every figure**, chosen so an hour holds decisions with
+  something at stake and about as many where acting is right as where riding is.
+- **First reading (seeds 1 to 6, scripts only):** 22 of 63 items staked; acting right on 10, riding
+  on 8; the careful script acted on 17 of 18. Ground stops were right at one hub and wrong at
+  another on the same day.
+- **Not yet:** false alerts other than a defect notice (needs the bridge), a gust that differs by
+  place, the live menu, the model officer and the fitted person on generated days.
