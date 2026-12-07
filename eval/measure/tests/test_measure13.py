@@ -190,7 +190,7 @@ def test_a_van_for_an_outage_that_outlasts_the_run_is_charged_its_share_inside_t
     m = compute(log.write(tmp_path / "r", run={"end_s": 1800.0, "duration_s": 1800.0}), write=False)
     van = m["cost"]["other_losses"]["lines"]["van"]
     share = (1800.0 - 300.0) / (200.0 + 5400.0 - 300.0)
-    assert van["usd_full"] == 120.0 and van["usd"] == pytest.approx(60.0 * share + 60.0, abs=0.01)
+    assert van["usd_full"] == 80.0 and van["usd"] == pytest.approx(40.0 * share + 40.0, abs=0.01)
     (mt,) = van["matched"]
     assert mt["stated_end_s"] == 5600.0 and mt["share"] == pytest.approx(share, abs=1e-4)
     (b,) = m["cost"]["other_losses"]["beyond_run"]["hub_outages"]
@@ -221,10 +221,10 @@ def test_an_outage_ahead_carried_by_a_divert_is_charged_the_vans_it_needs(tmp_pa
     (b,) = m["cost"]["other_losses"]["beyond_run"]["hub_outages"]
     share = (1800.0 - 300.0) / (5500.0 - 300.0)
     # 8 orders an hour over 3,700 s: 8.2, so 9 trips' worth of orders, but one van each 900 s: 5 trips
-    assert b["position"] == "carried by van" and b["usd"] == pytest.approx(5 * 60.0 + 60.0 * (1 - share), abs=0.01)
+    assert b["position"] == "carried by van" and b["usd"] == pytest.approx(5 * 40.0 + 40.0 * (1 - share), abs=0.01)
 
 
-def test_goodwill_of_orders_turned_away_or_failed_is_counted_and_left_unpriced(tmp_path):
+def test_goodwill_of_orders_turned_away_or_failed_is_counted_and_priced(tmp_path):
     log = Log()
     log.run_event()
     log.de(200, "parcel", parcel="p-9", detail="declined", state="declined", reason="weather",
@@ -235,8 +235,10 @@ def test_goodwill_of_orders_turned_away_or_failed_is_counted_and_left_unpriced(t
     m = compute(log.write(tmp_path / "r", run={"end_s": 3600.0, "duration_s": 3600.0}), write=False)
     ol = m["cost"]["other_losses"]
     g = ol["lines"]["goodwill"]
-    assert (g["count"], g["declined"], g["failed"], g["usd"]) == (2, 1, 1, None)
-    assert "goodwill" in ol["unpriced"]
+    # measure-17: priced, the share of a year's custom a lost order takes x 5.3 orders x 0.48 x its price
+    assert (g["count"], g["declined"], g["failed"]) == (2, 1, 1)
+    assert g["usd"] == pytest.approx(0.17 * 5.3 * 0.48 * (7.0 + 6.0), abs=0.01)
+    assert "goodwill" not in ol["unpriced"] and ol["lines"]["contact"]["usd"] == pytest.approx(8.01)
     assert m["risk"]["bottom_line"]["lines_usd"]["other_losses"] == pytest.approx(-ol["total_usd"])
 
 

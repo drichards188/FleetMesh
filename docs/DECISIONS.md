@@ -1535,3 +1535,27 @@ little. The maintainer decided on 2026-12-07 to wrap up with these results for e
 by that decision, not because it ran out of findings; the known remainders are in bd.
 
 **Figures that are judgement** are listed in section 5 of the results and in bd.
+
+## 2026-12-07: lateness priced from sources, and it is small; risk and cost figures sourced
+
+The owner asked for the real cost of a late decision and for sourced prices, and for the model
+officer to run once on every result within $20 of model spend.
+
+- **Lateness is priced in the measures only (measure-17), no rule changed.** A customer gives up on
+  an order not yet aboard a vehicle (food 20 minutes past due, a parcel an hour), a lost order costs
+  a contact, and goodwill is a sourced share of a year's custom. Kept out of the bridge so every
+  existing run could be priced again without running it; the vehicle still flies an order its
+  customer gave up on, which overstates flying cost a little.
+- **The finding is that it is small.** At a drone delivery customer's five orders a year a late
+  order costs $0.68 in goodwill and a lost one $2.81; what orders spent waiting for a person cost
+  at most $106 a run. The figures were not tuned to make the arms separate. The high end (a food
+  platform's order frequency) is reported beside the central.
+- **Sourced figures replaced judgements where a source was found** (cost list 2026-12-11); the
+  largest change halves the expected harm of a fall (people exposed 0.1, not 0.5). Vehicle prices
+  and upkeep, the spread of injuries and the chance of a pause stay judgements, now bracketed.
+- **The model officer pass** (sixteen runs, about $21 by the CLI's estimate including the two
+  earlier hours) is in docs/results-2026-12-07.md section 8. Four sites and double load were left
+  out for cost.
+- **Not done:** the same hazard draws in every arm of a seed, and a price on marginal visibility.
+  Those, not lateness, are what still keep the hours from ranking in dollars.
+

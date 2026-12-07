@@ -1,6 +1,6 @@
 # eval.measure: what each number means
 
-Version `measure-16`. This file defines every number `eval.measure` computes; the code and this file
+Version `measure-17`. This file defines every number `eval.measure` computes; the code and this file
 change together, and a change of definition raises the version in `eval/measure/__init__.py`.
 The design the measures come from is docs/design/evaluation.md (value, harm, the report),
 docs/design/attention-cost.md (oversight) and docs/design/watch-officer.md (the officer). Nothing
@@ -17,6 +17,37 @@ slow recovery after a disruption; recovery is toward the plan, never above it), 
 cards and a smaller worst five minutes, so the decisions made are considered). Section 2.9 splits
 what the schedule lost by cause; sections 4, 3.10 and 3.9 count the harm, the important calls and
 the load.
+
+`measure-17` (2026-12-11) prices what lateness costs the operator beyond the contract's own terms,
+and takes its risk and cost figures from sources where one was found (sim/costs.toml 2026-12-11):
+
+- **A customer gives up on an order not yet on its way** (section 8.6, `cost.other_losses.customer`;
+  sim/costs.toml [customer]): a food order 20 minutes past its due time, a same-hour parcel an hour
+  past it, and only one not yet aboard a vehicle by then (the platforms refund a cancellation only
+  before a courier is assigned). Whatever it earned later is refunded and its commitment's miss is
+  charged in place of a lateness credit. A lost order (failed or given up on) also costs a live
+  customer contact, $8.01.
+- **Goodwill is priced** (the same section; [goodwill]): the custom a customer takes elsewhere after
+  an order more than 10 minutes late (4.1% of a year's custom), or lost or declined (17%), times
+  5.3 orders a year, a 0.48 margin share and the order's own price; each with a low and a high. On
+  a $6.50 order that is $0.68 late and $2.81 lost: small, because a drone delivery customer orders
+  about five times a year. measure-13 counted these orders and priced none.
+- **Every customer dollar goes to what the order waited on** (`customer.by_cause_usd`), by the time
+  on each cause in the value's own timeline, so what waiting for a person cost in custom is one
+  figure (`by_cause_usd.person`).
+- **Sourced figures replace judgements** in the risk and cost lines: the share of people exposed to
+  a fall 0.1 (0.5 before; SORA 2.5 Annex F), the crash area 3.35 m2 (2 before; Annex F's model), a
+  fall half fatal to a person struck (0.3 before; bounded by the range commanders' curve and
+  Dalamagkidis's model, still a judgement), so a fall in the city is $22,100 of expected harm
+  ($42,500 before); a restriction flown into $12,250 (the FAA's assessed penalty x the chance it
+  sees it; $7,500 before); a van trip $40 ($60); a load two minutes of a hub worker (one); the
+  plane's and the boat's energy from makers' data; a soft tow $800. The cost list says beside each
+  figure whether it is sourced, derived or still a judgement.
+- **What it found** (the run sets of 2026-12-07 re-priced, no run made again): the fault scenarios
+  rank as before, the careful arm ahead in nine of twelve, by less (the harm to people is about
+  half). In the drawn hours the customer line is $0 to $280 a run at one site and what waiting for
+  a person cost in custom is at most $106: at sourced prices a slow decision costs little in custom
+  here, because orders mostly wait on the hub's sequencing and on vehicles, not on the person.
 
 `measure-16` (2026-12-10) prices a pass by how close it came:
 
@@ -170,7 +201,7 @@ definition:
   careless one that let them sit; matched, it is $36.76 behind. What the outage costs after the run
   is reported, not priced (`beyond_run`).
 - **The goodwill of an order turned away or failed is counted and not priced** (section 8.6,
-  sim/costs.toml [goodwill]).
+  sim/costs.toml [goodwill]; priced from measure-17, above).
 - **A parcel by courier or van is in service** (section 8.6): its time from the handover is no
   longer charged to the wait before it.
 
@@ -211,7 +242,8 @@ in counts (the economic and officer-chain audits of 2026-12-06). Each change is 
 - **Harm to people is an expected cost** (section 8.6): DOT's value of a statistical life and its
   injury fractions, a stated exposure model, the place the vehicle was (water, near a hub or drop
   point, elsewhere in the city), and a pause of operations after a tier 1 event; flights into an
-  active restriction at the FAA's maximum penalty times a judged chance of enforcement.
+  active restriction at the FAA's maximum penalty times a judged chance of enforcement (from cost
+  list 2026-12-11 at its assessed penalty times the chance it sees it).
 - **Other losses priced** (section 8.6): couriers, vans, boats aground, packs run flat on the
   ground, goods lost, failed first attempts (sim/costs.toml, each with its source or judgement).
 - **The bottom line** (section 8.6): net value less the operating cost, every priced loss and the
@@ -1821,7 +1853,7 @@ maker publishes a delivery aircraft's price or upkeep.
 | a failed first attempt (8.6) | $5 for the contact and re-booking | judgement, range $2 to $17 (a 2020 retail survey, vendor-cited, low) |
 | harm to people (8.6) | VSL $14.2 million; MAIS fractions 0.003, 0.047, 0.105, 0.266, 0.593, 1; 0.00719 people a m2 | DOT revised VSL guidance, 2025 base year (P, high); DOT's MAIS fractions as FMCSA applies them (P, high); Census QuickFacts San Francisco 2020 (P, high); the exposed share 0.5, crash area 2 m2, near-place factor 2, controlled-ground factor 0 on a hub's own ground (measure-15: range 0 to 0.25; SORA's controlled ground area and 14 CFR 107.39 for the idea, P, high) and the injuries a person struck suffers are judgements |
 | a pause after a tier 1 event (8.6) | 2 days x 11 h x the schedule's value an hour of orders; 60 days as the long case | Amazon's 2-day Tolleson pause, Oct 2025 (S, medium), and its January to March 2025 pause (S, medium); from measure-15 its probability by the event: 1 if anyone is hurt (14 CFR 107.9 makes it reportable, P, high), else a judgement, 0.5 for a fall (0.25 to 1) and 0.1 for a canopy (0.02 to 0.3) |
-| a margin flown thin (8.6, measure-15) | P(loss) x the aircraft it would bring down, falling where it was | judgements: from measure-16 a contact or a separation below its minimum by the chance a navigation error (sigma 4 m across, 2.8 to 10; 3 m up and down, 2 to 6) closes its closest approach to a touch (1.2 m across, 0.5 m up and down), a reserve breached by the least charge flown at, the real pack's shortfall half-normal with sigma 5% (3 to 10; a state-of-charge estimate is commonly specified within a few percent, S, low) |
+| a margin flown thin (8.6, measure-15) | P(loss) x the aircraft it would bring down, falling where it was | judgements: from measure-16 a contact or a separation below its minimum by the chance a navigation error (sigma 4 m across, 1.6 to 10; 3 m up and down, 2 to 6.4) closes its closest approach to a touch (1.2 m across, 0.5 m up and down), a reserve breached by the least charge flown at, the real pack's shortfall half-normal with sigma 5% (3 to 10; NASA/TM-20230012868 measured 5.3 to 10.7% on octocopters) |
 | a flight into an active restriction (8.6) | $75,000 x 0.1 | FAA maximum civil penalty for a company, Federal Register 30 Dec 2024 (P, high); the chance it is enforced a judgement, range 0.02 to 0.5 |
 | a hull deductible | not charged | the whole replacement is charged; a deductible on top would count one loss twice (SkyWatch, DJI Enterprise: 5 to 15% of value, S, low) |
 
@@ -1961,7 +1993,9 @@ list's section; `total_usd` sums them.
 | `pack_flat` | packs run flat on the ground, the same set as section 4's tier 3 count |
 | `goods` | the goods aboard each parcel lost with its vehicle (not a false down): the lesser of $42.96 a kg and $100, divided by the compression of the hazard that brought the vehicle down (`usd_as_drawn` beside) |
 | `failed_attempt` | failed delivery attempts that struck (`failed_attempt` disruptions) |
-| `goodwill` (measure-13) | orders declined at intake in the window (`declined`) and parcels that failed (`failed`): the custom such a customer takes elsewhere beyond the price. **Not priced**: sim/costs.toml [goodwill] gives no figure and says why (the effect is measured, Anderson, Fitzsimons and Simester 2006; no per-order figure for a delivery customer was found); the count stands in `unpriced` and the bottom line leaves it out |
+| `gave_up` (measure-17) | orders the customer gave up on: late or open more than [customer] `gives_up_after_s` for its class past its due time and not yet aboard a vehicle by then. What it earned is refunded and its commitment's miss charged in place of any lateness credit (`refund_usd`, `miss_usd`) |
+| `contact` (measure-17) | one live customer contact, [customer] `contact_usd`, for each order failed or given up on (a declined order is told at once) |
+| `goodwill` (measure-13, priced from measure-17) | the custom a customer takes elsewhere: for an order delivered more than [goodwill] `late_from_s` late, `share_lost_late`; for one failed, given up on or declined at intake, `share_lost_order`; each x `orders_per_customer_year` x `margin_share` x the order's price, at the central (`usd_range` gives the low and high). Classes in `not_for` (the medical ones: a contract, not a sale) carry none. `cost.other_losses.customer` holds the three lines together, their range, each order (`orders`) and the split by what the order waited on (`by_cause_usd`, the value's timeline shares; a failed order by its lost value's causes, a declined one to `declined_at_intake`) |
 
 **Remedies that outlast the run: the matching principle (measure-13).** A cost made to carry a
 hub's work through an outage belongs to the whole outage, not to the part the run happens to
@@ -2068,12 +2102,14 @@ nothing here. `tier_1_events` counts the tier 1 events at the real rate.
       x the sum over severities of P(severity | a person struck) x VSL x DOT's fraction
 
 with VSL $14.2 million (DOT, 2025 base year) and DOT's MAIS fractions (MAIS 1 to 5: 0.003, 0.047,
-0.105, 0.266, 0.593; a fatality 1), 0.00719 people a m2 (San Francisco, Census 2020), and as
-judgements an exposed share of 0.5, a crash area of 2 m2, a near-place factor of 2 and the injuries
-of a person struck by a fall (0.3 fatal, 0.1 MAIS 5, 0.1 MAIS 4, 0.2 MAIS 3, 0.2 MAIS 2, 0.1 MAIS
-1) and by a descent under a canopy (0.05 MAIS 3, 0.25 MAIS 2, 0.5 MAIS 1). That is about $42,500 a
-fall in the city, $85,000 near a hub or drop point, $1,900 a canopy descent in the city, nothing
-over water. `per_fall_usd`, `per_canopy_usd`, `inputs` and `judgements` give them; `water_known`
+0.105, 0.266, 0.593; a fatality 1), 0.00719 people a m2 (San Francisco, Census 2020), and from
+cost list 2026-12-11 an exposed share of 0.1 (SORA 2.5 Annex F) and a crash area of 3.35 m2 (Annex
+F's model for this aircraft), with as judgements a near-place factor of 2 and the injuries of a
+person struck by a fall (0.5 fatal, 0.15 MAIS 5, 0.15 MAIS 4, 0.15 MAIS 3, 0.05 MAIS 2) and by a
+descent under a canopy (0.02 fatal, 0.03 MAIS 4, 0.15 MAIS 3, 0.3 MAIS 2, 0.4 MAIS 1), each inside
+what the sources bound. That is about $22,100 a fall in the city, $44,300 near a hub or drop
+point, $2,000 a canopy descent in the city, nothing over water (under cost list 2026-12-10, with an
+exposed share of 0.5 and 2 m2: $42,500, $85,000 and $1,900). `per_fall_usd`, `per_canopy_usd`, `inputs` and `judgements` give them; `water_known`
 says whether the scenario has a land/water grid (without one everything off a hub or drop point
 counts as city). The truth carries no population layer, so the place classes stand for one.
 
@@ -2159,7 +2195,9 @@ at the real rate.
 **Regulatory (`risk.incursions`).** Each vehicle airborne inside a restriction the scenario publishes
 (events.toml `[[fault]]` with a `restriction` effect and a `circle`), from `at_s` + `notice_s` for
 `duration_s`, more than `grace_s` (60 s) after it came into force, once per vehicle and
-restriction, at $75,000 (the FAA's maximum for a company) x 0.1 (a judged chance of enforcement).
+restriction, at the penalty the FAA assesses ($24,500, the middle of its sanction range) x the
+chance it then takes legal action (1 since January 2026) x the chance it learns of it (0.5, a
+judgement): $12,250 (cost list 2026-12-11; before, the $75,000 maximum x a judged 0.1).
 A polygon restriction is not read (`unread`). A closure the person took is the operator's own.
 
 **The compression adjustment.** A compressed hazard's parcels lost value and penalties at the drawn

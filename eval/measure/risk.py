@@ -647,7 +647,12 @@ def incursions(m: Model, truth: list[dict[str, Any]], sd: Path | None, costs: di
     and restriction; priced at the FAA's maximum penalty times a judged chance of enforcement."""
     reg = costs.get("regulatory") or {}
     grace = _num(reg.get("grace_s")) or 60.0
-    each = ((_num(reg.get("max_penalty_usd")) or 0.0) * (_num(reg.get("enforcement_probability")) or 0.0))
+    if _num(reg.get("assessed_penalty_usd")) is not None:
+        # cost list 2026-12-11: the chance it is seen x the chance of legal action x the penalty assessed
+        each = (_num(reg.get("assessed_penalty_usd")) * (_num(reg.get("detection_probability")) or 0.0)
+                * (_num(reg.get("action_probability")) or 0.0))
+    else:
+        each = ((_num(reg.get("max_penalty_usd")) or 0.0) * (_num(reg.get("enforcement_probability")) or 0.0))
     areas = []
     if sd is not None:
         try:

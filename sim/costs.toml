@@ -30,6 +30,14 @@
 # ([goodwill]). A van trip made during a hub's outage whose stated estimate ends after the run is
 # charged only its share inside the run (the matching principle: METRICS.md section 8.6).
 #
+# Version 2026-12-11 (measure-17) prices what lateness costs beyond the contract's own terms: a
+# customer who gives up on an order not yet on its way ([customer]) and the custom a late or lost
+# order takes with it ([goodwill], unpriced until now); and replaces judgements with sourced or
+# source-derived figures where a source was found: the share of people exposed, the crash area,
+# the spread of injuries (bounded, still judged), the pauses on record, the regulatory penalty as
+# the FAA assesses it, navigation and gauge errors, the van trip, the hub's handling time, the
+# plane's and the boat's energy, the soft tow. What is still a judgement says so beside it.
+#
 # Sources: P primary, S secondary, with a confidence; "judgement" marks a figure no source
 # gives. Most vehicle figures are judgements: no maker publishes a delivery aircraft's price or
 # maintenance cost. A result is a comparison between configurations, never a forecast of a real
@@ -40,7 +48,7 @@
 # delivery at 1:1 and about $1.10 of everything else; at the loaded wage below that is about four
 # deliveries an hour per pilot at 1:1.
 
-version = "2026-12-10"
+version = "2026-12-11"
 
 [operator]
 # A remote pilot or flight coordinator on duty, paid for every hour on duty (evaluation.md 3.3), in
@@ -65,8 +73,12 @@ electricity_usd_per_kwh = 0.1341
 # Putting a parcel aboard: one minute of a hub worker's time per load (judgement). Amazon Prime
 # Air's ground handlers, $27 an hour (the same report, S, medium); hand laborers and material
 # movers (BLS OEWS 53-7062) median $18.10 an hour, May 2023 (P, high), is the national floor.
-# Loaded by [operator] loaded_factor: $38.53 an hour, about $0.64 a load.
-handling_min_per_load = 1.0
+# Loaded by [operator] loaded_factor: $38.53 an hour, about $1.28 a load.
+# Two minutes (version 2026-12-11; one before, a judgement): "A single Manna employee loading cargo
+# at an eight-aircraft base can handle 25-30 deliveries hourly with a 60-second turnaround time"
+# (DroneXL, 30 Mar 2025; S, medium-low; derived: 2.0 to 2.4 minutes of a worker a load, the pack
+# swap included). Range 1.0 to 2.4.
+handling_min_per_load = 2.0
 handler_wage_usd_per_h = 27.00
 
 [loss]
@@ -90,11 +102,13 @@ retrieval_h = 2.0
 # Published practice: Manna's aircraft at Balbriggan, 14 July 2022, came down under its canopy
 # after a propeller blade separated and "struck the ground with minor damage" (AAIU 2024-011, as
 # reported by the Irish Times and RTE, 8 November 2024; S, medium); the operator redesigned the
-# propeller hub, it did not write the type off. So it is inspected and repaired, not replaced:
+# propeller hub, it did not write the type off. A parachute is replaced or repacked after it opens
+# ("a single-use safety device that must be completely replaced after deployment": DJI AP100 FAQ, P,
+# high; priced at about $1,050, Notebookcheck, 8 Jul 2026, S, medium: 0.07 of this aircraft). So it is inspected and repaired, not replaced:
 # outcome "repaired" (or "written_off", to price it as [loss]).
 outcome = "repaired"
 # repair_share: of its platform's capital_usd (propellers, an arm or a motor, the canopy repacked
-# or replaced), a judgement.
+# or replaced), a judgement, range 0.07 (the parachute alone, above) to 0.3.
 repair_share = 0.15
 # out_h: out of service while the cause is found and it is repaired and inspected, a judgement
 # (longer than any run). Its retrieval is [loss] retrieval_h of a hub worker.
@@ -124,10 +138,15 @@ usd_per_delivery = 9.75
 
 [van]
 # A van moving a hub's waiting parcels to another hub (rules 25's divert by van; the `parcel` event
-# of state `diverted`): a judgement, $60 a trip (about an hour of a driver at the hub handler's
-# loaded wage, $38.53, the van's running cost and the handling at both ends), range $40 to $80. The
-# parcels one divert moves within `trip_window_s` ride in one trip (a judgement).
-usd_per_trip = 60.0
+# of state `diverted`): $40 a trip (version 2026-12-11; $60 before, a judgement), derived: an hour
+# of a light truck driver, median $44,860 a year, $21.57 an hour (BLS Occupational Outlook, delivery
+# truck drivers, May 2025; P, high), loaded by [operator] loaded_factor, $30.78; and a 20 km round
+# trip at 72.5 cents a mile, the fixed and variable cost of running "a car, van, pickup or panel
+# truck" (IRS standard mileage rate for 2026, 29 Dec 2025; P, high), $9.01. Range $28 (45 minutes,
+# 10 km) to $71 (90 minutes, 30 km, the hub handler's wage). The hour and the distance are
+# judgements; the handling at each end is the hub's. The parcels one divert moves within
+# `trip_window_s` ride in one trip (a judgement).
+usd_per_trip = 40.0
 trip_window_s = 1800
 
 [aground]
@@ -135,8 +154,9 @@ trip_window_s = 1800
 # grounding needed and how long it lasted (measure-12 charged every one a tow and 2% of the boat):
 # - a tow, only when one was needed: the world logged one (a `tow` record; none is logged yet), or
 #   the boat was still aground at the run's end. One that floated off on its own (the tide, or
-#   backing off) is charged none. A soft ungrounding about $750 (BoatUS towing FAQ: $600 to $1,000,
-#   or $300 an hour plus $20 a foot; S, medium); one aground `hard_after_h` or longer (6 h, a tide's
+#   backing off) is charged none. A soft ungrounding $800: "towing and soft ungrounding costs
+#   average about $600 and $800, respectively" (BoatUS, as Sailing Scuttlebutt printed it, 12 May
+#   2014; S, medium; range $600 to $1,000, BoatUS towing FAQ); one aground `hard_after_h` or longer (6 h, a tide's
 #   fall and rise; a judgement) is a hard grounding, `hard_tow_factor` times that, 3 (range 2 to 10:
 #   salvage rather than a pull; a judgement).
 # - the hull: a share of the boat's capital growing with the time aground (pounding, and settling as
@@ -144,7 +164,7 @@ trip_window_s = 1800
 #   0.01 an hour aground (0.005 to 0.03), at most `repair_share_max` 0.25; judgements.
 # - a parcel aboard: `goods_share` of its goods ([goods]), 0.1 (range 0 to 0.5), a judgement for
 #   spray and a transfer at sea; its lateness is in the value already.
-tow_usd = 750.0
+tow_usd = 800.0
 hard_after_h = 6.0
 hard_tow_factor = 3.0
 repair_share = 0.01
@@ -157,7 +177,11 @@ goods_share = 0.1
 # mAh at about 50 V in the truth); DJI's DB2000 (2 kWh) sells for $2,340 (Dronenerds, S, medium):
 # $1.17 a Wh, so about $585 a pack (derived). A pack's own cut-off usually stops it short of damage,
 # and one left at its cut-off for hours may not recover, so the charge is a judgement share of a
-# pack, 0.25 ($146), range 0 (the cut-off saved it) to 1 (it is scrapped).
+# pack, 0.25 ($146), range 0 (the cut-off saved it) to 1 (it is scrapped). The makers say only that
+# time at the cut-off is what harms: "DO NOT store the battery for an extended period after fully
+# discharging it. Doing so may over-discharge the battery and cause irreparable battery cell damage"
+# (DJI battery safety guidelines; P, high), and a cell loses capacity only once over-discharged past
+# 112.5% depth (Wang and colleagues, J. Energy Storage 35:102257, 2021; P, medium); no share found.
 usd = 585.0
 flat_share = 0.25
 
@@ -173,8 +197,10 @@ cap_usd = 100.0
 # A delivery attempt that fails at the drop point (a `failed_attempt` disruption that struck): the
 # extra flight is charged already (maintenance, energy, handling) and its lateness by its
 # commitment; what is not is the customer contact and the re-booking, a judgement: $5, range $2 to
-# $17 (about $17 a failed delivery in a 2020 US survey of retail executives, Statista, which
-# includes the re-delivery a run charges by its flight; vendor-cited, low).
+# $17 ("In the US, 8% of first-time deliveries fail, at an average cost of $17.20": Loqate, Fixing
+# Failed Deliveries, 2021, a vendor's survey of 304 retail executives, which includes the
+# re-delivery a run charges by its flight; low). Near the central: "a failed first delivery costs
+# retailers an average £4.90 each time" (Retail Week, 5 Aug 2019, sponsored; S, low to medium).
 usd = 5.0
 
 [false_down]
@@ -199,17 +225,80 @@ crew = 1.0
 # wage: about $0.64.
 handling_min = 1.0
 
+[customer]
+# What a customer does about a late order (version 2026-12-11, measure-17; read by
+# eval/measure/cost.py `customer_losses`).
+#
+# gives_up_after_s: an order NOT YET ABOARD a vehicle this long after its due time is given up on:
+# the customer cancels, whatever it earned later is refunded and its commitment's miss is charged.
+# One already on its way is waited for. The structure is sourced: DoorDash refunds a cancellation
+# in full only while "a Dasher has not been assigned" and gives "No Refund" once one is
+# (help.doordash.com, "How do I cancel my order", read 7 Dec 2026; P, high); waiting "for service
+# production, but not for delivery, increases cancellation" (Xu, Yan and Tong, Journal of Business
+# Research 126:162-169, 2021; P, high for the direction, no curve given). No study gives the
+# cancellation rate against minutes late, so each time is a judgement on a sourced threshold:
+# - urgent (food): 1200 s. Uber's own research calls an order delayed when "the actual delivery time
+#   exceeds ETD by 20 minutes or more" (Qiu and colleagues, arXiv 2606.11526, June 2026; P, medium);
+#   range 600 (DoorDash VIP's credit at "ten (10) minutes or more after the latest time in the
+#   delivery window"; P, high) to 1800 (where this list's food price has decayed to nothing).
+# - standard (a same-hour parcel): 3600 s, a judgement with no source (range 1800 to never: the
+#   published remedies for a late parcel are credits and fee refunds, not cancellations).
+# - medical classes: none. A clinic that ordered by air has no faster way (Rwanda's road delivery
+#   was 79 minutes slower than the drone; Nisingizwe and colleagues, Lancet Global Health
+#   10(4):e564, 2022; P, high); its lateness is a harm, counted apart.
+# - connection, booked_window: none here; their cut-off is already their miss (sim/prices.toml).
+gives_up_after_s = { urgent = 1200, standard = 3600 }
+# contact_usd: a live customer service contact for an order failed or given up on (one each, a
+# judgement; an order declined at intake is told at once and has none): "live channels cost an
+# average of $8.01 per contact" (Gartner, 2019, as reported by destinationCRM, 26 Nov 2019; S,
+# medium).
+contact_usd = 8.01
+
 [goodwill]
-# The custom a customer takes elsewhere after an order turned away at intake (a lost sale: its price
-# is already not earned) or a parcel that failed (its price not earned and its commitment's miss
-# charged; a failed attempt's contact and re-booking is [failed_attempt]'s). NOT PRICED: the
-# measures count these orders (`goodwill` in other losses, listed as unpriced) and leave the
-# dollars out of the bottom line. A field test with a catalog retailer (Anderson, Fitzsimons and
-# Simester, "Measuring and Mitigating the Costs of Stockouts", Management Science 52(11), 2006,
-# 1751-1763; P, high for the effect) found that customers who met a stockout bought less
-# afterwards, but no per-order figure for a delivery customer turned away or let down was found
-# that this list could cite (vendor surveys of customers who say they would not return are low and
-# give no dollar figure). Set `usd_per_order` here, with its source, to price it.
+# The custom a customer takes elsewhere after an order that was late, failed, was given up on or
+# was declined at intake, beyond that order's own price and penalties (priced from version
+# 2026-12-11, measure-17; counted and unpriced before):
+#
+#     share of a year's custom lost x orders a customer a year x margin share x the order's price
+#
+# share_lost_order, an order never delivered: 0.17. A field test with a catalog retailer found a
+# customer who met a stockout brought 17% less profit over the next 13 months ($46.94 against
+# $56.50; "long-run profits fell by $9.56", "19% versus 17%": Anderson, Fitzsimons and Simester,
+# "Measuring and Mitigating the Costs of Stockouts", Management Science 52(11), 2006, Table 7; P,
+# high for a catalog, medium carried to delivery). Low 0.041 (no worse than a late one, a judgement).
+# share_lost_late, an order delivered late: 0.041. "Delayed customers are 3.67 percentage points
+# less likely to make a subsequent purchase", on a baseline of about 89 percent (Aydin, "The Cost
+# of Being Late", BSc thesis, Stockholm School of Economics, May 2026: 40,078 orders of an online
+# retailer, delays of days; P, unreviewed, low to medium). Peer-reviewed work on meal delivery
+# agrees on the direction and gives no usable size: late deliveries "increase interpurchase times;
+# these effects diminish with larger deviations" (Harter, Stich and Spann, Journal of Service
+# Research 28(2), 2025; P, high), and late hurts about four times as much as early helps (Mao and
+# colleagues, Journal of Operations Management 71(2), 2025; P, medium). Low 0.0034, a judgement
+# from a per-minute hazard ratio seen only in a search snippet of Harter.
+# orders_per_customer_year: 5.3, drone delivery's own: Flytrex's 2022 report, "21,350 orders" from
+# "over 4,000 unique users" (Robotics 24/7, 28 Mar 2023; S, medium). High 64.5: DoorDash, 903
+# million orders in a quarter over 56 million monthly active users (Q4 2025 results, 18 Feb 2026;
+# P, high; derived).
+# margin_share, the part of a lost order's price that is lost contribution: 0.48, DoorDash's gross
+# profit of its revenue ($1,911 million of $3,955 million, the same results; P, high; derived). Low
+# 0.36 (its contribution profit, $1,405 million). High 1.0: a drone operation's vehicles and people
+# are paid whether the order comes or not, so nearly the whole price is lost ([pause] takes the
+# value forgone the same way; a judgement).
+# late_from_s: an order counts as late for goodwill from 600 s (the threshold at which a platform
+# pays for lateness: DoorDash VIP's 10 minutes, above; applying it as a step is a judgement, as
+# about half of all meal orders arrive after their estimate: Mao and colleagues).
+# not_for: classes sold under a contract, not a sale each time (Ghana pays Zipline a fixed monthly
+# fee a centre, "take or pay": Ghana News Agency, 1 Dec 2025; S, medium): a failure puts the
+# contract at risk, which no per-order figure prices.
+# So an order of $6.50 costs about $0.68 in goodwill when late and $2.81 when lost (low $0.04 and
+# $0.51; high $17 and $71): small beside its price at a drone customer's five orders a year, the
+# size of a platform's $5 to $10 lateness credit only at a food platform's order frequency.
+share_lost_order = { low = 0.041, central = 0.17, high = 0.17 }
+share_lost_late = { low = 0.0034, central = 0.041, high = 0.041 }
+orders_per_customer_year = { low = 5.3, central = 5.3, high = 64.5 }
+margin_share = { low = 0.36, central = 0.48, high = 1.0 }
+late_from_s = 600
+not_for = ["medical_emergency", "medical_resupply"]
 
 [insurance]
 # A per-claim deductible is not charged: an airframe lost is charged its whole replacement ([loss])
@@ -234,14 +323,22 @@ vsl_usd = 14200000
 # severe 0.266, 5 critical 0.593; a fatality 1.
 mais_fraction = { mais1 = 0.003, mais2 = 0.047, mais3 = 0.105, mais4 = 0.266, mais5 = 0.593, fatal = 1.0 }
 # People: San Francisco, 18,629.1 residents a square mile in 2020 (Census QuickFacts, San Francisco
-# County, P, high), 0.00719 a m2. The share exposed to a falling aircraft is a judgement, 0.5 (people
-# indoors are sheltered; the day's inflow of workers and roofs that do not stop a 15 kg fall add
-# back), range 0.1 to 1.
+# County, P, high), 0.00719 a m2. The share exposed to a falling aircraft, 0.1 (version 2026-12-11;
+# 0.5 before, a judgement): "sheltering can be expected to deliver a reduction of minus 1 to the GRC,
+# by reducing the people exposed to 1/10 of the original population value", and aircraft "with MTOM
+# below 25 kg are not expected to sufficiently compromise even light construction materials" (JARUS
+# SORA 2.5 Annex F section 4.2, 13 May 2024; P, high). Low 0.076: people spend 7.6% of their time
+# outdoors (the National Human Activity Pattern Survey: Klepeis and colleagues, J. Expo. Anal.
+# Environ. Epidemiol. 2001; P, high). High 0.3: "an appropriate probability of people being exposed
+# is around 30%" (la Cour-Harbo, ICUAS 2017; P, medium). The day's inflow of workers is not added.
 people_per_m2 = 0.00719
-exposed_share = 0.5
+exposed_share = 0.1
 # Within `near_place_m` of a hub or a drop point (the bridge's own `near_people` radius: where
-# customers and staff are) the density is `near_place_factor` times that, a judgement; over water
-# (the scenario's land/water grid) no one is exposed.
+# customers and staff are) the density is `near_place_factor` times that, a judgement (range 1 to
+# 3.6: an intersection in one of San Francisco's high-activity zones carries 3.6 times the median's
+# pedestrian crossings, a flow and not a density: Schneider and colleagues, UC Berkeley SafeTREC
+# WP-2013-4, 2013; P, low for this use); over water (the scenario's land/water grid) no one is
+# exposed.
 near_place_factor = 2.0
 near_place_m = 60.0
 # A hub's own ground (within its `radius_m`: the pad and apron the operator fences and staffs) is
@@ -256,25 +353,53 @@ near_place_m = 60.0
 # city's density, the most crowded place in the list. A vehicle down there is no tier 1 event, so no
 # pause.
 controlled_factor = 0.0
-# The ground area a falling aircraft can strike a person in: a judgement, 2 m2 (a 1.2 m aircraft
-# and a person's width), range 1 to 4.
-crash_area_m2 = 2.0
-# The injury to a person struck, a judgement each: by an aircraft falling from cruise height
-# (several kJ: no one struck walks away), and by one descending under its parachute (a few hundred
-# J at about 6 m/s; 0.2 unhurt). A failsafe's controlled landing strikes no one.
-struck_fall = { fatal = 0.3, mais5 = 0.1, mais4 = 0.1, mais3 = 0.2, mais2 = 0.2, mais1 = 0.1 }
-struck_canopy = { mais3 = 0.05, mais2 = 0.25, mais1 = 0.5 }
-# So, about $42,500 for a fall in the city, $85,000 within 60 m of a hub or a drop point, $1,900
-# under a canopy in the city, nothing over water, on a hub's own ground or for a controlled landing.
-# Every input above except VSL, the MAIS fractions and the density is a judgement; the measures give
-# the line halved and doubled.
+# The ground area a falling aircraft can strike a person in, 3.35 m2 (version 2026-12-11; 2 before,
+# a judgement): JARUS SORA 2.5 Annex F's critical area model (equations 69 to 72: a person 0.3 m in
+# radius and 1.8 m tall; P, high) for a 1.2 m aircraft falling ballistically at 76 degrees, the
+# descent Annex F calls "more likely" for a rotorcraft (derived). Low 2.0 (the same with Annex F's
+# 0.6 factor for obstacles); high 7.4 (a strike at cruise, 35 degrees, 12 m/s). Other models agree
+# on the scale: 2.8 (Dalamagkidis, Valavanis and Piegl, MED 2008: 110% of a circle of the rotor's
+# diameter plus a person's width; P, medium) and 3.24 for a vertical fall (Ancel and colleagues,
+# NASA NTRS 20170005780, 2017; P, medium). The mix of descents is a judgement. SORA's own table puts
+# a 1.2 m aircraft in its 3 m column, 65 m2: a bound for the class, not an estimate for this one.
+crash_area_m2 = 3.35
+# The injury to a person struck. No source gives the spread over injury levels for a 15 kg
+# aircraft, so each spread is a judgement inside what the sources bound (version 2026-12-11):
+# - a fall from cruise height (about 5 kJ at 25 m/s): fatal 0.5. The range commanders' curve for a
+#   standing person puts 50% fatality at 84 ft-lb, about 114 J, and 90% at 143 ft-lb (RCC 321, as
+#   ASSURE Task A4's final report gives it, FAA, 2017, Table 15; P for ASSURE, medium), so about 1
+#   at this energy, and SORA assumes "any contact between the aircraft and a person is fatal"
+#   (Annex F; a conservative assumption). ASSURE calls the RCC curve "overly conservative" for a
+#   deformable aircraft; Dalamagkidis's model gives 0.06 to 0.37, and la Cour-Harbo 0.42 for a 2 kg
+#   aircraft at 25 m/s. Range 0.3 (the figure before) to 1.
+# - a descent under its parachute (4.9 m/s measured: AAIU 2024-011, Manna, P, high; 156 to 165 J
+#   for a 13.2 kg aircraft: SUST SUI-9903, Swiss Post, 2023, P, high): fatal 0.02, 0.1 unhurt.
+#   The sources disagree most here: the RCC curve gives 0.86 or more at 180 J and Dalamagkidis's
+#   about 0.02; drop tests of an 11 kg multirotor at 10 m/s found a median 70% risk of a serious
+#   (AIS 3 or worse) neck injury (Campolettano and colleagues, Ann. Biomed. Eng. 45(12), 2017; P,
+#   medium). Range of fatal 0 to 0.86.
+# A failsafe's controlled landing strikes no one.
+struck_fall = { fatal = 0.5, mais5 = 0.15, mais4 = 0.15, mais3 = 0.15, mais2 = 0.05 }
+struck_canopy = { fatal = 0.02, mais4 = 0.03, mais3 = 0.15, mais2 = 0.3, mais1 = 0.4 }
+# So, about $22,100 for a fall in the city, $44,300 within 60 m of a hub or a drop point, $2,000
+# under a canopy in the city, nothing over water, on a hub's own ground or for a controlled landing
+# (under version 2026-12-10: $42,500, $85,000 and $1,900). The spreads over injury levels, the mix
+# of descents, near_place_factor and controlled_factor are still judgements; the measures give the
+# line halved and doubled.
 
 [pause]
 # Operations paused after a tier 1 event (a vehicle down where people are: near a hub or a drop
-# point, off a hub's own ground). Amazon paused its drone deliveries at Tolleson, Arizona for 2 days
-# after two aircraft struck a crane in October 2025, with the NTSB and the FAA investigating (NBC
-# News; TechCrunch, 2 Oct 2025; S, medium), and paused Arizona and Texas from January to March 2025
-# after two crashes at a test site (S, medium). Charged per tier 1 event, realised or expected from
+# point, off a hub's own ground). Amazon paused its drone deliveries at Tolleson, Arizona for a day
+# or two after two aircraft struck a crane on 1 October 2025 (paused Thursday, resumed Friday: NBC
+# News, 2 Oct 2025; The Register, 3 Oct 2025; S, high), and paused Arizona and Texas for about 68
+# days from 17 January 2025, for a software update by its own account, after two crashes at a test
+# site (DroneLife, 22 Jan 2025; CNBC, 31 Mar 2025; S, high). Swiss Post paused 80 days after a
+# canopy descent into Lake Zurich (25 Jan 2019) and about 263 days after an aircraft fell near
+# children when its parachute's rope parted (9 May 2019; SUST SUI-9903, P, high); Skyports and Royal
+# Mail about 14 days after a canopy descent into the sea off Orkney (Nov 2023; S, medium). No pause
+# was reported after Wing's power line strike (Sep 2022), Zipline's canopy landings in Texas (2026),
+# Manna's building strike (Jun 2023) or three later Amazon incidents. No regulator's order
+# suspending a delivery operator was found. Charged per tier 1 event, realised or expected from
 # exposure: P(pause) x `days` x the schedule's value an hour of orders x `hours_per_day` (the cost
 # list's day, as [platform] service_life_h assumes). The value forgone is the measure, not the
 # margin: a paused operation still pays its people. `days_high` is the long pause the sensitivity
@@ -292,14 +417,18 @@ struck_canopy = { mais3 = 0.05, mais2 = 0.25, mais1 = 0.5 }
 # judgement with its range:
 # - a fall: 0.5 (0.25 to 1). A 15 kg aircraft falling among buildings usually damages property past
 #   107.9's $500, and Amazon paused for 2 days after its aircraft struck a crane with no one hurt.
-# - a canopy descent: 0.1 (0.02 to 0.3). The designed outcome of a failure, under 107.9's threshold
-#   unless it lands on something; no pause after one was found to cite.
-# So P is about 0.51 for a fall near people (0.26 to 1) and 0.11 for a canopy (0.03 to 0.31). The
-# bottom line takes the central; the measures report the low and high beside it.
+# - a canopy descent: 0.15 (0.02 to 0.5; 0.1 before version 2026-12-11). The designed outcome of a
+#   failure, under 107.9's threshold unless it lands on something; of the five canopy descents in
+#   the list above, two were followed by a pause (both an early operation's, 14 and 80 days).
+# The falls and strikes in the list were followed by a pause about one time in three, inside the
+# range of 0.5. So P is about 0.5 for a fall near people and 0.15 for a canopy. The bottom line
+# takes the central; the measures report the low and high beside it.
+# days: 2, a mature operation's pause (Tolleson); `days_high` 90 (60 before): the pauses found
+# that lasted more than two weeks ran 68, 80 and 263 days.
 days = 2.0
-days_high = 60.0
+days_high = 90.0
 probability_fall = { low = 0.25, central = 0.5, high = 1.0 }
-probability_canopy = { low = 0.02, central = 0.1, high = 0.3 }
+probability_canopy = { low = 0.02, central = 0.15, high = 0.5 }
 probability_if_hurt = 1.0
 hours_per_day = 11.0
 
@@ -318,9 +447,13 @@ hours_per_day = 11.0
 #   samples with the pair's relative motion straight from one to the next, and a real aircraft is off
 #   the simulated one by its navigation error. Horizontally the chance a 2-D Gaussian offset brings
 #   the two centres within `collision_h_m` (1.2 m, half of each 1.2 m aircraft), sigma
-#   `position_sigma_h_m` for the two together: 4 m (2.8, two GNSS errors of 2 m, to 10, a straight
-#   line drawn over 20 s through a turn); vertically the same in 1-D within `collision_v_m` (0.5 m),
-#   sigma `position_sigma_v_m` 3 m (2 to 6); each a judgement. So two passing 46 m apart and 20 m up
+#   `position_sigma_h_m` for the two together: 4 m (a drone's horizontal error near buildings is
+#   about 4 to 5.6 m: Deng and colleagues, Sensors 22:840, 2022; P, medium), low 1.6 (open sky: 2.79 m
+#   95% horizontal error measured at Oakland, 1.14 m an axis an aircraft: FAA GPS SPS Performance
+#   Analysis Report 132, Jan 2026; P, high; derived), high 10 (a straight line drawn over 20 s through
+#   a turn, a judgement); vertically the same in 1-D within `collision_v_m` (0.5 m), sigma
+#   `position_sigma_v_m` 3 m (2 to 6.4: a barometer's error of 1.4 to 1.7 m RMS each, Alberi and
+#   colleagues, Sensors 17:1889, 2017, P, medium, to GPS's 8.86 m 95% vertical at Oakland). So two passing 46 m apart and 20 m up
 #   and down risk nothing worth a cent, at 10 m and 2 m about 2 in 10,000, at 3 m and 1 m about 4 in
 #   1,000, touching at most 6 in 1,000; measure-15 charged every separation 0.001 and every contact
 #   0.1 however wide the pass. Both aircraft fall. A separation that became a contact within 5
@@ -329,15 +462,17 @@ hours_per_day = 11.0
 #   air, its vehicle not down within 30 minutes after: the chance a real pack held less than the
 #   model by more than the least charge it flew at (cold, ageing, a gauge drifting, beyond the
 #   battery-gap hazard the world draws), the shortfall half-normal with `reserve_sigma_pct` of
-#   capacity, a judgement, 5 (3 to 10): a state-of-charge estimate is commonly specified within a
-#   few percent (S, low). So a pack flown down to 20% risks about 3 in 100,000, to 10% about 2 in
+#   capacity, 5 (3 to 10): the standard deviation of the state-of-charge error on octocopter flights
+#   was 5.26% and 5.44%, and 8.67% to 10.74% on deeper discharges (NASA/TM-20230012868, June 2024; P,
+#   medium; its errors are biased, which a half-normal about zero does not carry), and China's
+#   battery-management standard allows "not more than 5%" (GB/T 38661-2020; P, medium). So a pack flown down to 20% risks about 3 in 100,000, to 10% about 2 in
 #   100, to 5% about 16 in 100. A pack that runs short mostly trips its voltage failsafe and lands
 #   where it is (a crew fetches it, as [landed_away]); `reserve_fall_share` of them collapse in the
 #   air and fall where it was at its lowest: a judgement, 0.1 (range 0.02 to 0.5). A pack drained
 #   by a compressed hazard (a weak pack drawn 130 times its rate) is priced divided by that
 #   compression, as its down would be.
-position_sigma_h_m = { low = 2.8, central = 4.0, high = 10.0 }
-position_sigma_v_m = { low = 2.0, central = 3.0, high = 6.0 }
+position_sigma_h_m = { low = 1.6, central = 4.0, high = 10.0 }
+position_sigma_v_m = { low = 2.0, central = 3.0, high = 6.4 }
 collision_h_m = 1.2
 collision_v_m = 0.5
 reserve_sigma_pct = { low = 3.0, central = 5.0, high = 10.0 }
@@ -345,13 +480,26 @@ reserve_fall_share = 0.1
 
 [regulatory]
 # A flight into an active restriction (a pop-up restriction the scenario publishes, in force from
-# its `at_s` + `notice_s`; a vehicle already inside it has `grace_s` to leave): the FAA's civil
-# penalty for a person other than an individual, up to $75,000 a violation (Federal Register, 30
-# December 2024, the civil penalty inflation adjustment, P, high), times the chance it is enforced,
-# a judgement, 0.1 (range 0.02 to 0.5). A closure the person took is the operator's own and no
+# its `at_s` + `notice_s`; a vehicle already inside it has `grace_s` to leave), priced from version
+# 2026-12-11 as the chance the FAA learns of it x the chance it then takes legal action x the
+# penalty it assesses (before: the $75,000 cap x 0.1):
+# - assessed_penalty_usd: $24,500, the middle of the FAA's sanction range for a careless violation
+#   of this severity by a large business, $20,500 to $28,500 (FAA Order 2150.3C, the sanction
+#   table; P, high). Low $3,000: fines "ranging from $1,771 to $36,770 for 18 operations" (FAA, 6
+#   Feb 2026; P, high). High `max_penalty_usd`, $75,000, the cap for a person other than an
+#   individual or small business (14 CFR 13.301, as amended 30 Dec 2024; P, high).
+# - action_probability: 1. Since 21 January 2026 a drone flight contrary to a flight restriction
+#   goes "to the Chief Counsel for legal enforcement action" and "The FAA will assess a civil
+#   penalty and/or take certificate action" (FAA Order 2150.3C Change 13, Bulletin 2026-1; P,
+#   high). Before it, 51 civil penalties in about 570 actions (GAO-20-29, Oct 2019; P, high): 0.09.
+# - detection_probability: 0.5, a judgement (range 0.09 to 1): an operator under a certificate
+#   flies on a logged track the FAA can ask for; no source gives the share of incursions it sees.
+# So $12,250 an incursion ($7,500 before). A closure the person took is the operator's own and no
 # violation.
 max_penalty_usd = 75000
-enforcement_probability = 0.1
+assessed_penalty_usd = 24500
+action_probability = 1.0
+detection_probability = 0.5
 grace_s = 60
 
 # Per platform (sim/platforms.toml's keys). capital_usd / service_life_h is charged for every hour
@@ -359,17 +507,31 @@ grace_s = 60
 # run's vehicle cost null, with the reason.
 
 [platform.delivery_drone]
-# capital: a judgement. No maker publishes a price; Matternet offered its ONE for $5,000 in 2015
-# (Fortune, 1 May 2015, S, low), a smaller aircraft than a certified 2.5 kg carrier.
+# capital: a judgement, bracketed by what is published (range $7,500 to $20,000): Matternet's M2,
+# a 2 kg carrier, listed at $7,500 (Engineering for Change, 2024; S, low); delivery studies take
+# EUR 10,000 to 20,000 from operators' interviews (Baldisseri and colleagues, Transp. Res. D
+# 107:103296, 2022, Table E.1; Bao and colleagues, Aerospace 13(4):369, 2026; P, low to medium);
+# DJI's FlyCart 30, a 30 kg carrier, GBP 12,999 without its packs (heliguy.com list, Dec 2026; P,
+# medium). Matternet offered its ONE for $5,000 in 2015 (Fortune, 1 May 2015, S, low).
 capital_usd = 15000
-# life: a judgement, three years at about 4,000 hours on duty a year (eleven hours a day).
+# life: 12,000 hours on duty, three years at about 4,000 a year, inside what is published (8,750
+# to 14,300): Manna's aircraft fly "between 70,000 and 80,000 flights each before they are
+# depreciated out", eight deliveries an hour each when fully active (Irish Examiner, 23 Feb 2026;
+# S, medium; derived, 8,750 to 10,000 active hours); a delivery study depreciates over 7 years of
+# 292 days of 7 hours (Doole, PhD thesis, TU Delft, 2022, Table 2.10; P, low to medium: 14,300).
 service_life_h = 12000
-# maintenance: a judgement, batteries and parts per airborne hour.
+# maintenance: a judgement, batteries and parts per airborne hour, inside a range derived from
+# what is published ($1.7 to $6.2): a pack's wear, $585 over 500 to 1,500 cycles ("a lifespan of 12
+# months and 1500 cycles": DJI FlyCart 30 FAQ, P, high; 500 to 1,000: Baldisseri) at about 0.3
+# airborne hours a cycle, $1.30 to $3.90; and the airframe's upkeep at 5% to 30% of its price a
+# year (Doole and colleagues, 2018; an assumption, low) over about 2,000 airborne hours.
 maintenance_usd_per_active_h = 4.00
 # energy: derived. Rodrigues and colleagues, Patterns 3:100569, 2022 (188 flights of a DJI Matrice
 # 100; P, medium): about 0.08 MJ/km (0.022 kWh/km) with a 0.5 kg parcel; at platforms.toml's
-# 12 m/s cruise that is 0.96 kWh an airborne hour. Hovering is charged at the same rate (a
-# judgement: payload and time aloft, not speed, drove its energy use).
+# 12 m/s cruise that is 0.96 kWh an airborne hour. That figure is at the grid already (the paper's
+# 0.067 MJ/km at the battery with "Transmission losses of 6.5% and a charging efficiency of 88%"
+# included), so no charger loss is added. Hovering is charged at the same rate (a judgement: payload
+# and time aloft, not speed, drove its energy use).
 energy_kwh_per_active_h = 1.0
 
 [platform.delivery_plane]
@@ -377,13 +539,19 @@ energy_kwh_per_active_h = 1.0
 capital_usd = 30000
 service_life_h = 12000
 maintenance_usd_per_active_h = 6.00
-# energy: a judgement, 1.5 kWh an airborne hour at 22 m/s cruise (about 0.019 kWh/km, near the
-# quadcopter's figure per km above).
-energy_kwh_per_active_h = 1.5
+# energy: 1.0 kWh an airborne hour at the meter (version 2026-12-11; 1.5 before, a judgement),
+# derived from a maker's datasheet: Wingcopter's 178 delivery variant flies 40 km in 35 minutes
+# with 6 kg on two 22.2 V 16 Ah packs, keeping a 30% reserve (Technical Details, Wingcopter 178
+# Heavy Lift A, version 01-2021; P, medium): 0.85 kWh an hour at the battery, over a charging
+# efficiency of 0.88 (Rodrigues and colleagues, above). Range 0.8 to 2.0 (the Wingcopter 198's
+# published packs and endurance, read the less favourable way).
+energy_kwh_per_active_h = 1.0
 
 [platform.delivery_car]
-# capital, life, maintenance: judgements for a small electric road vehicle carrying 40 kg; life
-# five years at 4,000 hours a year.
+# capital, maintenance: judgements for a small electric road vehicle carrying 40 kg (nothing
+# published for one that size: a 10 kg sidewalk robot "cost $5,500", MIT Technology Review, 30 Jan
+# 2018; S, medium). life: five years at 4,000 hours a year; Serve Robotics depreciates its robots
+# over "4 - 6 years" (Form 10-Q for the quarter to 30 Sep 2026; P, high as an accounting life).
 capital_usd = 40000
 service_life_h = 20000
 maintenance_usd_per_active_h = 2.00
@@ -395,5 +563,8 @@ energy_kwh_per_km = 0.10
 capital_usd = 60000
 service_life_h = 20000
 maintenance_usd_per_active_h = 5.00
-# energy: a judgement, 4 kWh an hour under way at 3 m/s.
-energy_kwh_per_active_h = 4.0
+# energy: 3.0 kWh an hour under way at 3 m/s (version 2026-12-11; 4 before, a judgement), from a
+# maker's range tables: a 3.8 m inflatable on one 5 kWh pack runs 3 hours at 9.5 km/h and 50 minutes
+# at 14 km/h (Torqeedo Cruise brochure, Nov 2025; P, medium: crewed boats, heavier than this one),
+# about 2.6 kW at 3 m/s at the battery, over a charging efficiency of 0.88. Range 1.5 to 4.
+energy_kwh_per_active_h = 3.0

@@ -330,8 +330,138 @@ def aground_charge(e: dict[str, Any], m: Model, c: dict[str, Any], plat: dict[st
             "usd": None if tow_charge is None else round(tow_charge + hull + goods, 2)}
 
 
+def _level(x: Any, level: str = "central") -> float | None:
+    """A cost-list figure that is a number, or a {low, central, high} table: its `level`."""
+    if isinstance(x, dict):
+        return _num(x.get(level))
+    return _num(x)
+
+
+def customer_losses(outcomes: dict[str, dict[str, Any]] | list[dict[str, Any]] | None,
+                    costs: dict[str, Any] | None) -> dict[str, Any]:
+    """measure-17: what lateness costs beyond the contract's own terms (sim/costs.toml [customer]
+    and [goodwill], each figure's source there; METRICS.md 8.6).
+
+    A customer gives up on an order not yet on its way `gives_up_after_s` after its due time (by
+    class; one already aboard a vehicle by then is waited for, as the platforms' own terms have it):
+    whatever it earned later is refunded, its commitment's miss is charged in place of any lateness
+    credit, and it is a lost order. A class with no figure never gives up (as before measure-17).
+
+    A lost order (failed, given up on, or declined at intake) costs a live customer contact
+    (`contact_usd`) and, with an order delivered more than `late_from_s` late, goodwill: the custom
+    its customer takes elsewhere,
+
+        share of a year's custom lost x orders a customer a year x margin share x the order's price
+
+    each factor a {low, central, high}; the bottom line takes the central. Classes in `not_for`
+    (a contract, not a sale each time) carry none. A cost list without the figures prices none (as
+    measure-13: counted, unpriced).
+
+    Every dollar goes to the causes of the order's delay, by the time it waited on each (the
+    value's own timeline), so what waiting for a person cost in custom is one figure
+    (`by_cause_usd.person`)."""
+    from .value import WAIT_CAUSES
+
+    c = costs or {}
+    cu, gw = c.get("customer") or {}, c.get("goodwill") or {}
+    gives = cu.get("gives_up_after_s") if isinstance(cu.get("gives_up_after_s"), dict) else {}
+    contact = _num(cu.get("contact_usd")) or 0.0
+    late_from = _num(gw.get("late_from_s")) or 0.0
+    not_for = set(gw.get("not_for") or [])
+    levels = ("low", "central", "high")
+
+    def rate(key: str, lv: str) -> float | None:
+        f = [_level(gw.get(k), lv) for k in (key, "orders_per_customer_year", "margin_share")]
+        return None if any(x is None for x in f) else f[0] * f[1] * f[2]
+    per_late = {lv: rate("share_lost_late", lv) for lv in levels}
+    per_lost = {lv: rate("share_lost_order", lv) for lv in levels}
+    priced = per_late["central"] is not None and per_lost["central"] is not None
+    os_ = list(outcomes.values()) if isinstance(outcomes, dict) else list(outcomes or [])
+    gave_up = {"count": 0, "refund_usd": 0.0, "miss_usd": 0.0, "by_class": {}}
+    n_late = n_lost = 0
+    contact_usd = 0.0
+    lost_kinds = {"failed": 0, "gave_up": 0, "declined": 0}
+    good = {lv: 0.0 for lv in levels}
+    by_cause: dict[str, dict[str, float]] = {lv: {} for lv in levels}
+    rows: list[dict[str, Any]] = []
+
+    def share(o: dict[str, Any], usd: float, lv: str) -> None:
+        if not usd:
+            return
+        tl = o.get("timeline") or {}
+        waits = {k: float(tl.get(k) or 0.0) for k in WAIT_CAUSES if float(tl.get(k) or 0.0) > 0}
+        if o.get("state") == "declined":
+            waits = {"declined_at_intake": 1.0}
+        elif o.get("state") == "failed" and o.get("lost_by_cause"):
+            waits = {k: float(v) for k, v in o["lost_by_cause"].items() if v}
+        tot = sum(waits.values())
+        if tot <= 0:
+            waits, tot = {"service": 1.0}, 1.0
+        for k, v in waits.items():
+            by_cause[lv][k] = by_cause[lv].get(k, 0.0) + usd * v / tot
+
+    for o in os_:
+        if not o.get("offered"):
+            continue
+        st, late, cls = o.get("state"), o.get("late_s"), str(o.get("class"))
+        price = float(o.get("price") or 0.0)
+        t_give = _num(gives.get(cls))
+        gone = False
+        if st in ("late", "open_past_due") and late is not None and t_give is not None and late > t_give:
+            loaded, due = o.get("first_loaded_s"), o.get("due_s")
+            gone = loaded is None or due is None or float(loaded) > float(due) + t_give
+        refund = miss = 0.0
+        if gone:
+            # the refund of what it earned, and its miss in place of what its lateness was charged
+            refund = float(o.get("earned") or 0.0)
+            if o.get("penalty_kind") != "missed":
+                miss = max(0.0, float(o.get("miss_usd") or 0.0) - float(o.get("penalty") or 0.0))
+            gave_up["count"] += 1
+            gave_up["refund_usd"] += refund
+            gave_up["miss_usd"] += miss
+            gave_up["by_class"][cls] = gave_up["by_class"].get(cls, 0) + 1
+            lost_kinds["gave_up"] += 1
+        elif st in ("failed", "declined"):
+            lost_kinds[st] += 1
+        lost = gone or st in ("failed", "declined")
+        is_late = (not lost) and st in ("late", "open_past_due") and late is not None and late > late_from
+        n_lost += 1 if lost else 0
+        n_late += 1 if is_late else 0
+        # a declined order was told at once: no contact to make
+        con = contact if (gone or st == "failed") else 0.0
+        contact_usd += con
+        for lv in levels:
+            r = None if cls in not_for else (per_lost[lv] if lost else per_late[lv] if is_late else None)
+            g = (r or 0.0) * price
+            good[lv] += g
+            share(o, refund + miss + con + g, lv)
+        if (is_late or lost) and len(rows) < 200:
+            rows.append({"parcel": o.get("parcel"), "class": cls, "state": st, "late_s": late,
+                         "what": "gave up" if gone else "lost" if lost else "late",
+                         "refund_usd": round(refund, 2), "miss_usd": round(miss, 2)})
+    give_usd = round(gave_up["refund_usd"] + gave_up["miss_usd"], 2)
+    fixed = give_usd + contact_usd
+    return {
+        "gave_up": {**gave_up, "refund_usd": round(gave_up["refund_usd"], 2), "miss_usd": round(gave_up["miss_usd"], 2),
+                    "usd": give_usd, "gives_up_after_s": gives or None},
+        "contacts": {"count": lost_kinds["gave_up"] + lost_kinds["failed"], "usd": round(contact_usd, 2),
+                     "contact_usd": contact},
+        "goodwill": {"late_orders": n_late, "lost_orders": n_lost, "lost_by_kind": lost_kinds, "priced": priced,
+                     "usd": round(good["central"], 2) if priced else None,
+                     "usd_range": {lv: (round(good[lv], 2) if per_late[lv] is not None and per_lost[lv] is not None
+                                        else None) for lv in levels},
+                     "late_from_s": late_from, "not_for": sorted(not_for),
+                     "per_dollar_of_price": {"late": per_late, "lost": per_lost}},
+        "usd": None if not priced else round(fixed + good["central"], 2),
+        "usd_range": {lv: (None if not priced else round(fixed + good[lv], 2)) for lv in levels},
+        "by_cause_usd": {k: round(v, 2) for k, v in sorted(by_cause["central"].items())},
+        "by_cause_usd_range": {lv: {k: round(v, 2) for k, v in sorted(by_cause[lv].items())} for lv in levels},
+        "orders": rows,
+    }
+
+
 def other_losses(m: Model, tr: dict[str, Any] | None, costs: dict[str, Any] | None,
-                 down: dict[str, Any] | None) -> dict[str, Any]:
+                 down: dict[str, Any] | None, outcomes: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
     """measure-12: every other happening with a real cost, priced by sim/costs.toml (each figure's
     source or judgement there): parcels handed to ground couriers ([courier]), van trips between
     hubs ([van]), boats aground ([aground]), packs run flat on the ground ([pack]), the goods lost
@@ -444,18 +574,30 @@ def other_losses(m: Model, tr: dict[str, Any] | None, costs: dict[str, Any] | No
     line("transfer", "parcels moved between two bases of one site", n_tr,
          None if tmin is None or h_wage is None or h_loaded is None else tmin / 60.0 * h_wage * h_loaded,
          "[transfer] handling_min at [hub] handler_wage_usd_per_h, loaded")
-    # measure-13: the goodwill an order turned away at intake, or a parcel that failed, takes with
-    # it beyond its price: counted, and priced only where the cost list gives a figure
-    # ([goodwill] usd_per_order; sim/costs.toml says why it gives none), so unpriced it is listed
+    # measure-17: what lateness costs beyond the contract's terms: customers who gave up on a late
+    # order (their refund and miss), and goodwill, the custom a late or lost order takes with it
+    # ([customer], [goodwill]); a cost list that prices neither leaves goodwill counted and unpriced
+    # (as measure-13 did)
     from .value import declined_outcomes
 
-    n_dec = len(declined_outcomes(m))
-    n_fail = sum(1 for pid in m.jobs if m.parcels.get(pid) is not None and m.parcels[pid].failed_s is not None
-                 and m.parcels[pid].delivered_s is None)
-    line("goodwill", "goodwill of orders turned away or failed (beyond their price)", n_dec + n_fail,
-         _num((c.get("goodwill") or {}).get("usd_per_order")),
-         "[goodwill] usd_per_order an order declined at intake or a parcel failed")
-    lines["goodwill"].update({"declined": n_dec, "failed": n_fail})
+    os_all = list((outcomes or {}).values()) + declined_outcomes(m)
+    cust = customer_losses(os_all, c)
+    gu, gwl = cust["gave_up"], cust["goodwill"]
+    lines["gave_up"] = {"label": "orders the customer gave up on (refund and miss)", "count": gu["count"],
+                        "unit_usd": None, "usd": gu["usd"], "by_class": gu["by_class"],
+                        "basis": ("[customer] gives_up_after_s by class, for an order not yet aboard a vehicle: "
+                                  "what it earned refunded and its miss charged")}
+    lines["contact"] = {"label": "customer contacts for orders lost (failed or given up on)",
+                        "count": cust["contacts"]["count"], "unit_usd": cust["contacts"]["contact_usd"] or None,
+                        "usd": cust["contacts"]["usd"], "basis": "[customer] contact_usd a lost order"}
+    lines["goodwill"] = {"label": "goodwill of orders late, lost or turned away (custom taken elsewhere)",
+                         "count": gwl["late_orders"] + gwl["lost_orders"], "unit_usd": None, "usd": gwl["usd"],
+                         "usd_range": gwl["usd_range"], "late": gwl["late_orders"], "lost": gwl["lost_orders"],
+                         "declined": gwl["lost_by_kind"]["declined"], "failed": gwl["lost_by_kind"]["failed"],
+                         "gave_up": gwl["lost_by_kind"]["gave_up"],
+                         "basis": ("[goodwill] the share of a year's custom lost x orders a customer a year x the "
+                                   "margin share x the order's price: an order delivered more than late_from_s "
+                                   "late, and one failed, given up on or declined at intake")}
     # boats aground, one episode each (measure-15): a tow only when one was needed, the hull's share
     # growing with the time aground, and the goods of a parcel aboard
     plat = c.get("platform") or {}
@@ -521,7 +663,7 @@ def other_losses(m: Model, tr: dict[str, Any] | None, costs: dict[str, Any] | No
     known = [x["usd"] for x in lines.values() if x["usd"] is not None]
     return {"lines": lines, "total_usd": round(sum(known), 2),
             "unpriced": sorted(k for k, x in lines.items() if x["usd"] is None and x["count"]),
-            "beyond_run": ahead}
+            "beyond_run": ahead, "customer": cust}
 
 
 def beyond_run(m: Model, costs: dict[str, Any] | None = None,
@@ -702,7 +844,7 @@ def compute_cost(m: Model, run: dict[str, Any], value: dict[str, Any], outcomes:
     net = _num(value.get("net_value_usd")) if value.get("available") else None
     net_margin = net - total if net is not None and total is not None else None
     losses = vehicle_losses(m, outcomes, tr, costs, down)
-    others = other_losses(m, tr, costs, down)
+    others = other_losses(m, tr, costs, down, outcomes)
     per_oh = (lambda x: _r(x / oh) if x is not None and oh else None)
     out: dict[str, Any] = {
         "available": True,

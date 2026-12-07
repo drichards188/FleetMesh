@@ -93,11 +93,11 @@ def test_a_hubs_own_ground_is_controlled_and_a_pause_hangs_on_how_bad_the_event_
     assert where.of(37.80, -122.40) == "controlled"
     assert where.of(37.80, -122.40 + 90.0 / 87964.0) == "near", "beyond the pad, within 60 m of it"
     assert harm_per_strike(costs, "fall", "controlled") == 0.0
-    # a fall near people: about half; a canopy: about a tenth; each with its range
+    # a fall near people: about half; a canopy: about 0.15; each with its range
     fall = {lv: pause_probability(costs, "fall", "near", lv) for lv in ("low", "central", "high")}
     canopy = {lv: pause_probability(costs, "canopy", "near", lv) for lv in ("low", "central", "high")}
-    assert fall["low"] < fall["central"] < fall["high"] and fall["central"] == pytest.approx(0.507, abs=0.005)
-    assert canopy["central"] == pytest.approx(0.111, abs=0.005) and canopy["high"] < fall["low"] + 0.1
+    assert fall["low"] < fall["central"] < fall["high"] and fall["central"] == pytest.approx(0.503, abs=0.005)
+    assert canopy["central"] == pytest.approx(0.154, abs=0.005) and canopy["low"] < fall["low"]
     assert pause_probability(costs, "fall", "controlled") == 0.0
     # the bridge's over_people on a hub's pad is controlled ground: no harm, no pause
     losses = {"events": [{"uid": "3", "outcome": "written_off", "total_usd": 100.0, "at": [37.80, -122.40],
@@ -173,7 +173,7 @@ def test_a_grounding_is_priced_by_the_tow_it_needed_the_hours_aground_and_the_pa
     assert a["goods_usd"] == pytest.approx(min(100.0, 42.96 * 1.0) * 0.1, abs=0.01)
     # still aground at the end: a soft tow
     b = aground_charge({"uid": "6", "t": 3000.0, "until": None, "platform": "delivery_boat"}, m, c, plat)
-    assert b["tow"] == "soft" and b["tow_usd"] == 750.0 and b["still_aground_at_end"]
+    assert b["tow"] == "soft" and b["tow_usd"] == 800.0 and b["still_aground_at_end"]
 
 
 def test_compare_splits_the_priced_harm_into_what_every_arm_bore_and_its_own():

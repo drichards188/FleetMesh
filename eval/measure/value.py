@@ -258,6 +258,11 @@ def job_outcome(m: Model, job: Job) -> dict[str, Any]:
         "frm": job.frm, "priority": job.priority, "lateness": mech or "as logged",
         "penalty": round(pen, 4), "penalty_kind": pen_kind,
         "penalty_by_cause": {k: round(v, 4) for k, v in pen_cause.items()},
+        # measure-17: what its commitment charges a miss (the customer's giving up charges it)
+        "miss_usd": float((job.commitment or {}).get("miss_usd") or 0.0),
+        # when it was first put aboard a vehicle (a customer gives up only on one not yet on its way)
+        "first_loaded_s": (min((e["t"] for e in p.events if e["kind"] == "parcel" and e["state"] == "loaded"),
+                               default=None) if p is not None else None),
     }
 
 
