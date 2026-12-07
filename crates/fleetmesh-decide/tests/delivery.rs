@@ -1285,6 +1285,7 @@ fn other(at: LonLat, t: Time, alt: Option<f64>, domain: Domain) -> TrafficFact {
         climb_mps: None,
         takeoff_m: None,
         energy_short_at: None,
+        home_alt_m: None,
     }
 }
 
@@ -4544,4 +4545,72 @@ fn rules_28_a_leg_grazing_a_no_go_within_the_buffer_is_planned_round_it() {
     let (now, rs) = decided(deliver(), &w, &sea, &cfg());
     assert!(!planned_legs(&now).is_empty(), "the leg is planned");
     expect_pass(&rs, RuleId::Geofence);
+}
+
+// ---- rules 32: our own aircraft apart, the same rule everywhere ------------------------------------
+
+/// Rules 32 (CLIMB_TO_WAYPOINT_SINCE): sky-2, hovering low 100 m north of sky-1's way home, sets off
+/// south across it with a first waypoint on that way. Under rules 31 it was moved along at its cruise
+/// speed while it climbed and was 100 m south of the way when sky-1 crossed; it reaches that
+/// waypoint at its height, so it hovers over it climbing, and the two meet there.
+#[test]
+fn rules_32_one_of_ours_climbing_hovers_over_its_first_waypoint_until_it_is_at_its_height() {
+    let mut w = world();
+    w.vehicles.get_mut(&sky()).expect("sky-1").position = Some(Fact::new(east_north(800.0, 0.0), t0()));
+    let home = Task::ReturnToHub { hub: Some(presidio_at(hub())) };
+    let mut low = TrafficFact { climb_mps: Some(2.5), takeoff_m: Some(30.0), ..cruising(other(east_north(500.0, 100.0), t0(), Some(10.0), Domain::Air)) };
+    low.route = vec![east_north(500.0, 0.0), east_north(500.0, -1000.0)];
+    di(&mut w).traffic.insert(Uid::new("sky-2"), low);
+    let before = run_with(home.clone(), &w, &under(CLIMB_TO_WAYPOINT_SINCE - 1));
+    assert!(!result(&before, RuleId::Separation).codes.iter().any(|c| c == "SEP_ROUTE_CONFLICT"), "{}", result(&before, RuleId::Separation).detail);
+    expect(&run_with(home, &w, &under(CLIMB_TO_WAYPOINT_SINCE)), RuleId::Separation, Outcome::Fail, Some("SEP_ROUTE_CONFLICT"));
+}
+
+/// Rules 32 (HOLDERS_ON_THE_WAY_SINCE): sky-2, queued behind sky-1 for the hub, holds 300 m out on
+/// sky-1's way home: rules 28 passed over it wherever it held; from rules 32 only within the hub's
+/// holding ring, and out here it is traffic where it holds.
+#[test]
+fn rules_32_one_holding_behind_in_the_queue_is_traffic_where_it_holds_outside_the_ring() {
+    let mut w = world();
+    let home = home_from_east(&mut w);
+    di(&mut w).traffic.insert(sky(), queued(east_north(400.0, 0.0), 300));
+    di(&mut w).traffic.insert(Uid::new("sky-2"), queued(east_north(250.0, 0.0), 120));
+    expect_pass(&run_with(home.clone(), &w, &under(HOLDERS_ON_THE_WAY_SINCE - 1)), RuleId::Separation);
+    expect(&run_with(home, &w, &under(HOLDERS_ON_THE_WAY_SINCE)), RuleId::Separation, Outcome::Fail, Some("SEP_ROUTE_CONFLICT"));
+}
+
+/// Rules 32 (ONE_DATUM_SINCE): sky-2 holds on sky-1's way home at its 80 m cruise, flown from a hub 57
+/// m up: 23 m above its home. Read above its own home it was 57 m under sky-1's cruise; on the
+/// datum the two are at one height.
+#[test]
+fn rules_32_heights_of_ours_are_read_on_one_datum() {
+    let mut w = world();
+    w.vehicles.get_mut(&sky()).expect("sky-1").position = Some(Fact::new(east_north(600.0, 0.0), t0()));
+    let home = Task::ReturnToHub { hub: Some(presidio_at(hub())) };
+    let high = TrafficFact { home_alt_m: Some(57.0), ..cruising(other(east_north(300.0, 0.0), t0(), Some(23.0), Domain::Air)) };
+    di(&mut w).traffic.insert(Uid::new("sky-2"), high);
+    expect_pass(&run_with(home.clone(), &w, &under(ONE_DATUM_SINCE - 1)), RuleId::Separation);
+    expect(&run_with(home, &w, &under(ONE_DATUM_SINCE)), RuleId::Separation, Outcome::Fail, Some("SEP_ROUTE_CONFLICT"));
+    // the bridge's holding positions keep clear of an orbit's reach from the same version (ORBIT_CLEAR_SINCE)
+    assert!(under(ORBIT_CLEAR_SINCE).orbit_clear() && !under(ORBIT_CLEAR_SINCE - 1).orbit_clear());
+}
+
+#[test]
+fn a_rules_32_home_height_replays_and_given_a_rules_31_header_is_found() {
+    let mut r = Rig::new();
+    let high = TrafficFact { home_alt_m: Some(57.0), ..cruising(other(east_north(0.0, 400.0), t0(), Some(23.0), Domain::Air)) };
+    di(&mut r.world).traffic.insert(Uid::new("sky-2"), high);
+    let id = r.agent(deliver());
+    let _ = r.codes(id);
+    let text = r.log.text();
+    assert!(text.contains("\"home_alt_m\""), "the home's height is logged with the decision");
+    assert!(r.replays().ok(), "replays under its own rules");
+    let mut events = fleetmesh_decide::audit::parse_log(&text).expect("parses");
+    let Some(EventBody::RunStarted { rules_version, .. }) = events.first_mut().map(|e| &mut e.body) else {
+        panic!("a log starts with run.started");
+    };
+    *rules_version = Some(ONE_DATUM_SINCE - 1);
+    let opts = fleetmesh_decide::replay::ReplayOptions { rules: fleetmesh_decide::replay::RulesAccepted::AtLeast(1), ..Default::default() };
+    let rep = fleetmesh_decide::replay::replay_with(&events, &opts);
+    assert!(rep.mismatches.iter().any(|m| m.what.contains("rules markers") && m.logged.contains("traffic.home_alt_m")), "{:?}", rep.mismatches);
 }

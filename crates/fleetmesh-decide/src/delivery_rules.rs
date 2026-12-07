@@ -1280,6 +1280,8 @@ pub fn separation(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -
                                 climb_mps: None,
                                 takeoff_m: None,
                                 energy_short_at: None,
+                                // (at this order's own cruise, on the datum already)
+                                home_alt_m: None,
                             },
                         )
                     })
@@ -1292,12 +1294,25 @@ pub fn separation(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -
         // on the ground it rises on its stand before it sets off; under older rules, or without
         // the facts, it is at its cruise from now
         let climb = cfg.at_least(crate::rules::CLIMB_OUT_SINCE);
+        // rules 32: over its first waypoint until its climb is done
+        let to_waypoint = cfg.at_least(crate::rules::CLIMB_TO_WAYPOINT_SINCE);
+        // rules 32: each height of ours on one datum (above its home plus its home's height), as a
+        // cruise is flown; under older rules each above its own home
+        let one_datum = cfg.at_least(crate::rules::ONE_DATUM_SINCE);
+        let base = |tf: &crate::delivery::TrafficFact| if one_datum { tf.home_alt_m.unwrap_or(0.0) } else { 0.0 };
+        let my_base = di.traffic.get(uid).map_or(0.0, base);
         let my_climb = if climb && platform.domain == Domain::Air {
-            di.traffic.get(uid).and_then(|me| ClimbOut::of(me.alt_m, my_alt, me.climb_mps, me.takeoff_m))
+            di.traffic
+                .get(uid)
+                .and_then(|me| ClimbOut::of(me.alt_m, base(me), my_alt, me.climb_mps, me.takeoff_m))
+                .map(|c| if to_waypoint { c.to_waypoint(&pts, speed) } else { c })
         } else {
             None
         };
         let my_lift_s = my_climb.map_or(0.0, |c| c.lift_s);
+        // how much later than at its cruise speed from now its route ends (rules 32: its wait over
+        // its first waypoint too)
+        let my_delay_s = my_climb.map_or(0.0, |c| c.delay_s());
         // rules 17: this order's aircraft in its pad column: rising where it stands at a hub, and over
         // the end of its way once there, a hub's pad it delivers to (it comes down and hovers there
         // to release) or the holding position it holds at (it climbs into the holding layer there)
@@ -1309,7 +1324,7 @@ pub fn separation(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -
             _ => None,
         };
         let my_hold = if pads { spec.task.hold_at() } else { None };
-        let my_end_s = my_lift_s + polyline_m(&pts) / speed;
+        let my_end_s = my_delay_s + polyline_m(&pts) / speed;
         let my_end = pts.last().copied().unwrap_or(pts[0]);
         let my_cols = Columns {
             lift: (pads && my_lift_s > 0.0).then(|| hub_over(di, pts[0]).map(|_| (pts[0], my_lift_s))).flatten(),
@@ -1323,7 +1338,7 @@ pub fn separation(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -
             && my_pad.is_none()
             && my_hold.is_none()
             && pts.last().is_some_and(|end| di.places.hubs.values().any(|hb| haversine_m(*end, hb.at()) <= hb.radius_m)))
-            .then(|| my_lift_s + polyline_m(&pts) / speed);
+            .then(|| my_delay_s + polyline_m(&pts) / speed);
         // rules 15: another aircraft of ours flies at its own cruise speed and height, as logged
         // with its traffic fact (the world here holds only this order's vehicles)
         let cruise = cfg.at_least(crate::rules::FLEET_CRUISE_SINCE);
@@ -1337,6 +1352,12 @@ pub fn separation(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -
         };
         // rules 28: the hub this order's vehicle is queued for, where it holds a place there
         let behind_rule = queue && cfg.at_least(crate::rules::QUEUE_BEHIND_SINCE);
+        // rules 32: ... only while it holds within the hub's holding ring; farther out it is traffic
+        // where it holds
+        let on_the_way = cfg.at_least(crate::rules::HOLDERS_ON_THE_WAY_SINCE);
+        let in_ring = |h: &str, p: LonLat| {
+            di.places.hubs.get(h).is_some_and(|hb| haversine_m(p, hb.at()) <= holding_ring_m(hb, k) + HOLD_POSITION_TOL_M)
+        };
         let hub_at = |p: LonLat| di.places.hubs.values().find(|hb| haversine_m(p, hb.at()) <= hb.radius_m.max(PICKUP_IN_PLACE_M)).map(|hb| hb.id.clone());
         let my_queue_hub = di.traffic.get(uid).and_then(|me| me.queued_to.last().copied()).and_then(hub_at);
         for (other, tf) in di.traffic.iter().chain(queued.iter().map(|(u, t)| (u, t))) {
@@ -1350,6 +1371,7 @@ pub fn separation(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -
                 && let (Some(m), Some(theirs), Some(h)) = (mine, place(tf), my_queue_hub.as_ref())
                 && (theirs > m || (theirs == m && other > uid))
                 && tf.queued_to.last().copied().and_then(hub_at).as_ref() == Some(h)
+                && (!on_the_way || in_ring(h, tf.position.value))
             {
                 continue;
             }
@@ -1441,21 +1463,23 @@ pub fn separation(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -
             };
             // ... at its cruise height when it flies a route (it climbs to it), else where it is
             let other_alt = match (flies, tf.domain, other_cruise_alt) {
-                (true, Domain::Air, Some(cruise)) => Some(tf.alt_m.unwrap_or(0.0).max(cruise)),
-                _ => tf.alt_m,
+                (true, Domain::Air, Some(cruise)) => Some((tf.alt_m.unwrap_or(0.0) + base(tf)).max(cruise)),
+                _ => tf.alt_m.map(|a| a + base(tf)),
             };
             // rules 16: an aircraft of ours with a route to fly climbs out to its cruise from where it
             // is (on the ground it rises on its stand before it sets off), as its fact logs it
             let their_climb = match (climb && flies && tf.domain == Domain::Air, other_cruise_alt) {
-                (true, Some(cruise)) => ClimbOut::of(tf.alt_m, cruise, tf.climb_mps, tf.takeoff_m),
+                (true, Some(cruise)) => ClimbOut::of(tf.alt_m, base(tf), cruise, tf.climb_mps, tf.takeoff_m)
+                    .map(|c| if to_waypoint { c.to_waypoint(&other_pts, other_speed.max(0.1)) } else { c }),
                 _ => None,
             };
-            let their_lift_s = their_climb.map_or(0.0, |c| c.lift_s);
+            // rules 32: its wait over its first waypoint too
+            let their_lift_s = their_climb.map_or(0.0, |c| c.delay_s());
             // rules 5: the uncertainty grows while either of the two moves; once both are at rest (this
             // order's vehicle at its route's end, the other still or at its own route's end) neither
             // drifts towards the other any more
             let moving_s = if seq {
-                let mine = my_lift_s + polyline_m(&pts) / speed;
+                let mine = my_delay_s + polyline_m(&pts) / speed;
                 let theirs = if still {
                     0.0
                 } else if !tf.route.is_empty() {
@@ -1573,16 +1597,22 @@ pub fn separation(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -
                 let my_alt = my_climb.map_or(my_alt, |c| c.alt(t));
                 // rules 17: over a hub's pad it comes down to release; at a holding position it
                 // climbs from its cruise into the holding layer
+                // (rules 32: each flown above its home)
                 let my_alt = match (my_pad, my_hold) {
-                    (Some(_), _) if t >= my_end_s => my_alt.min(k.air_over_ground_m),
-                    (None, Some(hold)) if t >= my_end_s => my_rate.map_or(hold.alt_m, |r| (my_alt + r * (t - my_end_s)).min(hold.alt_m)).max(my_alt),
+                    (Some(_), _) if t >= my_end_s => my_alt.min(my_base + k.air_over_ground_m),
+                    (None, Some(hold)) if t >= my_end_s => {
+                        let layer = my_base + hold.alt_m;
+                        my_rate.map_or(layer, |r| (my_alt + r * (t - my_end_s)).min(layer)).max(my_alt)
+                    }
                     _ => my_alt,
                 };
                 let other_alt = their_climb.map_or(other_alt, |c| Some(c.alt(t)));
-                let other_alt = if comes_down && t >= arrived_s { other_alt.map(|h| h.min(k.air_over_ground_m)) } else { other_alt };
+                let other_alt = if comes_down && t >= arrived_s { other_alt.map(|h| h.min(base(tf) + k.air_over_ground_m)) } else { other_alt };
                 let other_alt = match (their_hold, other_alt) {
                     (Some(_), Some(alt)) if t >= arrived_s => {
-                        let layer = holding_alt_m(other_cruise_alt.unwrap_or(alt).max(alt), k);
+                        // (rules 32: the layer is flown above its home)
+                        let above_home = alt - base(tf);
+                        let layer = base(tf) + holding_alt_m(other_cruise_alt.unwrap_or(above_home).max(above_home), k);
                         Some(their_rate.map_or(layer, |r| (alt + r * (t - arrived_s)).min(layer)).max(alt))
                     }
                     _ => other_alt,
@@ -1831,40 +1861,75 @@ fn leaves(pts: &[LonLat], speed: f64, at: LonLat, within: f64, min_h: f64, k: &c
 /// one on the ground (at most [`LANDED_M`] up) first rises where it stands to its takeoff height (at
 /// most its cruise) and only then sets off along the route, still climbing: a copter's mission is
 /// a takeoff straight up and then its waypoints at its cruise. One in the air sets off at once.
+///
+/// Rules 32 ([`crate::rules::CLIMB_TO_WAYPOINT_SINCE`]): it reaches its first waypoint no sooner
+/// than its cruise, as a copter's waypoint is reached only at its height: one whose climb outlasts
+/// its way to that waypoint hovers over it climbing (`wait_s`) and goes on from there.
 #[derive(Clone, Copy, Debug)]
-struct ClimbOut {
+pub(crate) struct ClimbOut {
     from_m: f64,
     cruise_m: f64,
     rate_mps: f64,
     /// How long it rises where it stands before it sets off, s.
     lift_s: f64,
+    /// Rules 32: how long it flies to its first waypoint once it has set off, s.
+    first_s: f64,
+    /// Rules 32: how long it then hovers over that waypoint, still climbing, s.
+    wait_s: f64,
 }
 
 impl ClimbOut {
     /// The climb-out of one of ours at `alt_m` (its traffic fact's) to `cruise_m`, with its logged
     /// climb rate and takeoff height. None, taken at its cruise as before: no climb rate or height
     /// logged, or at its cruise or above it already.
-    fn of(alt_m: Option<f64>, cruise_m: f64, climb_mps: Option<f64>, takeoff_m: Option<f64>) -> Option<ClimbOut> {
+    ///
+    /// Rules 32 ([`crate::rules::ONE_DATUM_SINCE`]): `base_m` is its home's height on the datum
+    /// its cruise is flown on (0 under older rules): its height and its takeoff's are above its
+    /// home, its cruise on the datum.
+    pub(crate) fn of(alt_m: Option<f64>, base_m: f64, cruise_m: f64, climb_mps: Option<f64>, takeoff_m: Option<f64>) -> Option<ClimbOut> {
         let rate_mps = climb_mps.filter(|r| r.is_finite() && *r > 0.0)?;
-        let from_m = alt_m.filter(|a| a.is_finite())?.max(0.0);
+        let above_home = alt_m.filter(|a| a.is_finite())?.max(0.0);
+        let from_m = above_home + base_m;
         if from_m >= cruise_m {
             return None;
         }
         let lift_s = match takeoff_m {
-            Some(to) if from_m <= LANDED_M => (to.min(cruise_m) - from_m).max(0.0) / rate_mps,
+            Some(to) if above_home <= LANDED_M => ((to + base_m).min(cruise_m) - from_m).max(0.0) / rate_mps,
             _ => 0.0,
         };
-        Some(ClimbOut { from_m, cruise_m, rate_mps, lift_s })
+        Some(ClimbOut { from_m, cruise_m, rate_mps, lift_s, first_s: 0.0, wait_s: 0.0 })
+    }
+
+    /// Rules 32: the same climb-out along `pts` (from where it is, then its waypoints) at `speed`:
+    /// over its first waypoint until its climb to the cruise is done.
+    fn to_waypoint(self, pts: &[LonLat], speed: f64) -> ClimbOut {
+        let Some(first) = pts.get(1) else { return self };
+        let first_s = haversine_m(pts[0], *first) / speed.max(0.1);
+        let climb_s = (self.cruise_m - self.from_m).max(0.0) / self.rate_mps;
+        ClimbOut { first_s, wait_s: (climb_s - self.lift_s - first_s).max(0.0), ..self }
+    }
+
+    /// How much later than at its speed from now it ends its route: rising where it stands, then
+    /// (rules 32) hovering over its first waypoint while it climbs, s.
+    fn delay_s(&self) -> f64 {
+        self.lift_s + self.wait_s
     }
 
     /// Its height at `t` s from now, m.
-    fn alt(&self, t: f64) -> f64 {
+    pub(crate) fn alt(&self, t: f64) -> f64 {
         (self.from_m + self.rate_mps * t).min(self.cruise_m)
+    }
+
+    /// Rules 32: its height where it passes a point `along_m` along its first leg at `speed`, m
+    /// (the planner's: [`crate::plan::holders`]).
+    pub(crate) fn alt_at(&self, along_m: f64, speed: f64) -> f64 {
+        self.alt(self.lift_s + along_m / speed.max(0.1))
     }
 
     /// How long it has flown along its route by `t` s from now, s.
     fn along_s(&self, t: f64) -> f64 {
-        (t - self.lift_s).max(0.0)
+        let s = (t - self.lift_s).max(0.0);
+        if s <= self.first_s { s } else { (s - self.wait_s).max(self.first_s) }
     }
 }
 

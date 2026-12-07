@@ -372,6 +372,20 @@ bridge's. `SWAP_WAITING_ONLY_SINCE`: a pack charged in place is swapped onto its
 the vehicle still waits for it; one given other work since, or in the air, is left to it (`hub`
 event, `charge_in_place` with `left`); the bridge's.
 
+Rules 32 (2026-12-07), our own aircraft apart by the fleet's minimum the same way everywhere, one
+named constant for each part. `CLIMB_TO_WAYPOINT_SINCE`: one of ours climbing out is judged as it
+flies, its first waypoint reached at its cruise and held there, climbing, until it is at its height
+(it was moved along its route at its cruise speed while it climbed, ahead of where it was); the
+engine's. `HOLDERS_ON_THE_WAY_SINCE`: one holding behind in a hub's queue is passed over by the one
+queued first only within the hub's holding ring (the rules 28 exemption, and the planner's beside-the-
+start one), elsewhere it is traffic where it holds; the engine's and the bridge's traffic watch,
+which holds one of ours flying to its holding position where it is when one of ours stops on its
+way. `ONE_DATUM_SINCE`: heights of ours are compared above one datum, each one's home's height
+added (`traffic.home_alt_m`, logged from then; replay flags an older log that carries it); the
+engine's and the bridge's. `ORBIT_CLEAR_SINCE`: a holding position keeps clear of one of ours
+orbiting near its layer by twice that one's loiter radius and the air minimum's marginal band (at
+least the old 200 m); the bridge's.
+
 Replay
 flags a log whose version is older than a
 marker it contains (an event that

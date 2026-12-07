@@ -398,6 +398,13 @@ pub struct TrafficFact {
     /// meets its way in. The bridge fills it from rules 18 only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub energy_short_at: Option<crate::time::Time>,
+    /// Rules 32 ([`crate::rules::ONE_DATUM_SINCE`]): the height of its home on the datum a cruise
+    /// is flown on (mean sea level as it reports it), m: `alt_m` is above its own home, and a
+    /// cruise over 50 m is flown at that height on the datum whatever the home's (the bridge's
+    /// `tasks::mission_alt`), so two of ours from hubs at different heights are compared at
+    /// `alt_m` plus this. The bridge fills it from rules 32.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home_alt_m: Option<f64>,
 }
 
 /// Rules 3 ([`crate::rules::TRAFFIC_SEPARATION_SINCE`]): the company's picture of the traffic it

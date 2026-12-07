@@ -6071,6 +6071,26 @@ fn check_markers(r: &mut ReplayReport, e: &Event, id: IntentId, w: &WorldSnapsho
             );
         }
     }
+    // rules 32: the fleet's own vehicles' home heights on the datum in the separation rule's inputs
+    if !rules.at_least(crate::rules::ONE_DATUM_SINCE) {
+        let based: Vec<String> = w
+            .delivery
+            .iter()
+            .flat_map(|d| d.traffic.iter())
+            .filter(|(_, t)| t.home_alt_m.is_some())
+            .map(|(u, _)| u.to_string())
+            .collect();
+        if !based.is_empty() {
+            bad(
+                r,
+                e,
+                Some(id),
+                "a field newer than the log's rules version (rules markers)",
+                format!("check.result.inputs.delivery.traffic.home_alt_m on {}", based.join(", ")),
+                format!("absent before rules {}", crate::rules::ONE_DATUM_SINCE),
+            );
+        }
+    }
     // rules 19: a vessel's dead reckoning and echo sounder in the navigation rule's inputs
     if !rules.at_least(crate::rules::VESSEL_WATCH_SINCE) {
         let checked: Vec<String> = w

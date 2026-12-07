@@ -1192,7 +1192,8 @@ const MOVE_REACH_FRAC: f64 = 0.8;
 
 /// Rules 17: how far a holding position keeps from one of ours orbiting near the holding layer's
 /// height, m: the delivery plane's loiter radius (120 m, platforms.toml) and the air minimum's
-/// marginal band (75 m), rounded.
+/// marginal band (75 m), rounded. From rules 32 ([`fleetmesh_decide::ORBIT_CLEAR_SINCE`]) the
+/// least: twice the orbiting aircraft's loiter radius and that band, from where it is.
 const ORBIT_CLEAR_M: f64 = 200.0;
 
 /// Rules 17: how fast a multirotor comes down to its stand, m/s: ArduCopter's WPNAV_SPEED_DN
@@ -3858,23 +3859,40 @@ impl Decision {
             let layer = fleetmesh_decide::delivery_rules::holding_alt_m(cruise, &k);
             // not where one of ours orbits near the layer's height: a fixed wing waiting has no route
             // and turns round where it is, which the separation rule (taking one with no route as
-            // flying straight on) does not see
-            let orbiting: Vec<LonLat> = world
+            // flying straight on) does not see. From rules 32 (`orbit_clear`) clear of all its
+            // circle can reach: twice its loiter radius from where it is (its centre is not known)
+            // and the marginal band of the air minimum, each height on the datum (the layer is
+            // flown above its home, as the other's height is)
+            let orbit_clear = self.rules.orbit_clear();
+            let my_base = world.delivery.as_ref().and_then(|di| di.traffic.get(uid)).and_then(|t| t.home_alt_m).unwrap_or(0.0);
+            let orbiting: Vec<(LonLat, f64)> = world
                 .delivery
                 .as_ref()
                 .map(|di| {
                     di.traffic
                         .iter()
                         .filter(|(u, tf)| *u != uid && tf.domain == fleetmesh_decide::Domain::Air && tf.route.is_empty() && tf.takeoff_m.is_none())
-                        .filter(|(_, tf)| tf.alt_m.is_some_and(|a| a > 2.0 && (a - layer).abs() < k.air_air_v_m))
-                        .map(|(_, tf)| tf.position.value)
+                        .filter(|(_, tf)| tf.alt_m.is_some_and(|a| a > 2.0 && (a + tf.home_alt_m.unwrap_or(0.0) - (my_base + layer)).abs() < k.air_air_v_m))
+                        .map(|(u, tf)| {
+                            let clear = if orbit_clear {
+                                let r = world.vehicles.get(u).and_then(|v| v.platform.as_ref()).map_or(0.0, hold_radius_m);
+                                (2.0 * r + k.marginal_factor * k.air_air_h_m).max(ORBIT_CLEAR_M)
+                            } else {
+                                ORBIT_CLEAR_M
+                            };
+                            (tf.position.value, clear)
+                        })
                         .collect()
                 })
                 .unwrap_or_default();
             let near_orbit = free.len();
-            free.retain(|p| !orbiting.iter().any(|o| haversine_m(*o, *p) < ORBIT_CLEAR_M));
+            free.retain(|p| !orbiting.iter().any(|(o, clear)| haversine_m(*o, *p) < *clear));
             if free.len() < near_orbit {
-                tried.push(format!("{} within {ORBIT_CLEAR_M:.0} m of one of ours orbiting", near_orbit - free.len()));
+                tried.push(if orbit_clear {
+                    format!("{} within reach of the circle of one of ours orbiting", near_orbit - free.len())
+                } else {
+                    format!("{} within {ORBIT_CLEAR_M:.0} m of one of ours orbiting", near_orbit - free.len())
+                });
             }
             if free.is_empty() {
                 tried.push("every holding position is taken".to_string());
@@ -6622,7 +6640,8 @@ impl Decision {
             // ours holding: it keeps on where the traffic's own predicted track, without its
             // uncertainty, stays outside the minimum (a hold is checked against nothing)
             let air = platform.domain == fleetmesh_decide::Domain::Air;
-            let my_h = world.delivery.as_ref().and_then(|di| di.traffic.get(&uid)).and_then(|t| t.alt_m);
+            // (rules 32: on the datum, the home's height logged from then)
+            let my_h = world.delivery.as_ref().and_then(|di| di.traffic.get(&uid)).and_then(|t| Some(t.alt_m? + t.home_alt_m.unwrap_or(0.0)));
             let my_r = hold_radius_m(platform);
             if apart
                 && air
@@ -6702,6 +6721,15 @@ impl Decision {
     /// over a hub's stands is not held there (it would hover in every departure's way), and a way
     /// that leaves one it is already near is not held (as rules 13 lets it leave). Bridge
     /// behaviour: it issues ordinary orders, each decided as any is.
+    ///
+    /// From rules 32 ([`fleetmesh_decide::ONE_DATUM_SINCE`], [`fleetmesh_decide::HOLDERS_ON_THE_WAY_SINCE`])
+    /// each height is read on one datum (its traffic fact's height above its home plus its home's
+    /// height: a cruise is flown on the datum, so at four sites one of ours at its cruise from a hub
+    /// 57 m up read 23 m and was passed as clear), and an aircraft on its way to a hub's holding
+    /// position is watched as a delivery or a return is: held where it is when one of ours stops on
+    /// its way (wind-event seed 21 at four sites, careless: DRONE 96 flew through DRONE 90, held
+    /// for an intruder on its way to a holding position 15 s after that order was decided, 0.8 m
+    /// apart), and then holds there for its turn.
     async fn watch_fleet(&self, now: Time) {
         if !self.rules.at_least(fleetmesh_decide::HUB_SEQUENCING_SINCE) {
             return;
@@ -6728,7 +6756,8 @@ impl Decision {
             .filter(|(_, tf)| tf.domain == fleetmesh_decide::Domain::Air && world.t.ms_since(tf.position.t) as f64 <= k.max_age_s * 1000.0)
             .filter(|(_, tf)| tf.speed_mps.or_else(|| tf.velocity_mps.map(|[e, n]| e.hypot(n))).unwrap_or(0.0) < fleetmesh_decide::rules::STILL_MPS)
             .filter(|(_, tf)| length(&std::iter::once(tf.position.value).chain(tf.route.iter().copied()).collect::<Vec<_>>()) < 10.0)
-            .filter_map(|(u, tf)| Some((u.clone(), tf.position.value, tf.alt_m.filter(|a| *a > 2.0)?)))
+            // (rules 32: on the datum; the bridge logs the home's height from then)
+            .filter_map(|(u, tf)| Some((u.clone(), tf.position.value, tf.alt_m.filter(|a| *a > 2.0)? + tf.home_alt_m.unwrap_or(0.0))))
             .collect();
         let since: BTreeMap<DUid, i64> = {
             let mut rt = self.rt();
@@ -6751,14 +6780,22 @@ impl Decision {
             return;
         }
         let a = self.auto();
-        let running: Vec<(DUid, Job, IntentId)> = self
-            .rt()
-            .jobs
-            .iter()
-            .filter(|(_, j)| matches!(j.stage, Stage::Deliver | Stage::Return))
-            .filter_map(|(u, j)| Some((u.clone(), j.clone(), j.intent?)))
-            .collect();
-        for (uid, job, id) in running {
+        // rules 32: and one on its way to a hub's holding position (its job waits; its hold order
+        // flies it there)
+        let to_position = self.rules.at_least(fleetmesh_decide::HOLDERS_ON_THE_WAY_SINCE);
+        let running: Vec<(DUid, Job, IntentId, bool)> = {
+            let rt = self.rt();
+            rt.jobs
+                .iter()
+                .filter(|(_, j)| matches!(j.stage, Stage::Deliver | Stage::Return))
+                .filter_map(|(u, j)| match (j.intent, rt.holds.get(u)) {
+                    (Some(id), _) => Some((u.clone(), j.clone(), id, false)),
+                    (None, Some(h)) if to_position && h.alt_m.is_some() => Some((u.clone(), j.clone(), h.intent?, true)),
+                    _ => None,
+                })
+                .collect()
+        };
+        for (uid, job, id, positioning) in running {
             let Some(b_uid) = bridge_uid(&uid) else { continue };
             // when its order was decided
             let decided_ms = {
@@ -6770,6 +6807,8 @@ impl Decision {
             };
             let Some(me) = di.traffic.get(&uid) else { continue };
             let Some(alt) = me.alt_m else { continue };
+            // (rules 32: on the datum, as the holders' heights and its cruise are)
+            let base = me.home_alt_m.unwrap_or(0.0);
             // over a hub's stands (rising off its own, or coming down to it) it is the hub's to
             // sequence: held there it would hover over the stands, in every departure's way
             let pos = me.position.value;
@@ -6781,8 +6820,10 @@ impl Decision {
             let ahead: Vec<LonLat> = std::iter::once(pos).chain(me.route.iter().copied()).collect();
             let speed = me.cruise_mps.or_else(|| world.vehicles.get(&uid).and_then(|v| v.platform.as_ref()).and_then(|p| p.cruise_mps)).unwrap_or(0.0).max(0.1);
             // the heights it flies at from here: where it is, and its cruise
-            let cruise = me.cruise_alt_m.unwrap_or(alt);
-            let (lo, hi) = (alt.min(cruise) - k.air_air_v_m, alt.max(cruise) + k.air_air_v_m);
+            let cruise = me.cruise_alt_m.unwrap_or(alt + base);
+            // (on its way to a holding position it climbs into the holding layer at its end)
+            let top = if positioning { self.rt().holds.get(&uid).and_then(|h| h.alt_m).map_or(cruise, |l| cruise.max(base + l)) } else { cruise };
+            let (lo, hi) = ((alt + base).min(cruise) - k.air_air_v_m, (alt + base).max(top) + k.air_air_v_m);
             // only one that stopped after this order was decided: one holding then was the rule's
             // to go round or wait for
             let Some((other, near)) = holders
@@ -6808,7 +6849,15 @@ impl Decision {
             let Some(hold) = self.propose(DISPATCHER, req, "hold").await else { continue };
             {
                 let mut rt = self.rt();
-                if let Some(j) = rt.jobs.get_mut(&uid) {
+                if positioning {
+                    // rules 32: it holds here for its turn instead of at its holding position
+                    if let Some(h) = rt.holds.get_mut(&uid) {
+                        h.at = pos;
+                        h.alt_m = None;
+                        h.how = "where it is";
+                        h.intent = None;
+                    }
+                } else if let Some(j) = rt.jobs.get_mut(&uid) {
                     j.intent = None;
                     j.waiting_since_ms = Some(now.0);
                     j.waiting_on = vec![ROUTE_CONFLICT.to_string()];
@@ -6819,8 +6868,16 @@ impl Decision {
                 "fleet",
                 Some(&uid),
                 job.parcel.as_deref(),
-                &format!("{uid} under way: {other} holds {near:.0} m off its way ahead: {uid} holds where it is (i{}) and tries its order again in {:.0} s", hold.0, a.hold_retry_s),
-                json!({ "response": "hold", "hold": hold.0, "other": other.to_string(), "near_m": near, "code": ROUTE_CONFLICT }),
+                &if positioning {
+                    format!("{uid} on its way to its holding position: {other} holds {near:.0} m off its way ahead: {uid} holds where it is (i{}) for its turn", hold.0)
+                } else {
+                    format!("{uid} under way: {other} holds {near:.0} m off its way ahead: {uid} holds where it is (i{}) and tries its order again in {:.0} s", hold.0, a.hold_retry_s)
+                },
+                if positioning {
+                    json!({ "response": "hold", "hold": hold.0, "other": other.to_string(), "near_m": near, "code": ROUTE_CONFLICT, "to_position": true })
+                } else {
+                    json!({ "response": "hold", "hold": hold.0, "other": other.to_string(), "near_m": near, "code": ROUTE_CONFLICT })
+                },
             );
         }
     }
@@ -7407,7 +7464,8 @@ fn fleet_holding(world: &fleetmesh_decide::WorldSnapshot, max_age_s: f64) -> Vec
         .filter(|(_, tf)| tf.domain == fleetmesh_decide::Domain::Air && tf.route.is_empty() && world.t.ms_since(tf.position.t) as f64 <= max_age_s * 1000.0)
         .filter_map(|(u, tf)| {
             let r = world.vehicles.get(u).and_then(|v| v.platform.as_ref()).map_or(0.0, hold_radius_m);
-            Some((u.clone(), tf.position.value, tf.alt_m.filter(|a| *a > 2.0)?, r))
+            // (rules 32: on the datum, the home's height logged from then)
+            Some((u.clone(), tf.position.value, tf.alt_m.filter(|a| *a > 2.0)? + tf.home_alt_m.unwrap_or(0.0), r))
         })
         .collect()
 }

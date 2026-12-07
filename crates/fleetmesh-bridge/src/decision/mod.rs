@@ -1723,6 +1723,7 @@ impl Decision {
             &mut di,
             self.rules.at_least(fleetmesh_decide::FLEET_CRUISE_SINCE),
             self.rules.at_least(fleetmesh_decide::CLIMB_OUT_SINCE),
+            self.rules.at_least(fleetmesh_decide::ONE_DATUM_SINCE),
         );
         // rules 5: the fleet's own vehicles' routes still ahead of them, for the separation rule
         // (the way each flies, its planned waypoints included)

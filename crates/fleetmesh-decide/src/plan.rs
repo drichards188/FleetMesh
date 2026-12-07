@@ -78,7 +78,10 @@ pub const DETOUR_SLACK: f64 = 1.25;
 /// time stretched by [`DETOUR_SLACK`], times the marginal factor) plus a grid cell. Each with that
 /// room, in uid order. None within its room of either end of the leg (the hub sequences a
 /// departure from beside it or an arrival under it), none for a vehicle that is not an aircraft,
-/// and none under older rules.
+/// and none under older rules. From rules 32 ([`crate::rules::HOLDERS_ON_THE_WAY_SINCE`]) the
+/// height the leg flies where it passes each is its climb-out's from where it is, not its cruise,
+/// and one within its room of the start is gone round unless that start is at a hub (inside its
+/// holding ring).
 pub fn holders(from: LonLat, to: LonLat, uid: &Uid, world: &WorldSnapshot, cfg: &RulesConfig) -> Vec<(Uid, LonLat, f64)> {
     if !cfg.at_least(crate::rules::FLEET_DETOUR_SINCE) {
         return Vec::new();
@@ -96,6 +99,18 @@ pub fn holders(from: LonLat, to: LonLat, uid: &Uid, world: &WorldSnapshot, cfg: 
     let k = &d.separation;
     let my_alt = platform.typical_alt_m.unwrap_or(0.0);
     let speed = platform.cruise_mps.unwrap_or(0.0).max(0.1);
+    // rules 32: the height the leg passes each holder at, climbing out from where it is (the
+    // separation rule's climb-out, from its own traffic fact); under older rules its cruise
+    let on_the_way = cfg.at_least(crate::rules::HOLDERS_ON_THE_WAY_SINCE);
+    // rules 32: each height of ours on one datum (above its home plus its home's height)
+    let one_datum = cfg.at_least(crate::rules::ONE_DATUM_SINCE);
+    let base = |tf: &crate::delivery::TrafficFact| if one_datum { tf.home_alt_m.unwrap_or(0.0) } else { 0.0 };
+    let climb = if on_the_way && cfg.at_least(crate::rules::CLIMB_OUT_SINCE) {
+        di.traffic.get(uid).and_then(|me| crate::delivery_rules::ClimbOut::of(me.alt_m, base(me), my_alt, me.climb_mps, me.takeoff_m))
+    } else {
+        None
+    };
+    let at_hub = |p: LonLat| di.places.hubs.values().any(|hb| haversine_m(p, hb.at()) <= crate::delivery_rules::holding_ring_m(hb, k));
     let (le, ln) = enu(from, to);
     let len2 = le * le + ln * ln;
     let mut out = Vec::new();
@@ -107,21 +122,25 @@ pub fn holders(from: LonLat, to: LonLat, uid: &Uid, world: &WorldSnapshot, cfg: 
             continue;
         }
         let Some(alt) = tf.alt_m else { continue };
-        if alt <= crate::delivery_rules::LANDED_M || (my_alt - alt).abs() >= k.air_air_v_m {
+        let at = tf.position.value;
+        let (pe, pn) = enu(from, at);
+        let f = if len2 > 0.0 { ((pe * le + pn * ln) / len2).clamp(0.0, 1.0) } else { 0.0 };
+        let leg_alt = climb.map_or(my_alt, |c| c.alt_at(f * len2.sqrt(), speed));
+        if alt <= crate::delivery_rules::LANDED_M || (leg_alt - (alt + base(tf))).abs() >= k.air_air_v_m {
             continue;
         }
-        let at = tf.position.value;
         let route_m: f64 = std::iter::once(at).chain(tf.route.iter().copied()).collect::<Vec<_>>().windows(2).map(|w| haversine_m(w[0], w[1])).sum();
         let moving = tf.speed_mps.or_else(|| tf.velocity_mps.map(|[e, n]| e.hypot(n))).unwrap_or(0.0);
         if route_m >= crate::delivery_rules::PICKUP_IN_PLACE_M || moving >= crate::rules::STILL_MPS {
             continue;
         }
-        let (pe, pn) = enu(from, at);
-        let f = if len2 > 0.0 { ((pe * le + pn * ln) / len2).clamp(0.0, 1.0) } else { 0.0 };
         let off = (pe - f * le).hypot(pn - f * ln);
         let reach_s = f * len2.sqrt() / speed * DETOUR_SLACK;
         let room = k.marginal_factor * (k.air_air_h_m + k.drift_mps * reach_s) + CELL_M;
-        if off >= room || haversine_m(at, from) < room || haversine_m(at, to) < room {
+        // rules 32: beside the leg's start only where that start is at a hub (its departure is the
+        // hub's to sequence); one holding beside a vehicle out on its trip is gone round
+        let beside_start = haversine_m(at, from) < room && (!on_the_way || at_hub(from));
+        if off >= room || beside_start || haversine_m(at, to) < room {
             continue;
         }
         out.push((other.clone(), at, room));

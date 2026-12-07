@@ -289,7 +289,7 @@ pub enum UnknownEndurance {
 /// with the rules it was produced under. `run.started` records it. FleetMesh starts at 1;
 /// new behaviour is gated on a named `*_SINCE` constant set to the version that adds it
 /// (never a literal), and replay is taught the same gate in the same change.
-pub const RULES_VERSION: u32 = OFFICER_KEEPS_DECISIONS_SINCE;
+pub const RULES_VERSION: u32 = ORBIT_CLEAR_SINCE;
 
 /// Rules 2: delivery points are approved ahead of time and a person is asked only about an
 /// exception (docs/DECISIONS.md, 2026-11-25, "Routine deliveries need no person"). A drop zone
@@ -1281,6 +1281,54 @@ pub const HOLDS_APART_SINCE: u32 = 31;
 /// bridge's.
 pub const SWAP_WAITING_ONLY_SINCE: u32 = 31;
 
+/// Rules 32: an aircraft of ours climbing to its cruise reaches its first waypoint no sooner than its
+/// height. A copter's waypoint is reached only at the waypoint's height (ArduCopter's 3-D leg; the
+/// stand-ins fly to it level and hover there climbing), but the separation rule moved one of ours
+/// along its route at its cruise speed from the moment it set off, whatever it still had to climb:
+/// on harbour-city seed 32 (careful) DRONE 1, hovering at 13 m after its drop, set off home 4 s after
+/// DRONE 10 with a first waypoint 210 m away, spent 9 s climbing over it, and the two, predicted
+/// 150 m apart, met at the same height at 2.7 m. From rules 32 an aircraft's climb-out
+/// ([`CLIMB_OUT_SINCE`]) hovers over its first waypoint until its climb to the cruise is done (this
+/// order's own and each of ours it is judged against), and its route ends that much later. The
+/// engine's (replayed from the logged traffic facts).
+pub const CLIMB_TO_WAYPOINT_SINCE: u32 = 32;
+
+/// Rules 32: one of ours holding on another's way is traffic where it holds. Rules 28 passed over
+/// every aircraft of ours holding for the same hub behind this one's place, wherever it held, so on
+/// wind-event at four sites (seed 33, careful) DRONE 31, energy first, climbed out through DRONE 15
+/// hovering 1 km from their hub (1.1 m apart), and the rules 13 planner, judging the leg at its
+/// cruise, did not go round a holder 40 m below it that the climb passed through. From rules 32 one
+/// behind this one is passed over only while it holds within the hub's holding ring
+/// ([`crate::delivery_rules::holding_ring_m`]: the hub's own airspace, where the hub sequences the
+/// two and the runner's two planes waited on each other); farther out it is judged where it holds,
+/// still, as any holder is, and the planner ([`crate::plan::holders`]) goes round one of ours
+/// holding within the vertical minimum of the height this one climbs through as it passes it. The
+/// engine's (replayed, the planner too).
+pub const HOLDERS_ON_THE_WAY_SINCE: u32 = 32;
+
+/// Rules 32: every height of ours is read on one datum. A cruise over 50 m is flown at that height on
+/// the datum whatever the home's (the bridge's `tasks::mission_alt`: 80 m less the home's height,
+/// above home), but each of ours' height (`TrafficFact::alt_m`) is above its own home, and the
+/// separation rule compared one with the other: at four sites, where hubs stand at 3 m to 57 m, an
+/// aircraft of ours at its 80 m cruise from a 57 m hub read 23 m and was "clear by height" of every
+/// route at 80 m (wind-event seed 21, careless: DRONE 144 flew through DRONE 122 holding there, 3.1
+/// m apart; seed 34, careful: 1.0 m). From rules 32 the bridge logs each of ours' home height on
+/// the datum with its traffic fact (`home_alt_m`), and the separation rule and the planner read
+/// each height of ours as its height above its home plus that (its climb-out, a pad or drop zone's
+/// release height and a holding layer, each flown above its home, likewise). The engine's
+/// (replayed from the logged traffic facts) and the bridge's (the fact).
+pub const ONE_DATUM_SINCE: u32 = 32;
+
+/// Rules 32: a hub's holding position keeps clear of the whole circle of one of ours orbiting. Rules
+/// 17 to 31 skipped a holding position within 200 m of where an aircraft of ours orbiting near the
+/// holding layer's height was at the moment, but a fixed wing's loiter circle reaches up to twice its
+/// radius from where it is: on harbour-city seed 36 (careful) DRONE 16 was sent to hold 258 m from
+/// PLANE 33, which was circling the hub at 120 m, and the plane's circle passed over the drone at 115
+/// m, 3.2 m apart. From rules 32 a holding position is skipped within twice the orbiting aircraft's
+/// loiter radius (its catalog's) and the marginal band of the air minimum of where it is. The
+/// bridge's (the hold's position is logged with its order).
+pub const ORBIT_CLEAR_SINCE: u32 = 32;
+
 /// Rules 28: how far from the order's points a visibility sample still counts, m: the weather
 /// grid's spacing (sim/scenarios' `[terrain]`, about a kilometre), so the cell an order crosses is
 /// read and no other.
@@ -1339,6 +1387,7 @@ pub const RULES_MARKERS: &[(u32, &str)] = &[
     (COURIER_TIMES_SINCE, "policy.couriers"),
     (AGROUND_TOW_SINCE, "operator.action.action alert.tow"),
     (VAN_GATHER_SINCE, "policy.couriers.van_gather_s"),
+    (ONE_DATUM_SINCE, "check.result.inputs.delivery.traffic.home_alt_m"),
 ];
 
 /// The newest decision rules this build can decide under and replay: [`RULES_VERSION`] itself,
@@ -1791,6 +1840,12 @@ impl RulesConfig {
     /// waits for it ([`SWAP_WAITING_ONLY_SINCE`]).
     pub fn swap_waiting_only(&self) -> bool {
         self.at_least(SWAP_WAITING_ONLY_SINCE)
+    }
+
+    /// Rules 32: whether a holding position keeps clear of the whole circle of one of ours orbiting
+    /// ([`ORBIT_CLEAR_SINCE`]).
+    pub fn orbit_clear(&self) -> bool {
+        self.at_least(ORBIT_CLEAR_SINCE)
     }
 }
 

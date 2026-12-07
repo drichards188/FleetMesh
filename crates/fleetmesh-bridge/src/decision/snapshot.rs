@@ -220,8 +220,10 @@ pub fn build(
 /// rules 16 (`climb`, [`fleetmesh_decide::CLIMB_OUT_SINCE`]) an aircraft's also carries its
 /// platform's climb rate and, for one that takes off straight up, the height its mission rises to
 /// where it stands before it sets off ([`crate::tasks::vertical_takeoff_m`]), from which the rule
-/// predicts its climb-out.
-pub fn delivery_vehicle_inputs(world: &World, catalog: &Catalog, di: &mut fleetmesh_decide::delivery::DeliveryInputs, cruise: bool, climb: bool) {
+/// predicts its climb-out. From rules 32 (`datum`, [`fleetmesh_decide::ONE_DATUM_SINCE`]) each
+/// carries its home's height on the datum a cruise is flown on (the home the vehicle reports, as
+/// [`crate::tasks::mission_alt`] reads it), so the rule reads every height of ours on one datum.
+pub fn delivery_vehicle_inputs(world: &World, catalog: &Catalog, di: &mut fleetmesh_decide::delivery::DeliveryInputs, cruise: bool, climb: bool, datum: bool) {
     use fleetmesh_decide::delivery::{NavFacts, TrafficFact};
     let now = clock::mono();
     for cell in world.vehicles() {
@@ -267,6 +269,7 @@ pub fn delivery_vehicle_inputs(world: &World, catalog: &Catalog, di: &mut fleetm
                         climb_mps,
                         takeoff_m,
                         energy_short_at: None,
+                        home_alt_m: if datum { cell.read(|v| v.home_alt) } else { None },
                     },
                 );
             }
