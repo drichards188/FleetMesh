@@ -6501,6 +6501,9 @@ impl Decision {
         let d = self.rules.delivery_rules();
         let k = d.separation.traffic_knobs();
         let a = self.auto();
+        // rules 31: ours holding in the air now, and those this look holds as it goes
+        let apart = self.rules.holds_apart();
+        let mut holding = if apart { fleet_holding(&world, d.separation.max_age_s) } else { Vec::new() };
         let running: Vec<(DUid, Job, IntentId)> = self
             .rt()
             .jobs
@@ -6615,6 +6618,39 @@ impl Decision {
                 );
                 continue;
             }
+            // rules 31: not held where its hold comes within the fleet's own minimum of another of
+            // ours holding: it keeps on where the traffic's own predicted track, without its
+            // uncertainty, stays outside the minimum (a hold is checked against nothing)
+            let air = platform.domain == fleetmesh_decide::Domain::Air;
+            let my_h = world.delivery.as_ref().and_then(|di| di.traffic.get(&uid)).and_then(|t| t.alt_m);
+            let my_r = hold_radius_m(platform);
+            if apart
+                && air
+                && let Some(h) = my_h
+                && let Some((other, gap)) = holding
+                    .iter()
+                    .filter(|(o, _, oh, _)| *o != uid && (oh - h).abs() < d.separation.air_air_v_m)
+                    .map(|(o, at, _, r)| (o.clone(), haversine_m(*at, pos) - 2.0 * r - my_r))
+                    .filter(|(_, gap)| *gap < d.separation.air_air_h_m)
+                    .min_by(|x, y| x.1.total_cmp(&y.1))
+            {
+                let nominal = fleetmesh_decide::delivery::TrafficKnobs { sigma_factor: 0.0, ..k.clone() };
+                if fleetmesh_decide::traffic::assess(&samples, &ahead, speed, platform.domain, true, &b.picture, world.t, &nominal, d.separation.surface_surface_m, relevant)
+                    .conflicts
+                    .is_empty()
+                {
+                    if self.rt().controls.apart_said.insert((uid.clone(), other.clone())) {
+                        self.log_delivery(
+                            "traffic",
+                            Some(&uid),
+                            job.parcel.as_deref(),
+                            &format!("{uid} keeps on: {}, but holding here would bring it within the fleet's minimum of {other}, which holds there, and the traffic's own predicted track stays outside the minimum", c.words()),
+                            json!({ "response": "holds_apart", "track": c.track, "code": c.code, "dt_s": c.dt_s, "ratio": c.ratio, "other": other.to_string(), "gap_m": gap.round() }),
+                        );
+                    }
+                    continue;
+                }
+            }
             let Some(b_uid) = bridge_uid(&uid) else { continue };
             let req = IntentRequest {
                 task: "hold".into(),
@@ -6625,6 +6661,9 @@ impl Decision {
                 group: None,
             };
             let Some(hold) = self.propose(DISPATCHER, req, "hold").await else { continue };
+            if let (true, Some(h)) = (apart && air, my_h) {
+                holding.push((uid.clone(), pos, h, my_r));
+            }
             let did = if hover_ok { format!("{uid} {stop} (i{})", hold.0) } else { format!("{uid} {stop} (i{}); it is coming its way and no route round it clears", hold.0) };
             {
                 let mut rt = self.rt();
@@ -7357,6 +7396,26 @@ fn near_way_m(pts: &[LonLat], within_m: f64, p: LonLat) -> f64 {
         left -= len;
     }
     near
+}
+
+/// Rules 31: ours holding in the air (aloft, no way left to fly, seen within `max_age_s`): each
+/// one's position, height above its home and the radius it holds on ([`hold_radius_m`]).
+fn fleet_holding(world: &fleetmesh_decide::WorldSnapshot, max_age_s: f64) -> Vec<(DUid, LonLat, f64, f64)> {
+    let Some(di) = world.delivery.as_ref() else { return Vec::new() };
+    di.traffic
+        .iter()
+        .filter(|(_, tf)| tf.domain == fleetmesh_decide::Domain::Air && tf.route.is_empty() && world.t.ms_since(tf.position.t) as f64 <= max_age_s * 1000.0)
+        .filter_map(|(u, tf)| {
+            let r = world.vehicles.get(u).and_then(|v| v.platform.as_ref()).map_or(0.0, hold_radius_m);
+            Some((u.clone(), tf.position.value, tf.alt_m.filter(|a| *a > 2.0)?, r))
+        })
+        .collect()
+}
+
+/// The radius an aircraft holds on, m: a fixed wing's loiter circle round where it began to hold
+/// (its catalog `loiter_radius_m`, else the default), none for one that hovers.
+fn hold_radius_m(p: &fleetmesh_decide::PlatformFacts) -> f64 {
+    p.formation.unwrap_or_else(|| fleetmesh_decide::group::Formation::default_for(p)).loiter_m.unwrap_or(0.0)
 }
 
 /// The rest of a route `pts` from `pos`: from where the vehicle is to the far end of the leg it

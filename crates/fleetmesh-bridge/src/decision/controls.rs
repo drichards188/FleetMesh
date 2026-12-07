@@ -154,6 +154,9 @@ pub struct ControlsState {
     /// on home past traffic's uncertainty (once each), and those landed where they were before their
     /// battery failsafe.
     pub energy_first_said: BTreeSet<DUid>,
+    /// Rules 31 ([`fleetmesh_decide::HOLDS_APART_SINCE`]): those told they keep on rather than hold
+    /// on top of another of ours holding (once for each pair).
+    pub apart_said: BTreeSet<(DUid, DUid)>,
     pub energy_landed: BTreeSet<DUid>,
     pub energy_land_asked: BTreeMap<DUid, fleetmesh_decide::IntentId>,
     /// Rules 31 ([`fleetmesh_decide::AT_RISK_EARLY_SINCE`]): since when each hub's departures have

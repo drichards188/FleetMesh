@@ -3013,6 +3013,9 @@ mod plays {
     // WAIT_CONTROLS_SINCE is the bridge's: the waiting cards offer their controls
     assert!(RulesConfig::default().wait_controls());
     assert!(!RulesConfig { rules_version: fleetmesh_decide::WAIT_CONTROLS_SINCE - 1, ..RulesConfig::default() }.wait_controls());
+    // HOLDS_APART_SINCE is the bridge's: one giving way is not held on top of another of ours holding
+    assert!(RulesConfig::default().holds_apart());
+    assert!(!RulesConfig { rules_version: fleetmesh_decide::HOLDS_APART_SINCE - 1, ..RulesConfig::default() }.holds_apart());
     // ENERGY_FIRST_SINCE is the bridge's: short of energy, home first or down before the failsafe
     assert!(RulesConfig::default().energy_first());
     assert!(!RulesConfig { rules_version: fleetmesh_decide::ENERGY_FIRST_SINCE - 1, ..RulesConfig::default() }.energy_first());

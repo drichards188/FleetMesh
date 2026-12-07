@@ -362,7 +362,13 @@ withdrawn once the courier no longer can, any other likely late is an `at_risk` 
 `PATTERN_VERDICTS_SINCE`: `triage_item` with item `incident:<id>` gives its verdict (handled or
 escalated) to each of the pattern's items waiting with the officer, each logged as its own verdict
 and refusing any it may not take, and `fleet_conflict` is of the `separation` family,
-`parcel_no_vehicle` of its hub's `commitments`; the bridge's.
+`parcel_no_vehicle` of its hub's `commitments`; the bridge's. `HOLDS_APART_SINCE`: an aircraft the
+traffic watch would hold where its hold comes within the fleet's air minimum of another of ours
+holding in the air within the vertical minimum (a fixed wing's loiter circle counted: a holder's
+reaching twice its radius from where it is, the new one's its radius; one held earlier in the same
+look included) keeps on where the traffic's own predicted track, without its uncertainty, stays
+outside the minimum (`traffic` event, `holds_apart`), and holds as before where it does not; the
+bridge's.
 
 Replay
 flags a log whose version is older than a

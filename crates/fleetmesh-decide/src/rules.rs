@@ -1258,6 +1258,19 @@ pub const AT_RISK_EARLY_SINCE: u32 = 31;
 /// `commitments`. The bridge's (each verdict is logged and replayed as before).
 pub const PATTERN_VERDICTS_SINCE: u32 = 31;
 
+/// Rules 31: an aircraft that gives way to traffic is not held on top of another of ours holding.
+/// Rules 13 to 30 held each aircraft the traffic watch found in conflict where it was, and a hold
+/// is checked against nothing (it has no way to separate): two of ours giving way to the same
+/// aircraft were held side by side, and a fixed wing holds on its loiter circle round where it
+/// began to hold, so on harbour-city-day seed 21 two delivery planes held 120 m and 250 m apart at
+/// one height circled to 1.8 m. From rules 31 one whose hold would come within the fleet's air
+/// minimum of another of ours holding in the air within the vertical minimum (a holder's circle
+/// reaching twice its loiter radius from where it is, this one's its radius; one held earlier in
+/// the same look counted) keeps on where the traffic's own predicted track, without its
+/// uncertainty, stays outside the minimum (`traffic` event, `holds_apart`); where it does not, it
+/// holds as before. The bridge's.
+pub const HOLDS_APART_SINCE: u32 = 31;
+
 /// Rules 28: how far from the order's points a visibility sample still counts, m: the weather
 /// grid's spacing (sim/scenarios' `[terrain]`, about a kilometre), so the cell an order crosses is
 /// read and no other.
@@ -1756,6 +1769,12 @@ impl RulesConfig {
     /// ([`PATTERN_VERDICTS_SINCE`]).
     pub fn pattern_verdicts(&self) -> bool {
         self.at_least(PATTERN_VERDICTS_SINCE)
+    }
+
+    /// Rules 31: whether an aircraft giving way to traffic keeps on rather than hold on top of
+    /// another of ours holding ([`HOLDS_APART_SINCE`]).
+    pub fn holds_apart(&self) -> bool {
+        self.at_least(HOLDS_APART_SINCE)
     }
 }
 
