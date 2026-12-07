@@ -55,6 +55,40 @@ def family_parts(family: str | None) -> list[str]:
     return out
 
 
+# the plays whose cause stays until it is dealt with: a stand-down's vehicles until inspected, a
+# closure's hazard where it is
+PROTECTIVE_PLAYS = ("stand_down", "closure")
+
+
+def play_cause_stands(play: dict | None, view: dict) -> bool:
+    """Whether what a play that ran out of time (`play_expired`, its card's `play`) guarded against
+    still stands, as the Inbox shows it: always for a stand-down or a closure (it stays until it is
+    dealt with); for a ground stop or a limits play while its hub still shows its cause: a pattern
+    there (`incidents`) held for one of the play's codes (a play that names none: a weather pattern
+    there), or the weather past a hard limit there (a `hub_weather` alert for its hub). The careful
+    person's tables (arms.py `play_cause`) and the fake officer (officer.py) read it alike."""
+    p = play or {}
+    if p.get("kind") in PROTECTIVE_PLAYS:
+        return True
+    hub = p.get("hub")
+    if not hub:
+        return False
+    codes = {str(c) for c in p.get("codes") or []}
+    for inc in view.get("incidents") or []:
+        if not isinstance(inc, dict) or inc.get("hub") != hub:
+            continue
+        held = {str(c) for c in inc.get("codes") or []}
+        if (codes and held & codes) or (not codes and "weather" in family_parts(inc.get("family"))):
+            return True
+    for a in view.get("alerts") or []:
+        if not isinstance(a, dict) or a.get("kind") != "hub_weather":
+            continue
+        hubs = {str((c.get("body") or {}).get("hub")) for c in a.get("controls") or [] if isinstance(c, dict) and isinstance(c.get("body"), dict)}
+        if str(a.get("id")) == f"weather:{hub}" or hub in hubs:
+            return True
+    return False
+
+
 def held_cards(incident: dict, cards: list[dict]) -> list[dict]:
     """The held orders' cards of an incident among `cards` (get_inbox `pending`): its items in the
     person's Inbox and those still with the officer."""

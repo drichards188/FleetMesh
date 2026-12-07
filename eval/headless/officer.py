@@ -42,9 +42,10 @@ person does with a card: it posts no situation summary (no script reads it); it 
 detail, so every escalation it makes without a rule is "Not read:" (the follower then decides by
 its own careful rules, as with no stance); it settles every notice the policy lets it settle
 without weighing whether the facts can be trusted (the prompt's fourth test; its kind list says
-the same notices are the officer's); on a `play_expired` it judges what the play guarded against
-by the play's kind alone (a stand-down or closure again, a ground stop or limits play again only at
-a hub still gusty), where the prompt asks whether it still stands; it recommends a failed return be
+the same notices are the officer's); on a `play_expired` it judges whether what the play guarded
+against still stands from the Inbox alone (patterns.py `play_cause_stands`: a stand-down or closure
+always, a ground stop or limits play while its hub shows a pattern of its codes or its weather past a
+hard limit), as the careful person does, where the prompt asks it to weigh more; it recommends a failed return be
 landed where it is (`[land]`) and a suspect fix be held (`[hold]`), stances the prompt leaves to
 the officer; and for weather past a limit it recommends the ground stop and names the courier
 condition in its line, but does not come back to recommend the couriers once the weather has
@@ -170,6 +171,11 @@ RESULT_EXCERPT = 400
 FAKE_HANDLED = "fake officer: a notice the policy lets the officer settle ({kind}); automation is on it, no action"
 FAKE_ESCALATED_NOTE = "fake officer: escalates every held order and every alert it may not settle"
 FAKE_RECOMMEND_HELD = "Not read: decide this held order yourself (fake officer)"
+# a held return or hold: its button, and why (agents/watch/prompt.md "A held return or hold")
+FAKE_RECOMMEND_SAFE = {
+    "return_to_hub": "Send home: out on its pack, it comes home for the cause its card gives (fake officer)",
+    "hold": "Hold: automation asks it for the cause its card gives, and it is the conservative answer (fake officer)",
+}
 FAKE_RECOMMEND_ALERT = "Not read: this alert is yours to judge (fake officer)"
 FAKE_RECOMMEND_PATTERN = "{line}: part of pattern {incident}{play} (fake officer)"
 FAKE_PLAY_WHY = "{why}\n- fake officer: its play table ({table}) for a {family} pattern, from the cards' facts alone"
@@ -241,19 +247,18 @@ FAKE_ALERT_RULES: tuple[dict, ...] = (
     # rules 29: a boat aground is brought to its dock by a tow (about 30 minutes)
     {"kinds": ("aground",), "controls": ("tow",),
      "line": "Call a tow: aground, it stays there until the tide floats it"},
-    # rules 31: the waiting cards' controls (agents/watch/prompt.md), and a play that ran out: a
-    # stand-down or closure again (what it guards against stays until dealt with), a ground stop or
-    # limits play again only at a hub still gusty; otherwise seen
+    # rules 31: the waiting cards' controls (agents/watch/prompt.md), and a play that ran out:
+    # adopted again while what it guarded against stands (a stand-down or closure until dealt with,
+    # a ground stop or limits play while its hub shows its cause: patterns.py `play_cause_stands`);
+    # otherwise seen, with why
     {"kinds": ("nav_wait",), "controls": ("land|tow",),
      "line": "Land it where it is (a boat: a tow): it has waited too long for its navigation"},
     {"kinds": ("may_be_running",), "controls": ("home",),
      "line": "Bring it home once it is heard: nothing confirmed the order it may be running"},
-    {"kinds": ("play_expired",), "play_kinds": ("stand_down", "closure"), "controls": ("adopt_again",),
+    {"kinds": ("play_expired",), "stands": True, "controls": ("adopt_again",),
      "line": "Adopt it again: its time ran out, not what it guards against"},
-    {"kinds": ("play_expired",), "play_kinds": ("ground_stop", "limits"), "in_gusts": True,
-     "controls": ("adopt_again",), "line": "Adopt it again: the gusts at its hub are still past the soft limit"},
     {"kinds": ("play_expired",), "controls": (),
-     "line": "Mark it seen: what it guarded against has cleared; the patterns raise it again if not"},
+     "line": "Mark it seen, with why: what it guarded against no longer shows at its hub; a pattern that comes back is answered again"},
 )
 FAKE_ALERT_WHY = "{line}\n- fake officer: its rule for {kind} alerts, from the alert's facts alone"
 
@@ -295,9 +300,10 @@ def stood_down(body: dict, plays: list[dict]) -> bool:
                               and all(k in str(p.get("scope") or "") for k in keys) for p in plays)
 
 
-def fake_alert_rule(alert: dict, gusty: set[str] | frozenset[str] = frozenset()) -> dict | None:
+def fake_alert_rule(alert: dict, gusty: set[str] | frozenset[str] = frozenset(), view: dict | None = None) -> dict | None:
     """The first of [`FAKE_ALERT_RULES`] an alert matches (None: no rule); `gusty`, the hubs whose
-    gusts are past the soft limit."""
+    gusts are past the soft limit; `view`, the officer's Inbox (whether an expired play's cause
+    stands)."""
     for r in FAKE_ALERT_RULES:
         if alert.get("kind") not in r["kinds"]:
             continue
@@ -308,6 +314,8 @@ def fake_alert_rule(alert: dict, gusty: set[str] | frozenset[str] = frozenset())
             continue
         if r.get("in_gusts") and (alert_hub(alert) or play.get("hub")) not in gusty:
             continue
+        if r.get("stands") and not plays_by_pattern.play_cause_stands(play, view or {}):
+            continue
         # a hub out longer than this by its own estimate (none given: longer)
         est = alert.get("restore_in_s")
         if "longer_than_s" in r and isinstance(est, (int, float)) and est <= r["longer_than_s"]:
@@ -317,12 +325,12 @@ def fake_alert_rule(alert: dict, gusty: set[str] | frozenset[str] = frozenset())
 
 
 def fake_alert_advice(alert: dict, gusty: set[str] | frozenset[str] = frozenset(),
-                      plays: list[dict] | None = None) -> tuple[list[dict], str | None]:
+                      plays: list[dict] | None = None, view: dict | None = None) -> tuple[list[dict], str | None]:
     """What the fake officer recommends for an alert: the plays to recommend (the controls, each
     by `recommend_play` with its body) and its recommendation's first line, every control named
     as `[id]`. `gusty`: the hubs whose gusts are past the soft limit; `plays`: those in force (a
     stand-down already in force is not recommended again)."""
-    r = fake_alert_rule(alert, gusty)
+    r = fake_alert_rule(alert, gusty, view)
     if r is None:
         return [], None
     offered = {str(c.get("id")): c for c in alert.get("controls") or [] if isinstance(c, dict)}
@@ -557,10 +565,13 @@ def waiting_items(inbox: dict, deadlines: dict[str, float] | None = None) -> lis
 
 
 def fake_verdict(item: str, cls: str, kind: str, handle_alerts: set[str]) -> dict:
-    """The fake officer's verdict on one item (the `triage_item` arguments)."""
+    """The fake officer's verdict on one item (the `triage_item` arguments). A held return or hold
+    (2026-12-07) is passed on with its button, "Send home" or "Hold": automation asks for it for the
+    cause its card gives and the vehicle is out on its pack meanwhile (agents/watch/prompt.md), as the
+    careful person sends it."""
     if cls == "alert" and kind in handle_alerts:
         return {"item": item, "verdict": "handled", "note": FAKE_HANDLED.format(kind=kind)}
-    rec = FAKE_RECOMMEND_ALERT if cls == "alert" else FAKE_RECOMMEND_HELD
+    rec = FAKE_RECOMMEND_ALERT if cls == "alert" else FAKE_RECOMMEND_SAFE.get(kind, FAKE_RECOMMEND_HELD)
     return {"item": item, "verdict": "escalated", "note": FAKE_ESCALATED_NOTE, "recommendation": rec}
 
 
@@ -1229,7 +1240,7 @@ class HeadlessOfficer:
             item = str(tri.get("item") or f"alert:{a.get('id')}")
             if item in self.fake_done:
                 continue
-            plays, line = fake_alert_advice(a, gusty, in_force)
+            plays, line = fake_alert_advice(a, gusty, in_force, view)
             for c in plays:
                 body = c.get("body") or {}
                 key = (str(a.get("id")), json.dumps(body, sort_keys=True))
@@ -1304,7 +1315,7 @@ class HeadlessOfficer:
             # a decision alert keeps its own advice inside a pattern (its card leads with its controls)
             if v["verdict"] == "escalated" and item in advice:
                 v["recommendation"] = advice[item]
-            elif v["verdict"] == "escalated" and item in pattern:
+            elif v["verdict"] == "escalated" and item in pattern and kind not in FAKE_RECOMMEND_SAFE:
                 v["recommendation"] = pattern[item]
             elif v["verdict"] == "escalated" and cls == "held" and item in in_pattern and urgent(parcels.get(parcel)):
                 v["recommendation"] = (f"Not read: {parcel} is {urgent(parcels.get(parcel))}, at a pattern's hub: "

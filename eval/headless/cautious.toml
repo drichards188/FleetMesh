@@ -147,6 +147,25 @@ controls = ["courier"]
 ack = true
 reason = "its lateness is a harm: send it by courier"
 
+# A play that ran out of time (2026-12-07; until then only marked seen): adopted again while what it
+# guarded against still stands, let go with the reason typed once it has cleared (patterns.py
+# `play_cause_stands`, as the careful table reads it).
+[[alert]]
+name = "play-ran-out-cause-stands"
+kinds = ["play_expired"]
+play_cause = "stands"
+controls = ["adopt_again"]
+ack = true
+reason = "its time ran out, not its reason: adopt it again"
+
+[[alert]]
+name = "play-ran-out-cause-cleared"
+kinds = ["play_expired"]
+play_cause = "cleared"
+ack = true
+note = true
+reason = "what it guarded against no longer shows at its hub: let go"
+
 [alert_default]
 ack = true
 reason = "read it: none of my rules asks more of me"

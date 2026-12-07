@@ -98,7 +98,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
-from .patterns import choose as choose_play, default_play_codes, family_parts, ground_stop_body, load_plays
+from .patterns import choose as choose_play, default_play_codes, family_parts, ground_stop_body, load_plays, play_cause_stands
 
 ARMS = ("silent", "approve-all", "reject-all", "careful", "cautious", "careless", "careful-follows", "ai")
 CAREFUL_TABLE = Path(__file__).resolve().parent / "careful.toml"
@@ -227,7 +227,8 @@ def request_of(a: Action) -> tuple[str, str, dict | None] | None:
         path = a.extra.get("path")
         return ("POST", str(path), a.body or {}) if path else None
     if a.action == "ack":
-        return "POST", f"/api/alerts/{a.item.split(':', 1)[1]}/ack", {}
+        # (a note typed on it where the rule says so: its reason, the decision to let it go)
+        return "POST", f"/api/alerts/{a.item.split(':', 1)[1]}/ack", a.body or {}
     return None
 
 
@@ -412,7 +413,11 @@ CAREFUL_ACTIONS = ("approve", "reject", "leave")
 # offers, in order; `a|b`: the first of them it offers), `follow` (take the control the officer
 # recommended for it), `ack`.
 ALERT_KEYS = {"name", "kinds", "causes", "nav", "relook_s", "controls", "follow", "ack", "reason", "longer_than_s",
-              "severities", "open_for_s", "again_when_open_s", "play_kinds", "stake_over_usd"}
+              "severities", "open_for_s", "again_when_open_s", "play_kinds", "stake_over_usd", "play_cause", "note"}
+# 2026-12-07: `play_cause` ("stands" or "cleared": what a `play_expired` alert's play guarded against
+# still shows, or no longer, as patterns.py `play_cause_stands` reads the Inbox); `note` (the
+# acknowledgement carries the rule's reason typed: an explicit decision to let it go, with why)
+PLAY_CAUSES = ("stands", "cleared")
 # 2026-12-07 (decision rules 31): `play_kinds` (a `play_expired` alert's play is of one of these
 # kinds: the card names it, `play.kind`); `stake_over_usd` (a parcel at risk whose card says more
 # than this is at stake, `stake_usd`: what a remedy is weighed against).
@@ -476,6 +481,8 @@ def load_table(path: Path | str | None = None) -> dict:
                 raise TableError(f"{path}: alert rule {r['name']}: {k} is a list of strings")
         if "stake_over_usd" in r and not (isinstance(r["stake_over_usd"], (int, float)) and not isinstance(r["stake_over_usd"], bool)):
             raise TableError(f"{path}: alert rule {r['name']}: stake_over_usd is dollars")
+        if "play_cause" in r and r["play_cause"] not in PLAY_CAUSES:
+            raise TableError(f"{path}: alert rule {r['name']}: play_cause is one of {', '.join(PLAY_CAUSES)}")
         for k in ("open_for_s", "again_when_open_s"):
             v = r.get(k)
             if k in r and not (v == "courier" or (isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0)):
@@ -647,11 +654,12 @@ def stood_s(alert: dict | None, now_epoch: float | None) -> float | None:
 
 
 def alert_rule(alert: dict, table: dict, advised: bool = True, now_epoch: float | None = None,
-               courier_s: float | None = None) -> dict:
+               courier_s: float | None = None, inbox: dict | None = None) -> dict:
     """The first `[[alert]]` rule an alert matches (else `[alert_default]`). A `follow` rule matches
     only an alert the officer `advised` on (a control recommended for it): with none, the person's
     own rules answer it (2026-12-06; until then the follower acknowledged it and did nothing).
-    `now_epoch` and `courier_s` (a courier's time, s) are what `open_for_s` reads."""
+    `now_epoch` and `courier_s` (a courier's time, s) are what `open_for_s` reads; `inbox` (the
+    person's Inbox) what `play_cause` reads."""
     for r in table.get("alerts") or []:
         if r.get("follow") and not advised:
             continue
@@ -662,6 +670,8 @@ def alert_rule(alert: dict, table: dict, advised: bool = True, now_epoch: float 
         if "severities" in r and alert.get("severity") not in r["severities"]:
             continue
         if "play_kinds" in r and (alert.get("play") or {}).get("kind") not in r["play_kinds"]:
+            continue
+        if "play_cause" in r and play_cause_stands(alert.get("play"), inbox or {}) != (r["play_cause"] == "stands"):
             continue
         stake = alert.get("stake_usd")
         if "stake_over_usd" in r and not (isinstance(stake, (int, float)) and stake > float(r["stake_over_usd"])):
@@ -825,7 +835,7 @@ class CarefulArm(Arm):
         now_epoch = self.epoch + t
         courier_s = courier_s_of(now, self.courier_fallback_s)
         r = alert_rule(now, self.table, advised=bool(self._recommended_controls(inbox, aid, offered0)),
-                       now_epoch=now_epoch, courier_s=courier_s)
+                       now_epoch=now_epoch, courier_s=courier_s, inbox=inbox)
         reason = str(r.get("reason") or "").strip()
         if r.get("nav") and now.get("nav") not in r["nav"]:
             # not yet: look again after a while (the time spent reading is spent)
@@ -865,6 +875,7 @@ class CarefulArm(Arm):
                                               "read_due_s": task.due}))
         elif r.get("ack", not wanted) and "ack" in offered:
             out.append(Action("ack", task.key, reason=reason, handling_s=self.hk["alert"], card=now,
+                              body={"note": reason} if r.get("note") and reason else None,
                               extra={**extra, "rule": r["name"]}))
         elif not wanted:
             out.append(Action("leave", task.key, reason=reason, handling_s=self.hk["alert"], card=now,

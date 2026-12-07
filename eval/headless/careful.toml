@@ -43,13 +43,18 @@ any_codes = ["NAV_NO_FIX", "NAV_UNTRUSTED", "NAV_RECOVERING", "NAV_SPOOF_SUSPECT
 action = "reject"
 reason = "the vehicle's position cannot be trusted: no new trip until it can"
 
+# A return or a hold automation asks for has a cause on its card (done and coming home, recalled,
+# giving way to traffic, its fix in doubt): the vehicle is out on its pack, and not answering leaves
+# it hovering there until the order is proposed again. Whatever else holds it (a restriction its way
+# home crosses, other traffic automation keeps clear of, a jumped fix) is the reason to look, not to
+# leave it out: sent. Until 2026-12-07 only the codes listed here were approved and a return held for
+# a restriction on its way home (GEOFENCE_RESTRICTED, often beside other traffic) or a hold for a
+# jumped fix (NAV_JUMP) was left to expire, on every harbour-city seed.
 [[rule]]
 name = "bring-it-home"
 kinds = ["return_to_hub", "hold"]
-only_codes = ["NAV_NO_FIX", "NAV_UNTRUSTED", "NAV_RECOVERING", "NAV_DEGRADED_ACCURACY", "SEP_HUB_ZONE",
-              "SEP_MARGINAL", "ENERGY_MARGIN_THIN"]
 action = "approve"
-reason = "bringing the vehicle home or holding it is the conservative answer"
+reason = "bringing the vehicle home or holding it, for the cause its card gives, is the conservative answer"
 
 # Decision rules 31: a landing automation asks for (a vehicle short of energy that cannot get home
 # with half its reserve left, or one the navigation monitor would set down): the conservative
@@ -313,17 +318,29 @@ controls = ["home"]
 ack = true
 reason = "nothing confirmed what it is doing: bring it home once it is heard"
 
-# Decision rules 31: a play that ran out of time: a stand-down or a closure guards against
-# something that stays until it is dealt with (vehicles not yet inspected, a hazard where it came
-# down), so it is adopted again; a ground stop or limits play whose conditions may have cleared is
-# left to the patterns (they raise it again if the weather still stands).
+# Decision rules 31: a play that ran out of time. What it guarded against decides (patterns.py
+# `play_cause_stands`): a stand-down or a closure guards against something that stays until it is
+# dealt with (vehicles not yet inspected, a hazard where it came down), and a ground stop or a limits
+# play's cause stands while its hub still shows it (a pattern there held for its codes, the weather
+# past a hard limit there): adopted again. Once that has cleared it is let go, the reason typed on
+# the acknowledgement (a pattern that comes back is answered with a play again). Until 2026-12-07 a
+# ground stop or limits play that ran out was only marked seen, a decision with no reason recorded
+# (marine-layer: two a run).
 [[alert]]
-name = "protective-play-ran-out"
+name = "play-ran-out-cause-stands"
 kinds = ["play_expired"]
-play_kinds = ["stand_down", "closure"]
+play_cause = "stands"
 controls = ["adopt_again"]
 ack = true
-reason = "its time ran out, not its reason: adopt it again until its vehicles are inspected or the hazard is gone"
+reason = "its time ran out, not its reason: what it guards against still stands, so it is adopted again"
+
+[[alert]]
+name = "play-ran-out-cause-cleared"
+kinds = ["play_expired"]
+play_cause = "cleared"
+ack = true
+note = true
+reason = "what it guarded against no longer shows at its hub: let go; a pattern that comes back is answered with a play again"
 
 [alert_default]
 ack = true

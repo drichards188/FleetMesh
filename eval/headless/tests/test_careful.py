@@ -7,7 +7,7 @@ from __future__ import annotations
 import pytest
 
 from eval.headless.arms import (CAREFUL_TABLE, CarefulArm, TableError, careful_rule, fact_margins, load_table,
-                                make_arm, margins_positive, shown_of, view_body)
+                                make_arm, margins_positive, request_of, shown_of, view_body)
 
 TABLE = load_table()
 
@@ -52,7 +52,10 @@ def inbox(*cards, **extra):
     ({"WX_GUST_LIMIT_MARGINAL": GUST_TIGHT}, "pickup", "default", "leave"),      # too near the hard limit
     ({"ENERGY_MARGIN_THIN": ENERGY_OVER}, "deliver", "default", "leave"),        # below the floor
     ({"PAYLOAD_NEAR_MAX": None}, "deliver", "default", "leave"),                 # no fact: no margin to read
-    ({"GEOFENCE_RESTRICTED": None}, "return_to_hub", "default", "leave"),        # the restriction rule is for trips
+    # 2026-12-07: a return or hold automation asks for is sent whatever else holds it (the restriction
+    # rule is for trips; a return held for one on its way home, or a hold for a jumped fix, used to expire)
+    ({"GEOFENCE_RESTRICTED": None, "SEP_TRAFFIC_NONCOOP": None}, "return_to_hub", "bring-it-home", "approve"),
+    ({"NAV_UNTRUSTED": None, "NAV_JUMP": None}, "hold", "bring-it-home", "approve"),
 ])
 def test_the_table_decides_by_kind_codes_and_margins(codes, kind, rule, action):
     r = careful_rule(card(1, codes, kind), TABLE)
@@ -341,3 +344,29 @@ def test_the_careful_person_waits_a_weather_stop_out_until_it_outlasts_a_courier
     acts = run_arm(make_arm("careful", handling_s=10.0), inbox(alerts=[spoof]))
     assert [(a.action, a.extra.get("path")) for a in acts if a.action == "control"] == [("control", "/api/alerts/spoof:4/hold")]
 
+
+
+def test_a_play_that_ran_out_is_adopted_again_while_its_cause_stands_and_let_go_with_why_once_cleared():
+    """2026-12-07: a limits play or ground stop that ran out was only marked seen, no answer on a
+    card that offered `adopt_again` (marine-layer: two a run). Now adopted again while its hub still
+    shows a pattern of its codes, else acknowledged with the reason typed; the fake officer advises
+    the same (patterns.py `play_cause_stands`)."""
+    from eval.headless.officer import fake_alert_advice
+
+    def expired(kind):
+        return {"id": "play_expired:1", "kind": "play_expired", "severity": "medium",
+                "play": {"id": 1, "kind": kind, "hub": "hub-marina", "codes": ["WX_VISIBILITY_MARGINAL"]},
+                "controls": [{"id": "adopt_again", "label": "Adopt it again", "path": "/api/alerts/play_expired:1/adopt_again", "body": {}},
+                             {"id": "ack", "label": "Seen", "path": "/api/alerts/play_expired:1/ack", "body": {}}]}
+    fog = {"id": "i-1", "hub": "hub-marina", "family": "weather", "codes": ["WX_VISIBILITY_MARGINAL"], "items": []}
+    for kind in ("limits", "ground_stop"):
+        acts = run_arm(make_arm("careful", handling_s=10.0), inbox(alerts=[expired(kind)], incidents=[fog]))
+        assert [a.extra.get("path") for a in acts if a.action == "control"] == ["/api/alerts/play_expired:1/adopt_again"]
+        acts = run_arm(make_arm("careful", handling_s=10.0), inbox(alerts=[expired(kind)]))
+        ack = [a for a in acts if a.action == "ack"]
+        assert ack and ack[0].reason and request_of(ack[0])[2] == {"note": ack[0].reason}, "let go, its reason typed"
+        assert "[adopt_again]" in fake_alert_advice(expired(kind), view={"incidents": [fog]})[1]
+        assert "[adopt_again]" not in fake_alert_advice(expired(kind), view={"incidents": []})[1]
+    # a stand-down stays until its vehicles are inspected: adopted again whatever the Inbox shows
+    acts = run_arm(make_arm("careful", handling_s=10.0), inbox(alerts=[expired("stand_down")]))
+    assert [a.action for a in acts if a.action == "control"] == ["control"]
