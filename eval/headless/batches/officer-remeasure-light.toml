@@ -36,14 +36,19 @@
 #
 # Size: 4 scenarios x 6 seeds x 5 arms = 120 one-site runs, each 2 to 4 minutes; about an hour at
 # eight at a time.
-out = "logs/headless/batches/officer-remeasure-light"
+out = "logs/headless/batches/officer-remeasure-check"
 scenarios = ["harbour-city", "harbour-city-marine-layer", "harbour-city-day", "wind-event"]
-seeds = "31-36"
+seeds = "41-42"
 scales = [1.0]
 sites = [1]
-arms = ["careful", "careless", "silent", "careful+fake-officer", "careful+fake-instant-officer"]
+arms = ["careful", "careless", "careful+fake-officer"]
 parallel = 8
 baseline = "base/careful"
 
 [[variant]]
 name = "base"
+# Cut on 2026-12-07 after the first held-out pass (seeds 31 to 36, five arms, 150 runs): the
+# officer's effect on what reaches the person and on calls answered was the same on every seed,
+# so two seeds show it; the dollar ranking swung by more between seeds than between arms, which
+# six seeds do not settle and two do not pretend to. silent and the instant officer added nothing
+# the other arms did not show. This is now a check after a fix (seeds 41 and 42), not a sample.
