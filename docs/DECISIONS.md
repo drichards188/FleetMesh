@@ -1509,3 +1509,29 @@ vehicles' draws follow each vehicle's flights, so two arms on one seed diverge o
 decisions do: a seed is the same day for one arm, not across arms. A derived alert (a lost link,
 the navigation monitor's) is in the log only through its routing, so the careful arm alone cannot
 score it. Fog's pattern ends in a ground stop whose lift waits on the gusts.
+
+## 2026-12-07: the officer re-measured after two audits; full economics deferred
+
+**What was wrong.** The officer measurement of 2026-12-06 (48 runs) was made with an officer
+policy that did not cover the disruptions rules 24 to 26 had added, so the officer could not
+handle what the scenarios contained; the maintainer judged the results near invalid. Two
+adversarial audits of every happening (signal, card, permitted response, dollars) then found the
+breaks listed in `logs/audits/` and in the bd issues closed on this date.
+
+**What changed.** Rules 27 to 32 and policy schemas 11 to 13 (the officer's handle list and plays
+cover every disruption; cards offer a response that changes the outcome; stand-downs only on
+evidence of a shared carrier; one verdict for a pattern; a policy that hands the officer one of
+the person's decisions does not load). Measure-12 to 16 (harm priced from exposure at real rates;
+recall means answered in time; hub pads are controlled ground; a close pass priced by how close
+it came). Scenarios: the ordinary hour, a real marine layer, drawn faults both isolated and
+carried, twelve fault scenarios.
+
+**What it showed, and the decision.** On held-out seeds the officer cuts what reaches the person
+by 40 to 95 percent on every seed with calls answered preserved, and each fault scenario with a
+decision ranks the careful answer first. The dollar bottom line does not rank ways of running an
+ordinary hour: rare priced events swing a run more than arms differ and a saturated person costs
+little. The maintainer decided on 2026-12-07 to wrap up with these results for expert review
+(docs/results-2026-12-07.md) and take up full economics later. The audit and fix loop was stopped
+by that decision, not because it ran out of findings; the known remainders are in bd.
+
+**Figures that are judgement** are listed in section 5 of the results and in bd.

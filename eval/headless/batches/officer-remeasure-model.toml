@@ -1,0 +1,24 @@
+# The model officer's slice of the re-measurement check (2026-12-07): two runs, one seed, beside
+# the careful person alone and the scripted officer on the same seed (officer-remeasure-light.toml
+# writes those into the same directory). It answers one question only: does a real model officer,
+# on the prompt and policy as they stand after rules 32, cut what reaches the person as the
+# scripted officer does, and does it keep its calls. Two runs are a check, never a sample. The
+# model runs on your own `claude` login and its spend is capped below.
+#   .venv/bin/python -m eval.headless.batch --config eval/headless/batches/officer-remeasure-model.toml
+out = "logs/headless/batches/officer-remeasure-check"
+scenarios = ["harbour-city-day", "wind-event"]
+seeds = [41]
+scales = [1.0]
+sites = [1]
+arms = ["careful+officer"]
+parallel = 2
+parallel_ai = 2
+baseline = "base/careful"
+
+[officer]
+model = "sonnet"
+effort = "medium"
+max_usd = 12
+
+[[variant]]
+name = "base"

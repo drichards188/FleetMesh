@@ -332,5 +332,13 @@ supports it, and no scenario uses it.
 
 Decisions with real stakes: the shortfall from the schedule by cause, a seeded draw of several
 types of disruption at real rates, scheduled commitments with penalties, then the officer measured
-again. Plan: [decision-stakes.md](design/decision-stakes.md); results so far:
-[results-2026-12-05.md](results-2026-12-05.md).
+again. Plan: [decision-stakes.md](design/decision-stakes.md); results:
+[results-2026-12-07.md](results-2026-12-07.md) (for expert review; it replaces
+[results-2026-12-05.md](results-2026-12-05.md), whose officer figures predate the officer's policy
+covering the disruptions).
+
+Done to 2026-12-07 (rules 27 to 32, measure-12 to 16): the officer's policy and cards cover every
+disruption the scenarios contain, twelve short fault scenarios each show one decision, and the
+officer's cut in what reaches the person is measured on held-out seeds. Later: full economics, a
+dollar ranking of ways of running an hour that separates (the reasons it does not yet are in
+section 5 of the results).
