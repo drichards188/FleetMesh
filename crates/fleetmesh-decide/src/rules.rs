@@ -1179,9 +1179,9 @@ pub const OFFICER_KEEPS_DECISIONS_SINCE: u32 = 31;
 /// at, or, for a pack batch, another pack read low or a down on its pack) or a known defect notice
 /// naming it (`suspect` in the fleet file); it then recalls the carrier's vehicles in the air to the
 /// nearest open hub with what they carry, until each is inspected, and a stand-down in force hides
-/// it only where it covers the same vehicles and recalls. An isolated fault offers that one
-/// vehicle's inspection: a weak pack, its vehicle in for a pack from outside its batch; a vehicle
-/// down, nothing more than its recovery. The bridge's.
+/// it only where it covers the same vehicles and recalls. A single fault down with no such
+/// evidence still offers rules 28's bounded inspection as they land (no recall); a single weak pack
+/// offers its own vehicle in for a pack from outside its batch. The bridge's.
 pub const CARRIER_EVIDENCE_SINCE: u32 = 31;
 
 /// Rules 31: a stand-down for packs ends with a pack from outside the suspect batch. Rules 26 to 30

@@ -1199,8 +1199,12 @@ for a pack batch another pack read low for its gauge or a down on one), or a kno
 naming it (a manufacturer's bulletin or recall, `suspect = "batch"` and the like in the fleet file's
 unit). Its `why` says which. It recalls those of the carrier in the air to the nearest open hub with
 what they carry, each inspected there before it flies again, and one in force hides it only where it
-covers the same vehicles and recalls too. An isolated fault offers none: the crew recovers that
-vehicle. A single weak pack offers that vehicle in for a pack from outside its batch.
+covers the same vehicles and recalls too. A single fault down with nothing else pointing at its
+carrier still offers rules 28's bounded inspection as they land (no recall, it lapses): a cheap
+check that catches a carrier's fault before it strikes again (2026-12-07: offering nothing after a
+first down cost the careful arm a second aircraft on fault-motor-loss and on harbour-city-day,
+whose drawn faults are often a carrier's). A single weak pack offers that vehicle in for a pack
+from outside its batch.
 
 **A pack pulled is replaced by a pack from outside its batch** (`PACK_SWAP_SINCE`). A pull of a
 pack batch ended, as any stand-down, with the airframe inspection and power-cycle, and each vehicle

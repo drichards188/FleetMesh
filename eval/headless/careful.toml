@@ -150,13 +150,12 @@ ack = true
 reason = "the gusts brought it down: bring the hub's drones home until they drop, not its release or batch"
 
 # A vehicle down by a fault (a motor, motors stopped in the air, a cause unknown): take the
-# stand-down its card offers. From rules 31 the card offers one only where the evidence points at
-# the shared carrier (a second down of the same release or batch, or a known defect notice), and
-# that one brings those of the carrier in the air to the nearest hub until each is inspected; a
-# single unexplained failure offers none (motors fail now and then on any fleet, and standing down
-# sound aircraft for an independent fault is pure cost), so it is acknowledged and the crew
-# recovers it. Until 2026-12-07 (rules 28) a single down offered "inspect as they land", which this
-# rule took for every drawn fault. No closure: a failure of the aircraft leaves no hazard in the air
+# stand-down its card offers. After a single down that is "inspect as they land" (those out finish
+# their trip, each is inspected at its hub and flies again): what a maintenance organisation does
+# after one unexplained failure, a cheap check of what it shares. From rules 31 the one that brings
+# those of the carrier in the air to the nearest hub until inspected is offered only where the
+# evidence points at the carrier (a second down of the same release or batch, or a known defect
+# notice), and that is taken too. No closure: a failure of the aircraft leaves no hazard in the air
 # where it came down (until 2026-12-07 every down was closed for the rest of the hour, which turned
 # away every order to a drop point inside it).
 [[alert]]

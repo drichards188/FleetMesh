@@ -1606,12 +1606,29 @@ impl Decision {
                     use super::inspection::Carrier;
                     for (carrier, label, id) in [(Carrier::Release, release.as_ref().filter(|_| fault_r), "stand_down_release"), (Carrier::Batch, batch.as_ref().filter(|_| fault_b), "stand_down_batch")] {
                         let Some(l) = label else { continue };
-                        let Some(ev) = self.carrier_evidence(&u, carrier, now_t) else { continue };
                         let (scope, what) = match carrier {
                             Carrier::Release => (json!({ "platform": platform, "release": l }), format!("the {pname}s on release {l}")),
                             _ => (json!({ "platform": platform, "batch": l }), format!("batch {l}")),
                         };
                         let n = self.control_uids(&json!({ "scope": scope })).len();
+                        let Some(ev) = self.carrier_evidence(&u, carrier, now_t) else {
+                            // one event and no notice: the cheap bounded inspection as they land
+                            // (rules 28's), never the recall
+                            if let Some(sd) = scoped.as_ref() {
+                                let body = json!({ "kind": "stand_down", "hub": hub, "scope": scope, "recall": false, "for_s": sd.first_max_s });
+                                out.push(play(
+                                    id,
+                                    format!("Inspect {what} as they land ({n})"),
+                                    format!(
+                                        "one down so far and nothing else points at what it shares: those out finish their trip; each is inspected at its hub ({} min) and flies again; it lapses after {} min, and a second event or a defect notice offers the stand-down that brings them in",
+                                        sd.inspect_s / 60,
+                                        sd.first_max_s / 60
+                                    ),
+                                    body,
+                                ));
+                            }
+                            continue;
+                        };
                         out.push(play(
                             id,
                             format!("Stand down {what} ({n}) until inspected"),

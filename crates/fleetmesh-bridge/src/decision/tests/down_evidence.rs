@@ -180,9 +180,10 @@ async fn a_stand_down_ends_by_inspection_and_widens_only_on_a_second_down() {
     replays_under(&r, fleetmesh_decide::CARRIER_EVIDENCE_SINCE - 1);
 }
 
-/// Rules 31 (`CARRIER_EVIDENCE_SINCE`): a single fault down offers no stand-down of its release (an
-/// isolated fault); a second down of the release offers the one that recalls, and a stand-down in
-/// force that recalls nothing does not hide it; a single weak pack points at no batch.
+/// Rules 31 (`CARRIER_EVIDENCE_SINCE`): a single fault down offers only the bounded inspection of
+/// its release as they land (no recall); a second down of the release offers the one that recalls,
+/// and a stand-down in force that recalls nothing does not hide it; a single weak pack points at no
+/// batch.
 #[tokio::test(start_paused = true)]
 async fn from_rules_31_a_carrier_is_stood_down_only_on_evidence_and_its_vehicles_come_in() {
     let r = rig();
@@ -208,7 +209,8 @@ async fn from_rules_31_a_carrier_is_stood_down_only_on_evidence_and_its_vehicles
         card["controls"].as_array().cloned().unwrap_or_default()
     };
     down(7, hub.lat + 0.02);
-    assert!(!controls("down:7").iter().any(|c| c["id"] == "stand_down_release"), "an isolated fault: {:?}", controls("down:7"));
+    let first = controls("down:7").into_iter().find(|c| c["id"] == "stand_down_release").expect("the bounded inspection");
+    assert_eq!((first["body"]["recall"].as_bool(), first["body"]["for_s"].is_u64()), (Some(false), true), "one event: bounded, no recall: {first}");
     // a stand-down by hand that recalls nothing, then a second down of the release
     let scope = crate::decision::plays::StandDownScope { platform: Some("delivery_drone".into()), release: Some("4.6.0".into()), ..Default::default() };
     let ask = crate::decision::plays::PlayAsk {

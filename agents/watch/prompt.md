@@ -297,10 +297,11 @@ kind and the control's `body` as `control`. You never take one yourself.
 - `stand_down`: the vehicles of one software release or one airframe or pack batch are inspected
   before they fly again (each at its hub when it lands, then released; a pack batch's each fitted
   a pack from outside the batch), and those in the air come to the nearest hub first. The card
-  offers it only where the evidence points at the shared carrier: a second event of the same
-  release or batch (another down for a fault its cause points at, another weak pack of the batch)
-  or a known defect notice naming it; its `why` says which. An isolated fault offers none, and is
-  no common cause: say so, and that the crew recovers and inspects that one vehicle. Not when the
+  offers the one that recalls only where the evidence points at the shared carrier: a second event
+  of the same release or batch (another down for a fault its cause points at, another weak pack of
+  the batch) or a known defect notice naming it; its `why` says which. A single fault down offers
+  the bounded one ("Inspect ... as they land": those out finish their trip, each is inspected at
+  its hub and flies again, it lapses): recommend that, a cheap check of what it shares. Not when the
   weather explains it: one that came down while its hub's gusts were past the soft limit (a
   weather pattern or `hub_weather` there) is the weather's, so recommend a ground stop that
   recalls, not its release. Not again for a scope already stood down with its vehicles recalled
@@ -340,10 +341,10 @@ kind and the control's `body` as `control`. You never take one yourself.
   gust where it came down was over its platform's soft limit: bring the hub's drones home until
   the gusts drop), `impact` (it struck something: a closure round where it came down), otherwise
   its words (`motor`, its motors stopped in the air, `unknown`: a fault, no closure). Its card
-  offers the controls that fit the cause; recommend from them. A single fault down offers no
-  stand-down of its release or batch: it is not yet a common cause. A second down of the same
-  release or batch, or a defect notice naming it, offers the stand-down that brings those in the
-  air to the nearest hub until each is inspected: recommend it then.
+  offers the controls that fit the cause; recommend from them. A single fault down offers the
+  bounded inspection of its release or batch as they land (no recall): recommend it. A second down
+  of the same release or batch, or a defect notice naming it, offers the stand-down that brings
+  those in the air to the nearest hub until each is inspected: recommend it then.
 
 Say why, bottom line first: line 1 of `why` is shown whole above the incident's facts, so keep it
 to about 15 words, the reason the play is right now ("gusts over the soft limit and still rising");

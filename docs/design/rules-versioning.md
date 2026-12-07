@@ -330,11 +330,12 @@ or whose turn-down codes name a code of `[risk] codes`, does not load, and repla
 rules 31 that carries one (`Policy::officer_keeps_decisions`, asked under the log's version); an
 alert of a kind settled below a severity goes to the person at once at or above it, the officer's
 advice after (`officer::can_settle`, so `route_under`); the engine's.
-`CARRIER_EVIDENCE_SINCE`: a stand-down of a release, airframe batch or pack batch is offered only
-on evidence about the carrier (a second event of it within `[plays.stand_down] widen_within_s`, or a
-known defect notice: `suspect` in the fleet file's unit), recalls the carrier's vehicles in the air
-to the nearest open hub, and is hidden by one in force only where that covers the same vehicles and
-recalls; an isolated weak pack offers its own vehicle in for a pack from outside its batch; the
+`CARRIER_EVIDENCE_SINCE`: the stand-down of a release, airframe batch or pack batch that recalls is
+offered only on evidence about the carrier (a second event of it within `[plays.stand_down]
+widen_within_s`, or a known defect notice: `suspect` in the fleet file's unit), recalls the
+carrier's vehicles in the air to the nearest open hub, and is hidden by one in force only where that
+covers the same vehicles and recalls; a single fault down still offers rules 28's bounded
+inspection as they land; an isolated weak pack offers its own vehicle in for a pack from outside its batch; the
 bridge's. `PACK_SWAP_SINCE`: the inspection of a vehicle stood down for its pack batch, or whose own
 pack read low, fits it a pack from outside the batch from its hub's stock (the hub's swap time;
 MAV_CMD_BATTERY_RESET with param3 1, which the stand-ins read as a pack of another cell lot) before

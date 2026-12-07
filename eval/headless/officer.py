@@ -59,7 +59,7 @@ policy's notices, look up the parcel before settling a failed delivery and escal
 medical one, turn down only for the policy's codes and never an urgent parcel or a last try,
 soonest deadline first, one play per pattern from its table, the controls its rule table names on
 decision alerts (a closure only where a vehicle struck something, the stand-down its card offers
-where the evidence points at a carrier and "an isolated fault" where it offers none (rules 31), a
+for a fault (bounded after one down, recalling on evidence from rules 31), a
 weak pack out of service, a recalling ground stop for the gusts), and (rules 31) one verdict for a
 pattern (`incident:<id>`) where most of its waiting items take the same one, the odd ones out given
 theirs first.
@@ -214,8 +214,7 @@ FAKE_ALERT_RULES: tuple[dict, ...] = (
      "body": {"ground_stop": {"recall": True, "lift": "codes", "codes": ["WX_GUST_LIMIT_MARGINAL"]}},
      "line": "Stop the hub, drones home: it came down in gusts, not its release's fault"},
     {"kinds": ("vehicle_down",), "controls": ("stand_down_release", "stand_down_batch"),
-     "line": "Stand down what the card offers: a second event points at its release or batch",
-     "none": "Recover and inspect it: an isolated fault, no common carrier in evidence"},
+     "line": "Take the inspection its card offers: the others of its release or batch may share the fault"},
     # 2026-12-07: the couriers only once the weather has stood as long as one takes (a courier is
     # slow: the card says about how long); the fake does not come back to recommend them later
     {"kinds": ("hub_weather",), "controls": ("ground_stop",),
