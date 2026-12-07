@@ -1,0 +1,21 @@
+# The model officer's pass on the two hours it had not run (see officer-model-pass.toml, which
+# gives the plan and the spend): the ordinary hour and the marine layer, seed 41, beside the
+# scripted arms in the same directory.
+#   .venv/bin/python -m eval.headless.batch --config eval/headless/batches/officer-model-pass-hours.toml
+out = "logs/headless/batches/officer-remeasure-check"
+scenarios = ["harbour-city", "harbour-city-marine-layer"]
+seeds = [41]
+scales = [1.0]
+sites = [1]
+arms = ["careful+officer"]
+parallel = 2
+parallel_ai = 2
+baseline = "base/careful"
+
+[officer]
+model = "sonnet"
+effort = "medium"
+max_usd = 5.50
+
+[[variant]]
+name = "base"

@@ -1,0 +1,33 @@
+# The model officer, one pass on each result in docs/results (2026-12-07): the twelve fault
+# scenarios and the two hours the model had not yet run (the ordinary hour and the marine layer;
+# the disruption hour and the wind event at one site ran under officer-remeasure-model.toml). One
+# run each on the seed the scripted arms ran, written beside them, so each compares with the careful
+# person alone and with the scripted officer on the same seed. One run is a check, never a sample.
+# The model runs on your own `claude` login. Spend is capped per run below: twelve fault runs at
+# $0.70 and two hours at $5.50 are $19.40 at most. The wind event at four sites and the double
+# load are left out: one such run costs more than the whole budget.
+#   .venv/bin/python -m eval.headless.batch --config eval/headless/batches/officer-model-pass.toml
+#   .venv/bin/python -m eval.headless.batch --config eval/headless/batches/officer-model-pass-hours.toml
+# The fault runs use the person who does what the officer recommends, so the model's advice is
+# priced as well as its triage.
+out = "logs/headless/batches/faults"
+scenarios = [
+  "fault-link-loss", "fault-gnss-degraded", "fault-gnss-spoof", "fault-motor-loss", "fault-common-mode",
+  "fault-battery-gap", "fault-failed-delivery", "fault-hub-outage", "fault-obstacle", "fault-restriction",
+  "fault-fog", "fault-tower-outage",
+]
+seeds = [41]
+scales = [1.0]
+sites = [1]
+arms = ["careful-follows+officer"]
+parallel = 2
+parallel_ai = 2
+baseline = "base/careful"
+
+[officer]
+model = "sonnet"
+effort = "medium"
+max_usd = 0.70
+
+[[variant]]
+name = "base"
