@@ -1,0 +1,20 @@
+# The fitted person against the ideal one (eval/headless/person.toml, 2026-12-07): each archetype
+# alone and with the scripted officer, on one seed of the ordinary hour and the wind event. A
+# check that the archetypes keep their order and of what the published figures change; not a
+# measurement (one seed).
+out = "logs/headless/batches/person-check"
+scenarios = ["harbour-city", "wind-event"]
+seeds = "41"
+scales = [1.0]
+sites = [1]
+arms = ["careless", "careful", "cautious", "careless+fake-officer", "careful+fake-officer",
+        "careful-follows+fake-officer", "cautious+fake-officer"]
+parallel = 8
+baseline = "fitted/careful"
+
+[[variant]]
+name = "fitted"
+
+[[variant]]
+name = "ideal"
+run = { person = "ideal" }

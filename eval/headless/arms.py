@@ -33,6 +33,16 @@ was voided, or the dispatcher withdrew it) is dropped at the next stop and recor
 the person moves on at once. On a paused clock (`clock = "paused"`) the world waits for the
 decider, so the handling time is 0 and every order is answered at the stop it is first seen.
 
+The table arms' person (`make_arm(person=...)`, the runner's `--person`): `ideal` is the person as
+described here, with a fixed time for each kind of item, who misses nothing and takes the officer's
+advice always (careful-follows) or never. `fitted` (eval/headless/person.py, person.toml; a
+charged clock only) draws each task's time about a published mean, adds the cost of switching to
+another kind of task or of coming back from an idle spell, lets an alert or a notice go unnoticed
+at a look (more often one the officer on watch said nothing of, and later in the watch), and
+takes the officer's stance on an item with a published probability: each arm decides by its own
+table, or by the follower's rules then its own where it takes the stance. An archetype is its
+table and its place in each published range.
+
 What the script arms do with the rest of the Inbox, decided deliberately:
 
 - **Held orders** (`pending`): approve-all approves, reject-all rejects, each with a stated
@@ -98,6 +108,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
+from .person import PERSONS, Person, load_person
 from .patterns import choose as choose_play, default_play_codes, family_parts, ground_stop_body, load_plays, play_cause_stands
 
 ARMS = ("silent", "approve-all", "reject-all", "careful", "cautious", "careless", "careful-follows", "ai")
@@ -434,7 +445,7 @@ class TableError(ValueError):
     pass
 
 
-def load_table(path: Path | str | None = None) -> dict:
+def load_table(path: Path | str | None = None, then: Path | str | None = None) -> dict:
     """The careful operator's rule table (TOML), checked: every rule names an action of approve,
     reject or leave and a reason, and only the conditions this arm knows."""
     path = Path(path) if path else CAREFUL_TABLE
@@ -447,8 +458,10 @@ def load_table(path: Path | str | None = None) -> dict:
     # the officer takes no stance); its [default], [alert_default], margin and play stand where this
     # table gives none
     after = None
-    if raw.get("then"):
-        after = load_table(path.parent / str(raw["then"]))
+    # `then` given: the table this one goes on to, in place of the file's own (the fitted person:
+    # any archetype's own rules after the officer's stance, eval/headless/person.py)
+    if then is not None or raw.get("then"):
+        after = load_table(Path(then) if then is not None else path.parent / str(raw["then"]))
         if any(r.get("follow") for r in after["rules"]):
             raise TableError(f"{path}: the table it goes on to ({raw['then']}) follows the officer itself")
     rules = list(raw.get("rule") or [])
@@ -517,7 +530,14 @@ def load_table(path: Path | str | None = None) -> dict:
         alerts = list(alerts) + after["alerts"]
     return {"name": raw.get("name") or path.stem, "min_margin_frac": float(frac), "rules": rules,
             "default": default, "play": play, "plays": plays_table, "alerts": alerts, "alert_default": alert_default,
-            "path": str(path), "sha256": hashlib.sha256(text.encode()).hexdigest()}
+            "path": str(path), "sha256": hashlib.sha256(text.encode()).hexdigest(),
+            "then_path": None if after is None else after["path"]}
+
+
+def flagged(item: dict | None) -> bool:
+    """Whether the watch officer drew the person to an item: escalated it, or recommended on it."""
+    tri = (item or {}).get("triage")
+    return isinstance(tri, dict) and (tri.get("stage") == "escalated" or bool(str(tri.get("recommendation") or "").strip()))
 
 
 def fact_margins(card: dict | None) -> dict[str, list[dict]]:
@@ -732,10 +752,24 @@ class CarefulArm(Arm):
     kind = "script"
 
     def __init__(self, table: dict | None = None, handling_s: float = 10.0, clock: str = "charged",
-                 operator: str = SCRIPT_OPERATOR):
+                 operator: str = SCRIPT_OPERATOR, person: dict | None = None):
         if handling_s < 0:
             raise ValueError("handling_s is 0 or more")
         self.table = table or load_table()
+        # the fitted person (eval/headless/person.py; a charged clock only): its own table, and the
+        # table it decides by where it takes the officer's stance (the follower's rules, then its own)
+        self.person: Person | None = Person(person) if person is not None and clock == "charged" else None
+        self.own = self.defer = self.table
+        if self.person is not None:
+            if any(r.get("follow") for r in self.table["rules"]) and self.table.get("then_path"):
+                self.own = load_table(self.table["then_path"])
+            else:
+                self.defer = load_table(FOLLOWS_TABLE, then=self.table["path"])
+        self.officer_on = False
+        self.last_kind: str | None = None
+        self.tasks_of: dict[str, int] = {}
+        self.looks: dict[str, int] = {}
+        self.deferred: set[str] = set()
         self.operator = operator
         self.handling_s = float(handling_s)
         self.clock = clock
@@ -750,6 +784,9 @@ class CarefulArm(Arm):
         self.played: dict[str, float] = {}
         self.counts: dict[str, Any] = {"decided": 0, "dropped": 0, "busy_s": 0.0, "max_queue": 0, "by_rule": {},
                                        "plays": 0, "alerts": 0, "controls": 0}
+        if self.person is not None:
+            self.counts.update({"missed_alert_looks": 0, "missed_notices": 0, "deferred": 0, "stances": 0,
+                                "switch_s": 0.0, "regain_s": 0.0})
         # decision rules 25: the time each kind of item takes (begin() reads the policy's); a notice's
         # `info` time is its own default where the policy names none
         self.hk = {k: self.h for k in HANDLING_KINDS}
@@ -769,6 +806,9 @@ class CarefulArm(Arm):
     def begin(self, ctx: dict) -> None:
         super().begin(ctx)
         self.epoch = float(ctx.get("epoch") or 0.0)
+        self.officer_on = bool(ctx.get("officer"))
+        if self.person is not None and ctx.get("seed") is not None:
+            self.person.seed = int(ctx["seed"])
         get = ctx.get("get")
         if get is None:
             return
@@ -793,6 +833,41 @@ class CarefulArm(Arm):
                     if k == "info":
                         self.info_from = "policy"
 
+    # ---- the fitted person ----
+
+    def _dur(self, kind: str, key: str, start: float) -> float:
+        """How long this task takes: the policy's time for its kind, or the fitted person's draw
+        with the cost of switching to another kind of task or of coming back from an idle spell."""
+        if self.person is None:
+            return self.hk[kind]
+        n = self.tasks_of.get(f"{kind}|{key}", 0)
+        self.tasks_of[f"{kind}|{key}"] = n + 1
+        d = self.person.duration(kind, f"{key}|{n}")
+        sp = self.person.spec
+        if start - self.free_at >= sp["idle_s"] and kind != "alert":
+            d += sp["regain_s"]
+            self.counts["regain_s"] = round(self.counts["regain_s"] + sp["regain_s"], 3)
+        elif self.last_kind is not None and kind != self.last_kind:
+            d += sp["switch_s"]
+            self.counts["switch_s"] = round(self.counts["switch_s"] + sp["switch_s"], 3)
+        self.last_kind = kind
+        return d
+
+    def _table_for(self, key: str, stance: bool) -> dict:
+        """The table this item is decided by: the person's own, or, where the officer takes a
+        stance on it and this person takes it (the fitted person's draw), the follower's."""
+        if self.person is None:
+            return self.table
+        if not stance:
+            return self.own
+        new = key not in self.deferred and f"-{key}" not in self.deferred
+        took = self.person.defers(key)
+        if new:
+            self.deferred.add(key if took else f"-{key}")
+            self.counts["stances"] += 1
+            self.counts["deferred"] += 1 if took else 0
+        return self.defer if took else self.own
+
     # ---- the alerts (decision rules 25) ----
 
     def _alert_task(self, inbox: dict, t: float) -> _Task | None:
@@ -800,9 +875,17 @@ class CarefulArm(Arm):
             aid = str(a.get("id"))
             if self.alerts_done.get(aid, -1.0) > t:
                 continue
+            if self.person is not None:
+                # not noticed at this look: it stands on the screen and is looked for again
+                n = self.looks.get(aid, 0)
+                self.looks[aid] = n + 1
+                if self.person.misses(f"alert:{aid}", n, flagged(a), self.officer_on, t):
+                    self.alerts_done[aid] = t + self.person.spec["relook_s"]
+                    self.counts["missed_alert_looks"] += 1
+                    continue
             start = max(self.free_at, t)
             self.notices_read.add((aid, str(a.get("kind"))))
-            return _Task("alert", f"alert:{aid}", start, start + self.hk["alert"], card=a)
+            return _Task("alert", f"alert:{aid}", start, start + self._dur("alert", f"alert:{aid}", start), card=a)
         return None
 
     def _notice_task(self, inbox: dict, t: float) -> _Task | None:
@@ -816,8 +899,12 @@ class CarefulArm(Arm):
             if key in self.notices_read:
                 continue
             self.notices_read.add(key)
+            if self.person is not None and self.person.misses(f"notice:{key[0]}|{key[1]}", 0, flagged(a),
+                                                               self.officer_on, t):
+                self.counts["missed_notices"] += 1  # never read
+                continue
             start = max(self.free_at, t)
-            return _Task("info", f"alert:{key[0]}", start, start + self.hk["info"], card=a)
+            return _Task("info", f"alert:{key[0]}", start, start + self._dur("info", f"alert:{key[0]}", start), card=a)
         return None
 
     def _answer_alert(self, task: _Task, inbox: dict, t: float) -> list[Action]:
@@ -827,21 +914,23 @@ class CarefulArm(Arm):
         now = next((a for a in alerts_to_read(inbox) if str(a.get("id")) == aid), None)
         extra = {"started_s": task.start, "due_s": task.due, "table": self.table["name"]}
         self.counts["alerts"] += 1
+        read_s = task.due - task.start
         if now is None:
             self.alerts_done[aid] = float("inf")
-            return [Action("ack", task.key, reason="", handling_s=self.hk["alert"], card=task.card,
+            return [Action("ack", task.key, reason="", handling_s=read_s, card=task.card,
                            dropped="left the Inbox before the decision", extra=extra)]
         offered0 = {str(c.get("id")): c for c in now.get("controls") or [] if isinstance(c, dict)}
         now_epoch = self.epoch + t
         courier_s = courier_s_of(now, self.courier_fallback_s)
-        r = alert_rule(now, self.table, advised=bool(self._recommended_controls(inbox, aid, offered0)),
+        advised = bool(self._recommended_controls(inbox, aid, offered0))
+        r = alert_rule(now, self._table_for(task.key, advised), advised=advised,
                        now_epoch=now_epoch, courier_s=courier_s, inbox=inbox)
         reason = str(r.get("reason") or "").strip()
         if r.get("nav") and now.get("nav") not in r["nav"]:
             # not yet: look again after a while (the time spent reading is spent)
             self.alerts_done[aid] = t + float(r.get("relook_s", 30.0))
             return [Action("leave", task.key, reason=f"{reason} (its navigation is {now.get('nav')}: look again)",
-                           handling_s=self.hk["alert"], card=now, extra={**extra, "rule": r["name"]})]
+                           handling_s=read_s, card=now, extra={**extra, "rule": r["name"]})]
         self.alerts_done[aid] = float("inf")
         if "again_when_open_s" in r:
             # look again once the alert has stood this long (a remedy bought only once waiting has
@@ -871,14 +960,14 @@ class CarefulArm(Arm):
             # on it, so what waits on the decision (rules 26: orders at a hub closed by its
             # weather) waits until it is made. The record carries the read's time.
             self.followups.append(_Task("ack", task.key, start, start, card=now, reason=reason, rule=r["name"],
-                                        body={"read_s": self.hk["alert"], "read_started_s": task.start,
+                                        body={"read_s": read_s, "read_started_s": task.start,
                                               "read_due_s": task.due}))
         elif r.get("ack", not wanted) and "ack" in offered:
-            out.append(Action("ack", task.key, reason=reason, handling_s=self.hk["alert"], card=now,
+            out.append(Action("ack", task.key, reason=reason, handling_s=read_s, card=now,
                               body={"note": reason} if r.get("note") and reason else None,
                               extra={**extra, "rule": r["name"]}))
         elif not wanted:
-            out.append(Action("leave", task.key, reason=reason, handling_s=self.hk["alert"], card=now,
+            out.append(Action("leave", task.key, reason=reason, handling_s=read_s, card=now,
                               extra={**extra, "rule": r["name"]}))
         return out
 
@@ -915,12 +1004,13 @@ class CarefulArm(Arm):
         allowed = self.play_codes if self.play_codes is not None else default_play_codes()
         return sorted(c for c in inc.get("codes") or [] if c in allowed)
 
-    def _from_recommendation(self, rec: dict, inc: dict) -> dict | None:
+    def _from_recommendation(self, rec: dict, inc: dict, tbl: dict | None = None) -> dict | None:
         """The play the officer recommended for a pattern, as this person adopts it: a limits play
         for the pattern's codes (the recommendation's, else the pattern's that a play may answer), a
         ground stop as recommended (its lift or length; else this person's table's), or the control
         of a fault family's card it names. None when it cannot be taken as it stands."""
-        play = self.table.get("play") or {}
+        tbl = tbl or self.table
+        play = tbl.get("play") or {}
         hub = rec.get("hub") or inc.get("hub")
         kind = rec.get("kind")
         if kind == "limits":
@@ -936,8 +1026,8 @@ class CarefulArm(Arm):
                     body["codes"] = list(rec.get("codes") or self._codes_of(inc))
             elif rec.get("for_s"):
                 body["for_s"] = int(rec["for_s"])
-            elif self.table.get("plays") is not None:
-                gs = ground_stop_body(self.table["plays"], hub, self._codes_of(inc), recall=body["recall"])
+            elif tbl.get("plays") is not None:
+                gs = ground_stop_body(tbl["plays"], hub, self._codes_of(inc), recall=body["recall"])
                 body.update({k: v for k, v in gs.items() if k in ("lift", "codes", "for_s")})
             elif play.get("lift"):
                 body["lift"] = play["lift"]
@@ -948,14 +1038,15 @@ class CarefulArm(Arm):
                 return dict(b)
         return None
 
-    def _from_table(self, inc: dict, cards: list[dict], t: float) -> dict | None:
+    def _from_table(self, inc: dict, cards: list[dict], t: float, tbl: dict | None = None) -> dict | None:
         """The play this person's own table gives a pattern: by the play table (`kind = "table"`:
         a limits play well inside the hard limits, a ground stop at them or worsening, none for
         what no play answers), else its fixed kind (a ground stop, its lift by the play table where
         it names one)."""
-        play = self.table.get("play") or {}
+        tbl = tbl or self.table
+        play = tbl.get("play") or {}
         hub = inc.get("hub")
-        pt = self.table.get("plays")
+        pt = tbl.get("plays")
         kind = play.get("kind", "ground_stop")
         if kind == "table" and pt is not None:
             allowed = self.play_codes if self.play_codes is not None else default_play_codes()
@@ -977,11 +1068,6 @@ class CarefulArm(Arm):
 
     def _play_task(self, inbox: dict, t: float = 0.0) -> tuple[dict, dict, str] | None:
         """An incident whose pattern this person answers with a play now: (incident, body, why)."""
-        play = self.table.get("play")
-        if not play:
-            return None
-        families = play.get("families") or ["weather"]
-        after = int(play.get("after_items", 3))
         in_force = {(p.get("hub"), p.get("kind")) for p in inbox.get("plays") or [] if isinstance(p, dict)}
         hubs_in_force = {h for h, _ in in_force}
         recs = {r.get("incident"): r for r in inbox.get("recommended_plays") or [] if isinstance(r, dict)}
@@ -990,6 +1076,14 @@ class CarefulArm(Arm):
             if not isinstance(inc, dict):
                 continue
             iid = str(inc.get("id"))
+            # the table this pattern is answered by: the person's own, or the follower's where the
+            # officer recommends a play for it and this person takes its stance
+            tbl = self._table_for(f"incident:{iid}", recs.get(iid) is not None)
+            play = tbl.get("play")
+            if not play:
+                continue
+            families = play.get("families") or ["weather"]
+            after = int(play.get("after_items", 3))
             # a pattern of several causes is one of its families' too ("traffic and weather")
             fam = str(inc.get("family"))
             if not (fam in families or any(p in families for p in family_parts(fam))):
@@ -1002,16 +1096,16 @@ class CarefulArm(Arm):
             at_once = bool(play.get("recommended_at_once")) and rec is not None
             if not at_once and len(self.in_incident.get(iid, set())) < after:
                 continue
-            body = self._from_recommendation(rec, inc) if rec is not None else None
+            body = self._from_recommendation(rec, inc, tbl) if rec is not None else None
             why = f"the officer's recommended {rec.get('kind')} for {iid}" if body is not None and rec is not None else ""
             if body is None:
-                body = self._from_table(inc, cards, t)
+                body = self._from_table(inc, cards, t, tbl)
                 why = f"the table's {(body or {}).get('kind')} for {iid}"
             if body is None:
                 # no play answers it: its items are decided one by one, as before
                 self.played[iid] = t
                 continue
-            return inc, body, why
+            return inc, body, f"{str(play.get('reason') or 'one decision for the pattern').strip()} ({why})"
         return None
 
     # ---- the interface ----
@@ -1076,7 +1170,7 @@ class CarefulArm(Arm):
                                       body=cur.body, extra={**extra, "rule": cur.rule, "path": cur.path}))
                     continue
                 card = pend[cur.key]  # the card as it stands when the decision lands
-                r = careful_rule(card, self.table)
+                r = careful_rule(card, self._table_for(cur.key, officer_says(card) is not None))
                 self.attempted.add(cur.key)
                 self.counts["decided"] += 1
                 self.counts["by_rule"][r["rule"]] = self.counts["by_rule"].get(r["rule"], 0) + 1
@@ -1092,19 +1186,19 @@ class CarefulArm(Arm):
                 continue
             play = self._play_task(inbox, t)
             if play is not None:
-                inc, body, why = play
+                inc, body, reason = play
                 iid = str(inc.get("id"))
                 self.played[iid] = t
                 start = max(self.free_at, t)
-                reason = f"{str((self.table.get('play') or {}).get('reason') or 'one decision for the pattern').strip()} ({why})"
-                self.current = _Task("play", f"incident:{iid}", start, start + self.hk["pattern"], incident=iid,
+                self.current = _Task("play", f"incident:{iid}", start,
+                                     start + self._dur("pattern", f"incident:{iid}", start), incident=iid,
                                      body=body, reason=reason, rule=f"play:{inc.get('family')}")
                 continue
             # decision rules 25: the controls decided on, then an alert that asks for a decision
             if self.followups:
                 nxt = self.followups.pop(0)
                 nxt.start = max(self.free_at, t)
-                nxt.due = nxt.start + (0.0 if nxt.kind == "ack" else self.hk["control"])
+                nxt.due = nxt.start + (0.0 if nxt.kind == "ack" else self._dur("control", f"{nxt.key}|{nxt.path}", nxt.start))
                 self.current = nxt
                 continue
             task = self._alert_task(inbox, t) or self._notice_task(inbox, t)
@@ -1116,7 +1210,7 @@ class CarefulArm(Arm):
                 break
             k = waiting[0]
             start = max(self.free_at, self.seen[k])
-            self.current = _Task("item", k, start, start + self.hk["order"], card=pend[k])
+            self.current = _Task("item", k, start, start + self._dur("order", k, start), card=pend[k])
             self.opened(k, pend[k], start)
         return out
 
@@ -1132,7 +1226,8 @@ class CarefulArm(Arm):
 
     def describe(self) -> dict:
         return {"id": self.operator, "kind": "script", "backend": None, "model": None, "handling_s": self.h,
-                "handling_by_kind": dict(self.hk), "info_s_from": self.info_from, "verdict": "by rule", "table": {"name": self.table["name"], "path": self.table["path"],
+                "handling_by_kind": dict(self.hk), "info_s_from": self.info_from, "verdict": "by rule",
+                "person": self.person.describe() if self.person is not None else {"person": "ideal"}, "table": {"name": self.table["name"], "path": self.table["path"],
                                                "sha256": self.table["sha256"],
                                                "rules": [r["name"] for r in self.table["rules"]]}}
 
@@ -1141,7 +1236,13 @@ class CarefulArm(Arm):
 
 
 def make_arm(name: str, handling_s: float = 10.0, clock: str = "charged",
-             ai_factory: Callable[[], Arm] | None = None, table: str | Path | None = None) -> Arm:
+             ai_factory: Callable[[], Arm] | None = None, table: str | Path | None = None,
+             person: str = "ideal", person_sets: dict[str, Any] | None = None) -> Arm:
+    """`person`: `ideal` (the table arms as scripted: fixed times, nothing missed, advice always or
+    never taken) or `fitted` (eval/headless/person.toml, the archetype of the arm's name)."""
+    if person not in PERSONS:
+        raise ValueError(f"unknown person {person!r} (one of {', '.join(PERSONS)})")
+    fit = (lambda arch: load_person(arch, person_sets)) if person == "fitted" else (lambda arch: None)
     if name == "silent":
         return SilentArm()
     if name == "approve-all":
@@ -1149,13 +1250,14 @@ def make_arm(name: str, handling_s: float = 10.0, clock: str = "charged",
     if name == "reject-all":
         return ScriptArm("reject", handling_s, clock)
     if name == "careful":
-        return CarefulArm(load_table(table), handling_s, clock)
+        return CarefulArm(load_table(table), handling_s, clock, person=fit("careful"))
     if name == "cautious":
-        arm = CarefulArm(load_table(CAUTIOUS_TABLE), handling_s, clock)
+        arm = CarefulArm(load_table(CAUTIOUS_TABLE), handling_s, clock, person=fit("cautious"))
         arm.name = "cautious"
         return arm
     if name in ("careless", "careful-follows"):
-        arm = CarefulArm(load_table(CARELESS_TABLE if name == "careless" else FOLLOWS_TABLE), handling_s, clock)
+        arm = CarefulArm(load_table(CARELESS_TABLE if name == "careless" else FOLLOWS_TABLE), handling_s, clock,
+                         person=fit(name))
         arm.name = name
         return arm
     if name == "ai":

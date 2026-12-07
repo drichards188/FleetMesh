@@ -1,0 +1,168 @@
+# The fitted person (2026-12-07): what published studies of people say about the time a
+# supervisory task takes, its spread, the cost of switching, what goes unnoticed, and how far
+# advice is followed, for the table arms (eval/headless/arms.py: careful, cautious, careless,
+# careful-follows). `--person fitted` (the default) applies it; `--person ideal` is the person as
+# scripted before: fixed times from the policy's `[console] script_handling_s`, nothing missed,
+# no switching cost, advice followed always (careful-follows) or never.
+#
+# Every figure is borrowed from another task (radio calls, remote assistance of automated road
+# vehicles, laboratory monitoring), read by a research agent on 2026-12-07 and not checked a
+# second time. None was measured at this console. It replaces guesses with published ranges; it
+# is not a validated model of a supervisor, and only people at the console make it one. What no
+# study gives is not here: how often a person decides a held order wrongly on their own, and the
+# shape of error against load.
+#
+# Each quantity has a low, a central and a high value. An archetype (`[archetype.<arm>]`) says
+# where in each range its person sits, so the archetypes keep their differences inside what is
+# published: the careless person reads fast and notices less, the cautious one is slow and
+# attentive, the careful one is the central case and weighs advice as an experienced reader does,
+# careful-follows as a novice does. `--person-set advice.follow.central=0.3` or
+# `--person-set archetype.careful.advice='"high"'` varies one for a sweep.
+
+name = "person-1"
+
+# ---- how long a task takes (s): the mean, drawn lognormal with the coefficient of variation `cv` ----
+# cv: NASA m:N radio-call service times, 12 pilots, 1,075 sequences: 14.55 s (SD 5.82) and 13.60 s
+#   (SD 4.88), a cv of about 0.4 (Saephan and Sadler, AIAA SciTech 2025, table 3,
+#   ntrs.nasa.gov/citations/20240015006); remote assistance SDs give 0.3 to 0.55 (Schrank et al.
+#   2024, arxiv.org/abs/2308.02330, tables 1 and 3).
+[time]
+cv = { low = 0.3, central = 0.4, high = 0.55 }
+
+# a held order, approved or rejected from its card.
+# low: taking a request up, 5.9 to 7.6 s (Schrank table 1; a quick confirmation, as Cruise's
+#   "resolved in seconds", CNBC 2023-11-06). central: taking it up and completing a clearance,
+#   6.7 + 31.7 s (Schrank table 3: 29.4 to 34.0 s, 34 participants). high: taking it up and
+#   choosing among proposed reroutes, 6.7 + 54.1 s (Schrank table 3: 45.3 to 54.1 s).
+[time.order]
+low = 6.7
+central = 38.4
+high = 60.8
+
+# an alert read and its answer chosen: the time to acquire awareness of the situation, 17.4 s
+# (90 interventions) and 26.7 s (44), an operator with nothing else to do (Scholtz et al., NIST
+# field trials, table 4, tsapps.nist.gov/publication/get_pdf.cfm?pub_id=150265).
+[time.alert]
+low = 17.4
+central = 22.0
+high = 26.7
+
+# a pattern of several read and a play chosen. low: awareness alone (NIST, 26.7 s). central:
+# choosing among proposed options (Schrank table 3, mid 49.7 s). high: both (22.0 + 54.1 s).
+[time.pattern]
+low = 26.7
+central = 49.7
+high = 76.1
+
+# a control taken (a closure, a stand-down, a divert). low and central: one ready command, as a
+# radio call, 13.6 and 14.55 s (NASA table 3). high: setting waypoints, 47.2 to 54.3 s (Schrank).
+[time.control]
+low = 13.6
+central = 14.55
+high = 50.7
+
+# a notice read and left: no comparable study; the reading-rate figure the script had (a card of
+# 10 to 20 words at 238 words a minute, Brysbaert 2019), a judgement.
+[time.info]
+low = 2.0
+central = 4.0
+high = 8.0
+
+# ---- switching (s): added to a task of another kind than the last ----
+# "The resumption lag ... was double the interval between uninterrupted actions (3.8 s vs. 1.9 s)"
+# (Altmann and Trafton 2004, 96 students): 1.9 s more than carrying on; high: the whole lag.
+[switch]
+low = 0.0
+central = 1.9
+high = 3.8
+
+# ---- regaining the picture (s): added to the first task after `idle_s` with nothing to do ----
+# the layout of a scene is taken in within 7 to 12 s and "the assessment of relative speeds takes
+# 20 s or more" (Lu, Coster and de Winter 2017, 34 participants). Not added to an alert, whose own
+# time is the time to acquire awareness. idle_s: resumption time grows with the length of the
+# break up to about a minute (Monk, Trafton and Boehm-Davis 2008); a judgement.
+[regain]
+low = 7.0
+central = 12.0
+high = 20.0
+idle_s = 60.0
+
+# ---- what goes unnoticed: the chance an alert or a notice is not noticed at a look ----
+# base: with no aid on watch, or an item the aid flagged. Unprompted events missed 0.18 of 6 (3%)
+#   without an aid (Skitka, Mosier and Burdick 1999, about 80 students, NASA NCC 2-986); expert
+#   pilots answered 4 to 7% of awareness probes wrongly (OSU and Wing evaluation,
+#   arxiv.org/abs/2411.18750).
+# unflagged: an aid is on watch and said nothing of the item. Missed 2.44 of 6 (41%) with an aid
+#   that did not prompt (Skitka 1999); unaided users "missed as many as 48% of significant
+#   changes" after an interruption and 30% while monitoring (St. John and Smallman 2006).
+# relook_s: an alert not noticed stands on the screen and is looked for again after this long (a
+#   judgement, range 60 to 300 s); a notice not noticed is never read.
+[miss]
+relook_s = 120.0
+[miss.base]
+low = 0.03
+central = 0.03
+high = 0.07
+[miss.unflagged]
+low = 0.30
+central = 0.41
+high = 0.48
+
+# ---- vigilance: added to the chance of not noticing, growing linearly over `over_s` on watch ----
+# detection fell 10 to 15% in the first 30 minutes of a watch (Mackworth 1948, from a secondary
+# source) and 7 to 21% over 40 minutes of automated driving (Greenlee, DeLucia and Newton 2018,
+# 60 drivers, from a press summary); the decline is complete by 20 to 35 minutes (Teichner 1974).
+# From monitoring with little to do: applied to a busy person too, which may overstate it.
+[vigilance]
+low = 0.07
+central = 0.125
+high = 0.21
+over_s = 1800.0
+
+# ---- advice: the chance the person takes the officer's stance where it takes one ----
+# The share who went wrong when the aid was wrong, which bounds from above the share who followed
+# it. low: very experienced radiologists, 45.5% correct with a wrong suggestion (Dratsch et al.
+# 2023, Radiology, 27 readers); crews of students, 54% (Skitka). central: commission errors on
+# 65% of events (Skitka 1999); 67% and 65% wrong with a wrong language-model answer (Kim et al.
+# 2024, 404 people; Si et al. 2024, 80 people). high: inexperienced radiologists, 19.8% correct
+# (Dratsch 2023). Where the officer's stance is the person's own answer the draw changes nothing.
+[advice.follow]
+low = 0.545
+central = 0.65
+high = 0.80
+
+# ---- the archetypes: where each sits in the ranges above ----
+[archetype.careful]
+time = "central"
+switch = "central"
+regain = "central"
+miss = "central"
+vigilance = "central"
+advice = "low"
+
+# the careful person who leans on the officer: the same reader, an inexperienced one's reliance
+[archetype.careful-follows]
+time = "central"
+switch = "central"
+regain = "central"
+miss = "central"
+vigilance = "central"
+advice = "high"
+
+# slow and attentive, and no readier to take advice than the careful one
+[archetype.cautious]
+time = "high"
+switch = "high"
+regain = "high"
+miss = "low"
+vigilance = "low"
+advice = "low"
+
+# quick confirmations, little noticed, and advice taken as most people take it
+[archetype.careless]
+time = "low"
+switch = "low"
+regain = "low"
+miss = "high"
+vigilance = "high"
+advice = "central"

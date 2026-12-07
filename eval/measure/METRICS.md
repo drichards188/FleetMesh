@@ -967,6 +967,12 @@ the seen ones and `viewing_how` counts each source.
   null.
 - `time_to_first_view_s`: from reaching the person to the first `open` event of the round (with
   no view events, decisions.jsonl's `seen_s`).
+- **The fitted person** (2026-12-07, run.json `operator.person`): the table arms draw each task's
+  time, what goes unnoticed and whether the officer's stance is taken from published human figures
+  (eval/headless/person.toml, each sourced, each borrowed from another task); `--person ideal` is
+  the fixed-time script as before, and the two are not comparable. Busy time, calls answered and
+  everything else here that turns on the person's speed then describe that borrowed person, to be
+  read as a sweep over its ranges, not as a measurement of people.
 - **A script or a model is not a reader.** A script's viewing time is its fixed handling time, a
   model's its charged thinking time: for those arms informed, quick, blind and meaningful describe
   the arm's parameters, not attention, and `attention_note` says so on the report.

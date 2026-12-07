@@ -782,6 +782,9 @@ class RunConfig:
     preflight_from: str | None = None
     # the careful arm's rule table (default eval/headless/careful.toml)
     careful_table: str | None = None
+    # the table arms' person (eval/headless/person.py): fitted to published figures, or as scripted
+    person: str = "fitted"
+    person_sets: dict[str, Any] = field(default_factory=dict)
     # post the console's view events for each held order the arm handles
     views: bool = True
     # the watch officer (eval/headless/officer.py)
@@ -948,7 +951,8 @@ def build_arm(cfg: RunConfig) -> Arm:
                                allow_other_auth=cfg.allow_other_auth)
         return ModelArm(backend, clock=cfg.clock, max_calls=cfg.max_calls, max_tokens=cfg.max_tokens,
                         max_usd=cfg.max_usd, batch_max=cfg.batch_max, keep_prompts=cfg.keep_prompts)
-    return make_arm(cfg.arm, handling_s=cfg.handling_s, clock=cfg.clock, ai_factory=ai, table=cfg.careful_table)
+    return make_arm(cfg.arm, handling_s=cfg.handling_s, clock=cfg.clock, ai_factory=ai, table=cfg.careful_table,
+                    person=cfg.person, person_sets=cfg.person_sets)
 
 
 class Stepper:
@@ -1247,7 +1251,7 @@ def run_episode(cfg: RunConfig) -> dict:
         epoch = float(spec["epoch"])
         scenario_ctx = {k: sc[k] for k in ("name", "title", "brief", "duration_s")}
         arm.begin({"epoch": epoch, "scenario": scenario_ctx, "run_dir": run_dir, "step_s": cfg.step_s, "end_s": end_s,
-                   "get": get})
+                   "get": get, "seed": seed, "officer": cfg.officer != "none"})
         # what the arm read from the policy at its start (each kind's handling time): described
         # again (2026-12-06; until then run.json kept the defaults it had before it read them)
         info["operator"] = arm.describe()
@@ -1492,6 +1496,11 @@ def add_run_args(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("--step-s", type=float, default=5.0, help="the stepping grid, simulated seconds (default 5)")
     ap.add_argument("--handling-s", type=float, default=10.0,
                     help="script arms: simulated seconds per decision (default 10)")
+    ap.add_argument("--person", choices=("fitted", "ideal"), default="fitted",
+                    help="the table arms' person: fitted to published human figures (eval/headless/person.toml, "
+                         "the default) or ideal (fixed times, nothing missed, advice always or never taken)")
+    ap.add_argument("--person-set", dest="person_sets", action="append", default=[], metavar="KEY.PATH=VALUE",
+                    help="change a value of the person file for this run (advice.follow.central=0.3)")
     ap.add_argument("--clock", choices=("charged", "paused"), default="charged",
                     help="charged: deciding costs simulated time (default); paused: the world waits")
     ap.add_argument("--binary", default=None, help="fleetmesh-headless (default: $FLEETMESH_HEADLESS_BIN, "
@@ -1591,7 +1600,8 @@ def main(argv: list[str] | None = None) -> int:
                     effort=a.effort or None, max_calls=a.max_calls, max_tokens=a.max_tokens, max_usd=a.max_usd,
                     batch_max=a.batch_max, call_timeout_s=a.call_timeout_s, allow_other_auth=a.allow_other_auth,
                     keep_prompts=not a.no_keep_prompts, quiet=a.quiet, preflight_from=a.preflight_from,
-                    careful_table=a.careful_table, views=not a.no_views, officer=a.officer,
+                    careful_table=a.careful_table, person=a.person, person_sets=parse_overrides(a.person_sets),
+                    views=not a.no_views, officer=a.officer,
                     officer_model=a.officer_model, officer_effort=a.officer_effort,
                     officer_strong_model=a.officer_strong_model, officer_escalation=not a.officer_no_escalation,
                     officer_poll_s=a.officer_poll_s, officer_max_wakes=a.officer_max_wakes,

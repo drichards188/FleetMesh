@@ -106,7 +106,7 @@ from .officer import OFFICERS, label, parse_label
 from .run import (PORT_SLOTS, PY, PolicyOverrideError, add_run_args, dump_value, parse_env, parse_overrides,
                   scenario_info, size_tag)
 
-RUN_KEYS = ("end_s", "drain_s", "step_s", "handling_s", "clock", "binary", "careful_table")
+RUN_KEYS = ("end_s", "drain_s", "step_s", "handling_s", "clock", "binary", "careful_table", "person")
 AI_KEYS = ("backend", "model", "effort", "max_calls", "max_tokens", "max_usd", "batch_max", "call_timeout_s")
 # the [officer] table's keys, and the run's options they become (`--officer-<key>`)
 OFFICER_KEYS = ("model", "effort", "strong_model", "poll_s", "max_wakes", "max_wakes_per_hour", "max_tokens", "max_usd",
@@ -211,7 +211,7 @@ def variants_of(raw: list[dict]) -> list[Variant]:
         if not isinstance(sets, dict):
             raise ValueError(f"variant {v['name']}: set is a table of key.path = value")
         run = v.get("run") or {}
-        if not isinstance(run, dict) or set(run) - set(RUN_KEYS):
+        if not isinstance(run, dict) or set(run) - set(RUN_KEYS) - {"person_set"}:
             raise ValueError(f"variant {v['name']}: run is a table of {', '.join(RUN_KEYS)}")
         for k in ("seeds", "sites"):
             if k in v and not (isinstance(v[k], list) and all(isinstance(x, int) for x in v[k])):
@@ -318,6 +318,9 @@ def argv_of(job: Job, cfg: dict, slot: int) -> list[str]:
     for k in RUN_KEYS:
         if run.get(k) is not None:
             a += [f"--{k.replace('_', '-')}", str(run[k])]
+    # the person file's values for this run (`person_set = { "advice.follow.central" = 0.3 }`)
+    for k, v in (run.get("person_set") or {}).items():
+        a += ["--person-set", f"{k}={dump_value(v)}"]
     if job.arm == "ai":
         for k in AI_KEYS:
             if cfg["ai"].get(k) is not None:
@@ -362,7 +365,7 @@ def load_config(args: argparse.Namespace) -> dict:
     if args.config:
         raw = tomllib.loads(Path(args.config).read_text())
     unknown = set(raw) - {"out", "scenarios", "seeds", "scenario_seeds", "scales", "sites", "arms", "officers", "parallel",
-                          "parallel_ai", "parallel_sites", "baseline", "variant", "ai", "officer", *RUN_KEYS}
+                          "parallel_ai", "parallel_sites", "baseline", "variant", "ai", "officer", "person_set", *RUN_KEYS}
     if unknown:
         raise ValueError(f"{args.config}: unknown key(s) {sorted(unknown)}")
     ai = dict(raw.get("ai") or {})
@@ -384,6 +387,7 @@ def load_config(args: argparse.Namespace) -> dict:
     if getattr(args, "officer_no_escalation", False):
         officer["escalation"] = False
     run = {k: raw.get(k) for k in RUN_KEYS}
+    run["person_set"] = raw.get("person_set")
     # the command line wins where it was given
     given = {k for k in vars(args) if args.__dict__[k] is not None}
     for k in RUN_KEYS:

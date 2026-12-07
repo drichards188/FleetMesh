@@ -1559,3 +1559,31 @@ officer to run once on every result within $20 of model spend.
 - **Not done:** the same hazard draws in every arm of a seed, and a price on marginal visibility.
   Those, not lateness, are what still keep the hours from ranking in dollars.
 
+## 2026-12-07: the scripted people fitted to published human figures
+
+The owner asked whether the scripts stand for human behaviour (they did not: fixed guessed times,
+nothing missed, advice always or never taken) and for the archetypes to be matched to published
+figures while keeping their differences from each other.
+
+- **`eval/headless/person.toml` holds the figures, each with its source and a low, central and high
+  value:** the time a task takes and its spread, the cost of switching and of coming back from an
+  idle spell, the chance an alert or notice goes unnoticed (higher for an item the officer on watch
+  said nothing of, and rising over the watch), and the chance the person takes the officer's stance.
+  They were read by a research agent and not checked a second time, and every one is borrowed from
+  another task (radio calls, remote assistance of road vehicles, laboratory monitoring).
+- **An archetype is its rule table and a place in each range.** Careless: quick confirmations,
+  little noticed. Cautious: slow and attentive. Careful: the central case, taking advice as an
+  experienced reader does (0.545). Careful-follows: the same reader with an inexperienced one's
+  reliance (0.80). So careful and careful-follows no longer differ as never and always.
+- **`--person fitted` is now the runner's default; `--person ideal` is the script as it was.** Runs
+  before this date are ideal. The two are not comparable, and run.json `operator.person` says which.
+- **Checked on one seed of the ordinary hour and the wind event** (`batches/person-check.toml`): the
+  careful person alone is busy 0.16 of the ordinary hour against 0.06 ideal and 0.59 of the wind
+  event against 0.42; busy share keeps the order careless, careful, cautious; the person alone
+  fails to notice 11 to 52 notices a run. With the scripted officer only two to five items a run
+  carry a stance of its, so advice-following is hardly exercised by these scenarios.
+- **Not in it, because no study gives it:** how often a person decides a held order wrongly on
+  their own, and the shape of error against load. Vigilance figures come from monitoring with
+  little to do and are applied to a busy person too. It is a borrowed person, not a validated one:
+  results are to be reported as a sweep over the ranges, and only people at the console settle it.
+

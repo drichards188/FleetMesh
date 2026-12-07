@@ -34,7 +34,9 @@ has no transport meaning as scheduled for removal, not as design to extend.
   writes a run directory under `logs/headless/` with its `measures.json`;
   `make headless CONFIG=eval/headless/batches/first-measure.toml` runs a batch and compares it
   (`python -m eval.measure compare <batch> --html out.html`). `--set key.path=value` overrides a
-  policy value for a variant; `--arm careful` is a rule-table script operator; `--officer ai|fake`
+  policy value for a variant; `--arm careful` is a rule-table script operator; the
+  script people take their times, misses and advice-following from published figures
+  (`eval/headless/person.toml`; `--person ideal` is the fixed-time script as before); `--officer ai|fake`
   adds the watch officer to any arm; `--water off` runs in still water. Two ways to grow the fleet,
   which compose: `--scale K` puts K times the vehicles and demand on the same hubs; `--sites N`
   copies the drone hubs N times, each with its scale-1 fleet and demand, fitted to the place by the
