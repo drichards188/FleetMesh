@@ -141,7 +141,7 @@ submerged_depth_m = 1.0
 #   lat = 36.6360
 #   lon = -121.9340
 #   alt_m = "dem"
-# The three cellular towers of the delivery scenarios (docs/design/scenarios.md section 3):
+# The cellular towers of the delivery scenarios: three on the waterfront (docs/design/scenarios.md section 3):
 # without the Pier 39 and Fort Mason sites, hub-pier (3.3 km from Crissy Field) sat past the
 # cell range and behind terrain, and its drones went silent soon after start.
 [[ground_station]]
@@ -160,6 +160,15 @@ alt_m = "dem"
 name = "Pier 39"
 lat = 37.8100
 lon = -122.4110
+alt_m = "dem"
+
+# A fourth for the Richmond (sim/scenarios/wing-doordash): its nest on Geary is behind the heights
+# from the three on the waterfront, and with terrain checked (a live stack) nothing there was
+# heard. On Lone Mountain, the high ground a kilometre east of the nest.
+[[ground_station]]
+name = "Lone Mountain"
+lat = 37.7790
+lon = -122.4525
 alt_m = "dem"
 
 # SATCOM from real satellites (fleetmesh-space). Element sets: `fleetmesh-space fetch` once (cached

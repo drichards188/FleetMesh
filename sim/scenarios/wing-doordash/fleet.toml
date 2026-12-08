@@ -2,7 +2,7 @@ title = "Drone nest and couriers (36 vehicles)"
 
 # A nest of 24 aircraft, the most one nest holds (the FAA's assessments of the operator's sites:
 # up to 24 aircraft and 400 deliveries a day a nest; docs/DECISIONS.md 2026-12-05), in three rows on
-# pads 5 m apart, rows 8 m apart, in the car park: 18 of the 2.7 lb aircraft and 6 of the 5 lb (the
+# pads 5 m apart, rows 8 m apart, in the car park (each spawn's height is the ground's there, above sea level): 18 of the 2.7 lb aircraft and 6 of the 5 lb (the
 # FAA's assessments: "70 to 80 percent 7000W-B aircraft and 20 to 30 percent 8000-A"). Releases and batches
 # are illustrative, split so that a stand-down of one is not the whole nest.
 
@@ -11,7 +11,7 @@ platform = "wing_drone"
 count = 9
 sim = "standin"
 spacing_m = 5
-spawn = [37.780872, -122.468699, 3, 0]
+spawn = [37.780872, -122.468699, 54, 0]
 home_hub = "hub-nest"
 release = "w-7.2.0"
 batch = "HB-2604"
@@ -21,7 +21,7 @@ platform = "wing_drone"
 count = 9
 sim = "standin"
 spacing_m = 5
-spawn = [37.780800, -122.468699, 3, 0]
+spawn = [37.780800, -122.468699, 54, 0]
 home_hub = "hub-nest"
 release = "w-7.1.4"
 batch = "HB-2511"
@@ -31,7 +31,7 @@ platform = "wing_drone_large"
 count = 6
 sim = "standin"
 spacing_m = 5
-spawn = [37.780728, -122.468699, 3, 0]
+spawn = [37.780728, -122.468699, 54, 0]
 home_hub = "hub-nest"
 release = "w-7.1.4"
 batch = "HX-2606"
@@ -43,7 +43,7 @@ platform = "dasher"
 count = 12
 sim = "standin"
 spacing_m = 6
-spawn = [37.780800, -122.466943, 3, 0]
+spawn = [37.780800, -122.466943, 54, 0]
 home_hub = "hub-kerb"
 release = "app-26.23"
 batch = "own-car"

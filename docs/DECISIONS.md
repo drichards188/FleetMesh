@@ -1681,14 +1681,24 @@ merchants and the failover to a courier added, and the aircraft's performance as
 
 Checked by running it headless with nobody deciding, with every held order approved, and with the
 careful script person (seed 7); replay reproduced every decision of each run. Flights from the
-nest to the release averaged 2.1 minutes over a mean 2.7 km (published: under four minutes on
-average), 127 of 129 under four and the longest 4.3. Of 82 orders the nest flew 37 to 47 and
-couriers took 33 to 45; 16 went by courier for the address, 2 for weight and 7 for the weather (4
-of them at intake). With nobody deciding and with approvals alone 2 orders failed (deliveries
-into the police closure, where the car is held short too and waits for a person) and 6 were late;
-the careful person lost none but had 15 late: the ground stop they adopted for the gust sent 8
-more orders to twelve couriers who were already busy, and they stood the six larger aircraft down
-for inspection after the one that lost a motor.
+nest to the release averaged 2.0 to 2.1 minutes over a mean 2.7 km (published: under four minutes
+on average), all 128 under four and the longest 3.2. Of 82 orders the nest flew 35 to 52 and
+couriers took 27 to 41; 16 went by courier for the address, 2 for weight and 4 for the weather at
+intake. With approvals alone 77 were on time, 2 late and 3 failed (the order aboard the aircraft
+that lost a motor, and two into the police closure, where the car is held short too and waits for
+a person). The careful person lost none, 72 on time and 10 late, and stood the six larger
+aircraft down for inspection after the motor loss. With nobody deciding 60 were on time, 5 late,
+3 failed and 13 were still out when the run ended: each held order waits out its five minutes
+unanswered, more aircraft sit loaded past `auto_after_s`, and twelve couriers cannot clear what
+is handed to them.
+
+It also runs live (`make start SCENARIO=wing-doordash`) after two corrections found there, not
+headless, because only a live stack checks terrain on a radio path: the fleet file's spawn height
+is above sea level and was the harbour's 3 m, 51 m under the car park, and the three mobile
+towers are on the waterfront behind the heights. Spawns are at the ground's height and
+sim/links.toml has a fourth tower on Lone Mountain (harbour-city's headless run is unchanged by
+it). Seen live: all 36 heard, orders flown and driven, the console showing the nest, the kerb and
+both aircraft types.
 
 Found on the way and left: an area binds every vehicle, so an airspace closure stops a car; a
 vehicle held short of an area is then refused for a lost-link plan of "continue", which names the
