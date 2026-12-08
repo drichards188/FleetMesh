@@ -434,5 +434,6 @@ def compute_spend(run: dict[str, Any], model_calls: list[dict[str, Any]] | None,
         "usd_all_actors": round(sum(usds), 6) if usds else None,
         "usd_all_actors_per_run_hour": round(sum(usds) / hours, 4) if usds and hours > 0 else None,
         "model_calls_by_actor": calls,
-        "note": "the CLI's own dollar estimate, which a subscription is not billed by; never added to operating cost",
+        "note": ("the CLI's own dollar estimate, which a subscription is not billed by; never added to operating cost, "
+                 "and from measure-18 a line of the bottom line (risk.model_spend)"),
     }

@@ -262,8 +262,10 @@ def compute_dir(rd: RunDir, costs_path: Path | None = None) -> dict[str, Any]:
                                   looks_known="decisions.jsonl" not in rd.missing)
     shortfall = compute_shortfall(m, outcomes, rd.audit.records)
     by_parcel = shortfall.pop("_cause_by_parcel", {})
+    # the models' spend by actor (METRICS.md 3.8): from measure-18 a line of the bottom line
+    spend = compute_spend(run, rd.model_calls, 0.0 if m.short else m.rate_s)
     # measure-12: risk priced by exposure and at the real rate, harm to people, and the bottom line
-    risk = compute_risk(m, run, rd.truth, value, shortfall, cost, costs, platforms, pl, sd, tr=tr)
+    risk = compute_risk(m, run, rd.truth, value, shortfall, cost, costs, platforms, pl, sd, tr=tr, spend=spend)
     return {
         "version": VERSION,
         "header": header(rd, m, n_veh, cost),
@@ -273,7 +275,7 @@ def compute_dir(rd: RunDir, costs_path: Path | None = None) -> dict[str, Any]:
         "risk": risk,
         "oversight": over,
         "triage": compute_triage(m, run, rd.officer_log, rd.model_calls),
-        "spend": compute_spend(run, rd.model_calls, 0.0 if m.short else m.rate_s),
+        "spend": spend,
         "queue": queue,
         "harm": harm,
         "nav": compute_nav(m, rd.truth),

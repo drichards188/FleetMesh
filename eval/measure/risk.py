@@ -22,7 +22,9 @@ even when nothing struck:
   marked in sim/costs.toml.
 - **The bottom line**: value earned less penalties, the operating cost, every priced loss and the
   expected harm, with the value a compressed hazard's parcels lost scaled to the real rate, per
-  hour of orders, under the judgements halved, as set and doubled.
+  hour of orders, under the judgements halved, as set and doubled. From measure-18 the models'
+  spend (the operator arm's and the watch officer's, the CLI's own estimate) is a line of it, with
+  the bottom line without it beside.
 """
 
 from __future__ import annotations
@@ -738,12 +740,45 @@ def compression_adjustment(shortfall: dict[str, Any], regime: dict[str, Any] | N
     return {"usd": round(back, 2), "rows": rows}
 
 
+MODEL_SPEND_NOTE = ("the CLI's own dollar estimate of each model's calls (run.json `model_spend` for the operator arm, "
+                    "`officer_spend` for the watch officer), which a subscription is not billed by: a list price, not an "
+                    "invoice")
+
+
+def model_spend_line(spend: dict[str, Any] | None) -> dict[str, Any]:
+    """measure-18: what the models cost the run, the operator arm's and the watch officer's
+    (`spend.by_actor`, METRICS.md 3.8), as the bottom line charges it: the sum of the dollars each
+    actor's spend records. An actor that called a model and recorded no dollars is listed in
+    `unpriced_actors` and charged nothing (the figure is then a floor), never guessed."""
+    by = (spend or {}).get("by_actor") or {}
+    usd: dict[str, float] = {}
+    unpriced: list[str] = []
+    usd_is: set[str] = set()
+    for actor, d in by.items():
+        if not isinstance(d, dict):
+            continue
+        x = _num(d.get("usd"))
+        if x is None:
+            if any((_num(d.get(k)) or 0) > 0 for k in ("calls", "model_calls", "turns", "tokens")):
+                unpriced.append(str(actor))
+            continue
+        usd[str(actor)] = x
+        if d.get("usd_is"):
+            usd_is.add(str(d["usd_is"]))
+    return {"usd": round(float(sum(usd.values())), 4), "by_actor_usd": {k: round(v, 4) for k, v in usd.items()},
+            "usd_is": sorted(usd_is), "unpriced_actors": unpriced,
+            "note": MODEL_SPEND_NOTE + ("; an actor that called a model with no dollars recorded is charged nothing, "
+                                        "so the line is a floor" if unpriced else "")}
+
+
 def compute_risk(m: Model, run: dict[str, Any], truth: list[dict[str, Any]], value: dict[str, Any],
                  shortfall: dict[str, Any], cost: dict[str, Any], costs: dict[str, Any] | None,
                  platforms: dict[str, dict[str, Any]], places: dict[str, list[dict[str, Any]]],
-                 sd: Path | None, tr: dict[str, Any] | None = None) -> dict[str, Any]:
+                 sd: Path | None, tr: dict[str, Any] | None = None,
+                 spend: dict[str, Any] | None = None) -> dict[str, Any]:
     """The `risk` section: exposure, realised losses at the real rate, harm to people, the pause,
-    incursions, and the bottom line with its sensitivity (METRICS.md section 8.6)."""
+    incursions, and the bottom line with its sensitivity (METRICS.md section 8.6). `spend` is the
+    run's model spend by actor (triage.compute_spend): from measure-18 a line of the bottom line."""
     if costs is None or not cost.get("available"):
         return {"available": False, "reason": "no cost list"}
     regime = run.get("disruptions") if isinstance(run.get("disruptions"), dict) else None
@@ -776,20 +811,31 @@ def compute_risk(m: Model, run: dict[str, Any], truth: list[dict[str, Any]], val
         "near_misses": -float(near.get("usd") or 0.0),
         "compression_adjustment": adj["usd"],
     }
+    # measure-18: the models' spend (the operator arm's model and the watch officer's), the CLI's own
+    # estimate, charged as a line: measure-17 reported it and charged nothing
+    ms = model_spend_line(spend)
+    lines["model_spend"] = -ms["usd"]
     judged = ("third_party_harm", "pause", "regulatory", "near_misses")
     ok = all(v is not None for v in lines.values())
 
-    def total(scale_pen: float, scale_harm: float) -> float | None:
+    def total(scale_pen: float, scale_harm: float, skip: tuple[str, ...] = ()) -> float | None:
         if not ok:
             return None
         return round(sum(v * (scale_pen if k == "penalties" else scale_harm if k in judged else 1.0)
-                         for k, v in lines.items()), 2)
+                         for k, v in lines.items() if k not in skip), 2)
     from .knobs import PENALTY_SCALES
     oh = m.order_hours
-    sens = {k: {"scale": f, "usd": total(f, f), "usd_per_order_hour": (None if total(f, f) is None or not oh
-                                                                       else round(total(f, f) / oh, 2))}
+
+    def per_oh(x: float | None) -> float | None:
+        return None if x is None or not oh else round(x / oh, 2)
+    sens = {k: {"scale": f, "usd": total(f, f), "usd_per_order_hour": per_oh(total(f, f))}
             for k, f in PENALTY_SCALES.items()}
     bottom = total(1.0, 1.0)
+    # the bottom line as measure-17 defined it, without the models' spend, so older comparisons read
+    old = ("model_spend",)
+    without_spend = {"usd": total(1.0, 1.0, old), "usd_per_order_hour": per_oh(total(1.0, 1.0, old)),
+                     "sensitivity": {k: total(f, f, old) for k, f in PENALTY_SCALES.items()},
+                     "note": "measure-17's bottom line: every line but the models' spend"}
     pause_long = pause_per_event(costs, sched_ph, "days_high")
     pause_rng = {lv: _r(real["pause_usd_range"][lv] + float((exp.get("expected_pause_usd_range") or {}).get(lv) or 0.0))
                  for lv in PAUSE_LEVELS}
@@ -801,6 +847,7 @@ def compute_risk(m: Model, run: dict[str, Any], truth: list[dict[str, Any]], val
         "visibility": vis,
         "near_misses": near,
         "compression_adjustment": adj,
+        "model_spend": ms,
         "third_party": {"usd": -lines["third_party_harm"], "realised_usd": real["third_party_usd"],
                         "expected_usd": exp.get("expected_third_party_usd"),
                         "per_fall_usd": {c: _r(harm_per_strike(costs, "fall", c)) for c in PLACE_CLASSES},
@@ -828,18 +875,20 @@ def compute_risk(m: Model, run: dict[str, Any], truth: list[dict[str, Any]], val
         "bottom_line": {
             "lines_usd": {k: _r(v) for k, v in lines.items()},
             "usd": bottom,
-            "usd_per_order_hour": None if bottom is None or not oh else round(bottom / oh, 2),
+            "usd_per_order_hour": per_oh(bottom),
             "order_hours": None if oh is None else round(oh, 4),
             "sensitivity": sens,
             "sensitivity_note": ("low and high scale the commitments' penalties and the judged harm lines (harm to "
                                  "people, the pause, the regulatory, the margins flown thin) by 0.5 and 2 together; a "
                                  "single bottom line is never a ranking without this range and the interval over seeds"),
+            "without_model_spend": without_spend,
             "how": ("value earned less the penalties, the operating cost counted here (the rostered operator, the "
                     "vehicles, energy, hub handling), the vehicles down that exposure does not price (at the real "
                     "rate), every other priced loss, the airframe risk by exposure (at the real rate), the expected "
                     "harm to people, the expected pause, the expected regulatory penalty and the loss the margins "
-                    "flown thin risked (contacts, separation below its minimum, a reserve breached); plus the value and "
-                    "penalties a compressed hazard's parcels lost, scaled to the real rate. A contribution, not an "
-                    "operator's margin: no overheads"),
+                    "flown thin risked (contacts, separation below its minimum, a reserve breached), and (measure-18) "
+                    "the models' spend, the operator arm's and the watch officer's, at the CLI's own estimate; plus the "
+                    "value and penalties a compressed hazard's parcels lost, scaled to the real rate. A contribution, "
+                    "not an operator's margin: no overheads"),
         },
     }

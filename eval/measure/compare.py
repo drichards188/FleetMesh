@@ -256,6 +256,14 @@ HEADLINE: list[tuple[str, str, Callable[[dict[str, Any]], Any], bool | None]] = 
     *[(f"bottom_line_{k}_usd", f"bottom line, penalties and judged harm x {f:g}, $ in the run",
        (lambda k: lambda m: _g(m, "risk", "bottom_line", "sensitivity", k, "usd"))(k), True)
       for k, f in PENALTY_SCALES.items() if k != "central"],
+    # measure-18: the models' spend (the operator arm's and the watch officer's, the CLI's own
+    # estimate) is a line of the bottom line; the bottom line without it (measure-17's) beside
+    ("model_spend_usd", "models' spend, the operator arm's and the watch officer's (the CLI's own estimate), $ in the run",
+     lambda m: _g(m, "risk", "model_spend", "usd"), False),
+    ("bottom_line_without_model_spend_usd", "bottom line without the models' spend (measure-17's), $ in the run",
+     lambda m: _g(m, "risk", "bottom_line", "without_model_spend", "usd"), True),
+    ("bottom_line_without_model_spend_per_order_hour_usd", "bottom line without the models' spend, $ an hour of orders",
+     lambda m: _g(m, "risk", "bottom_line", "without_model_spend", "usd_per_order_hour"), True),
 ]
 
 

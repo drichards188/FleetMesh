@@ -196,6 +196,11 @@ FIELDS: list[tuple[str, str, Callable[[dict[str, Any]], Any], int, str]] = [
      lambda m: _g(m, "risk", "bottom_line", "sensitivity", "low", "usd"), 0, "usd"),
     ("bottom_line_high_usd", "bottom line, penalties and judged harm doubled",
      lambda m: _g(m, "risk", "bottom_line", "sensitivity", "high", "usd"), 0, "usd"),
+    # measure-18: the models' spend, a line of the bottom line, and the bottom line without it
+    ("model_spend_usd", "models' spend, the operator arm's and the officer's (the CLI's own estimate)",
+     lambda m: _g(m, "risk", "model_spend", "usd"), 2, "usd"),
+    ("bottom_line_without_model_usd", "bottom line without the models' spend (measure-17's)",
+     lambda m: _g(m, "risk", "bottom_line", "without_model_spend", "usd"), 0, "usd"),
     ("third_party_usd", "harm to people, expected", lambda m: _g(m, "risk", "third_party", "usd"), 0, "usd"),
     ("pause_usd", "pause after a tier 1 event, expected", lambda m: _g(m, "risk", "pause", "usd"), 0, "usd"),
     ("risk_airframe_usd", "airframe risk by exposure (expected, real rate)",
@@ -997,9 +1002,11 @@ MONEY: tuple[tuple[str, str], ...] = (
     ("vehicles_down_real_usd", "vehicles down at the real rate, $"), ("risk_airframe_usd", "airframe risk by exposure, $"),
     ("other_losses_usd", "couriers, vans, aground, packs, goods, attempts, $"),
     ("third_party_usd", "harm to people, expected, $"), ("pause_usd", "pause, expected, $"),
+    ("model_spend_usd", "models' spend (the CLI's estimate), $"),
     ("bottom_line_low_usd", "bottom line, judged lines halved, $"), ("bottom_line_usd", "bottom line, $"),
     ("bottom_line_high_usd", "bottom line, judged lines doubled, $"),
-    ("bottom_line_per_hour_usd", "bottom line an hour, $"))
+    ("bottom_line_per_hour_usd", "bottom line an hour, $"),
+    ("bottom_line_without_model_usd", "bottom line without the models' spend, $"))
 PENALTY_KINDS = ("penalties_missed_share", "penalties_late_share")
 
 
@@ -1034,7 +1041,9 @@ def _money_html(gs: list[dict[str, Any]], many_ops: bool, many_variants: bool, s
             "model) and a pause of operations after a fall among people. The bottom line is net value less the "
             "operating cost, every priced loss and that expected harm, with the penalties and the judged harm lines "
             "halved and doubled: read it as that range, never as one figure (sim/costs.toml and sim/prices.toml mark "
-            "every judgement). An emergency medical parcel late or not delivered is service harm and also charged its "
+            "every judgement). From measure-18 it also charges the models' spend, the operator arm's model and the "
+            "watch officer's, at the CLI's own dollar estimate (a list price, which a subscription is not billed by); "
+            "the bottom line without it, as measure-17 defined it, is the last column. An emergency medical parcel late or not delivered is service harm and also charged its "
             "penalty: the same event in two columns, said here so it is not added twice. \"Lost to decisions\" is the "
             "shortfall's one decision-cost figure (a person, a decision not to send, a ground stop, a stand-down); "
             f"what a rejection or a stop avoided is priced only through the risk it did not take.{note} Means over "
@@ -1145,7 +1154,8 @@ def _cost(groups: list[dict[str, Any]], many_ops: bool, many_variants: bool, sca
     if not rows:
         return ""
     return ("<h2>What the officer cost</h2><p>The officer's model spend is the CLI's own estimate of a run's model "
-            "cost (a subscription is not billed by it), never added to the operating cost. The operator's cost is the "
+            "cost (a subscription is not billed by it). It is never added to the operating cost; from measure-18 it is "
+            "a line of the bottom line (\"Value, penalties and harm\" above). The operator's cost is the "
             "loaded wage for an hour from the notional cost list (sim/costs.toml). The scripted officer calls no model. "
             "In a run with less than an hour of orders the officer's figures are the run's totals and no share is "
             "given.</p>"

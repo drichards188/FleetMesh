@@ -1,6 +1,6 @@
 # eval.measure: what each number means
 
-Version `measure-17`. This file defines every number `eval.measure` computes; the code and this file
+Version `measure-18`. This file defines every number `eval.measure` computes; the code and this file
 change together, and a change of definition raises the version in `eval/measure/__init__.py`.
 The design the measures come from is docs/design/evaluation.md (value, harm, the report),
 docs/design/attention-cost.md (oversight) and docs/design/watch-officer.md (the officer). Nothing
@@ -17,6 +17,19 @@ slow recovery after a disruption; recovery is toward the plan, never above it), 
 cards and a smaller worst five minutes, so the decisions made are considered). Section 2.9 splits
 what the schedule lost by cause; sections 4, 3.10 and 3.9 count the harm, the important calls and
 the load.
+
+`measure-18` (2026-12-08) is for saying, in a form an operator or a regulator can check, what the
+watch officer does to economics and risk over a person alone as the fleet grows. An inspection
+found the measures could not say it: the officer's own cost was never charged, risk was given only
+in dollars, the person's load (which the officer cuts by 40 to 95 percent) priced at about nothing
+because every run had one person, and a decision not to send had no harm avoided beside its cost.
+Each change is a definition:
+
+- **The models' spend is a line of the bottom line** (section 8.6, `risk.model_spend`,
+  `bottom_line.lines_usd.model_spend`): the operator arm's model and the watch officer's, at the
+  CLI's own dollar estimate (a list price, which a subscription is not billed by). measure-17
+  reported it (section 3.8) and charged nothing. The bottom line without it, measure-17's, is kept
+  beside it (`bottom_line.without_model_spend`) so older comparisons can be read.
 
 `measure-17` (2026-12-11) prices what lateness costs the operator beyond the contract's own terms,
 and takes its risk and cost figures from sources where one was found (sim/costs.toml 2026-12-11):
@@ -986,8 +999,8 @@ runner wrote it, and is the authoritative figure (it counts calls that answered 
 decisions.jsonl line carries): calls, failed calls, retries, tokens by kind and in all, the CLI's
 dollar estimate (`usd`, with `usd_is` saying what it is: a subscription is not billed by it),
 `wall_s`, `charge_s` (simulated seconds charged to the clock), and `usd_per_run_hour`. Null for an
-arm with no model. A model's spend is never added to operating cost (section 8). Section 3.8 sets
-the officer's spend beside it.
+arm with no model. A model's spend is never added to operating cost (section 8); from measure-18 it
+is a line of the bottom line (section 8.6). Section 3.8 sets the officer's spend beside it.
 
 ### 3.6 Pass marks (evaluation.md section 8.1, FleetMesh's own first draft)
 
@@ -1084,7 +1097,8 @@ the known dollars. `model_calls_by_actor` counts model_calls.jsonl's lines by ac
 dollars, tokens, charged seconds; a line with no `actor`, from a runner before the officer, is the
 operator's) as a check on run.json. The dollars are the CLI's own estimate,
 which a subscription is not billed by, and neither actor's spend is ever added to operating cost
-(section 8).
+(section 8). From measure-18 both are charged in the bottom line, on a line of their own (section
+8.6, `risk.model_spend`).
 
 ### 3.9 The person's load beside throughput and risk (`flood`)
 
@@ -1707,6 +1721,9 @@ the seed; places and carriers come from the scenario's fleet and dispatch files.
   minutes whatever the person did); a bottom line read without this split ranks arms by the weather.
   It is a floor, not a model of what was avoidable: an arm that flew less bore less, and the floor
   is set by the arm that bore least. None where the seed has one run.
+- **measure-18's rows**: the models' spend (`model_spend_usd`, the CLI's own estimate) and the
+  bottom line without it (`bottom_line_without_model_spend_usd`, in the run and an hour of orders),
+  each with its paired difference like every headline row.
 - **What the officer did** (measure-15, `officer_did`, compare.py `officer_line`): one line per
   (scenario, group, size) where the watch officer was on the run, the mean per run of the items it
   handled (settled), turned down and escalated, the advice it gave and the items released untriaged,
@@ -1829,6 +1846,11 @@ while the counts show what struck. The recall column is the decision alerts' (se
 classes, never pooled), with safety orders, stops and overrides and harm calls as their own
 fields, and a miss's reason is its class. A run whose truth ends before its stated end is left out
 and listed, as one that did not finish.
+
+**measure-18 changes to the page.** The money table adds the models' spend (the operator arm's and
+the watch officer's, the CLI's own estimate) before the bottom line, which now charges it, and the
+bottom line without it (measure-17's) as its last column; the officer's cost table says the spend
+is in the bottom line.
 
 **measure-10 changes to the page**, each answering a review:
 
@@ -2013,7 +2035,8 @@ Reading them:
   keeps delivering. The sweep sets deliveries per vehicle-hour and the vehicles' cost per delivery
   beside it, so a reader sees where the fleet, not the person, sets cost per delivery.
 - Not counted: insurance, the hub's rent and chargers, software and its people, supervisors above
-  the operator, a model's spend (section 3.5), harms.
+  the operator, a model's spend (section 3.5; from measure-18 a line of the bottom line, section
+  8.6, never of the operating cost), harms.
 
 ### 8.5 Vehicles lost, and the knock-on (`cost.losses`)
 
@@ -2371,6 +2394,7 @@ that was done, for the pack batch.
                   - harm to people (realised at the real rate and expected)
                   - the pause - the regulatory penalty
                   - the margins flown thin (measure-15)
+                  - the models' spend (measure-18)
                   + the compression adjustment
 
 `lines_usd` gives each line, `usd` the sum, `usd_per_order_hour` over hours of orders, and
@@ -2379,6 +2403,18 @@ regulatory, and from measure-15 the margins flown thin) halved (`low`) and doubl
 contribution, not an operator's margin (no
 crews, insurance, leases). **No arm is ranked on it alone**: compare and the page give it with that
 range and the interval over seeds, and the counts of harm beside it.
+
+**The models' spend (`risk.model_spend`, measure-18).** The operator arm's model (run.json
+`model_spend`) and the watch officer's (`officer_spend`), section 3.8's `spend.by_actor`, summed:
+`usd`, `by_actor_usd`, `usd_is` (what each says its dollars are) and `note`. The dollars are the
+CLI's own estimate of each call at list price, which a subscription is not billed by; no invoice
+is read. An actor that called a model and recorded no dollars is listed in `unpriced_actors` and
+charged nothing, so the line is then a floor (never a guess). A scripted officer or a script
+operator calls no model and costs nothing here. It is not a judged line: the sensitivity keeps it
+whole. measure-17 reported the spend and charged none of it, so an officer's cost was invisible
+beside the throughput and risk it changed. `bottom_line.without_model_spend` keeps measure-17's
+bottom line (`usd`, `usd_per_order_hour`, and its `sensitivity` by level) for reading older
+comparisons.
 
 **What the world does not log yet, so is not priced:** a population layer (how many people are
 below each vehicle on land: `people_class` says only water or land), a collision (from measure-15

@@ -397,7 +397,7 @@ def _text_spend(sp: dict[str, Any]) -> list[str]:
     by = sp.get("by_actor") or {}
     if not any(isinstance(x, dict) for x in by.values()):
         return []
-    L = ["", "MODEL SPEND BY ACTOR (run.json model_spend and officer_spend, authoritative; never added to operating cost)"]
+    L = ["", "MODEL SPEND BY ACTOR (run.json model_spend and officer_spend, authoritative; never added to operating cost; a line of the bottom line from measure-18)"]
     L += table(SPEND_HEAD, spend_rows(by), "    ")
     L.append(f"  all actors {_usd(sp.get('usd_all_actors'))}, {_usd(sp.get('usd_all_actors_per_run_hour'))} an hour of orders; {sp.get('note')}")
     mc = sp.get("model_calls_by_actor")
@@ -442,7 +442,12 @@ def _text_risk(r: dict[str, Any]) -> list[str]:
     L += table(["line", "$"], [[k.replace("_", " "), _usd(v)] for k, v in (b.get("lines_usd") or {}).items()]
                + [["bottom line", _usd(b.get("usd"))], ["an hour of orders", _usd(b.get("usd_per_order_hour"))]]
                + [[f"bottom line, judged lines x {x.get('scale')}", _usd(x.get("usd"))]
-                  for k, x in (b.get("sensitivity") or {}).items() if k != "central"], "    ")
+                  for k, x in (b.get("sensitivity") or {}).items() if k != "central"]
+               + [["bottom line without the models' spend (measure-17's)",
+                   _usd((b.get("without_model_spend") or {}).get("usd"))]], "    ")
+    ms = r.get("model_spend") or {}
+    if ms.get("by_actor_usd") or ms.get("unpriced_actors"):
+        L.append(f"  models' spend by actor: {ms.get('by_actor_usd')} ({ms.get('note')})")
     for h in (r.get("exposure") or {}).get("hazards") or []:
         if h.get("computable"):
             L.append(f"  {h['id']} ({h['type']}, compress {h['compress']:g}): {h['exposed_airborne_h']} airborne h, "
@@ -616,7 +621,7 @@ def text_compare(c: dict[str, Any]) -> str:
     for s_, gs in (c.get("spend") or {}).items():
         L.append("")
         L.append(f"MODEL SPEND BY ACTOR, {s_} (run.json model_spend and officer_spend, mean per run; the CLI's own dollar "
-                 "estimate; never added to operating cost)")
+                 "estimate; never added to operating cost; a line of the bottom line from measure-18)")
         hd, rows = spend_compare_table(gs)
         L += table(hd, rows)
     if c.get("cost_lists"):
@@ -931,7 +936,7 @@ def html_compare(c: dict[str, Any]) -> str:
     for s_, gs in (c.get("spend") or {}).items():
         P.append(f"<h2>Model spend by actor: {_e(s_)}</h2><p class='muted'>run.json <code>model_spend</code> (the operator arm) "
                  "and <code>officer_spend</code> (the watch officer), the mean per run; dollars are the CLI's own estimate, "
-                 "which a subscription is not billed by; never added to operating cost.</p>")
+                 "which a subscription is not billed by; never added to operating cost, and from measure-18 a line of the bottom line.</p>")
         hd, rows = spend_compare_table(gs)
         P.append(_tbl(hd, [[_e(x) for x in r] for r in rows]))
     if c.get("cost_lists"):
@@ -1079,7 +1084,7 @@ def html_run(m: dict[str, Any]) -> str:
     if any(isinstance(x, dict) for x in by.values()):
         P.append("<h2>Model spend by actor</h2><p class='muted'>run.json <code>model_spend</code> and <code>officer_spend</code>, "
                  "authoritative; the CLI's own dollar estimate, which a subscription is not billed by; never added to operating "
-                 "cost.</p>")
+                 "cost, and from measure-18 a line of the bottom line.</p>")
         P.append(_tbl(SPEND_HEAD, [[_e(x) for x in r] for r in spend_rows(by)]))
 
     qu = m.get("queue") or {}
