@@ -1,0 +1,20 @@
+# wing-doordash: the other traffic of a weekday lunch hour over the Richmond
+# (crates/fleetmesh-traffic; the world is sim/traffic.toml). Times are scenario seconds.
+name = "wing-doordash"
+seed = 7
+at = "2026-06-15T19:00:00Z"
+duration_s = 3600
+
+qnh_hpa = 1014.0
+
+# the world's rates as they are
+[rates]
+
+# A medical helicopter crosses the Richmond low for the hospital on Geary, 20 minutes in.
+[[issue]]
+kind = "flight"
+name = "medical helicopter crossing the Richmond low"
+at_s = 1200
+stream = "medevac"
+class = "helicopter"
+route = [[37.7760, -122.5050, 400, 70], [37.7830, -122.4560, 300, 70], [37.7960, -122.4300, 900, 100]]

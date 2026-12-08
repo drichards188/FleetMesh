@@ -108,9 +108,9 @@ def test_the_catalog_is_the_delivery_platforms_and_the_other_modes():
     cat = tomllib.loads((REPO / "sim" / "platforms.toml").read_text()) if (REPO / "sim" / "platforms.toml").exists() else None
     if cat is None:
         pytest.skip("sim/platforms.toml is not in this tree")
-    assert sorted(cat) == ["airliner", "autonomous_truck", "bus", "container_ship", "delivery_boat",
+    assert sorted(cat) == ["airliner", "autonomous_truck", "bus", "container_ship", "dasher", "delivery_boat",
                            "delivery_car", "delivery_drone", "delivery_plane", "drayage_truck", "ferry",
-                           "freighter", "robotaxi", "semi", "water_taxi"]
+                           "freighter", "robotaxi", "semi", "water_taxi", "wing_drone", "wing_drone_large"]
 
 
 def test_a_report_of_no_runs_builds(tmp_path):

@@ -534,6 +534,31 @@ maintenance_usd_per_active_h = 4.00
 # and time aloft, not speed, drove its energy use).
 energy_kwh_per_active_h = 1.0
 
+[platform.wing_drone]
+# The operator publishes no unit cost, life or upkeep (its plant's capacity, "tens of thousands of
+# aircraft each year", is all it gives): the delivery drone's figures above, as judgements. Energy
+# as the delivery drone's too: a winged aircraft cruising at 26 m/s on four of its sixteen
+# propellers uses less a km, so this is likely high.
+capital_usd = 15000
+service_life_h = 12000
+maintenance_usd_per_active_h = 4.00
+energy_kwh_per_active_h = 1.0
+
+[platform.wing_drone_large]
+# as the smaller aircraft, scaled by its all-up weight (11.3 kg against 6.8 kg): a judgement
+capital_usd = 25000
+service_life_h = 12000
+maintenance_usd_per_active_h = 6.50
+energy_kwh_per_active_h = 1.7
+
+[platform.dasher]
+# A courier's own car: nothing of it is the operator's. What a courier costs is the fee for each
+# delivery ([courier] above), charged when the order is handed over.
+capital_usd = 0
+service_life_h = 20000
+maintenance_usd_per_active_h = 0.0
+energy_kwh_per_km = 0.0
+
 [platform.delivery_plane]
 # capital, life, maintenance: judgements for a small electric fixed wing carrying 5 kg.
 capital_usd = 30000

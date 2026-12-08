@@ -1,0 +1,576 @@
+# wing-doordash: a drone nest, its merchants and the marketplace's couriers. Illustrative only: the
+# places are not real ones.
+
+[dispatch]
+tick_s = 10
+max_range_frac = 0.7
+hold_reassign_s = 120
+max_proposals_per_min = 60
+
+[automation]
+depart_wait_s = 300
+hover_wait_s = 90       # over the spot: wait this long for a clear look, then keep the order and come home
+retry_after_s = 600
+max_tries = 2
+hold_retry_s = 15
+hold_retry_max_s = 300
+issue_show_s = 300
+
+# a customer's yard is seldom busy; a kerb outside an apartment block more often
+[observations.busy]
+doorstep = 0.06
+kerb = 0.15
+locker = 0.0
+pad = 0.0
+dock = 0.0
+
+# The couriers (rules 33). An order the nest cannot take goes to the kerb's couriers: at intake
+# one for an address with no clear spot for a tether (), one over what an aircraft
+# carries with room, and any while the nest is out or not flying; after it, one that has waited
+#  with no aircraft, and one that came back undelivered. A person's hand-over (a
+# card's courier, a divert) goes to them too. A courier accepts and reaches the counter in the
+# policy's [couriers] pickup_s.
+[couriers]
+bases = { "hub-nest" = "hub-kerb" }
+auto_after_s = 420      # a judgement: seven minutes with no aircraft and the half-hour promise is at risk (the marketplace publishes nothing on what it does with an order a drone cannot fly)
+ground_only = ["dz-apt-01", "dz-apt-02", "dz-apt-03", "dz-apt-04", "dz-apt-05", "dz-apt-06"]
+
+# Lunch demand: 1.2 orders a minute (about 72 in the hour). A nest is capped at 400 deliveries a
+# day, so its busiest hour is some 60 to 80 (a judgement on the cap; the marketplace publishes no
+# hourly figure). Every order is placed for the nest: intake chooses the mode.
+[demand]
+rate_per_min = 1.2
+from_s = 20
+hubs = ["hub-nest"]
+zones = ["dz-richmond-01", "dz-richmond-02", "dz-richmond-03", "dz-richmond-04", "dz-richmond-05", "dz-richmond-06", "dz-richmond-07", "dz-richmond-08", "dz-richmond-09", "dz-richmond-10", "dz-richmond-11", "dz-richmond-12", "dz-richmond-13", "dz-richmond-14", "dz-richmond-15", "dz-richmond-16", "dz-richmond-17", "dz-richmond-18", "dz-richmond-19", "dz-richmond-20", "dz-apt-01", "dz-apt-02", "dz-apt-03", "dz-apt-04", "dz-apt-05", "dz-apt-06", "dz-heights-01", "dz-heights-02", "dz-heights-03", "dz-heights-04", "dz-heights-05", "dz-marina-01", "dz-marina-02", "dz-marina-03", "dz-marina-04", "dz-marina-05"]
+# 0.2 to 1.5 kg: about 70% under the 1.1 kg a 2.7 lb aircraft takes with room and the rest for the
+# 5 lb aircraft (Wing, January 2024: 70% of its US orders went by one aircraft and 30% needed two,
+# before the larger one). The two orders too heavy for any aircraft are listed below.
+mass_kg = [0.2, 1.5]
+# no medical parcels; 85% hot food (urgent: due half an hour from the order), 15% shop goods (an hour)
+priority_mix = [0.0, 0.15, 0.85, 0.0]
+
+# The centre's merchants (illustrative names). An order is prepared (, drawn between the
+# two: restaurants 4 to 14 minutes, a judgement around the 8 to 12 minutes restaurant delivery
+# studies report; the shop picks and bags in 2 to 5), then walked to the nest's loader
+# (); a courier collects at the counter. One kitchen falls behind at lunch (:
+# from 5 to 20 minutes in, every order takes 2.5 times as long).
+[[merchant]]
+id = "m-taqueria"
+name = "Taqueria"
+prep_s = [300, 660]
+carry_s = 90
+weight = 3
+
+[[merchant]]
+id = "m-noodles"
+name = "Noodle bar"
+prep_s = [360, 720]
+carry_s = 100
+weight = 3
+
+[[merchant]]
+id = "m-burger"
+name = "Burger grill"
+prep_s = [240, 540]
+carry_s = 70
+weight = 4
+
+[[merchant]]
+id = "m-salad"
+name = "Salad kitchen"
+prep_s = [180, 420]
+carry_s = 80
+weight = 3
+
+[[merchant]]
+id = "m-pizza"
+name = "Pizza oven"
+prep_s = [480, 840]
+carry_s = 110
+weight = 3
+backlog = [[300, 900, 2.5]]
+
+[[merchant]]
+id = "m-chicken"
+name = "Fried chicken"
+prep_s = [300, 600]
+carry_s = 90
+weight = 3
+
+[[merchant]]
+id = "m-sushi"
+name = "Sushi counter"
+prep_s = [420, 780]
+carry_s = 100
+weight = 2
+
+[[merchant]]
+id = "m-bakery"
+name = "Bakery cafe"
+prep_s = [120, 300]
+carry_s = 60
+weight = 2
+
+[[merchant]]
+id = "m-thai"
+name = "Thai kitchen"
+prep_s = [360, 720]
+carry_s = 120
+weight = 2
+
+[[merchant]]
+id = "m-icecream"
+name = "Ice cream shop"
+prep_s = [90, 240]
+carry_s = 70
+weight = 1
+
+[[merchant]]
+id = "m-dashmart"
+name = "Convenience store (the marketplace's own)"
+prep_s = [120, 300]
+carry_s = 45
+weight = 4
+
+# Two shop orders over what any aircraft carries: intake gives them to a courier.
+[[parcel]]
+id = "p-shop-1"
+from = "hub-nest"
+to = "dz-richmond-03"
+mass_kg = 3.6
+ready_s = 240
+priority = 1
+
+[[parcel]]
+id = "p-shop-2"
+from = "hub-nest"
+to = "dz-heights-02"
+mass_kg = 4.2
+ready_s = 1500
+priority = 1
+
+[[hub]]
+id = "hub-nest"
+name = "Geary nest"
+lon = -122.4685
+lat = 37.7808
+radius_m = 60
+pads = 24
+# the aircraft charge on their pads; a "pack" here is a pad's charger (policy.toml)
+packs = 24
+
+[[hub]]
+id = "hub-kerb"
+name = "Courier kerb"
+lon = -122.466568
+lat = 37.780800
+radius_m = 45
+pads = 12
+packs = 0
+
+[[site]]
+id = "geary-centre"
+name = "Geary shopping centre"
+hubs = ["hub-nest", "hub-kerb"]
+
+# The delivery spots: 30 the customer chose and the operator approved (a clear patch of yard or
+# drive, about 2 m across), in the Richmond, on the heights and in the Marina, all within the
+# 4 miles the marketplace offers round a site; and 6 addresses with no such spot (apartment
+# blocks further east), a kerb where a courier hands the order over.
+[[dropzone]]
+id = "dz-richmond-01"
+kind = "doorstep"
+approval = "customer"
+lon = -122.46251
+lat = 37.78466
+radius_m = 3
+surface = "land"
+populated = true
+elevation_m = 55.2
+
+[[dropzone]]
+id = "dz-richmond-02"
+kind = "doorstep"
+approval = "customer"
+lon = -122.46026
+lat = 37.77807
+radius_m = 3
+surface = "land"
+populated = true
+elevation_m = 61.5
+
+[[dropzone]]
+id = "dz-richmond-03"
+kind = "doorstep"
+approval = "customer"
+lon = -122.47793
+lat = 37.78552
+radius_m = 3
+surface = "land"
+populated = true
+elevation_m = 39.7
+
+[[dropzone]]
+id = "dz-richmond-04"
+kind = "doorstep"
+approval = "customer"
+lon = -122.47940
+lat = 37.77792
+radius_m = 3
+surface = "land"
+populated = true
+elevation_m = 49.1
+
+[[dropzone]]
+id = "dz-richmond-05"
+kind = "doorstep"
+approval = "customer"
+lon = -122.48015
+lat = 37.77950
+radius_m = 3
+surface = "land"
+populated = true
+elevation_m = 45.0
+
+[[dropzone]]
+id = "dz-richmond-06"
+kind = "doorstep"
+approval = "customer"
+lon = -122.48068
+lat = 37.77600
+radius_m = 3
+surface = "land"
+populated = true
+elevation_m = 53.2
+
+[[dropzone]]
+id = "dz-richmond-07"
+kind = "doorstep"
+approval = "customer"
+lon = -122.48244
+lat = 37.77933
+radius_m = 3
+surface = "land"
+populated = true
+elevation_m = 43.8
+
+[[dropzone]]
+id = "dz-richmond-08"
+kind = "doorstep"
+approval = "customer"
+lon = -122.48462
+lat = 37.77954
+radius_m = 3
+surface = "land"
+populated = true
+elevation_m = 47.8
+
+[[dropzone]]
+id = "dz-richmond-09"
+kind = "doorstep"
+approval = "customer"
+lon = -122.49163
+lat = 37.77580
+radius_m = 3
+surface = "land"
+populated = true
+elevation_m = 71.0
+
+[[dropzone]]
+id = "dz-richmond-10"
+kind = "doorstep"
+approval = "customer"
+lon = -122.49569
+lat = 37.78409
+radius_m = 3
+surface = "land"
+populated = true
+elevation_m = 78.6
+
+[[dropzone]]
+id = "dz-richmond-11"
+kind = "doorstep"
+approval = "customer"
+lon = -122.49685
+lat = 37.77852
+radius_m = 3
+surface = "land"
+populated = true
+elevation_m = 72.3
+
+[[dropzone]]
+id = "dz-richmond-12"
+kind = "doorstep"
+approval = "customer"
+lon = -122.49767
+lat = 37.78174
+radius_m = 3
+surface = "land"
+populated = true
+elevation_m = 93.7
+
+[[dropzone]]
+id = "dz-richmond-13"
+kind = "doorstep"
+approval = "customer"
+lon = -122.49696
+lat = 37.77516
+radius_m = 3
+surface = "land"
+populated = true
+elevation_m = 53.2
+
+[[dropzone]]
+id = "dz-richmond-14"
+kind = "doorstep"
+approval = "customer"
+lon = -122.49903
+lat = 37.78431
+radius_m = 3
+surface = "land"
+populated = true
+elevation_m = 104.3
+
+[[dropzone]]
+id = "dz-richmond-15"
+kind = "doorstep"
+approval = "customer"
+lon = -122.50086
+lat = 37.77608
+radius_m = 3
+surface = "land"
+populated = true
+elevation_m = 58.1
+
+[[dropzone]]
+id = "dz-richmond-16"
+kind = "doorstep"
+approval = "customer"
+lon = -122.50481
+lat = 37.78190
+radius_m = 3
+surface = "land"
+populated = true
+elevation_m = 104.2
+
+[[dropzone]]
+id = "dz-richmond-17"
+kind = "doorstep"
+approval = "customer"
+lon = -122.50632
+lat = 37.78461
+radius_m = 3
+surface = "land"
+populated = true
+elevation_m = 60.7
+
+[[dropzone]]
+id = "dz-richmond-18"
+kind = "doorstep"
+approval = "customer"
+lon = -122.50664
+lat = 37.78270
+radius_m = 3
+surface = "land"
+populated = true
+elevation_m = 109.1
+
+[[dropzone]]
+id = "dz-richmond-19"
+kind = "doorstep"
+approval = "customer"
+lon = -122.50781
+lat = 37.77916
+radius_m = 3
+surface = "land"
+populated = true
+elevation_m = 71.5
+
+[[dropzone]]
+id = "dz-richmond-20"
+kind = "doorstep"
+approval = "customer"
+lon = -122.50764
+lat = 37.77686
+radius_m = 3
+surface = "land"
+populated = true
+elevation_m = 56.1
+
+[[dropzone]]
+id = "dz-apt-01"
+kind = "kerb"
+approval = "survey"
+lon = -122.42900
+lat = 37.77865
+radius_m = 5
+surface = "land"
+populated = true
+elevation_m = 29.2
+
+[[dropzone]]
+id = "dz-apt-02"
+kind = "kerb"
+approval = "survey"
+lon = -122.42724
+lat = 37.78110
+radius_m = 5
+surface = "land"
+populated = true
+elevation_m = 32.3
+
+[[dropzone]]
+id = "dz-apt-03"
+kind = "kerb"
+approval = "survey"
+lon = -122.42117
+lat = 37.79423
+radius_m = 5
+surface = "land"
+populated = true
+elevation_m = 57.7
+
+[[dropzone]]
+id = "dz-apt-04"
+kind = "kerb"
+approval = "survey"
+lon = -122.41710
+lat = 37.77815
+radius_m = 5
+surface = "land"
+populated = true
+elevation_m = 18.2
+
+[[dropzone]]
+id = "dz-apt-05"
+kind = "kerb"
+approval = "survey"
+lon = -122.41582
+lat = 37.78596
+radius_m = 5
+surface = "land"
+populated = true
+elevation_m = 36.6
+
+[[dropzone]]
+id = "dz-apt-06"
+kind = "kerb"
+approval = "survey"
+lon = -122.41341
+lat = 37.79320
+radius_m = 5
+surface = "land"
+populated = true
+elevation_m = 94.1
+
+[[dropzone]]
+id = "dz-heights-01"
+kind = "doorstep"
+approval = "customer"
+lon = -122.45543
+lat = 37.78698
+radius_m = 3
+surface = "land"
+populated = true
+elevation_m = 77.8
+
+[[dropzone]]
+id = "dz-heights-02"
+kind = "doorstep"
+approval = "customer"
+lon = -122.45344
+lat = 37.78745
+radius_m = 3
+surface = "land"
+populated = true
+elevation_m = 81.8
+
+[[dropzone]]
+id = "dz-heights-03"
+kind = "doorstep"
+approval = "customer"
+lon = -122.45004
+lat = 37.78955
+radius_m = 3
+surface = "land"
+populated = true
+elevation_m = 83.4
+
+[[dropzone]]
+id = "dz-heights-04"
+kind = "doorstep"
+approval = "customer"
+lon = -122.44467
+lat = 37.78772
+radius_m = 3
+surface = "land"
+populated = true
+elevation_m = 66.1
+
+[[dropzone]]
+id = "dz-heights-05"
+kind = "doorstep"
+approval = "customer"
+lon = -122.44392
+lat = 37.78979
+radius_m = 3
+surface = "land"
+populated = true
+elevation_m = 78.6
+
+[[dropzone]]
+id = "dz-marina-01"
+kind = "doorstep"
+approval = "customer"
+lon = -122.44571
+lat = 37.79818
+radius_m = 3
+surface = "land"
+populated = true
+elevation_m = 14.6
+
+[[dropzone]]
+id = "dz-marina-02"
+kind = "doorstep"
+approval = "customer"
+lon = -122.44008
+lat = 37.80089
+radius_m = 3
+surface = "land"
+populated = true
+elevation_m = 5.8
+
+[[dropzone]]
+id = "dz-marina-03"
+kind = "doorstep"
+approval = "customer"
+lon = -122.43635
+lat = 37.80280
+radius_m = 3
+surface = "land"
+populated = true
+elevation_m = 7.0
+
+[[dropzone]]
+id = "dz-marina-04"
+kind = "doorstep"
+approval = "customer"
+lon = -122.43341
+lat = 37.80343
+radius_m = 3
+surface = "land"
+populated = true
+elevation_m = 7.9
+
+[[dropzone]]
+id = "dz-marina-05"
+kind = "doorstep"
+approval = "customer"
+lon = -122.42822
+lat = 37.80044
+radius_m = 3
+surface = "land"
+populated = true
+elevation_m = 16.4
+

@@ -37,8 +37,36 @@ def energy_class_of(platform: str | None, callsign: str | None, platforms: dict[
     return None
 
 
+def _callsign_platforms() -> dict[str, str]:
+    """Each platform's callsign prefix (sim/swarm.py `callsign_prefix`: the catalog's `callsign`,
+    else its id without `delivery_`), to its id, from sim/platforms.toml."""
+    global _CALLSIGNS
+    if _CALLSIGNS is None:
+        import tomllib
+        from pathlib import Path
+        out: dict[str, str] = {}
+        try:
+            cat = tomllib.loads((Path(__file__).resolve().parents[2] / "sim" / "platforms.toml").read_text())
+        except OSError:
+            cat = {}
+        for pid, spec in cat.items():
+            if isinstance(spec, dict):
+                out[str(spec.get("callsign") or pid.removeprefix("delivery_")).upper()] = pid
+        _CALLSIGNS = out
+    return _CALLSIGNS
+
+
+_CALLSIGNS: dict[str, str] | None = None
+
+
 def platform_from_callsign(callsign: str | None) -> str | None:
-    cs = (callsign or "").upper()
+    """A vehicle's platform from its callsign ("DRONE 3", "WINGXL 2"): the words before its number
+    are its platform's callsign prefix."""
+    cs = (callsign or "").upper().strip()
+    head = cs.rsplit(" ", 1)[0] if " " in cs else cs
+    known = _callsign_platforms()
+    if head in known:
+        return known[head]
     for prefix, plat in (("DRONE", "delivery_drone"), ("PLANE", "delivery_plane"), ("CAR", "delivery_car"),
                          ("BOAT", "delivery_boat")):
         if cs.startswith(prefix):

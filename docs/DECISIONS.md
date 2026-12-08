@@ -1644,3 +1644,52 @@ no false evidence; every scripted build-up ended in a breach.
   another on the same day.
 - **Not yet:** false alerts other than a defect notice (needs the bridge), a gust that differs by
   place, the live menu, the model officer and the fitted person on generated days.
+
+## 2026-12-08: a marketplace's site as Wing and DoorDash publish theirs (rules 33)
+
+On 7 December 2026 Wing and DoorDash said they would take drone delivery to 50 communities in 10
+US metros in 2027. The owner asked whether the testbed models what they run, then for a scenario
+that mocks it as closely as the published record allows, with the courier (a person in a car), the
+merchants and the failover to a courier added, and the aircraft's performance as published.
+
+- **The courier is a vehicle, and a base may have couriers** (`COURIER_BASES_SINCE`; dispatch.md).
+  The courier was a timer. With `[couriers] bases` a hand-over moves the order to a base of cars
+  (`dasher`), which are assigned, checked and sent like any vehicle. Intake gives them what the
+  nest cannot carry; with `auto_after_s` automation hands over what waits, what cannot leave, what
+  comes back and what is given up on. Nothing published says what DoorDash does with a drone order
+  that cannot fly (its help page says only that availability "may be temporarily paused"), so the
+  failover and its seven minutes are a judgement, said so where they are set.
+- **Orders come from merchants** (`[[merchant]]`): placed, prepared, walked to the nest. The due
+  time runs from the placing. Preparation times are judgements (none is published).
+- **The aircraft are in the catalog with a source on each figure** (sim/platforms.toml): cruise 59
+  mph and no faster, payloads 2.7 lb and 5 lb, 150 to 300 ft, a 30 s hover to lower the order (the
+  FAA's environmental assessments for Dallas-Fort Worth, April 2025, and Atlanta and Houston,
+  August 2026); a 12-mile round trip and service within about 4 miles (Wing). A nest holds up to 24
+  aircraft and 400 deliveries a day, 70 to 80% of them the smaller aircraft (the same
+  assessments). Where Wing's pages and the FAA's documents disagree (60 or 65 mph, 2.5 lb) the
+  FAA's is used.
+- **What is not published is not invented as fact.** No wind, gust, visibility or temperature
+  limit, no pad charging time, no climb rate, no pilot-to-aircraft ratio in use in the US (the
+  type's criteria allow up to 20 to 1), no per-site volume, no courier time for a 2 to 4 mile
+  order. The shipped policy's limits and the scenario's judgements stand in, each marked.
+- **Modelled as a multirotor.** The engine treats a `vtol` as fixed wing (loiter holds, a slip
+  release), which is wrong for an aircraft that hovers to load and to deliver; a `copter` at the
+  published cruise speed with its endurance fitted to the published range is closer. Its wing's
+  cruise power, a 7 m drop hover and the loading hover at the nest are not modelled.
+- **The place is a stand-in.** Terrain, wind and weather exist here for the Golden Gate only.
+- **It is a showcase.** The hour is scripted; its figures are never quoted as a score.
+
+Checked by running it headless with nobody deciding, with every held order approved, and with the
+careful script person (seed 7); replay reproduced every decision of each run. Flights from the
+nest to the release averaged 2.1 minutes over a mean 2.7 km (published: under four minutes on
+average), 127 of 129 under four and the longest 4.3. Of 82 orders the nest flew 37 to 47 and
+couriers took 33 to 45; 16 went by courier for the address, 2 for weight and 7 for the weather (4
+of them at intake). With nobody deciding and with approvals alone 2 orders failed (deliveries
+into the police closure, where the car is held short too and waits for a person) and 6 were late;
+the careful person lost none but had 15 late: the ground stop they adopted for the gust sent 8
+more orders to twelve couriers who were already busy, and they stood the six larger aircraft down
+for inspection after the one that lost a motor.
+
+Found on the way and left: an area binds every vehicle, so an airspace closure stops a car; a
+vehicle held short of an area is then refused for a lost-link plan of "continue", which names the
+wrong reason on the failure.

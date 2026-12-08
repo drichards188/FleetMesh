@@ -1,0 +1,82 @@
+# wing-doordash: what goes wrong in the hour. A showcase of capabilities, never scored.
+
+[weather]
+wind_east_mps = 4.0
+wind_north_mps = 1.5
+visibility_m = 12000
+archive = "tidewater/data/cache/golden-gate-2026-06/weather.json"
+
+# The gust front: 6 m/s as the archive has it, past the aircraft's soft limit (11 m/s) 16 minutes
+# in and its hard limit (14 m/s) from 19 to 24 minutes, back under the soft limit by 28.
+[[weather.timeline]]
+at_s = 0.0
+values = { gust_mps = 6.0 }
+[[weather.timeline]]
+at_s = 780.0
+values = { gust_mps = 6.0 }
+[[weather.timeline]]
+at_s = 900.0
+values = { gust_mps = 9.5 }
+[[weather.timeline]]
+at_s = 960.0
+values = { gust_mps = 12.0 }
+[[weather.timeline]]
+at_s = 1140.0
+values = { gust_mps = 15.5 }
+[[weather.timeline]]
+at_s = 1440.0
+values = { gust_mps = 12.5 }
+[[weather.timeline]]
+at_s = 1680.0
+values = { gust_mps = 8.0 }
+[[weather.timeline]]
+at_s = 1860.0
+values = { gust_mps = 6.5 }
+
+# a customer's yard is not clear (people in it) from 8 to 16 minutes
+[[dropzone_event]]
+zone = "dz-richmond-06"
+at_s = 480
+duration_s = 480
+count = 3
+
+# An aircraft loses a motor in flight and comes down slowly. Wing's aircraft carry no parachute:
+# it says one with a failed motor makes "a slow, controlled landing at a safe location". The
+# stand-in's parachute descent is the nearest thing to that it has.
+[[fault]]
+id = "motor-1"
+type = "motor_loss"
+uids = [19]
+at_s = 1980
+effect = { vehicle = "motor_loss", parachute = true }
+
+# The police close a block for twelve minutes, street and air alike (an area in this engine binds
+# every vehicle): nothing of ours enters it, and one already on its way is held short for a person.
+[[fault]]
+id = "police"
+type = "restriction"
+name = "Police incident: a block closed, street and air"
+at_s = 2400
+notice_s = 0
+duration_s = 720
+circle = { lat = 37.78431, lon = -122.49903, radius_m = 350 }
+effect = { restriction = "no_go" }
+
+# a mobile tower in the Marina drops for five minutes
+[[event]]
+name = "Marina tower out"
+at_s = 2760
+duration_s = 300
+class = "cellular"
+circle = { lat = 37.80089, lon = -122.44008, radius_m = 800 }
+cut = true
+
+# the nest loses power: its pads stop charging
+[[fault]]
+id = "nest-power"
+type = "hub_outage"
+hub = "hub-nest"
+at_s = 3120
+duration_s = [600, 1800]
+restore_est_s = 900
+effect = { hub = "outage", what = "power" }

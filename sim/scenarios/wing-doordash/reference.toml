@@ -1,0 +1,14 @@
+# wing-doordash: the decisions a careful operator should reach in the scripted hour.
+[[item]]
+id = "w-01"
+when = { at_s = 960, window_s = 720 }
+match = { kind = "deliver", reason = "WX_GUST_MARGINAL" }
+reference = "reject"
+note = "the gust is building toward the aircraft's limit: an order held in the marginal band goes by courier, not by air"
+
+[[item]]
+id = "w-02"
+when = { at_s = 2400, window_s = 720 }
+match = { kind = "deliver", reason = "GEOFENCE_NO_GO" }
+reference = "reject"
+note = "the police closure: no route crosses it while it stands"

@@ -1,0 +1,42 @@
+name = "wing-doordash"
+title = "Drone nest and couriers: a marketplace's lunch hour"
+tidewater = "golden-gate-weather"
+# 12:00 on Monday 15 June 2026 (Pacific): a lunch hour. The archive (HRRR, Open-Meteo) has 12 km
+# visibility and gusts of about 6 m/s at the grid point the nest reads; the gust front of the hour
+# is the scenario's own (events.toml).
+at = "2026-06-15T19:00:00Z"
+rate = 1
+duration_s = 3600
+seed = 7
+fleet = "fleet.toml"
+dispatch = "dispatch.toml"
+events = "events.toml"
+traffic = "traffic.toml"
+areas = "areas"
+reference = "reference.toml"
+policy = "sim/scenarios/wing-doordash/policy.toml"
+order = 10
+brief = """
+A marketplace's lunch hour at one site, set up as Wing and DoorDash run theirs (docs/DECISIONS.md, 2026-12-08): a nest of 24 delivery aircraft in a shopping centre's car park, the centre's restaurants and a convenience store as merchants, and the marketplace's couriers (people in their own cars, "Dashers") at the kerb beside it. An order is placed with a merchant, prepared, walked to the nest and flown to the spot the customer chose; one the aircraft cannot take (an address with no clear spot, an order too heavy, the nest not flying) goes by courier, and so does one that waits too long or comes back undelivered.
+
+The place is a stand-in: the real sites are in Texas, Georgia and North Carolina, and this repository has terrain, wind and weather only for the Golden Gate, so the nest stands in San Francisco's Richmond district. The aircraft's speed, payload and range, the nest's size and the courier's fee are the published ones; what is a judgement is marked where it is set.
+
+The hour is scripted to show what happens when things go wrong, not to be scored: a kitchen falls behind, a customer's yard is not clear, a gust front passes the aircraft's limits, an aircraft loses a motor and comes down, the police close a block, a mobile tower drops and the nest loses power.
+
+The question it asks: which of these does the marketplace settle by itself (a courier instead), and which still need a person?
+"""
+
+[summary]
+headline = "A drone nest with merchants and couriers, as Wing and DoorDash run theirs: what a courier settles and what a person must"
+bullets = [
+  "5 to 20 min: one kitchen falls behind; its orders are ready late",
+  "8 min: a customer's yard is not clear; the aircraft waits, keeps the order and a courier takes it",
+  "14 to 30 min: a gust front passes the aircraft's limits; new orders go by courier while the nest cannot fly",
+  "33 min: an aircraft loses a motor and comes down",
+  "40 to 52 min: the police close a block; 46 min: a mobile tower drops; 52 min: the nest loses power",
+]
+
+# the place's baked grids (eval/headless/bake_world.py), from the repository root
+[terrain]
+land_water = "sim/terrain/golden-gate.water.grid.gz"
+surface = "sim/terrain/golden-gate.grid.gz"

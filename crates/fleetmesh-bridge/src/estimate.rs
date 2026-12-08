@@ -2385,8 +2385,9 @@ mod tests {
         assert_eq!(car.max_mps, 12.0);
         assert_eq!(car.domain, "ground");
         // the four delivery platforms, the passenger variants on the car and the boat, and the
-        // other modes' stand-ins (four on the road, two on the water, two in the air)
-        assert_eq!(limits.platforms.len(), 14);
+        // other modes' stand-ins (four on the road, two on the water, two in the air), and a
+        // marketplace's two aircraft and its courier's car
+        assert_eq!(limits.platforms.len(), 17);
         assert_eq!(limits.platforms["robotaxi"].domain, "ground");
         assert_eq!(limits.platforms["water_taxi"].domain, "surface");
         assert_eq!(limits.platforms["semi"].domain, "ground");

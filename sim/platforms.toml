@@ -81,6 +81,74 @@ typical_alt_m = 120       # first-draft value
 link = "los"              # first-draft value: main link
 backup_link = "satcom_leo" # first-draft value: backup
 
+# A marketplace's drone delivery partner and its couriers (sim/scenarios/wing-doordash;
+# docs/DECISIONS.md, 2026-12-08). The aircraft's figures are published ones where one exists, each
+# with its source: the FAA's environmental assessments of Wing's Dallas-Fort Worth (April 2025),
+# Atlanta and Houston (August 2026) operations ("FAA EA"), the Hummingbird's airworthiness criteria
+# (Federal Register 2024-00549, "FR") and Wing's own pages. Where they disagree the FAA's is taken.
+# What nobody publishes is a judgement and says so.
+
+[wing_drone]
+name = "Wing Hummingbird 7000W-B (2.7 lb)"
+callsign = "WING"
+domain = "air"
+sim = "sitl"
+vehicle = "copter"        # it hovers on 12 lift propellers to load and to deliver and cruises on a wing; the multirotor
+behavior = "copter"       # stand-in hovers at both ends and flies its cruise speed between (the wing's lower cruise power is not modelled: `endurance_h` is fitted to the published range instead)
+cruise_mps = 26.4         # FAA EA: "a single set cruise airspeed" of 59 mph (51 knots), "which would not be exceeded"; Wing says "up to 60 mph" and "about 65 mph"
+max_mps = 26.4            # the same: it has one cruise speed (FR's concept allows up to 68 knots)
+climb_mps = 2.5           # not published: ArduCopter 4.8's WP_SPD_UP default
+turn_dps = 30             # a judgement: a winged aircraft at 26 m/s turns wider than a multirotor
+endurance_h = 0.38        # fitted, not published: Wing's 12-mile (19.3 km) round trip, loaded out and empty back with the 30 s hover at the drop, leaves the energy rule's 25% reserve and its wind margin
+payload_kg = 1.22         # FAA EA: "maximum payload weight of 2.7 pounds" (Wing: "about 2.5 pounds"; the EA's noise appendix: 2.3)
+land_now = "land"         # Wing: a slow, controlled landing at a safe place; it carries no parachute
+typical_alt_m = 50        # FAA EA: cruises at 150 to 300 ft above the ground, typically 165 ft
+link = "cellular"         # a judgement: Wing publishes no link; its pilots oversee from a remote centre
+backup_link = "los"       # a judgement
+
+[wing_drone_large]
+name = "Wing Hummingbird 8000-A (5 lb)"
+callsign = "WINGXL"
+domain = "air"
+sim = "sitl"
+vehicle = "copter"
+behavior = "copter"
+cruise_mps = 26.4         # FAA EA: the same single cruise airspeed (Wing, January 2024: "approximately 65 miles per hour")
+max_mps = 26.4
+climb_mps = 2.5           # not published
+turn_dps = 30             # a judgement
+endurance_h = 0.38        # fitted as the 7000W-B's: Wing says it keeps "the same round-trip range of 12 miles"
+payload_kg = 2.27         # FAA EA and Wing: "maximum payload weight of 5 pounds"
+land_now = "land"
+typical_alt_m = 50
+link = "cellular"
+backup_link = "los"
+
+# A courier of the marketplace: a person driving their own car (a "Dasher"). A car to the fleet,
+# with its driver aboard, working from the kerb beside the nest; nobody remote drives it.
+[dasher]
+name = "Courier's car (Dasher)"
+callsign = "DASHER"
+domain = "ground"
+sim = "sitl"
+vehicle = "ugv"           # ArduPilot Rover, car frame
+behavior = "ugv"
+cruise_mps = 9            # a judgement: 20 mph made good door to door on city streets, lights and parking counted (the stand-in drives the straight line); the marketplace publishes no courier speed
+max_mps = 13              # 30 mph, a city street's limit
+turn_dps = 40
+endurance_h = 8           # a shift on a tank
+payload_kg = 20           # several bags of an order
+land_now = "stop"
+crew = 1                  # the driver
+accel_mps2 = 2.0
+decel_mps2 = 2.5
+stop_decel_mps2 = 4.0
+stop_delay_s = 1.0        # a person's reaction
+turn_radius_m = 5.5
+lateral_g = 0.3
+link = "cellular"         # the courier's phone
+backup_link = "mesh"
+
 # Passenger variants on the platforms above (modes.md section 7.2, phase 16). Riders are people
 # carried for the trip, not payload: `payload_kg` is their luggage, `seats` how many it can carry
 # (risk-matrix.md section 3: the riders aboard are the vehicle's to report).

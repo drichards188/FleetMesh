@@ -1,0 +1,40 @@
+{
+ "type": "FeatureCollection",
+ "features": [
+  {
+   "type": "Feature",
+   "properties": {
+    "id": "sf-north-ops",
+    "name": "North San Francisco operating area",
+    "kind": "approved"
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       -122.515,
+       37.7715
+      ],
+      [
+       -122.4,
+       37.7715
+      ],
+      [
+       -122.4,
+       37.809
+      ],
+      [
+       -122.515,
+       37.809
+      ],
+      [
+       -122.515,
+       37.7715
+      ]
+     ]
+    ]
+   }
+  }
+ ]
+}

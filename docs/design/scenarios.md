@@ -458,3 +458,30 @@ boat's booked window). A remedy that guards a period past the run (fault-hub-out
 outage stated at 90 minutes) is charged only its share inside it (measure-13, METRICS.md), and
 what the outage goes on costing after the run is reported, not priced, so within the run the
 arm that flies on its packs still comes out ahead of the one that moves the work.
+
+## 10. A drone nest with merchants and couriers (2026-12-08)
+
+`wing-doordash` sets one site up as Wing and DoorDash publish theirs (docs/DECISIONS.md,
+2026-12-08, has the figures and their sources): a nest of 24 aircraft in a shopping centre's car
+park (18 `wing_drone`, 6 `wing_drone_large`), eleven merchants whose orders take time to prepare
+and to walk over, twelve couriers in their own cars at the kerb (`dasher`), and 36 delivery spots
+within the 4 miles the marketplace offers, six of them addresses no aircraft serves. It is a
+scripted showcase, never a score, and the place is a stand-in: the repository's terrain and weather
+cover the Golden Gate only, so the nest stands in San Francisco.
+
+| When | What goes wrong | What answers it |
+|---|---|---|
+| 5 to 20 min | one kitchen takes 2.5 times as long | nothing can: the due time runs from the order; late orders show as at risk |
+| 8 to 16 min | people in a customer's yard | the aircraft does not leave; after `auto_after_s` a courier has the order |
+| 13 to 31 min | a gust front, past the hard limit from about 18 to 22 min | marginal orders held for a person; the nest stops by itself; new orders go by courier; a person may ground-stop the nest |
+| 33 min | an aircraft loses a motor | it comes down at the nest as it leaves; `vehicle_down` to the person, who may stand its batch down for inspection; its order goes by courier |
+| 40 to 52 min | the police close a block | one on its way is held short, to the person; orders into it are refused and given to a courier, who is held short too |
+| 46 to 51 min | a mobile tower drops | vehicles under it fly on their plan; home after 30 s unheard |
+| 52 min | the nest loses power | it flies on the charge its pads hold; `hub_outage` to the person |
+
+What it does not match: the aircraft cruises on a wing and the stand-in is a multirotor at the
+published cruise speed with an endurance fitted to the published range; the drop hover is at the
+engine's 10 m, not 7 m; no wind, gust or visibility limit is published, so the shipped policy's
+are used; pad charging is the hub's pack swap with the pack free again at once; an area binds
+every vehicle, so the closure stops cars too.
+
