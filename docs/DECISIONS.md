@@ -1909,5 +1909,16 @@ pays when a disturbance is shared across sites, and the sweep cannot show where 
 stops keeping up until every copy draws its own day (bd fleetmesh: "Draw a day at every copied
 site").
 
+Two more generated days at one site and a second windy seed (six runs, each replayed exactly) say
+how far these hold. The officer's gain in dollars is the day's, not a constant: +170 USD on seed
+101 (a quiet day), +31,077 on 102 (a gust breach: the officer's ground stop kept aircraft out of
+it, risk by exposure and third-party harm 29,912 alone and 3,190 with it) and -338 on 103 (a
+wrong defect notice and a restriction; a 36,750 regulatory line in both arms). Three days do not
+give a mean worth quoting. On wind-event seed 12 at four sites the hierarchy again cut the
+refused verdicts (704 to 32) and the people needed (11 to 2), and its bottom line was worse
+(-180,846 against -144,817): officers that keep up pass more orders on, more fly in the wind,
+and the exposure lines charge for it. So staffing and dollars can point opposite ways, and an
+overwhelmed officer looks cheap for the wrong reason (orders time out on the ground).
+
 Left: the model officer has not run in a hierarchy (it costs the maintainer's own login: asked
 first); the console does not show which officer holds an item.
