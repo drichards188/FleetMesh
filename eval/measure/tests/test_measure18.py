@@ -146,6 +146,22 @@ def test_staffing_is_null_with_a_reason_when_nobody_answered(tmp_path):
     assert m["risk"]["bottom_line"]["staffed"]["available"] is False
 
 
+def test_a_scale_chart_draws_its_target_and_takes_its_whisker_from_the_sensitivity():
+    from eval.measure.expert import CHART_REFS, CHART_SPREAD, CHARTS
+    from eval.measure.report import svg_series
+
+    svg = svg_series({"careful": [(36, 0.05), (72, 0.2)]}, "vehicles", "killed per million flight hours",
+                     refs=[(1.0, "target level")])
+    assert 'stroke-dasharray="2 3"' in svg and "target level" in svg
+    # the axis reaches the target even where every point is far under it
+    assert ">1</text>" in svg or ">1.00</text>" in svg or ">1.0</text>" in svg
+    keys = [k for k, _ in CHARTS]
+    assert {"bottom_line_per_hour_usd", "bottom_line_staffed_per_hour_usd", "people_needed", "fatal_pmfh"} <= set(keys)
+    assert CHART_SPREAD["bottom_line_per_hour_usd"][:2] == ("bottom_line_high_per_hour_usd",
+                                                            "bottom_line_low_per_hour_usd")
+    assert CHART_REFS["fatal_pmfh"][0][0] == "fatal_target_pmfh"
+
+
 def test_the_whatif_gives_each_decision_not_to_send_its_harm_avoided_and_value_forgone():
     from eval.measure.notsent import whatif_points
 

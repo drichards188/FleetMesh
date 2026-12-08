@@ -791,12 +791,15 @@ def _x(p: dict[str, Any]) -> Any:
 
 def svg_series(series: dict[str, list[tuple[Any, Any]]], xlabel: str, ylabel: str,
                dashed: dict[str, list[tuple[Any, Any]]] | None = None, w: int = 560, hgt: int = 260,
-               spread: dict[str, list[tuple[Any, Any, Any]]] | None = None) -> str:
+               spread: dict[str, list[tuple[Any, Any, Any]]] | None = None,
+               refs: list[tuple[float, str]] | None = None) -> str:
     """Lines on a logarithmic x axis, one colour per series (a dashed companion in the same colour),
     with a legend under the plot. `spread`: for a series, (x, low, high) drawn as a whisker in its
-    colour at each point (the range over seeds). Inline SVG, no script."""
+    colour at each point (the range over seeds). `refs`: (y, label) reference levels drawn as a
+    dotted grey line across the plot with its label (a target). Inline SVG, no script."""
     dashed = dashed or {}
     spread = spread or {}
+    refs = [(float(y), lab) for y, lab in refs or [] if y is not None]
     clean = {k: [(float(x), float(y)) for x, y in v if x is not None and y is not None and x > 0] for k, v in series.items()}
     dclean = {k: [(float(x), float(y)) for x, y in v if x is not None and y is not None and x > 0] for k, v in dashed.items()}
     sclean = {k: [(float(x), float(lo), float(hi)) for x, lo, hi in v if x is not None and lo is not None and hi is not None
@@ -805,7 +808,7 @@ def svg_series(series: dict[str, list[tuple[Any, Any]]], xlabel: str, ylabel: st
            + [(x, y) for v in sclean.values() for x, lo, hi in v for y in (lo, hi)])
     if len(pts) < 2:
         return ""
-    xs, ys = [math.log10(p[0]) for p in pts], [p[1] for p in pts]
+    xs, ys = [math.log10(p[0]) for p in pts], [p[1] for p in pts] + [y for y, _ in refs]
     x0, x1 = min(xs), max(xs)
     y0, y1 = min(0.0, min(ys)), max(ys)
     if y1 <= y0:
@@ -832,6 +835,11 @@ def svg_series(series: dict[str, list[tuple[Any, Any]]], xlabel: str, ylabel: st
     parts.append(f'<text x="{(pad_l + w - pad_r) / 2}" y="{hgt - 6}" font-size="11" text-anchor="middle">{_e(xlabel)} (log scale)</text>')
     parts.append(f'<text x="12" y="{(pad_t + hgt - pad_b) / 2}" font-size="11" text-anchor="middle" '
                  f'transform="rotate(-90 12 {(pad_t + hgt - pad_b) / 2})">{_e(ylabel)}</text>')
+    for y, lab in refs:
+        parts.append(f'<line x1="{pad_l}" y1="{Y(y):.1f}" x2="{w - pad_r}" y2="{Y(y):.1f}" stroke="#57606a" '
+                     f'stroke-width="1" stroke-dasharray="2 3"><title>{_e(lab)}: {_tick(y)}</title></line>'
+                     f'<text x="{w - pad_r - 2}" y="{Y(y) - 4:.1f}" font-size="10" text-anchor="end" '
+                     f'fill="#57606a">{_e(lab)}</text>')
     leg_y = hgt + 4
     for k, name in enumerate(names):
         col = PALETTE[k % len(PALETTE)]

@@ -1961,6 +1961,15 @@ by size and arm, the decisions not to send, their value forgone, their harm avoi
 (with its 5 and 30 minute windows) and how many were not estimated, and the what-if's count run
 again, better not sent, better sent and harm avoided, where runs have a whatif.json.
 
+The charts as the fleet grows add four (measure-18), drawn as the others are (one line per arm, a
+point per size, vehicles on a log axis): the bottom line an hour of orders, whose whisker is its
+sensitivity (penalties and judged harm doubled to halved, the means over seeds; the caption says it
+is not the range over seeds); the bottom line an hour at the people needed; the people needed; and
+the expected people killed on the ground per million flight hours, with the target level (the cost
+list's [risk_target], the mean over the runs) as a dotted grey line across the plot, which the y
+axis always reaches. With less than an hour of orders the two bottom lines are their run totals,
+as every rate is. `report.svg_series` takes `refs`, (y, label) levels drawn across a chart.
+
 **measure-10 changes to the page**, each answering a review:
 
 - **No margin.** The cost list leaves out crews beyond the one person, insurance and leases, so a

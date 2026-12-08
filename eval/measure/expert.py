@@ -196,6 +196,11 @@ FIELDS: list[tuple[str, str, Callable[[dict[str, Any]], Any], int, str]] = [
      lambda m: _g(m, "risk", "bottom_line", "sensitivity", "low", "usd"), 0, "usd"),
     ("bottom_line_high_usd", "bottom line, penalties and judged harm doubled",
      lambda m: _g(m, "risk", "bottom_line", "sensitivity", "high", "usd"), 0, "usd"),
+    # measure-18: the sensitivity an hour of orders, the scale chart's whisker
+    ("bottom_line_low_per_hour_usd", "bottom line an hour of orders, penalties and judged harm halved",
+     lambda m: _g(m, "risk", "bottom_line", "sensitivity", "low", "usd_per_order_hour"), 0, "usd"),
+    ("bottom_line_high_per_hour_usd", "bottom line an hour of orders, penalties and judged harm doubled",
+     lambda m: _g(m, "risk", "bottom_line", "sensitivity", "high", "usd_per_order_hour"), 0, "usd"),
     # measure-18: the models' spend, a line of the bottom line, and the bottom line without it
     ("model_spend_usd", "models' spend, the operator arm's and the officer's (the CLI's own estimate)",
      lambda m: _g(m, "risk", "model_spend", "usd"), 2, "usd"),
@@ -338,7 +343,11 @@ RATE_TOTAL = {"value_per_hour_usd": "value_earned_usd", "schedule_per_hour_usd":
               "lost_to_decisions_per_hour_usd": "lost_to_decisions_usd", "raised_per_hour": "raised",
               "cards_per_hour": "cards", "pattern_per_hour": "pattern", "single_per_hour": "single",
               "decisions_per_hour": "decisions", "officer_wakes_per_hour": "officer_wakes",
-              "officer_usd_per_hour": "officer_usd"}
+              "officer_usd_per_hour": "officer_usd",
+              # measure-18: the scale charts' bottom lines, their run totals with less than an hour of orders
+              "bottom_line_per_hour_usd": "bottom_line_usd", "bottom_line_low_per_hour_usd": "bottom_line_low_usd",
+              "bottom_line_high_per_hour_usd": "bottom_line_high_usd",
+              "bottom_line_staffed_per_hour_usd": "bottom_line_staffed_usd"}
 
 
 def _fmt(x: float | None, d: int, kind: str) -> str:
@@ -598,7 +607,16 @@ CHARTS: list[tuple[str, str | None]] = [
     ("medical_not_delivered", None), ("parcels_failed", None),
     ("cards_per_hour", "single_per_hour"), ("peak_5min", None), ("unread", None), ("unanswered", None),
     ("recall", None),
+    # measure-18: the bottom line, at the people needed, the people needed and the death rate
+    ("bottom_line_per_hour_usd", None), ("bottom_line_staffed_per_hour_usd", None), ("people_needed", None),
+    ("fatal_pmfh", None),
 ]
+
+# measure-18: a chart whose whisker is not the range over seeds, and the reference levels drawn
+# across a chart (its key, its label: the mean over the runs of a field of each run)
+CHART_SPREAD = {"bottom_line_per_hour_usd": ("bottom_line_high_per_hour_usd", "bottom_line_low_per_hour_usd",
+                                             "the whisker: penalties and judged harm doubled to halved")}
+CHART_REFS = {"fatal_pmfh": [("fatal_target_pmfh", "target level (JARUS SORA)")]}
 
 EXTRA_CSS = """
 table.l1 td:nth-child(-n+1),table.l1 th:nth-child(-n+1){text-align:left}
@@ -1199,27 +1217,45 @@ def _charts(gs: list[dict[str, Any]], pr: list[dict[str, Any]], many_ops: bool, 
         lines: dict[str, list[tuple[float, float]]] = {}
         spread: dict[str, list[tuple[float, float, float]]] = {}
         dashed: dict[str, list[tuple[float, float]]] = {}
+        sp = CHART_SPREAD.get(k0)
         for a in arms:
             pts = [g for g in gs if _who(g, many_ops, many_variants) == a and g["vehicles"]["mean"]]
             lines[a] = [(g["vehicles"]["mean"], g[k]["mean"]) for g in pts if g[k]["mean"] is not None]
-            spread[a] = [(g["vehicles"]["mean"], g[k]["lo"], g[k]["hi"]) for g in pts if g[k]["mean"] is not None]
+            if sp:
+                lo_k, hi_k = _k(sp[0], short), _k(sp[1], short)
+                spread[a] = [(g["vehicles"]["mean"], g[lo_k]["mean"], g[hi_k]["mean"]) for g in pts
+                             if g[k]["mean"] is not None and g[lo_k]["mean"] is not None and g[hi_k]["mean"] is not None]
+            else:
+                spread[a] = [(g["vehicles"]["mean"], g[k]["lo"], g[k]["hi"]) for g in pts if g[k]["mean"] is not None]
             if companion:
                 dashed[f"{a}: {FIELD[companion][0]}"] = [(g["vehicles"]["mean"], g[companion]["mean"]) for g in pts
                                                          if g[companion]["mean"] is not None]
         if not any(lines.values()):
             continue
-        svg = svg_series(lines, "vehicles", lab, dashed=dashed, spread=spread)
+        refs = []
+        for rk, rlab in CHART_REFS.get(k0, []):
+            rv = next((g[rk]["mean"] for g in gs if g.get(rk) and g[rk]["mean"] is not None), None)
+            if rv is not None:
+                refs.append((rv, rlab))
+        svg = svg_series(lines, "vehicles", lab, dashed=dashed, spread=spread, refs=refs)
         if not svg:
             continue
         against = [(w, r["vehicles"], r[k]["alone"], r[k]["with"], r["seeds"]) for w, r in top.items()
                    if r.get(k) and r[k]["n"]]
-        figs.append(f"<figure><figcaption>{_e(finding(lab[:1].upper() + lab[1:], kind, d, lines, against))}"
-                    f"</figcaption>{svg}</figure>")
+        cap = finding(lab[:1].upper() + lab[1:], kind, d, lines, against)
+        if sp:
+            cap += f" ({sp[2]}, the means over seeds, not the range over seeds)"
+        for rv, rlab in refs:
+            cap += f". The dotted line is the {rlab}, {_fmt(rv, d, kind)}"
+        figs.append(f"<figure><figcaption>{_e(cap)}</figcaption>{svg}</figure>")
     if not figs:
         return ""
     return ("<h3>As the fleet grows</h3><p class='muted'>One line per arm, one point per size (the mean over seeds), "
-            "the whisker its range over seeds; vehicles on a logarithmic axis. A dashed line in the same colour is the "
-            "part named in its legend.</p><div class='grid'>" + "".join(figs) + "</div>")
+            "the whisker its range over seeds (the bottom line's: its sensitivity, as its caption says); vehicles on a "
+            "logarithmic axis. A dashed line in the same colour is the part named in its legend; a dotted grey line is "
+            "a target. People needed is a queueing estimate from runs flown with one person, and the bottom line at "
+            "the people needed pays that many operators; every chart is read beside the others, and no arm is ranked "
+            "on money alone.</p><div class='grid'>" + "".join(figs) + "</div>")
 
 
 def _misses(s: str, runs: list[dict[str, Any]], many_ops: bool, many_variants: bool, scales: bool) -> str:
