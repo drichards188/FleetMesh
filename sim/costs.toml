@@ -48,7 +48,13 @@
 # delivery at 1:1 and about $1.10 of everything else; at the loaded wage below that is about four
 # deliveries an hour per pilot at 1:1.
 
-version = "2026-12-11"
+# Version 2026-12-12 prices flying under the small aircraft's visibility limits, which cost nothing
+# from 4,828 m (the 3-mile minimum of 14 CFR 107.51(c)) down to 1,500 m: a collision with crewed
+# traffic neither saw in time, by exposure (sim/world-hazards.toml `vis-traffic-strike`; the people
+# aboard the other aircraft, [mid_air]), and a flight under the minimum as the FAA would charge it
+# ([regulatory] `visibility_*`).
+
+version = "2026-12-12"
 
 [operator]
 # A remote pilot or flight coordinator on duty, paid for every hour on duty (evaluation.md 3.3), in
@@ -501,6 +507,51 @@ assessed_penalty_usd = 24500
 action_probability = 1.0
 detection_probability = 0.5
 grace_s = 60
+# A flight under the visibility minimum (version 2026-12-12; eval/measure/visibility.py). 14 CFR
+# 107.51(c): "The minimum flight visibility, as observed from the location of the control station
+# must be no less than 3 statute miles" (4,828 m; P, high), so that "the person maintaining visual
+# line of sight has sufficient visibility to see and avoid other aircraft" (81 FR 42064, 28 Jun
+# 2016; P, high). A separate violation occurs "for each flight involving the violation" (49 U.S.C.
+# 46301(a); P, high), and since Bulletin 2026-1 "most UAS violations are no longer eligible for
+# compliance actions and must be handled with legal enforcement action" (FAA, Settlement Policy for
+# Small UAS Cases, FR Doc. 2026-07585, 17 Apr 2026; P, high): action_probability above, and the
+# same assessed penalty. A flight counts once it has been airborne where the truth's visibility is
+# under the minimum for more than `visibility_grace_s` in all:
+# - visibility_grace_s: 360, a judgement (range 60, a restriction's grace, to 720): half the longest
+#   round trip in the scenarios (hazard.rs FLIGHT_S: 5 to 12 minutes), the time one caught out by
+#   the weather needs to come home and land, which ends the flight as the rule asks.
+# - visibility_detection_probability: 0.1, a judgement (range 0.02 to 0.5): no one watches the
+#   weather minimum as a restriction is watched (0.5 above); the FAA learns of it from the operator's
+#   records at an inspection, a complaint or an accident.
+# So $2,450 a flight, on the small unmanned aircraft listed (the crewed freighter and airliner fly
+# under other rules).
+visibility_min_m = 4828
+visibility_grace_s = 360
+visibility_detection_probability = 0.1
+visibility_platforms = ["delivery_drone", "delivery_plane", "wing_drone", "wing_drone_large"]
+
+[mid_air]
+# One of ours striking a crewed aircraft that neither saw in time (sim/world-hazards.toml
+# `vis-traffic-strike`, priced by exposure: eval/measure/risk.py, METRICS.md section 8.6). Ours is
+# priced as a fall where it was, as the other strikes are ([loss], [third_party], [pause]); this is
+# the other aircraft's people, added to the expected harm:
+#
+#     loss_probability x aboard x [third_party] vsl_usd
+#
+# - loss_probability: 0.5, a judgement (range 0.1 to 1): the chance the crewed aircraft is lost with
+#   those aboard. In laboratory tests and models of drones of 0.4 to 4 kg, a helicopter windscreen
+#   without birdstrike certification (read across to light aeroplanes) "proved to have a low
+#   resistance to all the classes of drones tested, with penetration ... at speeds well below the
+#   normal cruising speed", and a tail rotor "could be critically damaged by an impact with any
+#   drone" (DfT, MAA and BALPA, Small Remotely Piloted Aircraft Systems (drones) Mid-Air Collision
+#   Study, July 2017, tests by QinetiQ and Natural Impacts; P, medium). Ours weighs several times the
+#   heaviest tested; a penetrated windscreen or a damaged tail rotor is not always a loss.
+# - aboard: 2, a judgement (range 1 to 6): a light aeroplane or a helicopter low over a city (a pilot
+#   alone, a medical crew of three or four, a tour of six).
+# So about $14.2 million a collision. The other aircraft's hull and where it comes down are not
+# priced (small beside the people aboard).
+loss_probability = 0.5
+aboard = 2.0
 
 # Per platform (sim/platforms.toml's keys). capital_usd / service_life_h is charged for every hour
 # on duty, flying or not; maintenance for every active hour. A platform not listed here makes the

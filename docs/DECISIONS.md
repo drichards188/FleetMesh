@@ -1646,6 +1646,38 @@ no false evidence; every scripted build-up ended in a breach.
   place, the live menu, the model officer and the fitted person on generated days.
 
 
+## 2026-12-08: flying between the visibility limits is priced (cost list 2026-12-12)
+
+The rules hold a drone order between 8,047 m and 4,828 m of visibility and refuse one under it
+(14 CFR 107.51(c)'s 3 statute miles), but the only visibility hazard started at 1,500 m, so on
+harbour-city-marine-layer an arm could fly hours between the limits at no expected cost
+(fleetmesh-p22). The limit exists for seeing other traffic, so that is what is priced:
+
+- **A collision with crewed traffic neither saw in time** (`vis-traffic-strike`,
+  sim/world-hazards.toml): 0 at the soft limit, 1e-6 a flight hour at the hard limit and under it,
+  the unmitigated mid-air rate for a small unmanned aircraft among general aviation (la Cour-Harbo
+  and Schioler, Risk Analysis 2019). Ours falls; the other aircraft's people are priced at 0.5 x 2 x
+  VSL (sim/costs.toml [mid_air], both judgements, bounded by the 2017 UK mid-air collision study).
+- **It is priced, not drawn** (`draw = false`, a new hazard option): the world has no crewed
+  aircraft to strike, and at this rate a strike would not land in a run. So nothing the stand-ins
+  draw changes, and no rules version is needed: the decisions and their replay are untouched, and
+  run.json's regime lists the hazard (with `draw: false`) in every run made under it.
+- **A flight under the minimum is a violation** ([regulatory] `visibility_*`, eval/measure/
+  visibility.py): each flight airborne under 4,828 m for more than 6 minutes in all, $24,500 x 1 x
+  0.1, the penalty and the legal action sourced (49 U.S.C. 46301(a) counts each flight; the FAA's
+  settlement policy of 17 April 2026), the grace and the chance the FAA learns of it judgements.
+- **Obstacles are not part of it**: at 1,500 m of visibility one 50 m ahead keeps about 90% of its
+  contrast, so the low-strike hazard keeps its thresholds.
+
+**What it did**, seeds 41 and 42, careful against careless: it does not separate them. The
+careful table approves soft-band holds, so both fly 4.3 to 4.9 drone-hours under the soft limit,
+and see and avoid costs each $66 to $72. The regulatory line, $14,700 to $17,150 a run, is now the
+largest on the marine layer, a flight more for careful on both seeds; two of each run's are the
+two planes, which circle their hub for the whole hour (a fixed wing's return that never completes,
+also seen on harbour-city: a defect to file, not a decision). Careless stays ahead (seed 41:
+-$15,053.61 against -$17,788.90; before, -$281.45 against -$570.30). Neither figure was tuned to
+move an arm; METRICS.md 8.6 gives the range.
+
 ## 2026-12-08: the order goes down on a line, with a winch (rules 36)
 
 The delivery hover was a timer: the aircraft held 30 s and the gripper let go from 7 m, whatever

@@ -529,7 +529,9 @@ def disruption_regime(scenario_dir: Path, world: str | None = None) -> dict:
                 "when": h.get("when"), "basis": basis,
                 "rate_is": "an assumed rate" if basis in ASSUMED_BASIS else None,
                 "compress": float(h.get("compress", 1)), "platforms": h.get("platforms"), "effect": effect(h),
-                "source": h.get("source"), "confidence": h.get("confidence")}
+                "source": h.get("source"), "confidence": h.get("confidence"),
+                # 2026-12-08: priced by its exposure, never drawn (hazard.rs `draw = false`)
+                **({"draw": False} if h.get("draw") is False else {})}
 
     world, world_from = world_hazards(world)
     own = {h.get("id") for h in ev.get("hazard") or []}

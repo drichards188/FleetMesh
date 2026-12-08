@@ -292,6 +292,7 @@ the rules do (delivery_rt.rs `weather_at`), at each vehicle's true position:
 | `wind_upset`: control lost, parachute out | in flight, gust above 11 m/s | 0.09 per flight hour at 14 m/s, capped at 20 (low 0.03, high 0.3) | derived: Zipline's weather team (UCAR RAL slides, 2024) puts P(flight failure, given winds of 15 m/s or more) at 0.015, an input the slides do not derive, for their own fixed-wing aircraft; here 1.5% in ten minutes at the multirotor's own hard limit, a best case for it. Confidence low |
 | `gust_low_strike`: pushed into what is beside it | under 30 m, gust above 8 m/s | 0.6 per flight hour (1% a minute) at 10 m/s, capped at 16 (low 0.12, high 3) | judgement: no published rate; the drop zones' descent limits |
 | `fog_low_strike`: a wire or a mast not seen | under 30 m, visibility under 1,500 m | 0.6 per flight hour at 800 m, 1.3 at none (low 0.12, high 3) | judgement: no published rate; the copter's visibility limits |
+| `vis_traffic_strike`: crewed traffic not seen in time (2026-12-08; priced, never drawn) | any height, visibility under 8,047 m, on the small aircraft | 1e-6 per flight hour at 4,828 m and under (low 1e-7, high 1e-5) | derived: the unmitigated mid-air rate for a small unmanned aircraft among general aviation, about 1e-6 a flight hour (la Cour-Harbo and Schioler, Risk Analysis 2019, Danish class G), taken as the see-and-avoid 14 CFR 107.51(c) protects. Confidence low |
 
 What it does to wind-event (seeds 11 and 12, careful against approve-all, from each run's truth):
 approve-all spends 21 to 24 drone-minutes low in a gust over 8 m/s, careful 11 to 14, so
@@ -299,6 +300,21 @@ approve-all's expected strikes are 0.43 to 0.46 a run against careful's 0.29 to 
 more aircraft aloft through the peak, so its expected upsets at cruise are the higher (0.09 to 0.13
 against 0.04). Neither seed drew one. At these rates approving into the wind costs a flight in
 about a third of such runs (1 - e^-0.45), careful in about a quarter.
+
+**Between the visibility limits (2026-12-08).** The rules hold an order between 8,047 m and 4,828
+m (5 and 3 statute miles) and refuse one under 4,828 m, but nothing in the world bit above
+1,500 m, so a drone flew hours between the limits at no risk. The limit exists for seeing other
+traffic, not obstacles (at 1,500 m one 50 m ahead keeps about 90% of its contrast, Koschmieder's
+law at the 5% contrast of the meteorological optical range), so `fog_low_strike` keeps its
+thresholds and a new hazard prices a collision with crewed traffic: 0 at the soft limit, the
+unmitigated rate at the hard limit and under it. It is **priced, not drawn** (`draw = false`,
+hazard.rs): its exposure is integrated in the truth like the others' and priced by the measures
+(the people aboard the other aircraft as the cost list's [mid_air]), and it never strikes, because
+the world holds no crewed aircraft for it to strike and a strike that downed ours alone would be
+half the event; at 1e-6 an hour one would not land in a run anyway. Every hazard keeps its own
+stream, so the other draws are unchanged (on harbour-city-marine-layer seed 41 every line of both
+arms' bottom lines but the new ones came out the same with and without it). A flight under the 3-mile minimum is also a regulatory exceedance,
+which the measures charge (METRICS.md 8.6, `risk.visibility`).
 
 ## 4. The catalog
 

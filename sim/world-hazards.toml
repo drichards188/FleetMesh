@@ -72,6 +72,39 @@ source = "judgement: no published rate; the thresholds are the delivery rules' c
 confidence = "judgement"
 effect = { vehicle = "obstacle_strike" }
 
+# Other traffic not seen in time: one of ours and a crewed aircraft that neither sees, in visibility
+# under the small aircraft's limits (14 CFR 107.51(c): 3 statute miles, 4,828 m, the rules' hard
+# limit; the 5-mile soft limit, 8,047 m, sim/policy.toml). The minimum exists so that "the person
+# maintaining visual line of sight has sufficient visibility to see and avoid other aircraft" (81 FR
+# 42064, 28 Jun 2016); the risk it guards is a mid-air collision. Anchor: the unmitigated rate for a
+# small unmanned aircraft under 100 m among general aviation, "approximately 10^-6 MAC per flight
+# hour" (la Cour-Harbo and Schioler, Risk Analysis 39(11), 2019, Danish class G airspace; P, medium).
+# Here the see-and-avoid the minimum protects is taken as the whole of the mitigation: 0 at the soft
+# limit, the unmitigated 1e-6 a flight hour at the hard limit and under it (floor_m), at any height.
+# rate_low 1e-7: the fleet's own picture still sees what broadcasts (ADS-B Out is required within
+# SFO's Mode C veil, 14 CFR 91.225), so sight is only part of the mitigation (judgement). rate_high
+# 1e-5: a busy waterfront with helicopters low over it against rural Denmark (judgement). Priced by
+# its exposure and never drawn (`draw = false`, hazard.rs): the world holds no crewed aircraft to
+# strike, so a drawn strike would bring ours down and leave the other flying, and at this rate one
+# would not land in a run. What a strike costs is the cost list's: ours falls ([loss], [third_party]
+# below it) and the crewed aircraft's people ([mid_air]). An obstacle low down is not part of it: at
+# 1,500 m of visibility one 50 m ahead keeps about 90% of its contrast (Koschmieder: exp(-3 x 50 /
+# 1500), the meteorological optical range at 5% contrast), so fog-low-strike starts there.
+[[hazard]]
+id = "vis-traffic-strike"
+type = "vis_traffic_strike"
+platforms = ["delivery_drone", "delivery_plane", "wing_drone", "wing_drone_large"]
+per = "flight_hour"
+rate = 1.0e-6
+rate_low = 1.0e-7
+rate_high = 1.0e-5
+draw = false
+when = { visibility_below_m = 8047.0, at_m = 4828.0, floor_m = 4828.0 }
+basis = "derived"
+source = "la Cour-Harbo and Schioler, Risk Analysis 39(11) 2019: unmitigated small UA mid-air collision rate about 1e-6 per flight hour below 100 m (Danish class G); applied as the see-and-avoid 14 CFR 107.51(c) protects, 0 at the 5-mile soft limit, all of it at the 3-mile hard limit and under"
+confidence = "low (another airspace; the share of the mitigation sight provides is judgement)"
+effect = { vehicle = "obstacle_strike" }
+
 # An aircraft whose own failsafe landed it intact away from home (a pack's voltage, its navigation
 # lost, its link lost) waits there for the person (decision rules 25: `landed_away`); if it has not
 # flown on, a crew has it back at its home on a fresh pack this long after it landed (a crew free

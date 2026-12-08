@@ -40,11 +40,13 @@ from typing import Any, Callable
 from .activity import judge, sample_t
 from .model import Model
 from .scenario import REPO, haversine_m
+from .visibility import CREWED_TYPES, exceedances, mid_air_usd
 
 # hazards whose strike brings the vehicle down whatever anyone does next, and how it comes down:
 # under its parachute (`canopy`) or falling (`fall`). Priced by exposure (their realised strikes
 # are luck, the exposure is what the decisions chose)
-EXPOSURE_TYPES = {"motor_loss": "canopy", "wind_upset": "canopy", "gust_low_strike": "fall", "fog_low_strike": "fall"}
+EXPOSURE_TYPES = {"motor_loss": "canopy", "wind_upset": "canopy", "gust_low_strike": "fall", "fog_low_strike": "fall",
+                  "vis_traffic_strike": "fall"}
 # how a realised down strikes people: one that fell, one under its canopy; a failsafe's landing
 # (landed away) and a false down strike no one
 STRIKE_KIND = {"written_off": "fall", "repaired": "canopy"}
@@ -401,14 +403,19 @@ def exposure(m: Model, truth: list[dict[str, Any]], regime: dict[str, Any] | Non
         n = sum(exp.values())
         air = airframe_per_strike(costs, plat, kind)
         harm = sum(exp[k] * (harm_per_strike(costs, kind, k) or 0.0) for k in exp)
+        # cost list 2026-12-12: a strike on a crewed aircraft risks the people aboard it too
+        crewed = n * mid_air_usd(costs) if h["type"] in CREWED_TYPES else 0.0
+        harm += crewed
         # measure-15: the pause by how it comes down (a fall or a canopy), at each level of its range
         pause_at = {lv: (lambda e: None if e is None else exp["near"] * e)(
             pause_per_event(costs, schedule_per_hour, kind=kind, level=lv)) for lv in PAUSE_LEVELS}
         pause = pause_at["central"]
         row.update({"computable": True, "rate_per_airborne_h": rate_h,
-                    "expected_strikes": round(n, 6), "expected_strikes_by_place": {k: round(x, 6) for k, x in exp.items()},
+                    # six significant figures (cost list 2026-12-12: a rate of 1e-6 an hour)
+                    "expected_strikes": float(f"{n:.6g}"), "expected_strikes_by_place": {k: float(f"{x:.6g}") for k, x in exp.items()},
                     "expected_airframe_usd": _r(n * air) if air is not None else None,
                     "expected_third_party_usd": _r(harm),
+                    "expected_crewed_aircraft_usd": _r(crewed),
                     "expected_pause_usd": _r(pause),
                     "expected_pause_usd_range": {lv: _r(x) for lv, x in pause_at.items()},
                     "expected_strikes_at_compressed_rate": round(n * float(h.get("compress") or 1.0), 4)})
@@ -748,6 +755,7 @@ def compute_risk(m: Model, run: dict[str, Any], truth: list[dict[str, Any]], val
     priced = set(exp.get("priced_by_exposure") or [])
     real = realised(cost.get("losses") or {}, costs, where, priced, sched_ph, regime)
     inc = incursions(m, truth, sd, costs, platforms)
+    vis = exceedances(m, truth, costs, platforms)
     near = near_misses(tr, costs, where, sched_ph, pack_strikes_of(m))
     adj = compression_adjustment(shortfall, regime)
     others = cost.get("other_losses") or {}
@@ -763,7 +771,7 @@ def compute_risk(m: Model, run: dict[str, Any], truth: list[dict[str, Any]], val
         "risk_by_exposure_airframe": -float(exp.get("expected_airframe_usd") or 0.0),
         "third_party_harm": -(real["third_party_usd"] + float(exp.get("expected_third_party_usd") or 0.0)),
         "pause": -(real["pause_usd"] + float(exp.get("expected_pause_usd") or 0.0)),
-        "regulatory": -float(inc.get("usd") or 0.0),
+        "regulatory": -(float(inc.get("usd") or 0.0) + float(vis.get("usd") or 0.0)),
         # measure-15: margins flown thin, the loss each risked (judged probabilities)
         "near_misses": -float(near.get("usd") or 0.0),
         "compression_adjustment": adj["usd"],
@@ -790,6 +798,7 @@ def compute_risk(m: Model, run: dict[str, Any], truth: list[dict[str, Any]], val
         "exposure": exp,
         "realised": real,
         "incursions": inc,
+        "visibility": vis,
         "near_misses": near,
         "compression_adjustment": adj,
         "third_party": {"usd": -lines["third_party_harm"], "realised_usd": real["third_party_usd"],

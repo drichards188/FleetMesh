@@ -2139,7 +2139,8 @@ measured exactly as a drone's (its `delivered` record ends the job, `by` courier
 
 **Risk by exposure (`risk.exposure`).** For each hazard of the run's regime (run.json
 `disruptions.hazards`) whose strike brings a vehicle down whatever anyone does next (a motor lost,
-control lost in a gust, a strike low down in a gust or in fog):
+control lost in a gust, a strike low down in a gust or in fog, and from cost list 2026-12-12 a
+collision with crewed traffic that neither saw in time, in visibility under the limits):
 
     expected strikes = rate at the real rate (never rate x compress) per airborne hour
                        x the sum over airborne samples of (seconds / 3600) x how hard it bites there
@@ -2176,7 +2177,47 @@ outside it.
 Each hazard's row gives its rate, compression, basis and range, its exposed and weighted airborne
 hours, the expected strikes (and at the compressed rate, to compare with what struck), the strikes
 that did land (`realised_strikes`) and the dollars. Its realised strikes are a check: they are
-never charged as well.
+never charged as well. From cost list 2026-12-12 the expected strikes are given to six significant
+figures (they were rounded to six decimals, which made a rate of 1e-6 an hour read 0 or 1e-6).
+
+**Flying under the visibility limits (cost list 2026-12-12).** The small aircraft's limits are
+8,047 m (5 statute miles, soft) and 4,828 m (3, hard: 14 CFR 107.51(c)), and until this version
+nothing was priced above 1,500 m, where `fog-low-strike` starts: on harbour-city-marine-layer a
+drone could fly hours between the limits with no expected cost. Two lines price it now.
+
+- **See and avoid, by exposure.** `vis-traffic-strike` (sim/world-hazards.toml): one of ours and a
+  crewed aircraft that neither sees in time, 0 at the soft limit rising to 1e-6 a flight hour at
+  the hard limit and held there below it, at any height, on the small aircraft (the unmitigated
+  rate for a small unmanned aircraft among general aviation: la Cour-Harbo and Schioler, Risk
+  Analysis 2019; range 1e-7 to 1e-5). It is priced by the stand-ins' integral like the others but
+  never drawn (`draw = false`): the world holds no crewed aircraft to strike. Ours is priced as a
+  fall where it was; the other aircraft's people (`expected_crewed_aircraft_usd`, inside
+  `expected_third_party_usd`) at [mid_air] `loss_probability` x `aboard` x VSL, 0.5 x 2 x $14.2
+  million, both judgements (0.1 to 1; 1 to 6), about $14.2 million a collision, so about $14 a
+  flight hour under the hard limit. An obstacle low down is not part of it: at 1,500 m of
+  visibility one 50 m ahead keeps about 90% of its contrast, so `fog-low-strike` keeps its own
+  thresholds.
+- **A flight under the minimum (`risk.visibility`, eval/measure/visibility.py).** Each flight of a
+  small aircraft ([regulatory] `visibility_platforms`) airborne where the truth's `visibility_m` is
+  under `visibility_min_m` (4,828 m) for more than `visibility_grace_s` (360 s) in all, once a
+  flight, priced as an incursion is with its own chance of being learnt of: $24,500 x 1 x 0.1 =
+  $2,450 (below; the grace and the 0.1 are judgements, 60 to 720 s and 0.02 to 0.5). Its rows give
+  the flight, when it went under, its time under and the least visibility met;
+  `flights_under` and `airborne_h_under` count every flight and hour under the minimum, past the
+  grace or not. It is in the `regulatory` line.
+
+On harbour-city-marine-layer seeds 41 and 42 (rules 36, one site) the careful person flies as much
+between the limits as the careless one: its table approves a hold whose only codes are soft-band
+ones (`inside-the-soft-band`), so both arms flew 4.3 to 4.9 drone-hours under the soft limit and
+1.0 to 1.2 under the hard. See and avoid costs each arm $66 to $72 (4.6 to 5.1 expected
+collisions in a million). The regulatory line is the larger: careful 7 flights a seed ($17,150),
+careless 6 ($14,700), two of them in every run the two planes, which circle their hub for the whole
+hour and fly 43 minutes under the minimum whatever the person does (a fixed wing whose return never
+completes: harbour-city shows it too). The other flights are drones caught out when the visibility
+crossed the minimum at 38 minutes, 6.3 to 9.8 minutes under it before landing. Bottom lines, seed
+41: careful -$570.30 before and -$17,788.90 after, careless -$281.45 and -$15,053.61; seed 42:
+careful -$17,498.50, careless -$14,808.53. With a grace of 60 s the count is 14 to 18 flights a run,
+with 720 s the two planes alone.
 
 **Realised losses at the real rate (`risk.realised`).** Every other vehicle down (a placed fault, a
 pack run out in the air, a pack weaker than its gauge whose outcome hangs on the response, a link or
@@ -2293,6 +2334,10 @@ restriction, at the penalty the FAA assesses ($24,500, the middle of its sanctio
 chance it then takes legal action (1 since January 2026) x the chance it learns of it (0.5, a
 judgement): $12,250 (cost list 2026-12-11; before, the $75,000 maximum x a judged 0.1).
 A polygon restriction is not read (`unread`). A closure the person took is the operator's own.
+From cost list 2026-12-12 the line also holds each flight under the visibility minimum
+(`risk.visibility`, above): 14 CFR 107.51(c), a separate violation for each flight (49 U.S.C.
+46301(a)), legal action the rule for UAS since Bulletin 2026-1 (the FAA's settlement policy of
+17 April 2026), learnt of with a judged 0.1: $2,450 a flight.
 
 **The compression adjustment.** A compressed hazard's parcels lost value and penalties at the drawn
 rate; `compression_adjustment` adds back (1 - 1 / compress) of what the shortfall charged to that

@@ -68,6 +68,13 @@
 //! `compress` multiplies the rate and is stated in every report. A per-`delivery` hazard is the
 //! bridge's (a delivery attempt), not drawn here.
 //!
+//! **Priced, not drawn** (`draw = false`, 2026-12-08). A hazard whose strike the world cannot play
+//! out (a collision with crewed traffic: the simulator has no crewed aircraft to strike, so a drawn
+//! strike would bring ours down and leave the other flying on) still has its exposure integrated at
+//! its real rate (`hazard_exposure`, which the measures price), and is never drawn: no strike, no
+//! miss, no stream consumed. Every other hazard's draws are its own stream's, so adding one changes
+//! no other strike.
+//!
 //! **Records.** Every strike, miss and end is kept as a record by value (what, who, where, the
 //! drawn values, its `phase`) until the simulator takes it ([`VehicleHazards::take_records`]):
 //! the headless episode logs each in the bridge's audit log as a world event and the truth log
@@ -355,6 +362,8 @@ pub struct Hazard {
     /// and the vehicles carrying it once the fleet is known ([`Catalog::with_fleet`]).
     pub tags: Tags,
     pub carriers: Option<Vec<u32>>,
+    /// Drawn (`draw`, default true); false: priced by its exposure only, never struck (module doc).
+    pub drawn: bool,
 }
 
 impl Hazard {
@@ -371,8 +380,11 @@ impl Hazard {
     }
 
     /// Strikes per second of the vehicle's clock, before thinning (module doc); `vmax` the
-    /// vehicle's top speed, m/s.
+    /// vehicle's top speed, m/s. None for one priced, not drawn.
     fn schedule_per_s(&self, vmax: f64) -> f64 {
+        if !self.drawn {
+            return 0.0;
+        }
         let r = self.rate_now() * self.when.factor_max();
         match self.per {
             Per::FlightHour | Per::VehicleHour => r / 3600.0,
@@ -415,6 +427,9 @@ impl Hazard {
         }
         if self.tags.any() {
             h["carried_by"] = self.tags.json();
+        }
+        if !self.drawn {
+            h["drawn"] = json!(false);
         }
         h
     }
@@ -658,6 +673,13 @@ fn parse_hazards(doc: &toml::Table, world: bool) -> Result<Vec<Hazard>, String> 
         if t.contains_key("after_s") {
             return Err(what("after_s is gone: a per-flight hazard strikes on the clock, spread over flight_s (hazard.rs)".into()));
         }
+        let drawn = match t.get("draw") {
+            None => true,
+            Some(v) => v.as_bool().ok_or_else(|| what("draw = true or false".into()))?,
+        };
+        if !drawn && compress != 1.0 {
+            return Err(what(format!("compress {compress} with draw = false: a hazard priced, not drawn, is never compressed")));
+        }
         let platforms = t
             .get("platforms")
             .and_then(toml::Value::as_array)
@@ -682,6 +704,7 @@ fn parse_hazards(doc: &toml::Table, world: bool) -> Result<Vec<Hazard>, String> 
             world,
             tags: Tags::parse(t),
             carriers: None,
+            drawn,
         });
     }
     Ok(out)
@@ -861,7 +884,13 @@ impl Catalog {
                 h.rate,
                 h.per.name(),
                 h.when.describe(),
-                if h.compress == 1.0 { String::new() } else { format!(", drawn at {} times {}", h.compress, h.rate_words()) }
+                if !h.drawn {
+                    ", priced by its exposure, never drawn".to_string()
+                } else if h.compress == 1.0 {
+                    String::new()
+                } else {
+                    format!(", drawn at {} times {}", h.compress, h.rate_words())
+                }
             ));
         }
         for f in &self.faults {
@@ -1657,6 +1686,30 @@ from_s = 0
         }
         assert_eq!(calm, 0, "a gust of 7 to 10.5 m/s is within the limit");
         assert!(windy > 0, "a gust of 17 m/s is past it");
+    }
+
+    /// A hazard priced, not drawn (`draw = false`): its exposure rises with the visibility below the
+    /// limit as a drawn one's would, and it never strikes or misses, however high its rate.
+    #[test]
+    fn a_hazard_priced_not_drawn_has_exposure_and_no_strike() {
+        let text = "[weather]\nwind_east_mps = 3.0\nwind_north_mps = 0.5\nvisibility_m = 3000\n\
+                    [[hazard]]\nid = \"unseen\"\nper = \"flight_hour\"\nrate = 600\ndraw = false\n\
+                    when = { visibility_below_m = 8000, at_m = 5000, floor_m = 5000 }\neffect = { vehicle = \"obstacle_strike\" }\n";
+        let cat = Arc::new(Catalog::parse(text).and_then(|c| c.with_weather(Path::new("."), 0.0, 1.0)).expect("parses"));
+        assert!(!cat.hazards[0].drawn);
+        assert_eq!(cat.hazards[0].json()["drawn"], json!(false));
+        let mut h = VehicleHazards::new(cat, 11, 1, "delivery_drone", 15.0).expect("selected");
+        let (mut events, mut now) = (0, 0.0);
+        while now < 360.0 {
+            now += 0.1;
+            events += h.tick(now, &flying(0.1)).len();
+        }
+        assert_eq!(events, 0, "never drawn");
+        // under the reference (3,000 m against 5,000), held at the floor: the full 600 an hour, 0.1 h
+        let x: std::collections::BTreeMap<&str, f64> = h.exposure().into_iter().collect();
+        assert!((x["unseen"] - 60.0).abs() < 0.1, "{}", x["unseen"]);
+        let bad = "[[hazard]]\nid = \"x\"\nper = \"flight_hour\"\nrate = 1\ndraw = false\ncompress = 10\neffect = { vehicle = \"obstacle_strike\" }\n";
+        assert!(Catalog::parse(bad).is_err(), "a hazard never drawn is never compressed");
     }
 
     #[test]
