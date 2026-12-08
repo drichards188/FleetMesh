@@ -23,6 +23,7 @@ from .oversight import KNOBS, PASS_MARKS_VERSION, compute_oversight, vehicle_cou
 from .queue import compute_queue
 from .risk import compute_risk
 from .shortfall import CAUSES_PATH, compute_shortfall
+from .staffing import compute_staffing
 from .scenario import REPO, dispatch_name, load_dispatch, load_platforms, load_reference, places, run_scenario_dir
 from .triage import compute_spend, compute_triage
 from .value import compute_value, harm_beside, value_at_stake
@@ -265,7 +266,10 @@ def compute_dir(rd: RunDir, costs_path: Path | None = None) -> dict[str, Any]:
     # the models' spend by actor (METRICS.md 3.8): from measure-18 a line of the bottom line
     spend = compute_spend(run, rd.model_calls, 0.0 if m.short else m.rate_s)
     # measure-12: risk priced by exposure and at the real rate, harm to people, and the bottom line
-    risk = compute_risk(m, run, rd.truth, value, shortfall, cost, costs, platforms, pl, sd, tr=tr, spend=spend)
+    # measure-18: the people the fleet needs to keep oversight at the pass marks (METRICS.md 9.3)
+    staffing = compute_staffing(m, decisions, rd.inbox, run, costs, n_veh, over)
+    risk = compute_risk(m, run, rd.truth, value, shortfall, cost, costs, platforms, pl, sd, tr=tr, spend=spend,
+                        staffing=staffing)
     return {
         "version": VERSION,
         "header": header(rd, m, n_veh, cost),
@@ -277,6 +281,7 @@ def compute_dir(rd: RunDir, costs_path: Path | None = None) -> dict[str, Any]:
         "triage": compute_triage(m, run, rd.officer_log, rd.model_calls),
         "spend": spend,
         "queue": queue,
+        "staffing": staffing,
         "harm": harm,
         "nav": compute_nav(m, rd.truth),
         "hub": hub,

@@ -40,8 +40,9 @@
 # plane's and the boat's energy, the soft tow. What is still a judgement says so beside it.
 #
 # Version 2026-12-12 (measure-18) adds no price: it makes machine-readable the ranges the harm to
-# people already states ([third_party] `*_range`) and adds the target level a regulator approves
-# ground risk against ([risk_target]), so risk is reported as a rate beside the dollars.
+# people already states ([third_party] `*_range`), adds the target level a regulator approves
+# ground risk against ([risk_target]), so risk is reported as a rate beside the dollars, and the
+# utilisation ceiling the people a fleet needs are staffed to ([staffing]).
 #
 # Sources: P primary, S secondary, with a confidence; "judgement" marks a figure no source
 # gives. Most vehicle figures are judgements: no maker publishes a delivery aircraft's price or
@@ -408,6 +409,19 @@ crash_area_m2_range = { low = 2.0, high = 7.4 }
 near_place_factor_range = { low = 1.0, high = 3.6 }
 controlled_factor_range = { low = 0.0, high = 0.25 }
 fatal_if_struck_range = { fall = { low = 0.3, high = 1.0 }, canopy = { low = 0.0, high = 0.86 } }
+
+[staffing]
+# measure-18: the people a fleet needs to keep oversight at the pass marks (eval/measure/staffing.py,
+# METRICS.md section 9.3), priced at [operator]'s loaded wage in the staffed bottom line. A pool of
+# people on one Inbox is staffed until held orders go unanswered no more often than evaluation.md
+# 8.1's marks and each person's mean busy time is under this ceiling. Central 0.7: the 70% busy time
+# Cummings and Guerlain (Human Factors 49(1), 2007; P, medium: one experiment, 42 people retargeting
+# missiles) proposed as the threshold of significant decay, the line docs/design/attention-cost.md
+# section 2 draws. Low 0.65 and high 0.75: queueing analysis of air traffic controllers, reported at
+# 0.65 to 0.75 (Schmidt 1978, cited in attention-cost.md through a secondary source; S, low: not
+# read here). A lower ceiling needs more people.
+utilisation_ceiling = { low = 0.65, central = 0.7, high = 0.75 }
+utilisation_source = "Cummings and Guerlain 2007 (0.7); Schmidt 1978 through a secondary source (0.65 to 0.75); docs/design/attention-cost.md section 2"
 
 [risk_target]
 # measure-18: the level a regulator approves third-party ground risk against, for risk as a rate

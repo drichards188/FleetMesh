@@ -35,6 +35,13 @@ Each change is a definition:
   with every input at its low and its high, beside JARUS SORA's target level of one death on the
   ground per million flight hours (sim/costs.toml [risk_target]). The same events the bottom line
   prices, as the count a regulator approves against; never added to the money.
+- **The person's load as people needed** (section 9.3, `staffing`): the least number of people on
+  one Inbox at which held orders go unanswered no more often than the pass marks and each is busy
+  under a utilisation ceiling (sim/costs.toml [staffing], 0.65 to 0.75), from the run's own items
+  (held orders, alerts, pattern cards), deadlines and the arm's handling times, with its range over
+  the ceiling and the replications; vehicles per person needed; and a second bottom line with the
+  operator's wage at that staffing (`risk.bottom_line.staffed`) beside the as-run one. A queueing
+  estimate from a run flown with one person, not something a run did.
 
 `measure-17` (2026-12-11) prices what lateness costs the operator beyond the contract's own terms,
 and takes its risk and cost figures from sources where one was found (sim/costs.toml 2026-12-11):
@@ -1730,7 +1737,10 @@ the seed; places and carriers come from the scenario's fleet and dispatch files.
   bottom line without it (`bottom_line_without_model_spend_usd`, in the run and an hour of orders),
   each with its paired difference like every headline row; the flight hours, the expected people
   killed on the ground per million flight hours (central, low, high) and its multiple of the target,
-  and the expected tier 1 events per 1,000 flight hours (central, low, high) (section 8.7).
+  and the expected tier 1 events per 1,000 flight hours (central, low, high) (section 8.7); the
+  people needed (central, low, high), vehicles per person needed and the bottom line at the people
+  needed, in the run and an hour of orders (section 9.3). The sweep adds the people needed, vehicles
+  per person needed and both bottom lines an hour of orders at each point.
 - **What the officer did** (measure-15, `officer_did`, compare.py `officer_line`): one line per
   (scenario, group, size) where the watch officer was on the run, the mean per run of the items it
   handled (settled), turned down and escalated, the advice it gave and the items released untriaged,
@@ -1860,7 +1870,10 @@ bottom line without it (measure-17's) as its last column; the officer's cost tab
 is in the bottom line. A table of risk as a rate follows the money (section 8.7): by size and arm,
 the flight hours, the expected people killed on the ground per million flight hours with every input
 at its low and its high, the target level, the expected tier 1 events per 1,000 flight hours with
-theirs, and the tier 1 harms the run counted; the paired lines add the death rate.
+theirs, and the tier 1 harms the run counted; the paired lines add the death rate. The scenario
+table adds the people needed (with the fewest and the most) and vehicles per person needed (section
+9.3), the money table the people needed and the bottom line at them beside the as-run one, and the
+paired lines both.
 
 **measure-10 changes to the page**, each answering a review:
 
@@ -2549,6 +2562,78 @@ models one server, not a person or a model.
 - **A silent arm** (nobody on duty): the prediction is for one person answering at the default
   service time; the observed queue had no server. **A paused clock**: the arm's decisions took no
   simulated time, so the observed queue is not what the prediction models. `note` says which.
+
+### 9.3 The people a fleet needs (`staffing`, measure-18)
+
+Every run with a person has one operator (run.json `operators` 1), so the officer's main measured
+effect, 40 to 95 percent fewer items reaching the person, priced at about nothing: a saturated person
+is cheap when an order they miss is offered again (section 8.6, docs/results-2026-12-07.md section
+5). The number an operator reads is how many people a fleet needs to keep oversight at the pass
+marks, with and without the officer. `staffing` (eval/measure/staffing.py) finds it from the run's
+own record with section 9.1's model given `c` people on one Inbox:
+
+- **The items** (`items`): every one that reached the person (section 3.1), at the time it reached
+  them: each held order with its deadline (none logged: the policy's `expire_s`, else 300 s); each
+  alert until it went (its clear by automation or its condition; one a person's own control cleared
+  would have stayed until somebody answered it, so until the run's end); each pattern card from
+  entering Needs you to leaving it, as the console showed it (inbox.jsonl, section 3.9's
+  `cards_of`; with no inbox.jsonl, the incidents the arm worked on, from when it began on each,
+  `pattern_cards_from` says which). A held order withdrawn or voided before its deadline left the
+  Inbox: nobody needed to answer it, and it is never counted unanswered (section 3.3 counts it so).
+- **Service times** (`service_s`): the arm's own handling of the items it worked on (decisions.jsonl,
+  every line with `handling_s`: a look, a leave, an acknowledgement, a control, a decision, a play;
+  a model's call shared among the items it answered; a line the arm dropped, cut short, left out;
+  a line with no time charged is 0 s, a script that acknowledges at once), summed per item and
+  pooled by kind (held, alert, pattern). Each item's service is drawn from its kind's pool in each
+  replication (as section 9.1's trace prediction draws them); a kind the arm never worked on draws
+  from every kind it did (`source` says so). With no handling on record (a silent arm, a paused
+  clock), `available` is false with the reason: there is nothing to staff for.
+- **The pool**: `c` people, each taking the waiting item that ends soonest (a held order's deadline,
+  an alert's or card's going); an item whose deadline passes before its answer is unanswered, as in
+  section 9.1; one that goes before anyone took it up needed nobody. `REPLICATIONS` (100) seeded
+  replications (seed 1, the same draws for every `c`). With one person it is section 9.1's trace
+  prediction (a test checks they agree).
+- **The marks that can be computed** (`marks`): held orders unanswered at their deadline, per risk
+  class, at most oversight.py's marks (section 3.6: 5% cargo only, 2% people near, 1% passengers),
+  pooled over the replications; and each person's mean utilisation (busy over `c` x the run) at most
+  the ceiling, sim/costs.toml [staffing] `utilisation_ceiling`: 0.7 central (Cummings and Guerlain
+  2007, attention-cost.md section 2), 0.65 and 0.75 (queueing analysis of air traffic controllers,
+  Schmidt 1978, through a secondary source; not read). The meaningful fraction and planted errors
+  caught need reading and the truth, which a queue cannot give (`marks_not_computed`). A held order
+  that reached the person with less time to its deadline than handling it takes is unanswered
+  whatever the staffing: each class's **floor** (every item taken up the moment it reached, as many
+  people as items) is reported, and a class whose floor is above its mark is listed as one staffing
+  cannot meet (`staffing_can_meet` false, `why_not`) and left out of the search.
+- **People needed** (`people_needed`): the least `c` (from 1, at most `C_MAX` 50; past it null with
+  the reason) at which every mark staffing can meet is met, at the central ceiling (`central`), at
+  each ceiling (`by_ceiling`), and the least `c` of each replication alone at the central ceiling
+  (`over_replications`: its 5th, 50th and 95th nearest-rank percentiles; a replication's own mark is
+  its class's share against the larger of the mark and that replication's floor). `low` is the
+  fewest of those, `high` the most. `by_people` gives each `c` tried: the unanswered share by class,
+  the utilisation, whether the marks are met, and the alerts gone before anyone took them up (shown,
+  not marked).
+- `vehicles_per_person_needed`: the run's vehicles (the header's) over the people needed (`low` over
+  the most people, `high` over the fewest).
+- **The staffed bottom line** (`risk.bottom_line.staffed`): the bottom line (section 8.6) with the
+  operator component of the operating cost (section 8.3) at the people needed instead of the
+  roster the run had: plus the as-run operator cost, less that many people at the same loaded wage
+  over the same hours (`operator_usd_per_person`); `low` at the most people needed, `high` at the
+  fewest, each with its `usd` and `usd_per_order_hour`. Null with the reason where staffing is.
+- `as_run`: the people the run had, its unanswered share and utilisation (sections 3.3 and 3.4). The
+  run's own unanswered share counts the orders the arm read and chose to leave (the careful script
+  leaves about half); the model answers every item it takes up, so its share is capacity alone.
+
+**Limits, plainly.** The run itself was flown with one person, so the throughput lost waiting for
+that person (section 2.9's `person`) is still in its value and in the staffed bottom line: more
+people would have answered sooner and some of that would have come back, which this does not
+credit. A pool of people on one Inbox is a queueing assumption, not something any run did: no
+hand-offs, no shared picture of the fleet, no second console, no one taking a break; the people are
+the arm's handling times, a script's or a model's, not people's. A person's choice to leave a card
+(and the policy's default answering it) is not modelled. The marks are FleetMesh's own first draft
+(evaluation.md 8.1). On the three wing-doordash seed 7 runs (36 vehicles, no officer): the careful
+script needs 1 person (2 in the worst 5% of replications), at a modelled utilisation of 0.25 against
+0.27 observed; the approve-all script 1 (it never looked at an alert, so its alerts draw its 10 s
+held-order handling); the silent arm none can be computed.
 
 ## 10. Dev tools (never part of a measurement)
 

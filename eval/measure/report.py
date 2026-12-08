@@ -147,6 +147,7 @@ def text_run(m: dict[str, Any]) -> str:
     L += _text_triage(m.get("triage") or {})
     L += _text_spend(m.get("spend") or {})
     L += _text_queue(m.get("queue") or {})
+    L += _text_staffing(m.get("staffing") or {}, ((m.get("risk") or {}).get("bottom_line") or {}).get("staffed") or {})
     hm = m["harm"]
     L.append("")
     L.append("HARM AND PRECURSORS (counts; rate per 1,000 vehicle-hours with its exact 95% interval)")
@@ -507,6 +508,31 @@ def queue_table(q: dict[str, Any]) -> tuple[list[str], list[list[Any]]]:
     rows.append(["queue pending, max", _f(_dig(q.get("poisson"), ("queue", "max_mean")), 1) + " (mean of runs)",
                  _f(_dig(q.get("trace"), ("queue", "max_mean")), 1), _f(_dig(q.get("observed"), ("queue", "max")))])
     return ["measure", "predicted, Poisson", "predicted, own arrivals", "observed"], rows
+
+
+def _text_staffing(st: dict[str, Any], staffed: dict[str, Any]) -> list[str]:
+    """measure-18: the people the fleet needs to keep oversight at the pass marks (METRICS.md 9.3)."""
+    if not st.get("available"):
+        return ["", f"THE PEOPLE NEEDED (measure-18): not computed ({st.get('reason')})"]
+    need = st.get("people_needed") or {}
+    vpp = st.get("vehicles_per_person_needed") or {}
+    it = st.get("items") or {}
+    L = ["", "THE PEOPLE NEEDED (measure-18; c people on one Inbox, the run's own items and handling: a queueing "
+             "assumption, not something the run did)"]
+    L.append(f"  items {it.get('total')} ({it.get('held')} held, {it.get('alerts')} alerts, {it.get('pattern_cards')} "
+             f"pattern cards); people needed {need.get('central')} (from {need.get('low')} to {need.get('high')}; by "
+             f"utilisation ceiling {need.get('by_ceiling')}); vehicles per person needed {vpp.get('central')}")
+    for r in st.get("by_people") or []:
+        L.append(f"    {r['people']} people: unanswered {r['unanswered_by_class']}, utilisation {r['utilisation']}, "
+                 f"marks met {r['marks_met']}")
+    for x in st.get("marks") or []:
+        if x.get("staffing_can_meet") is False:
+            L.append(f"  {x['mark']}: staffing cannot meet it ({x.get('why_not')}; floor {x.get('floor')})")
+    if staffed.get("available"):
+        L.append(f"  bottom line at {staffed.get('people')} people: {_usd(staffed.get('usd'))} (as run with "
+                 f"{staffed.get('as_run_people')}: the operator's wage {_usd(staffed.get('operator_usd_per_person'))} "
+                 "a person)")
+    return L
 
 
 def _text_queue(q: dict[str, Any]) -> list[str]:

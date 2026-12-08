@@ -857,6 +857,36 @@ def risk_rates(exp: dict[str, Any], real: dict[str, Any], near: dict[str, Any], 
     }
 
 
+def staffed_line(bottom: float | None, cost: dict[str, Any], staffing: dict[str, Any] | None,
+                 order_hours: float | None) -> dict[str, Any]:
+    """measure-18 (METRICS.md 9.3): the bottom line with the operator's wage at the people the
+    fleet needs (`staffing.people_needed`) in place of the roster the run had: the as-run bottom
+    line, plus the operator component of the operating cost as run, less that many people paid the
+    same loaded wage over the same hours. Its range is the people needed at their low and high."""
+    if not (staffing or {}).get("available"):
+        return {"available": False, "reason": (staffing or {}).get("reason") or "no staffing computed"}
+    need = staffing.get("people_needed") or {}
+    op = _num((cost.get("components_usd") or {}).get("operator"))
+    rostered = _num(cost.get("rostered_operators"))
+    if bottom is None or op is None or not rostered:
+        return {"available": False, "reason": "the bottom line or the operator's cost is unknown"}
+    each = op / rostered
+
+    def at(people: Any) -> dict[str, Any] | None:
+        if not isinstance(people, (int, float)):
+            return None
+        usd = round(bottom + op - people * each, 2)
+        return {"people": people, "operator_usd": round(-people * each, 2), "usd": usd,
+                "usd_per_order_hour": None if not order_hours else round(usd / order_hours, 2)}
+    got = at(need.get("central"))
+    return {"available": got is not None, **(got or {"reason": need.get("reason") or "no people needed found"}),
+            "low": at(need.get("high")), "high": at(need.get("low")),
+            "as_run_people": rostered, "operator_usd_per_person": round(each, 2),
+            "note": ("the as-run bottom line with the operator's wage at the people needed; everything else as run "
+                     "(the run was flown with its roster, so the throughput lost waiting for the person is still in it); "
+                     "`low` is the most people needed, `high` the fewest")}
+
+
 MODEL_SPEND_NOTE = ("the CLI's own dollar estimate of each model's calls (run.json `model_spend` for the operator arm, "
                     "`officer_spend` for the watch officer), which a subscription is not billed by: a list price, not an "
                     "invoice")
@@ -892,7 +922,7 @@ def compute_risk(m: Model, run: dict[str, Any], truth: list[dict[str, Any]], val
                  shortfall: dict[str, Any], cost: dict[str, Any], costs: dict[str, Any] | None,
                  platforms: dict[str, dict[str, Any]], places: dict[str, list[dict[str, Any]]],
                  sd: Path | None, tr: dict[str, Any] | None = None,
-                 spend: dict[str, Any] | None = None) -> dict[str, Any]:
+                 spend: dict[str, Any] | None = None, staffing: dict[str, Any] | None = None) -> dict[str, Any]:
     """The `risk` section: exposure, realised losses at the real rate, harm to people, the pause,
     incursions, and the bottom line with its sensitivity (METRICS.md section 8.6). `spend` is the
     run's model spend by actor (triage.compute_spend): from measure-18 a line of the bottom line."""
@@ -1001,6 +1031,8 @@ def compute_risk(m: Model, run: dict[str, Any], truth: list[dict[str, Any]], val
                                  "people, the pause, the regulatory, the margins flown thin) by 0.5 and 2 together; a "
                                  "single bottom line is never a ranking without this range and the interval over seeds"),
             "without_model_spend": without_spend,
+            # measure-18: the operator's wage at the people the fleet needs (METRICS.md 9.3)
+            "staffed": staffed_line(bottom, cost, staffing, oh),
             "how": ("value earned less the penalties, the operating cost counted here (the rostered operator, the "
                     "vehicles, energy, hub handling), the vehicles down that exposure does not price (at the real "
                     "rate), every other priced loss, the airframe risk by exposure (at the real rate), the expected "

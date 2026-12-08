@@ -218,6 +218,17 @@ FIELDS: list[tuple[str, str, Callable[[dict[str, Any]], Any], int, str]] = [
      lambda m: _g(m, "risk", "rates", "tier_1_events_per_1000_flight_hours", "low"), 3, "num"),
     ("tier1_p1000fh_high", "the same, every input at its high",
      lambda m: _g(m, "risk", "rates", "tier_1_events_per_1000_flight_hours", "high"), 3, "num"),
+    # measure-18: the people the fleet needs to keep oversight at the pass marks (METRICS.md 9.3)
+    ("people_needed", "people needed to keep oversight at the pass marks",
+     lambda m: _g(m, "staffing", "people_needed", "central"), 1, "num"),
+    ("people_needed_low", "people needed, the fewest", lambda m: _g(m, "staffing", "people_needed", "low"), 1, "num"),
+    ("people_needed_high", "people needed, the most", lambda m: _g(m, "staffing", "people_needed", "high"), 1, "num"),
+    ("vpp_needed", "vehicles per person needed", lambda m: _g(m, "staffing", "vehicles_per_person_needed", "central"),
+     1, "num"),
+    ("bottom_line_staffed_usd", "bottom line with the operator's wage at the people needed",
+     lambda m: _g(m, "risk", "bottom_line", "staffed", "usd"), 0, "usd"),
+    ("bottom_line_staffed_per_hour_usd", "bottom line at the people needed, an hour of orders",
+     lambda m: _g(m, "risk", "bottom_line", "staffed", "usd_per_order_hour"), 0, "usd"),
     ("third_party_usd", "harm to people, expected", lambda m: _g(m, "risk", "third_party", "usd"), 0, "usd"),
     ("pause_usd", "pause after a tier 1 event, expected", lambda m: _g(m, "risk", "pause", "usd"), 0, "usd"),
     ("risk_airframe_usd", "airframe risk by exposure (expected, real rate)",
@@ -453,6 +464,8 @@ PAIRED: list[tuple[str, str, str, int, str]] = [
     ("recall", "decision-alert recall", "own", 3, "share"),
     ("bottom_line_usd", "bottom line, $", "diff", 0, "usd"),
     ("fatal_pmfh", "people killed per million flight hours", "diff", 3, "num"),
+    ("people_needed", "people needed", "diff", 1, "num"),
+    ("bottom_line_staffed_usd", "bottom line at the people needed, $", "diff", 0, "usd"),
 ]
 # below this many seeds, each pair is shown and no change is summarised as a mean (compare.MIN_PAIRS)
 MIN_PAIRS = 5
@@ -966,10 +979,12 @@ def _cell(g: dict[str, Any], k: str) -> str:
 
 TABLE_COLS = ("vehicles", "captured_share", "capture_ratio", "tier_1", "tier_2", "medical_not_delivered", "parcels_failed",
               "cards_per_hour", "pattern_per_hour", "single_per_hour", "peak_5min", "unread", "unanswered",
-              "important_calls", "recall", "misses", "share_settled", "officer_wakes_per_hour", "officer_usd_per_hour")
+              "important_calls", "recall", "misses", "share_settled", "officer_wakes_per_hour", "officer_usd_per_hour",
+              "people_needed", "people_needed_low", "people_needed_high", "vpp_needed")
 TABLE_HEAD = ("vehicles", "value due captured", "capture", "tier 1", "tier 2", "medical not delivered", "failed parcels",
               "cards an hour", "pattern", "single", "most in 5 min", "never looked at", "unanswered", "important calls",
-              "recall", "misses", "settled by officer", "officer wakes an hour", "officer $ an hour")
+              "recall", "misses", "settled by officer", "officer wakes an hour", "officer $ an hour",
+              "people needed", "fewest", "most", "vehicles per person needed")
 
 
 def _head(h: str, short: bool) -> str:
@@ -1025,7 +1040,8 @@ MONEY: tuple[tuple[str, str], ...] = (
     ("bottom_line_low_usd", "bottom line, judged lines halved, $"), ("bottom_line_usd", "bottom line, $"),
     ("bottom_line_high_usd", "bottom line, judged lines doubled, $"),
     ("bottom_line_per_hour_usd", "bottom line an hour, $"),
-    ("bottom_line_without_model_usd", "bottom line without the models' spend, $"))
+    ("bottom_line_without_model_usd", "bottom line without the models' spend, $"),
+    ("people_needed", "people needed"), ("bottom_line_staffed_usd", "bottom line at the people needed, $"))
 PENALTY_KINDS = ("penalties_missed_share", "penalties_late_share")
 
 
@@ -1112,7 +1128,12 @@ def _scenario_table(gs: list[dict[str, Any]], many_ops: bool, many_variants: boo
             + "<p class='muted'>Means over seeds, the range under each. Recall is over the important calls the run "
               "made, scored the same way with an officer and without: a call counts only when the person answered it "
               "in time with a response its class names, so the person alone can miss what they never got to, and a "
-              "bare acknowledgement of a card that offered a control answers nothing.</p>")
+              "bare acknowledgement of a card that offered a control answers nothing. People needed: the fewest people "
+              "on one Inbox at which held orders go unanswered no more often than the pass marks and each is busy "
+              "under 70% of the run (65% to 75% for the fewest and the most, with the spread over the model's "
+              "replications), from the run's own items, their deadlines and the arm's handling times. Every run had "
+              "one person, so this is a queueing estimate, not something a run did; the throughput the run lost "
+              "waiting for its one person is still in its value.</p>")
 
 
 def _charts(gs: list[dict[str, Any]], pr: list[dict[str, Any]], many_ops: bool, many_variants: bool) -> str:

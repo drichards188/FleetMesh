@@ -277,6 +277,19 @@ HEADLINE: list[tuple[str, str, Callable[[dict[str, Any]], Any], bool | None]] = 
        f"expected tier 1 events (a vehicle down near people) per 1,000 flight hours at the real rate{lab}",
        (lambda k: lambda m: _g(m, "risk", "rates", "tier_1_events_per_1000_flight_hours", k))(k), False)
       for k, lab in (("central", ""), ("low", ", every input at its low"), ("high", ", every input at its high"))],
+    # measure-18: the people the fleet needs to keep oversight at the pass marks, and the bottom line
+    # with the operator's wage at that staffing (METRICS.md 9.3; a queueing assumption, not a run)
+    *[(f"people_needed{'' if k == 'central' else '_' + k}",
+       f"people needed to keep oversight at the pass marks{lab} (c people on one Inbox, the run's own items)",
+       (lambda k: lambda m: _g(m, "staffing", "people_needed", k))(k), False)
+      for k, lab in (("central", ""), ("low", ", the fewest over the ceiling and the replications"),
+                     ("high", ", the most"))],
+    ("vehicles_per_person_needed", "vehicles per person needed", lambda m: _g(m, "staffing", "vehicles_per_person_needed",
+                                                                             "central"), True),
+    ("bottom_line_staffed_usd", "bottom line with the operator's wage at the people needed, $ in the run",
+     lambda m: _g(m, "risk", "bottom_line", "staffed", "usd"), True),
+    ("bottom_line_staffed_per_order_hour_usd", "bottom line at the people needed, $ an hour of orders",
+     lambda m: _g(m, "risk", "bottom_line", "staffed", "usd_per_order_hour"), True),
 ]
 
 
@@ -656,6 +669,11 @@ SWEEP_POINT: list[tuple[str, Callable[[dict[str, Any]], Any], int]] = [
     ("unanswered_predicted_poisson", lambda m: _g(m, "queue", "poisson", "unanswered_fraction"), 4),
     ("unanswered_predicted_trace", lambda m: _g(m, "queue", "trace", "unanswered_fraction"), 4),
     ("precursors_per_1000_vh", lambda m: _g(m, "harm", "precursor_total", "rates", "per_1000_vehicle_hours", "rate"), 1),
+    # measure-18: the people needed and the bottom line at that staffing (METRICS.md 9.3)
+    ("people_needed", lambda m: _g(m, "staffing", "people_needed", "central"), 2),
+    ("vehicles_per_person_needed", lambda m: _g(m, "staffing", "vehicles_per_person_needed", "central"), 1),
+    ("bottom_line_per_order_hour_usd", lambda m: _g(m, "risk", "bottom_line", "usd_per_order_hour"), 2),
+    ("bottom_line_staffed_per_order_hour_usd", lambda m: _g(m, "risk", "bottom_line", "staffed", "usd_per_order_hour"), 2),
 ]
 
 

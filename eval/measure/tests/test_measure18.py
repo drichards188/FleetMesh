@@ -89,3 +89,58 @@ def test_people_killed_per_strike_follow_the_place_and_the_level():
     # the controlled ground's high (0.25 of the city's density) counts at the high level
     assert fatal_per_strike(costs, "fall", "controlled", "high") == pytest.approx(0.00719 * 0.25 * 0.3 * 7.4 * 1.0)
     assert fatal_per_strike(costs, None, "city") == 0.0, "a failsafe's landing strikes no one"
+
+
+def test_one_person_in_the_pool_is_the_queueing_baseline():
+    import random
+
+    from eval.measure.queue import simulate
+    from eval.measure.staffing import simulate_pool
+
+    rng = random.Random(3)
+    arr = sorted((rng.uniform(0, 3000), 0.0) for _ in range(60))
+    jobs = [(a, a + rng.choice((30.0, 90.0, 300.0)), True) for a, _ in arr]
+    svc = [40.0] * len(jobs)
+    one = simulate([(a, e) for a, e, _ in jobs], lambda: 40.0, 3600.0)
+    fate, busy = simulate_pool(jobs, svc, 1, 3600.0)
+    assert fate.count("answered") == one["answered"] and fate.count("expired") == one["expired"]
+    assert busy == pytest.approx(one["busy_s"])
+    # more people answer no fewer
+    assert simulate_pool(jobs, svc, 3, 3600.0)[0].count("answered") >= one["answered"]
+
+
+def test_a_burst_of_held_orders_needs_as_many_people_as_answer_it_in_time(tmp_path):
+    """Ten held orders at once, each with 60 s to its deadline and 50 s of the arm's handling: one
+    person answers one, and the 5% mark needs all ten answered, so ten people; the staffed bottom
+    line pays ten operators' wages where the run paid one."""
+    lat, lon = CITY
+    s = [sample(t, [vehicle(2, lat, lon, alt=60, armed=True, in_air=True, above_home_m=60.0,
+                            platform="delivery_drone")]) for t in range(0, 3610, 10)]
+    log = Log()
+    log.run_event()
+    looks = []
+    for n in range(1, 11):
+        log.job(90, f"p-{n}", price=10.0)
+        log.intent(100, n, "deliver", parcel=f"p-{n}", uids=["2"], held=["WX_GUST"], expire_in_s=60.0)
+        looks.append({"t_s": 150.0, "started_s": 100.0, "item": f"intent:{n}", "action": "approve", "handling_s": 50.0})
+    for n in range(1, 11):
+        log.expire(160, n)
+    m = compute(log.write(tmp_path / "r", run={"end_s": 3600.0, "clock": "charged"}, truth=s, decisions=looks),
+                write=False)
+    st = m["staffing"]
+    assert st["available"], st
+    assert st["items"]["held"] == 10 and st["items"]["held_by_risk_class"] == {"cargo_only": 10}
+    first = st["by_people"][0]
+    assert first["people"] == 1 and first["unanswered_by_class"]["cargo_only"] == pytest.approx(0.9)
+    need = st["people_needed"]
+    assert need["central"] == 10 and need["low"] == need["high"] == 10, "the same handling in every replication"
+    assert st["vehicles_per_person_needed"]["central"] == pytest.approx(0.1)
+    b = m["risk"]["bottom_line"]
+    each = m["cost"]["components_usd"]["operator"]
+    assert b["staffed"]["people"] == 10 and b["staffed"]["usd"] == pytest.approx(b["usd"] - 9 * each, abs=0.02)
+
+
+def test_staffing_is_null_with_a_reason_when_nobody_answered(tmp_path):
+    m = flown(tmp_path / "a", run={"clock": "charged"})
+    assert m["staffing"]["available"] is False and "no handling time" in m["staffing"]["reason"]
+    assert m["risk"]["bottom_line"]["staffed"]["available"] is False
