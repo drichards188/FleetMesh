@@ -289,7 +289,7 @@ pub enum UnknownEndurance {
 /// with the rules it was produced under. `run.started` records it. FleetMesh starts at 1;
 /// new behaviour is gated on a named `*_SINCE` constant set to the version that adds it
 /// (never a literal), and replay is taught the same gate in the same change.
-pub const RULES_VERSION: u32 = TETHER_SINCE;
+pub const RULES_VERSION: u32 = OFFICER_WATCHES_SINCE;
 
 /// Rules 2: delivery points are approved ahead of time and a person is asked only about an
 /// exception (docs/DECISIONS.md, 2026-11-25, "Routine deliveries need no person"). A drop zone
@@ -1384,6 +1384,20 @@ pub const TERRAIN_FOLLOW_SINCE: u32 = 35;
 /// `tether_refit_s` after it is back on the ground at a base. The bridge's and the task layer's.
 pub const TETHER_SINCE: u32 = 36;
 
+/// Rules 37 (policy schema 14, docs/design/watch-officer.md section 13): a hierarchy of watch
+/// officers. Until now one officer triaged the whole Inbox, and at four sites in a busy hour a
+/// model officer's turns (a median 36 to 43 s) could not keep up: items reached the person
+/// untriaged, and one cause across hubs reached them as a pattern per hub. With
+/// `[officer.watches]` each watch (a site of the scenario, or a hub) has its own officer, which
+/// triages the items of its hubs; the policy's `agent` is the area officer over them, which takes
+/// what belongs to no watch and a watch whose officer is off, may give a verdict on any item an
+/// officer holds, and answers one cause at several hubs as one pattern of the area
+/// (`triage.routed` names the officer, `to`; each officer's `triage.watch` is its own; replay
+/// re-derives the routing from the officers on watch). An item's input carries its `watch`. No
+/// layer does more than `[officer.handle]` lets one officer do, and none approves anything.
+/// Without `[officer.watches]`, and under older rules, one officer as before.
+pub const OFFICER_WATCHES_SINCE: u32 = 37;
+
 /// Rules 28: how far from the order's points a visibility sample still counts, m: the weather
 /// grid's spacing (sim/scenarios' `[terrain]`, about a kilometre), so the cell an order crosses is
 /// read and no other.
@@ -1443,6 +1457,9 @@ pub const RULES_MARKERS: &[(u32, &str)] = &[
     (AGROUND_TOW_SINCE, "operator.action.action alert.tow"),
     (VAN_GATHER_SINCE, "policy.couriers.van_gather_s"),
     (ONE_DATUM_SINCE, "check.result.inputs.delivery.traffic.home_alt_m"),
+    (OFFICER_WATCHES_SINCE, "policy.officer.watches"),
+    (OFFICER_WATCHES_SINCE, "triage.routed.input.watch"),
+    (OFFICER_WATCHES_SINCE, "triage.routed.route.to"),
 ];
 
 /// The newest decision rules this build can decide under and replay: [`RULES_VERSION`] itself,
@@ -1922,6 +1939,12 @@ impl RulesConfig {
     /// Rules 36: [`TETHER_SINCE`].
     pub fn tether(&self) -> bool {
         self.at_least(TETHER_SINCE)
+    }
+
+    /// Rules 37: whether the Inbox may be divided among watch officers under an area officer
+    /// (with the policy's `[officer.watches]`).
+    pub fn officer_watches(&self) -> bool {
+        self.at_least(OFFICER_WATCHES_SINCE)
     }
 }
 

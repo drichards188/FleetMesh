@@ -106,7 +106,8 @@ from .officer import OFFICERS, label, parse_label
 from .run import (PORT_SLOTS, PY, PolicyOverrideError, add_run_args, dump_value, parse_env, parse_overrides,
                   scenario_info, size_tag)
 
-RUN_KEYS = ("end_s", "drain_s", "step_s", "handling_s", "clock", "binary", "careful_table", "person")
+RUN_KEYS = ("end_s", "drain_s", "step_s", "handling_s", "clock", "binary", "careful_table", "person",
+            "officer_watches")
 AI_KEYS = ("backend", "model", "effort", "max_calls", "max_tokens", "max_usd", "batch_max", "call_timeout_s")
 # the [officer] table's keys, and the run's options they become (`--officer-<key>`)
 OFFICER_KEYS = ("model", "effort", "strong_model", "poll_s", "max_wakes", "max_wakes_per_hour", "max_tokens", "max_usd",

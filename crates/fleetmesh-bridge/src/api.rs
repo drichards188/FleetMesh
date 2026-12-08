@@ -523,6 +523,37 @@ async fn plays_adopt(State(app): State<App>, headers: HeaderMap, body: Bytes) ->
     // rules 28: the card it was taken from (an alert's or a pattern's control), named in the
     // person's record
     let card = crate::decision::CardOf::take(&mut v);
+    // rules 37: a play for a pattern of the area, `"hubs": [..]` in place of `"hub"`: the one
+    // decision adopts the play at each hub (each its own play, logged and lifted as any other)
+    let hubs: Option<Vec<String>> = v.as_object_mut().and_then(|o| o.remove("hubs")).and_then(|h| serde_json::from_value(h).ok());
+    if let Some(hubs) = hubs {
+        let op = match app.auth.actor(&headers, false) {
+            Ok(op) => op,
+            Err(e) => return decision_error(e),
+        };
+        if hubs.is_empty() || v.get("hub").is_some() {
+            return error(StatusCode::UNPROCESSABLE_ENTITY, "a play for an area names its hubs (`hubs`, at least one) and no `hub`".to_string());
+        }
+        let mut done: Vec<Value> = Vec::new();
+        let mut refused: Vec<Value> = Vec::new();
+        for hub in hubs {
+            let mut one = v.clone();
+            one["hub"] = json!(hub);
+            match serde_json::from_value::<crate::decision::plays::PlayAsk>(one) {
+                Err(e) => return error(StatusCode::UNPROCESSABLE_ENTITY, format!("a play: {e}")),
+                Ok(ask) => match app.decision.adopt_play(&op, ask) {
+                    Ok(p) => done.push(p),
+                    Err(e) => refused.push(json!({ "hub": hub, "why": e.detail })),
+                },
+            }
+        }
+        if done.is_empty() {
+            return error(StatusCode::UNPROCESSABLE_ENTITY, format!("no hub took the play: {}", json!(refused)));
+        }
+        let ids: Vec<Value> = done.iter().map(|p| p["id"].clone()).collect();
+        app.decision.card_action(&op, &card, json!({ "plays": ids }));
+        return Json(json!({ "id": ids[0], "plays": done, "refused": refused })).into_response();
+    }
     let ask = match serde_json::from_value::<crate::decision::plays::PlayAsk>(v) {
         Ok(a) => a,
         Err(e) => return error(StatusCode::UNPROCESSABLE_ENTITY, format!("a play: {e}")),

@@ -1346,6 +1346,10 @@ fn replay_inner<S: AsRef<str>>(
                         }
                     }
                 }
+                // rules 37: the watches, a table rules 36 did not have
+                if !p.rules.at_least(crate::rules::OFFICER_WATCHES_SINCE) && p.officer.as_ref().is_some_and(|o| o.watches.is_some()) {
+                    bad(&mut r, e, None, "a field newer than the log's rules version (rules markers)", "policy.officer.watches".into(), format!("absent before rules {}", crate::rules::OFFICER_WATCHES_SINCE));
+                }
                 // rules 28: a stand-down ended by inspection, a table rules 27 did not have
                 if !p.rules.at_least(crate::rules::STAND_DOWN_SCOPE_SINCE) && p.plays.as_ref().is_some_and(|x| x.stand_down.is_some()) {
                     bad(
@@ -5601,13 +5605,14 @@ fn group_step_world(
 /// held must reach the person by its deadline, or as soon as the officer went off watch.
 #[derive(Default)]
 struct TriageCheck {
-    on_watch: bool,
-    /// when the officer went off watch, while items it held are still to be released
-    absent_at: Option<Time>,
-    /// the items the officer holds: their inputs and deadlines
-    open: BTreeMap<String, (crate::officer::TriageInput, Time)>,
-    /// rules 28: the items the person has at once whose advice the officer may still give
-    advised: BTreeSet<String>,
+    /// the officers on watch (one, or from rules 37 the area officer and the watches' own)
+    on: BTreeSet<String>,
+    /// when each officer went off watch, while items it held are still to be released
+    absent_at: BTreeMap<String, Time>,
+    /// the items the officers hold: their inputs, deadlines and the officer each is with
+    open: BTreeMap<String, (crate::officer::TriageInput, Time, String)>,
+    /// rules 28: the items the person has at once whose advice an officer may still give, and whose
+    advised: BTreeMap<String, String>,
 }
 
 /// How late past its deadline a held item may be released: the bridge releases on its one-second
@@ -5615,19 +5620,21 @@ struct TriageCheck {
 const TRIAGE_SLACK_MS: i64 = 2_000;
 
 impl TriageCheck {
-    /// The items held past their deadline, or past the officer's going off watch, at `t` (each
+    /// The items held past their deadline, or past their officer's going off watch, at `t` (each
     /// reported once).
     fn overdue(&mut self, t: Time) -> Vec<(String, String, String)> {
         let mut out = Vec::new();
-        let absent = self.absent_at.filter(|a| t.0 > a.0 + TRIAGE_SLACK_MS);
-        let late: Vec<String> = self
+        let gone = |by: &str| self.absent_at.get(by).copied().filter(|a| t.0 > a.0 + TRIAGE_SLACK_MS);
+        let late: Vec<(String, Option<Time>)> = self
             .open
             .iter()
-            .filter(|(_, (_, d))| t.0 > d.0 + TRIAGE_SLACK_MS || absent.is_some())
-            .map(|(k, _)| k.clone())
+            .filter_map(|(k, (_, d, by))| {
+                let absent = gone(by);
+                (t.0 > d.0 + TRIAGE_SLACK_MS || absent.is_some()).then(|| (k.clone(), absent))
+            })
             .collect();
-        for k in late {
-            let (_, d) = self.open.remove(&k).expect("listed");
+        for (k, absent) in late {
+            let (_, d, _) = self.open.remove(&k).expect("listed");
             out.push((
                 "an item the officer held did not reach the person in time (triage.released)".into(),
                 k,
@@ -5637,10 +5644,14 @@ impl TriageCheck {
                 },
             ));
         }
-        if self.open.is_empty() {
-            self.absent_at = None;
-        }
+        self.settle_absent();
         out
+    }
+
+    /// An officer's absence is settled once nothing it held is still open.
+    fn settle_absent(&mut self) {
+        let open = &self.open;
+        self.absent_at.retain(|a, _| open.values().any(|(_, _, by)| by == a));
     }
 
     fn step(&mut self, e: &Event, policy: Option<&Policy>) -> Vec<(String, String, String)> {
@@ -5663,57 +5674,82 @@ impl TriageCheck {
             problem("a triage event in a run whose policy has no [officer]", event_type(&e.body), String::new());
             return out;
         };
+        // rules 37: several officers, with the policy's [officer.watches]
+        let watches = pol.rules.officer_watches() && officer.watches.is_some();
+        let is_officer = |a: &str| if watches { officer.is_officer(a) } else { a == officer.agent };
         match &e.body {
             EventBody::TriageWatch { agent, on } => {
-                if agent.as_str() != officer.agent {
+                if !is_officer(agent.as_str()) {
                     problem("triage.watch for an agent that is not the policy's officer", agent.to_string(), officer.agent.clone());
                 }
-                if *on == self.on_watch {
+                if *on == self.on.contains(agent.as_str()) {
                     problem("triage.watch that changes nothing", on.to_string(), (!on).to_string());
                 }
-                self.on_watch = *on;
-                if !on && !self.open.is_empty() {
-                    self.absent_at = Some(e.t);
+                if *on {
+                    self.on.insert(agent.to_string());
+                } else {
+                    self.on.remove(agent.as_str());
+                    if self.open.values().any(|(_, _, by)| by == agent.as_str()) {
+                        self.absent_at.insert(agent.to_string(), e.t);
+                    }
                 }
             }
             EventBody::TriageRouted { item, input, route, .. } => {
-                if !self.on_watch {
+                if self.on.is_empty() {
                     problem("an item routed to triage while the officer was off watch", item.clone(), String::new());
                 }
                 if self.open.contains_key(item) {
                     problem("an item routed again while the officer still held it", item.clone(), String::new());
                 }
-                let want = crate::officer::route_under(officer, input, e.t, &pol.rules);
+                if !pol.rules.officer_watches() && (input.watch.is_some() || !matches!(route, crate::officer::Route::Officer { to: None, .. } | crate::officer::Route::Person { to: None, .. })) {
+                    problem(
+                        "a field newer than the log's rules version (rules markers)",
+                        "triage.routed.input.watch or route.to".into(),
+                        format!("absent before rules {}", crate::rules::OFFICER_WATCHES_SINCE),
+                    );
+                }
+                // which officer, from those on watch; an item logged with none on watch for it is
+                // checked against the routing alone
+                let want = crate::officer::route_among(officer, input, e.t, &pol.rules, &self.on).unwrap_or_else(|| crate::officer::route_under(officer, input, e.t, &pol.rules));
                 if &want != route {
                     problem("triage routing differs", json(route), json(&want));
                 }
+                let by = route.officer(&officer.agent).to_string();
                 match route {
-                    crate::officer::Route::Officer { deadline_t } => {
-                        self.open.insert(item.clone(), (input.clone(), *deadline_t));
+                    crate::officer::Route::Officer { deadline_t, .. } => {
+                        self.open.insert(item.clone(), (input.clone(), *deadline_t, by));
                     }
                     crate::officer::Route::Person { advise: true, .. } => {
-                        self.advised.insert(item.clone());
+                        self.advised.insert(item.clone(), by);
                     }
                     _ => {}
                 }
             }
             EventBody::TriageVerdict { item, by, verdict, .. } => {
-                if by.as_str() != officer.agent {
+                if !is_officer(by.as_str()) {
                     problem("a triage verdict by an agent that is not the policy's officer", by.to_string(), officer.agent.clone());
                 }
-                if !self.on_watch {
+                if !self.on.contains(by.as_str()) {
                     problem("a triage verdict while the officer was off watch", item.clone(), String::new());
                 }
+                // rules 37: an item's own officer gives its verdict, or the area officer over it
+                let may = |with: &str| by.as_str() == with || by.as_str() == officer.agent;
                 // rules 28: its advice on an item the person has at once: an escalation, once
-                if self.advised.remove(item) {
+                if let Some(with) = self.advised.remove(item) {
                     if *verdict != Verdict::Escalated {
                         problem("a triage verdict outside what the policy lets the officer do", format!("{verdict:?} on {item}"), "an escalation (advice) on an item the person has".into());
+                    }
+                    if !may(&with) {
+                        problem("a triage verdict by an officer the item was not with", by.to_string(), with);
                     }
                     return out;
                 }
                 match self.open.remove(item) {
                     None => problem("a triage verdict on an item the officer did not hold", item.clone(), String::new()),
-                    Some((input, _)) => {
+                    Some((input, _, with)) => {
+                        if !may(&with) {
+                            problem("a triage verdict by an officer the item was not with", by.to_string(), with);
+                        }
                         let allowed = match verdict {
                             Verdict::Escalated => Ok(()),
                             Verdict::Handled if input.class == ItemClass::Alert && officer.handle.alerts.contains(&input.kind) => Ok(()),
@@ -5733,31 +5769,28 @@ impl TriageCheck {
                         }
                     }
                 }
+                self.settle_absent();
             }
             EventBody::TriageReleased { item, why } => {
                 match self.open.remove(item) {
                     None => problem("triage.released for an item the officer did not hold", item.clone(), String::new()),
-                    Some((_, deadline)) => match why {
+                    Some((_, deadline, with)) => match why {
                         Release::Deadline if e.t.0 < deadline.0 => {
                             problem("triage.released before its deadline", e.t.0.to_string(), format!(">= {}", deadline.0))
                         }
-                        Release::OfficerAbsent if self.on_watch => {
+                        Release::OfficerAbsent if self.on.contains(&with) => {
                             problem("triage.released for the officer's absence while it was on watch", item.clone(), String::new())
                         }
                         _ => {}
                     },
                 }
-                if self.open.is_empty() {
-                    self.absent_at = None;
-                }
+                self.settle_absent();
             }
             EventBody::TriageClosed { item, .. } => {
                 if self.open.remove(item).is_none() {
                     problem("triage.closed for an item the officer did not hold", item.clone(), String::new());
                 }
-                if self.open.is_empty() {
-                    self.absent_at = None;
-                }
+                self.settle_absent();
             }
             _ => {}
         }

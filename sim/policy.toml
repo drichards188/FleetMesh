@@ -1,6 +1,6 @@
 # FleetMesh DRAFT policy. First-draft values for a delivery fleet, not tuned and not reviewed by
 # the maintainer. Read by crates/fleetmesh-decide; the whole file is logged at the
-# start of every run and replay decides with that copy. Policy schema 13, rules version 31.
+# start of every run and replay decides with that copy. Policy schema 14, rules version 37.
 #
 # Routing follows docs/design/delivery-orders.md section 9: the nine delivery kinds (pickup,
 # deliver, hold, reroute, return_to_hub, land_now, abort, swap_battery, confirm_drop_zone). The
@@ -197,6 +197,22 @@ marginal = "stop"
 agent = "agent-watch"
 absent_after_s = 20
 answer_within_s = 240
+
+# A hierarchy of officers (rules 37, docs/design/watch-officer.md section 13), off unless a policy
+# has the table. Each watch has its own officer, the agent `<agent_prefix><watch>`, which triages
+# the items of its hubs; `agent` above is then the area officer: it takes what belongs to no watch
+# and a watch whose officer is off, may give a verdict on any item an officer holds, and answers
+# one cause at `area_min_hubs` hubs at once (an incident family in `area_families`) as one pattern
+# of the area, whose one play the person adopts for every hub it names. No officer may do more
+# than [officer.handle] lets one officer do. A headless run adds the table with
+# `--officer-watches site|hub` (eval/headless/run.py).
+# [officer.watches]
+# by = "site"                  # a watch is a `site` of the scenario ([[site]]), or each `hub`
+# agent_prefix = "agent-watch-"
+# area_min_hubs = 2            # 0: no pattern of the area
+# area_families = ["weather", "link"]
+# [officer.watches.groups]     # watches named with their hubs, before `by` is asked
+# north = ["hub-a", "hub-b"]
 
 [officer.deadline_s]
 held = 150             # an order waiting for a person (rules 28: a batch and a slow turn)

@@ -73,6 +73,67 @@ pub struct Incident {
     pub codes: Vec<String>,
     /// the person's open items at its hub of another cause, or of several: never folded into it
     pub others: Vec<String>,
+    /// Rules 37: a pattern of the area: the hubs one cause is at together, each with its own
+    /// pattern (`hub` is then `area`; empty for a hub's own pattern)
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub hubs: Vec<String>,
+}
+
+/// Rules 37: the `hub` of a pattern that spans hubs.
+pub const AREA: &str = "area";
+
+/// Rules 37 ([`fleetmesh_decide::OFFICER_WATCHES_SINCE`], with the policy's `[officer.watches]`):
+/// one cause at `min_hubs` hubs or more at once (each a pattern of its own there) is one pattern
+/// of the area, `<family>@area`, in place of a pattern a hub: its items are theirs together, and
+/// its hubs are named so that one decision answers them all. Only the causes hubs can share
+/// (`families`: a weather cell, a backhaul's outage); a pattern not of a hub (vehicles down of one
+/// release, packs of one batch) is of its carrier already and stays as it is.
+pub fn fold_areas(incidents: Vec<Incident>, min_hubs: usize, families: &[String], is_hub: impl Fn(&str) -> bool) -> Vec<Incident> {
+    if min_hubs < 2 {
+        return incidents;
+    }
+    let mut by: BTreeMap<String, Vec<Incident>> = BTreeMap::new();
+    let mut out: Vec<Incident> = Vec::new();
+    for i in incidents {
+        if families.contains(&i.family) && is_hub(&i.hub) {
+            by.entry(i.family.clone()).or_default().push(i);
+        } else {
+            out.push(i);
+        }
+    }
+    for (family, mut parts) in by {
+        if parts.len() < min_hubs {
+            out.append(&mut parts);
+            continue;
+        }
+        parts.sort_by(|a, b| a.hub.cmp(&b.hub));
+        let sum = |f: fn(&Incident) -> usize| parts.iter().map(f).sum::<usize>();
+        let all = |f: fn(&Incident) -> &Vec<String>| {
+            let mut v: Vec<String> = parts.iter().flat_map(|p| f(p).iter().cloned()).collect();
+            v.sort_by_key(|k| (!k.starts_with("intent:"), k.clone()));
+            v.dedup();
+            v
+        };
+        let items = all(|p| &p.items);
+        let codes: BTreeSet<String> = parts.iter().flat_map(|p| p.codes.iter().cloned()).collect();
+        out.push(Incident {
+            id: format!("{family}@{AREA}"),
+            hub: AREA.to_string(),
+            held: sum(|p| p.held),
+            alerts: sum(|p| p.alerts),
+            mine: sum(|p| p.mine),
+            with_officer: sum(|p| p.with_officer),
+            settled: sum(|p| p.settled),
+            waiting: all(|p| &p.waiting),
+            codes: codes.into_iter().collect(),
+            others: all(|p| &p.others).into_iter().filter(|k| !items.contains(k)).collect(),
+            hubs: parts.iter().map(|p| p.hub.clone()).collect(),
+            items,
+            family,
+        });
+    }
+    out.sort_by(|a, b| (b.held + b.alerts).cmp(&(a.held + a.alerts)).then(a.id.cmp(&b.id)));
+    out
 }
 
 /// The family of a reason code.
@@ -259,6 +320,7 @@ pub fn group_under(items: &[Item], now_ms: i64, under: Under) -> Vec<Incident> {
                 codes: codes.into_iter().collect(),
                 others,
                 hub,
+                hubs: Vec::new(),
             }
         })
         .collect();
@@ -299,8 +361,7 @@ impl super::Decision {
             let hub = if r25 && a.kind == "vehicle_down" {
                 self.down_scope(a.uid).or_else(|| self.hub_of(a.uid))
             } else if a.kind == super::signals::AT_RISK {
-                // rules 28: a parcel at risk is of the hub it waits at
-                self.rt().controls.at_risk.get(a.id.strip_prefix("at_risk:").unwrap_or_default()).map(|r| r.hub.clone()).or_else(|| self.hub_of(a.uid))
+                self.alert_hub(a)
             } else if r27 && a.kind == "pack_suspect" {
                 self.pack_batch_of(&super::snapshot::duid(a.uid)).map(|b| format!("pack batch {b}")).or_else(|| self.hub_of(a.uid))
             } else {
@@ -321,7 +382,24 @@ impl super::Decision {
             seen.retain(|_, i| now - i.last_ms <= WINDOW_MS);
             seen.values().cloned().collect()
         };
-        group_under(&items, now, Under::rules(self.rules.rules_version))
+        let incidents = group_under(&items, now, Under::rules(self.rules.rules_version));
+        // rules 37: one cause at several hubs is one pattern of the area
+        let watches = if self.rules.officer_watches() { self.lock().engine.policy().officer.as_ref().and_then(|o| o.watches.clone()) } else { None };
+        match watches {
+            Some(w) => fold_areas(incidents, w.area_min_hubs as usize, &w.area_families, |h| self.places.hubs.contains_key(h)),
+            None => incidents,
+        }
+    }
+
+    /// The hub an alert is of: where its parcel waits (rules 28: a parcel at risk), else its
+    /// vehicle's (at it now, else its base).
+    pub(super) fn alert_hub(&self, a: &super::alerts::Alert) -> Option<String> {
+        if a.kind == super::signals::AT_RISK {
+            // rules 28: a parcel at risk is of the hub it waits at
+            let at = self.rt().controls.at_risk.get(a.id.strip_prefix("at_risk:").unwrap_or_default()).map(|r| r.hub.clone());
+            return at.or_else(|| self.hub_of(a.uid));
+        }
+        self.hub_of(a.uid)
     }
 
     /// The hub a vehicle is at (within a hub's catchment), else its base.
@@ -488,6 +566,29 @@ mod tests {
         let r22 = Under::rules(fleetmesh_decide::TURN_DOWN_SPACING_SINCE - 1);
         assert_eq!(cause_under(&items[0], r22), None);
         assert!(group_under(&items, NOW, r22).is_empty(), "under rules 22 the boats' cards stood alone");
+    }
+
+    #[test]
+    fn one_cause_at_several_hubs_is_one_pattern_of_the_area_from_rules_37() {
+        let wx = |n: u32, hub: &str| held(n, hub, &["WX_GUST_LIMIT_MARGINAL"]);
+        let mut items: Vec<Item> = (1..=3).map(|n| wx(n, "hub-a")).chain((4..=6).map(|n| wx(n, "hub-b"))).collect();
+        items.extend((7..=9).map(|n| held(n, "hub-b", &["ENERGY_MARGIN_THIN"])));
+        let per_hub = group(&items, 0);
+        assert_eq!(per_hub.len(), 3, "{per_hub:?}");
+        let fams = vec!["weather".to_string()];
+        let folded = fold_areas(per_hub.clone(), 2, &fams, |h| h.starts_with("hub-"));
+        assert_eq!(folded.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), ["weather@area", "energy@hub-b"]);
+        let area = &folded[0];
+        assert_eq!((area.hub.as_str(), area.hubs.clone(), area.held), (AREA, vec!["hub-a".to_string(), "hub-b".to_string()], 6));
+        assert_eq!(area.items.len(), 6, "the items of both hubs fold into the one card");
+        // the energy holds at hub-b are another cause: beside the area's card, never in it
+        assert!(area.others.iter().all(|k| !area.items.contains(k)) && area.others.len() == 3, "{:?}", area.others);
+        // one hub alone, a cause hubs do not share, or no area patterns asked for: a pattern a hub
+        assert_eq!(fold_areas(per_hub.clone(), 3, &fams, |_| true), per_hub);
+        assert_eq!(fold_areas(per_hub.clone(), 2, &["link".to_string()], |_| true), per_hub);
+        assert_eq!(fold_areas(per_hub.clone(), 0, &fams, |_| true), per_hub);
+        // a pattern of a carrier (not a hub) is never of the area
+        assert_eq!(fold_areas(per_hub.clone(), 2, &fams, |_| false), per_hub);
     }
 
     #[test]

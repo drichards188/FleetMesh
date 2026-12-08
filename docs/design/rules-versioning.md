@@ -426,6 +426,13 @@ not get to the ground fails the op `order not lowered` and comes home (a `look` 
 until it says a line is loaded. The bridge's and the task layer's; the engine's checks are
 unchanged.
 
+Rules 37 (2026-12-08), `OFFICER_WATCHES_SINCE`: a policy's `[officer.watches]` is read: an item is
+routed to its watch's officer when that officer is on watch, else to the area officer (the
+policy's `agent`), else to the person (`officer::route_among`; `triage.routed` carries the item's
+`watch` and the officer it went `to`); each officer is on or off watch on its own and a verdict
+is its item's officer's or the area officer's; one cause at several hubs is one pattern of the
+area. Under older rules the table is dropped from the policy as logged and there is one officer.
+
 Replay
 flags a log whose version is older than a
 marker it contains (an event that

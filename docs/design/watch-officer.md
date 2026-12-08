@@ -349,3 +349,46 @@ open.
    (attention-cost.md, open question 6).
 4. The deadlines: long enough for a model turn (tens of seconds with tools), short enough that a
    held order does not expire waiting.
+
+## 13. Several officers: a watch each, under an area officer (rules 37)
+
+One officer over one site keeps up. One officer over four sites does not: on a four-site windy
+hour the scripted officer was in a turn for 3,462 of the hour's seconds and 367 of its verdicts
+were refused because the item had already left it (its deadline passed while it worked through
+the others). Its turns are serial, so its load grows with the fleet while each item's deadline
+does not. A policy with `[officer.watches]` gives each watch its own officer:
+
+- **A watch** is a site of the scenario, a hub, or a named group of hubs (`groups`). Its officer
+  is the agent `<agent_prefix><watch>`. An item is of the watch of its vehicle's hub (an alert:
+  of the hub it names); the bridge writes that in the routing record's input (`watch`) and the
+  officer it went to in the route (`to`).
+- **Routing** (`officer::route_among`): to its watch's officer when that officer is on watch,
+  else to the area officer (the policy's `agent`), else to the person as with no officer. Each
+  officer's presence is its own: one that stops polling, or polls without answering, is off, and
+  only what it held is released to the person.
+- **Who may say what.** An officer gives verdicts on its own items. The area officer may give one
+  on any item an officer holds. Nobody may do more than `[officer.handle]` allows one officer,
+  and no officer approves anything: the hierarchy divides the triage, not the authority.
+- **A pattern of the area.** One cause at `area_min_hubs` hubs at once (a family in
+  `area_families`: a weather cell, a backhaul's outage) is one incident, `<family>@area`, naming
+  its hubs. The area officer is woken for it (the feed's `pattern.area`, again when it reaches
+  another hub) and recommends one play; the person adopts it once (`POST /api/plays` with
+  `hubs`), which is a play at each hub, each logged and lifted as any other, under one
+  `operator.action`. A watch's officer leaves that play to the area officer and gives its own
+  items of the pattern their verdicts.
+- **Each officer sees its own.** `get_inbox` names each item's officer; an officer's change feed
+  carries the triage items that are with it, and the driver's update lists those.
+- **Replay** re-derives every routing from the officers on watch at that instant, and checks each
+  verdict was by the item's officer or the area officer.
+
+Headless: `--officer-watches site|hub` (run.py) adds the table to the run's policy and puts one
+officer of the run's kind on each watch (`OfficerTeam`, officer.py), each with a one-site budget.
+With `--sites N` a watch is one copy of the sites. Their turns overlap in simulated time
+(`TeamStepper`: one thread a turn, one running at a time, the world moved to the earliest instant
+anything waits for), so a run is the same on every machine. `officer_spend` is the officers'
+together, each one's own under `by_officer`. Live, each officer is a `watch_officer.py --agent
+<id>` whose id the bridge admits (`FLEETMESH_AGENTS` in a dev run).
+
+Not built: a watch officer asking the area officer about one item (it escalates to the person as
+before); a console card that shows which officer holds an item; a model officer's prompt for each
+place has been written (officer.py `ROLE_TEXT`) and not yet run.

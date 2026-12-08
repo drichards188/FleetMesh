@@ -14,6 +14,7 @@
 //! verdicts are inputs to the log, as a person's decisions are; they decide nothing here.
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 use crate::Time;
 
@@ -43,6 +44,74 @@ pub struct OfficerPolicy {
     /// Rules 28: how the drivers batch the officer's turns (absent: the drivers' own).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wake: Option<Wake>,
+    /// Rules 37 ([`crate::rules::OFFICER_WATCHES_SINCE`], policy schema 14): the Inbox divided
+    /// among several officers, one a watch, under this one (absent: one officer triages it all).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watches: Option<Watches>,
+}
+
+/// `[officer.watches]` (rules 37, docs/design/watch-officer.md section 13): a hierarchy of
+/// officers. Each watch (a site of the scenario, or a hub) has its own officer, the agent
+/// `<agent_prefix><watch id>`, which triages the items of its hubs; the policy's `agent` is the
+/// area officer over them: it takes what belongs to no watch and a watch whose officer is off,
+/// may give a verdict on any item an officer holds, and answers a pattern that spans hubs. No
+/// layer may do more than `[officer.handle]` lets one officer do, and none approves anything.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Watches {
+    /// What a watch is: a `site` of the scenario (its dispatch file's `[[site]]`; a hub of no
+    /// site is a watch of its own), or each `hub`.
+    pub by: WatchBy,
+    /// A watch's officer is the agent `<agent_prefix><watch id>`.
+    pub agent_prefix: String,
+    /// One cause at this many hubs at once is one pattern of the area, answered once (0: never).
+    pub area_min_hubs: u32,
+    /// The causes hubs can share (an incident's family): a weather cell, a backhaul's outage.
+    pub area_families: Vec<String>,
+    /// Watches named here, each with its hubs, before `by` is asked (a hub in none is by `by`):
+    /// an operation whose watches are not its scenario's sites (one officer over several).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub groups: BTreeMap<String, Vec<String>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WatchBy {
+    Site,
+    Hub,
+}
+
+impl Default for Watches {
+    fn default() -> Self {
+        Watches { by: WatchBy::Site, agent_prefix: "agent-watch-".into(), area_min_hubs: 2, area_families: vec!["weather".into(), "link".into()], groups: BTreeMap::new() }
+    }
+}
+
+impl Watches {
+    /// The agent that keeps the watch `watch`.
+    pub fn agent_of(&self, watch: &str) -> String {
+        format!("{}{watch}", self.agent_prefix)
+    }
+
+    /// The watch `[officer.watches.groups]` names for a hub, if any.
+    pub fn group_of(&self, hub: &str) -> Option<&str> {
+        self.groups.iter().find(|(_, hubs)| hubs.iter().any(|h| h == hub)).map(|(w, _)| w.as_str())
+    }
+}
+
+impl OfficerPolicy {
+    /// Whether `agent` is one of this policy's officers: the officer itself, or (rules 37, with
+    /// `[officer.watches]`) a watch's.
+    pub fn is_officer(&self, agent: &str) -> bool {
+        agent == self.agent || self.watches.as_ref().is_some_and(|w| agent.len() > w.agent_prefix.len() && agent.starts_with(&w.agent_prefix))
+    }
+
+    /// Rules 37: the officer an item of `watch` goes to, among those on watch (`on`): its watch's
+    /// own, else the area officer, else none (the item is the person's, as with no officer).
+    pub fn officer_for(&self, watch: Option<&str>, on: &std::collections::BTreeSet<String>) -> Option<String> {
+        let own = self.watches.as_ref().zip(watch).map(|(w, id)| w.agent_of(id)).filter(|a| on.contains(a));
+        own.or_else(|| on.contains(&self.agent).then(|| self.agent.clone()))
+    }
 }
 
 /// `[officer.wake]` (rules 28): how long a driver gathers items before it starts the officer's
@@ -238,6 +307,14 @@ impl OfficerPolicy {
         if let Some(s) = self.bypass.severity.iter().find(|s| !matches!(s.as_str(), "high" | "medium" | "info")) {
             return Err(format!("officer.bypass.severity: {s} is not high, medium or info"));
         }
+        if let Some(w) = &self.watches {
+            if w.agent_prefix.trim().is_empty() || w.agent_prefix == self.agent {
+                return Err("officer.watches.agent_prefix must be set and differ from officer.agent (a watch's officer is <prefix><watch id>)".into());
+            }
+            if w.area_min_hubs == 1 {
+                return Err("officer.watches.area_min_hubs must be 0 (no area patterns) or at least 2".into());
+            }
+        }
         Ok(())
     }
 }
@@ -274,6 +351,10 @@ pub struct TriageInput {
     /// When an order's approval expires.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_t: Option<Time>,
+    /// Rules 37: the watch its vehicle's hub belongs to (`[officer.watches]`; absent: none, or a
+    /// policy with one officer).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watch: Option<String>,
 }
 
 /// Where an item goes: to the officer, with the time it reaches the person if the officer has not
@@ -281,14 +362,31 @@ pub struct TriageInput {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "route", rename_all = "snake_case")]
 pub enum Route {
-    Officer { deadline_t: Time },
+    Officer {
+        deadline_t: Time,
+        /// Rules 37: the officer it goes to (absent: the policy's one officer).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to: Option<String>,
+    },
     /// Rules 28: `advise`: the officer could only pass it on, so it is the person's at once and
     /// the officer's verdict on it (an escalation) is advice shown when it comes.
     Person {
         why: String,
         #[serde(default, skip_serializing_if = "is_false")]
         advise: bool,
+        /// Rules 37: the officer whose advice it takes (absent: the policy's one officer).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to: Option<String>,
     },
+}
+
+impl Route {
+    /// The officer the item is with or takes advice from, `lead` where the route names none.
+    pub fn officer<'a>(&'a self, lead: &'a str) -> &'a str {
+        match self {
+            Route::Officer { to, .. } | Route::Person { to, .. } => to.as_deref().unwrap_or(lead),
+        }
+    }
 }
 
 fn is_false(b: &bool) -> bool {
@@ -317,14 +415,30 @@ pub fn route_under(p: &OfficerPolicy, item: &TriageInput, now: Time, rules: &cra
             ItemClass::Alert => format!("the officer may not settle a {} alert", item.kind),
             ItemClass::Held => format!("the officer may not turn this {} order down", item.kind),
         };
-        return Route::Person { why: format!("{what}: the person's at once, its advice after"), advise: true };
+        return Route::Person { why: format!("{what}: the person's at once, its advice after"), advise: true, to: None };
     }
     r
 }
 
+/// Rules 37 ([`crate::rules::OFFICER_WATCHES_SINCE`]): [`route_under`] among several officers.
+/// `on` is the officers on watch now. An item goes to its watch's officer, else to the area
+/// officer; with neither on watch it is not triaged at all (`None`: the person's, as with no
+/// officer). Under older rules, or a policy with one officer, `on` holds that officer or nothing.
+pub fn route_among(p: &OfficerPolicy, item: &TriageInput, now: Time, rules: &crate::rules::RulesConfig, on: &std::collections::BTreeSet<String>) -> Option<Route> {
+    if !(rules.officer_watches() && p.watches.is_some()) {
+        return on.contains(&p.agent).then(|| route_under(p, item, now, rules));
+    }
+    let officer = p.officer_for(item.watch.as_deref(), on)?;
+    Some(match route_under(p, item, now, rules) {
+        Route::Officer { deadline_t, .. } => Route::Officer { deadline_t, to: Some(officer) },
+        Route::Person { why, advise: true, .. } => Route::Person { why, advise: true, to: Some(officer) },
+        r => r,
+    })
+}
+
 /// Where an item that appeared at `now` goes (docs/design/watch-officer.md sections 2 and 5).
 pub fn route(p: &OfficerPolicy, item: &TriageInput, now: Time) -> Route {
-    let person = |why: String| Route::Person { why, advise: false };
+    let person = |why: String| Route::Person { why, advise: false, to: None };
     match item.class {
         ItemClass::Held => {
             if p.bypass.kinds.contains(&item.kind) {
@@ -344,7 +458,7 @@ pub fn route(p: &OfficerPolicy, item: &TriageInput, now: Time) -> Route {
                     deadline = latest;
                 }
             }
-            Route::Officer { deadline_t: deadline }
+            Route::Officer { deadline_t: deadline, to: None }
         }
         ItemClass::Alert => {
             if p.bypass.alerts.contains(&item.kind) {
@@ -355,7 +469,7 @@ pub fn route(p: &OfficerPolicy, item: &TriageInput, now: Time) -> Route {
             {
                 return person(format!("a {s}-severity alert goes straight to the person"));
             }
-            Route::Officer { deadline_t: now.plus_ms(i64::from(p.deadline_s.alert) * 1000) }
+            Route::Officer { deadline_t: now.plus_ms(i64::from(p.deadline_s.alert) * 1000), to: None }
         }
     }
 }
@@ -412,11 +526,12 @@ mod tests {
             agent: (source == "agent").then(|| "dispatcher".into()),
             codes: vec!["ENERGY_MARGIN_THIN".into()],
             expires_t: expires_s.map(Time::from_secs),
+            watch: None,
         }
     }
 
     fn alert(kind: &str, severity: &str) -> TriageInput {
-        TriageInput { class: ItemClass::Alert, kind: kind.into(), severity: Some(severity.into()), source: None, agent: None, codes: vec![], expires_t: None }
+        TriageInput { class: ItemClass::Alert, kind: kind.into(), severity: Some(severity.into()), source: None, agent: None, codes: vec![], expires_t: None, watch: None }
     }
 
     /// Rules 28 (OFFICER_ADVISES_SINCE): what the officer could only pass on is the person's at
@@ -494,14 +609,14 @@ mod tests {
     #[test]
     fn an_agents_held_order_waits_for_the_officer_until_its_deadline() {
         let now = Time::from_secs(1000);
-        assert_eq!(route(&policy(), &held("deliver", "agent", Some(1300)), now), Route::Officer { deadline_t: Time::from_secs(1030) });
+        assert_eq!(route(&policy(), &held("deliver", "agent", Some(1300)), now), Route::Officer { deadline_t: Time::from_secs(1030), to: None });
     }
 
     #[test]
     fn the_deadline_leaves_the_person_time_before_expiry() {
         let now = Time::from_secs(1000);
         // expires at 1040: the person must have it by 1025
-        assert_eq!(route(&policy(), &held("deliver", "agent", Some(1040)), now), Route::Officer { deadline_t: Time::from_secs(1025) });
+        assert_eq!(route(&policy(), &held("deliver", "agent", Some(1040)), now), Route::Officer { deadline_t: Time::from_secs(1025), to: None });
         // expires at 1010: too soon to wait
         assert!(matches!(route(&policy(), &held("deliver", "agent", Some(1010)), now), Route::Person { .. }));
     }
@@ -513,7 +628,7 @@ mod tests {
         assert!(matches!(route(&p, &held("land_now", "agent", Some(1030)), now), Route::Person { .. }));
         assert!(matches!(route(&p, &held("deliver", "human", Some(1300)), now), Route::Person { .. }));
         assert!(matches!(route(&p, &alert("traffic_noncooperative_near", "high"), now), Route::Person { .. }));
-        assert_eq!(route(&p, &alert("drop_not_clear", "medium"), now), Route::Officer { deadline_t: Time::from_secs(1060) });
+        assert_eq!(route(&p, &alert("drop_not_clear", "medium"), now), Route::Officer { deadline_t: Time::from_secs(1060), to: None });
         let mut sev = p.clone();
         sev.bypass.severity = vec!["high".into()];
         assert!(matches!(route(&sev, &alert("traffic_conflict", "high"), now), Route::Person { .. }));
@@ -559,7 +674,42 @@ mod tests {
         let i = held("deliver", "agent", Some(1300));
         let back: TriageInput = serde_json::from_value(serde_json::to_value(&i).expect("json")).expect("parse");
         assert_eq!(back, i);
-        let r = Route::Officer { deadline_t: Time::from_secs(5) };
+        let r = Route::Officer { deadline_t: Time::from_secs(5), to: None };
         assert_eq!(serde_json::to_value(&r).expect("json")["route"], "officer");
+        assert!(serde_json::to_value(&r).expect("json").get("to").is_none(), "one officer: a route as older rules logged it");
+    }
+
+    #[test]
+    fn an_item_goes_to_its_watchs_officer_then_the_area_officer_from_rules_37() {
+        use std::collections::BTreeSet;
+        let mut p = policy();
+        p.watches = Some(Watches::default());
+        p.validate().expect("valid");
+        let now = Time::from_secs(1000);
+        let r37 = crate::rules::RulesConfig { rules_version: crate::rules::OFFICER_WATCHES_SINCE, ..Default::default() };
+        let r36 = crate::rules::RulesConfig { rules_version: crate::rules::OFFICER_WATCHES_SINCE - 1, ..Default::default() };
+        let on = |a: &[&str]| a.iter().map(|x| x.to_string()).collect::<BTreeSet<String>>();
+        let at = |w: &str| TriageInput { watch: Some(w.into()), ..held("deliver", "agent", Some(1300)) };
+        let to = |r: Option<Route>| r.map(|r| r.officer("agent-watch").to_string());
+        // its watch's officer while that one is on watch
+        assert_eq!(to(route_among(&p, &at("marina"), now, &r37, &on(&["agent-watch", "agent-watch-marina"]))).as_deref(), Some("agent-watch-marina"));
+        // the area officer covers a watch whose officer is off, and what belongs to no watch
+        assert_eq!(to(route_among(&p, &at("marina"), now, &r37, &on(&["agent-watch", "agent-watch-pier"]))).as_deref(), Some("agent-watch"));
+        assert_eq!(to(route_among(&p, &held("deliver", "agent", Some(1300)), now, &r37, &on(&["agent-watch", "agent-watch-marina"]))).as_deref(), Some("agent-watch"));
+        // with neither on watch nothing is triaged: the item is the person's
+        assert_eq!(route_among(&p, &at("marina"), now, &r37, &on(&["agent-watch-pier"])), None);
+        // what the officer can only advise on names the adviser; a bypass names none
+        let advise = TriageInput { codes: vec!["WX_GUST_LIMIT_MARGINAL".into()], ..at("marina") };
+        assert!(matches!(route_among(&p, &advise, now, &r37, &on(&["agent-watch-marina"])), Some(Route::Person { advise: true, to: Some(ref a), .. }) if a == "agent-watch-marina"));
+        assert!(matches!(route_among(&p, &TriageInput { watch: Some("marina".into()), ..held("land_now", "agent", Some(1030)) }, now, &r37, &on(&["agent-watch-marina"])), Some(Route::Person { advise: false, to: None, .. })));
+        // older rules, or one officer: as before, and only while that officer is on watch
+        assert!(matches!(route_among(&p, &at("marina"), now, &r36, &on(&["agent-watch"])), Some(Route::Officer { to: None, .. })));
+        assert_eq!(route_among(&p, &at("marina"), now, &r36, &on(&["agent-watch-marina"])), None);
+        assert!(p.is_officer("agent-watch") && p.is_officer("agent-watch-marina") && !p.is_officer("agent-watch-") && !p.is_officer("agent-planner"));
+        // a prefix that is the officer's own id, or an area of one hub, does not load
+        p.watches = Some(Watches { agent_prefix: "agent-watch".into(), ..Watches::default() });
+        assert!(p.validate().is_err());
+        p.watches = Some(Watches { area_min_hubs: 1, ..Watches::default() });
+        assert!(p.validate().is_err());
     }
 }

@@ -575,6 +575,12 @@ impl Policy {
             o.answer_within_s = None;
             o.wake = None;
         }
+        // rules 37: the watches, a table older rules never had (one officer triaged it all)
+        if !self.rules.at_least(crate::rules::OFFICER_WATCHES_SINCE)
+            && let Some(o) = self.officer.as_mut()
+        {
+            o.watches = None;
+        }
         // rules 28: a stand-down's own longest life, a key older rules never had (theirs lasted
         // `max_s`, as every play)
         if !self.rules.at_least(crate::rules::ALERT_CONTROLS_SINCE)

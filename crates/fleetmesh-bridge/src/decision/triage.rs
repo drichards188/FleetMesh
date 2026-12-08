@@ -57,6 +57,9 @@ pub struct Record {
     pub entered: Time,
     /// When it entered, on the bridge's clock (s): rules 28's presence reads it.
     pub entered_wall: f64,
+    /// The officer it is with, or whose advice it takes (rules 37: its watch's, or the area
+    /// officer; before, the policy's one officer).
+    pub officer: String,
     pub stage: Stage,
     /// When the item left the Inbox (the order decided, the alert cleared).
     pub ended: Option<(Time, String)>,
@@ -82,7 +85,7 @@ impl Record {
             Stage::Released { why, at } => Some(json!({ "stage": "untriaged", "why": why, "at_t": at.0 as f64 / 1000.0 })),
             Stage::Person { why, advise: false } => Some(json!({ "stage": "bypassed", "why": why })),
             // rules 28: the person's at once; the officer's advice follows
-            Stage::Person { why, advise: true } => Some(json!({ "stage": "bypassed", "why": why, "advice": "pending" })),
+            Stage::Person { why, advise: true } => Some(json!({ "stage": "bypassed", "why": why, "advice": "pending", "officer": self.officer })),
             _ => None,
         }
     }
@@ -91,7 +94,7 @@ impl Record {
     /// stage (`with_officer`, `handled`, `turned_down`) and the stage's deadline or note.
     fn officer_note(&self) -> Value {
         let all = self.json();
-        let mut n = json!({ "stage": all["stage"] });
+        let mut n = json!({ "stage": all["stage"], "officer": self.officer });
         for k in ["deadline_t", "note", "at_t"] {
             if let Some(v) = all.get(k).filter(|v| !v.is_null()) {
                 n[k] = v.clone();
@@ -121,6 +124,7 @@ impl Record {
             "about": self.about,
             "entered_t": self.entered.0 as f64 / 1000.0,
             "stage": stage,
+            "officer": self.officer,
         });
         if let (Some(o), Value::Object(e)) = (v.as_object_mut(), extra) {
             o.extend(e);
@@ -144,16 +148,24 @@ pub struct VerdictIn {
     pub intents: Vec<IntentId>,
 }
 
-/// The triage this run keeps.
+/// One officer's presence.
 #[derive(Default)]
-pub struct Triage {
-    /// The officer's last MCP call (wall clock, s).
+struct Presence {
+    /// Its last MCP call (wall clock, s).
     last_seen: Option<f64>,
     /// Rules 28: its last call other than its change feed's poll (wall clock, s), and since when
     /// it has been off watch for not answering (it comes back once it acts after that).
     last_acted: Option<f64>,
     unanswered_since: Option<f64>,
     on_watch: bool,
+}
+
+/// The triage this run keeps.
+#[derive(Default)]
+pub struct Triage {
+    /// Each officer that has called (rules 37: the area officer and the watches' own; before,
+    /// the policy's one officer).
+    officers: BTreeMap<String, Presence>,
     /// The items in the Inbox now that triage has a record of.
     active: BTreeMap<String, Record>,
     /// The items in the Inbox when the officer came on watch: the person's already.
@@ -187,6 +199,7 @@ pub fn held_item(i: &Intent) -> (String, TriageInput, Value) {
         agent,
         codes,
         expires_t: i.expires_t(),
+        watch: None,
     };
     let about = json!({ "intent": i.id(), "uids": spec.uids, "rationale": spec.rationale });
     (intent_key(i.id()), input, about)
@@ -202,41 +215,53 @@ pub fn alert_item(a: &Alert) -> (String, TriageInput, Value) {
         agent: None,
         codes: vec![],
         expires_t: None,
+        watch: None,
     };
     let about = json!({ "alert": a.id, "uid": a.uid, "callsign": a.callsign, "detail": a.detail, "issue": a.issue });
     (alert_key(&a.id), input, about)
 }
 
 impl Triage {
-    /// The officer made an MCP call (wall clock, s).
-    pub fn seen(&mut self, wall: f64) {
-        self.last_seen = Some(wall);
+    /// An officer made an MCP call (wall clock, s).
+    pub fn seen(&mut self, agent: &str, wall: f64) {
+        self.officers.entry(agent.to_string()).or_default().last_seen = Some(wall);
     }
 
-    /// Rules 28: the officer acted (an MCP call other than its change feed's poll; wall clock, s).
-    pub fn acted(&mut self, wall: f64) {
-        self.last_acted = Some(wall);
+    /// Rules 28: an officer acted (an MCP call other than its change feed's poll; wall clock, s).
+    pub fn acted(&mut self, agent: &str, wall: f64) {
+        self.officers.entry(agent.to_string()).or_default().last_acted = Some(wall);
     }
 
-    /// Rules 28: whether the officer, polling, has left an item it holds unanswered past
+    /// The officers on watch now.
+    pub fn on_watch(&self) -> BTreeSet<String> {
+        self.officers.iter().filter(|(_, p)| p.on_watch).map(|(a, _)| a.clone()).collect()
+    }
+
+    fn any_on_watch(&self) -> bool {
+        self.officers.values().any(|p| p.on_watch)
+    }
+
+    /// Rules 28: whether `agent`, polling, has left an item it holds unanswered past
     /// `answer_within_s` (no call but its poll since the item came), or has not acted since it was
     /// found so: then it is off watch, as an absent one is.
-    fn unanswered(&mut self, p: &OfficerPolicy, wall: f64) -> bool {
+    fn unanswered(&mut self, agent: &str, p: &OfficerPolicy, wall: f64) -> bool {
         let Some(within) = p.answer_within_s else { return false };
-        if let Some(since) = self.unanswered_since {
-            if self.last_acted.is_some_and(|a| a >= since) {
-                self.unanswered_since = None;
+        let Some(pr) = self.officers.get_mut(agent) else { return false };
+        if let Some(since) = pr.unanswered_since {
+            if pr.last_acted.is_some_and(|a| a >= since) {
+                pr.unanswered_since = None;
             } else {
                 return true;
             }
         }
+        let last_acted = pr.last_acted;
         let late = self
             .active
             .values()
-            .filter(|r| matches!(r.stage, Stage::Officer { .. }))
-            .any(|r| wall - r.entered_wall > f64::from(within) && self.last_acted.is_none_or(|a| a < r.entered_wall));
-        if late {
-            self.unanswered_since = Some(wall);
+            .filter(|r| matches!(r.stage, Stage::Officer { .. }) && r.officer == agent)
+            .any(|r| wall - r.entered_wall > f64::from(within) && last_acted.is_none_or(|a| a < r.entered_wall));
+        if late && let Some(pr) = self.officers.get_mut(agent) {
+            pr.unanswered_since = Some(wall);
         }
         late
     }
@@ -254,21 +279,27 @@ impl Triage {
     /// once, and an officer that polls without answering is off watch.
     pub fn step_under(&mut self, p: &OfficerPolicy, rules: Option<&RulesConfig>, now: Time, wall: f64, items: Items) -> Vec<EventBody> {
         let mut out = Vec::new();
-        let agent = AgentId::new(&p.agent);
         let advises = rules.is_some_and(RulesConfig::officer_advises);
-        // presence (rules 28: by its answers, not its polls alone)
-        let polled = self.last_seen.is_some_and(|s| wall - s <= f64::from(p.absent_after_s));
-        let present = polled && !(advises && self.unanswered(p, wall));
+        // rules 37: the policy's one officer, or with [officer.watches] each officer that has called
+        let watches = rules.is_some_and(RulesConfig::officer_watches) && p.watches.is_some();
+        let agents: Vec<String> = if watches { self.officers.keys().filter(|a| p.is_officer(a)).cloned().collect() } else { vec![p.agent.clone()] };
         let mut current: BTreeSet<String> = items.held.iter().chain(items.alerts.iter()).map(|(k, _, _)| k.clone()).collect();
-        if present != self.on_watch {
-            self.on_watch = present;
-            out.push(EventBody::TriageWatch { agent: agent.clone(), on: present });
+        for agent in agents {
+            // presence (rules 28: by its answers, not its polls alone)
+            let polled = self.officers.get(&agent).and_then(|x| x.last_seen).is_some_and(|s| wall - s <= f64::from(p.absent_after_s));
+            let present = polled && !(advises && self.unanswered(&agent, p, wall));
+            let was = self.officers.get(&agent).is_some_and(|x| x.on_watch);
+            if present == was {
+                continue;
+            }
+            self.officers.entry(agent.clone()).or_default().on_watch = present;
+            out.push(EventBody::TriageWatch { agent: AgentId::new(&agent), on: present });
             if present {
                 // what the person already has stays theirs
-                self.before_watch = current.iter().filter(|k| !self.active.contains_key(*k)).cloned().collect();
+                self.before_watch.extend(current.iter().filter(|k| !self.active.contains_key(*k)).cloned());
             } else {
                 for r in self.active.values_mut() {
-                    if matches!(r.stage, Stage::Officer { .. }) {
+                    if matches!(r.stage, Stage::Officer { .. }) && r.officer == agent {
                         r.stage = Stage::Released { why: Release::OfficerAbsent, at: now };
                         out.push(EventBody::TriageReleased { item: r.item.clone(), why: Release::OfficerAbsent });
                     }
@@ -324,22 +355,29 @@ impl Triage {
                 out.push(EventBody::TriageReleased { item: r.item.clone(), why: Release::Deadline });
             }
         }
-        // new items, while on watch
-        if self.on_watch {
+        // new items, while an officer is on watch: each to its watch's officer, else the area
+        // officer (rules 37); one with neither on watch stays the person's, as with no officer
+        let on = self.on_watch();
+        if !on.is_empty() {
             for (k, input, about) in items.held.into_iter().chain(items.alerts) {
                 if self.active.contains_key(&k) || self.before_watch.contains(&k) {
                     continue;
                 }
                 let route = match rules {
-                    Some(r) => fleetmesh_decide::officer::route_under(p, &input, now, r),
-                    None => fleetmesh_decide::officer::route(p, &input, now),
+                    Some(r) => fleetmesh_decide::officer::route_among(p, &input, now, r, &on),
+                    None => on.contains(&p.agent).then(|| fleetmesh_decide::officer::route(p, &input, now)),
                 };
+                let Some(route) = route else {
+                    self.before_watch.insert(k);
+                    continue;
+                };
+                let officer = route.officer(&p.agent).to_string();
                 let stage = match &route {
-                    Route::Officer { deadline_t } => Stage::Officer { deadline: *deadline_t },
-                    Route::Person { why, advise } => Stage::Person { why: why.clone(), advise: *advise },
+                    Route::Officer { deadline_t, .. } => Stage::Officer { deadline: *deadline_t },
+                    Route::Person { why, advise, .. } => Stage::Person { why: why.clone(), advise: *advise },
                 };
                 out.push(EventBody::TriageRouted { item: k.clone(), input: input.clone(), route, about: about.clone() });
-                self.active.insert(k.clone(), Record { item: k, input, about, entered: now, entered_wall: wall, stage, ended: None });
+                self.active.insert(k.clone(), Record { item: k, input, about, entered: now, entered_wall: wall, officer, stage, ended: None });
             }
         }
         current.clear();
@@ -351,7 +389,7 @@ impl Triage {
     /// routing (at most a second) rather than showing and then vanishing.
     pub fn view(&self, key: &str) -> (bool, Option<Value>) {
         match self.active.get(key) {
-            None if self.on_watch && !self.before_watch.contains(key) => (false, Some(json!({ "stage": "arriving" }))),
+            None if self.any_on_watch() && !self.before_watch.contains(key) => (false, Some(json!({ "stage": "arriving" }))),
             None => (true, None),
             // one the person does not see: the stage it is really in, with the officer's note
             // and deadline (bd fleetmesh-ic4.7: one it had handled or turned down read
@@ -374,10 +412,11 @@ impl Triage {
     /// run's `rules`), without giving it.
     pub fn check(&self, p: &OfficerPolicy, rules: &RulesConfig, by: &AgentId, item: &str, v: &VerdictIn) -> Result<(), String> {
         let (verdict, note, recommendation) = (v.verdict, &v.note, &v.recommendation);
-        if by.as_str() != p.agent {
+        let watches = rules.officer_watches() && p.watches.is_some();
+        if !(by.as_str() == p.agent || (watches && p.is_officer(by.as_str()))) {
             return Err(format!("only the watch officer ({}) triages the Inbox", p.agent));
         }
-        if !self.on_watch {
+        if !self.officers.get(by.as_str()).is_some_and(|x| x.on_watch) {
             return Err("the officer is not on watch".into());
         }
         let r = self.active.get(item).ok_or_else(|| {
@@ -387,6 +426,10 @@ impl Triage {
                 format!("{item}: an item is intent:<id> or alert:<id>, as get_inbox's triage.item names it")
             }
         })?;
+        // rules 37: an item's own officer gives its verdict, or the area officer over it
+        if watches && by.as_str() != r.officer && by.as_str() != p.agent {
+            return Err(format!("{item} is with {}, not you: an item is its watch's officer's, or the area officer's ({})", r.officer, p.agent));
+        }
         // rules 28: one the person has at once takes the officer's advice: an escalation
         if matches!(r.stage, Stage::Person { advise: true, .. }) && rules.officer_advises() {
             if verdict != Verdict::Escalated {
@@ -435,8 +478,15 @@ impl Triage {
     /// The items waiting for the officer's verdict now, with what to tell it of each (the
     /// change feed's `triage.item`).
     pub fn waiting(&self) -> Vec<(String, Value)> {
+        self.waiting_for(None)
+    }
+
+    /// [`Self::waiting`] for one officer (rules 37: what is with it, or takes its advice; the area
+    /// officer's own items only, though it may give a verdict on any).
+    pub fn waiting_for(&self, officer: Option<&str>) -> Vec<(String, Value)> {
         self.active
             .values()
+            .filter(|r| officer.is_none_or(|o| r.officer == o))
             .filter_map(|r| match r.stage {
                 // rules 28: one the person has at once, whose advice the officer may give
                 Stage::Person { advise: true, .. } => Some((
@@ -450,6 +500,7 @@ impl Triage {
                         "proposed_by": r.input.agent,
                         "about": r.about,
                         "advise": true,
+                        "officer": r.officer,
                     }),
                 )),
                 Stage::Officer { deadline } => Some((
@@ -463,6 +514,7 @@ impl Triage {
                         "proposed_by": r.input.agent,
                         "about": r.about,
                         "deadline_t": deadline.0 as f64 / 1000.0,
+                        "officer": r.officer,
                     }),
                 )),
                 _ => None,
@@ -480,7 +532,12 @@ impl Triage {
             .filter(|r| matches!(&r.stage, Stage::Decided { verdict, .. } if *verdict != Verdict::Escalated))
             .count();
         let to_advise = self.active.values().filter(|r| matches!(r.stage, Stage::Person { advise: true, .. })).count();
-        json!({ "on_watch": self.on_watch, "with_officer": with_officer, "handled": handled, "to_advise": to_advise })
+        let mut v = json!({ "on_watch": self.any_on_watch(), "with_officer": with_officer, "handled": handled, "to_advise": to_advise });
+        // rules 37: each officer on watch, where there are several
+        if self.officers.len() > 1 {
+            v["officers_on_watch"] = json!(self.on_watch());
+        }
+        v
     }
 
     /// `GET /api/triage`: every item triaged this run, the open ones first, then the rest newest
@@ -490,6 +547,7 @@ impl Triage {
         let done: Vec<Value> = self.history.iter().rev().map(Record::json).collect();
         json!({
             "officer": p.map(|p| p.agent.clone()),
+            "officers": self.officers.iter().map(|(a, x)| json!({ "agent": a, "on_watch": x.on_watch })).collect::<Vec<_>>(),
             "counts": self.counts(),
             "open": open,
             "history": done,
@@ -525,6 +583,7 @@ mod tests {
                 agent: Some(agent.into()),
                 codes: vec!["ENERGY_MARGIN_THIN".into()],
                 expires_t: Some(Time::from_secs(1300)),
+                watch: None,
             },
             Value::Null,
         )
@@ -533,7 +592,7 @@ mod tests {
     fn alert(kind: &str) -> (String, TriageInput, Value) {
         (
             format!("alert:{kind}"),
-            TriageInput { class: ItemClass::Alert, kind: kind.into(), severity: Some("medium".into()), source: None, agent: None, codes: vec![], expires_t: None },
+            TriageInput { class: ItemClass::Alert, kind: kind.into(), severity: Some("medium".into()), source: None, agent: None, codes: vec![], expires_t: None, watch: None },
             Value::Null,
         )
     }
@@ -567,7 +626,7 @@ mod tests {
     fn what_the_person_had_stays_theirs_and_new_items_go_to_the_officer() {
         let p = policy();
         let mut t = Triage::default();
-        t.seen(999.0);
+        t.seen("agent-watch", 999.0);
         let ev = t.step(&p, Time::from_secs(1000), 1000.0, items(vec![], vec![alert("delivery_failed")]));
         assert_eq!(kinds(&ev), ["watch"]);
         assert!(t.view("alert:delivery_failed").0, "already in the Inbox: the person's");
@@ -582,10 +641,10 @@ mod tests {
     fn a_deadline_or_an_absent_officer_sends_items_to_the_person() {
         let p = policy();
         let mut t = Triage::default();
-        t.seen(1000.0);
+        t.seen("agent-watch", 1000.0);
         t.step(&p, Time::from_secs(1000), 1000.0, items(vec![], vec![]));
         t.step(&p, Time::from_secs(1001), 1001.0, items(vec![], vec![alert("drop_not_clear")]));
-        t.seen(1010.0);
+        t.seen("agent-watch", 1010.0);
         t.step(&p, Time::from_secs(1010), 1010.0, items(vec![held("deliver", "dispatcher")], vec![alert("drop_not_clear")]));
         // the alert's 60 s pass
         let ev = t.step(&p, Time::from_secs(1061), 1015.0, items(vec![held("deliver", "dispatcher")], vec![alert("drop_not_clear")]));
@@ -605,7 +664,7 @@ mod tests {
         let p = policy();
         let officer = AgentId::new("agent-watch");
         let mut t = Triage::default();
-        t.seen(1000.0);
+        t.seen("agent-watch", 1000.0);
         t.step(&p, Time::from_secs(1000), 1000.0, items(vec![], vec![]));
         let now = Time::from_secs(1001);
         t.step(&p, now, 1001.0, items(vec![held("deliver", "dispatcher"), held("pickup", "dispatcher"), held("reroute", "agent-planner")], vec![alert("drop_not_clear"), alert("nav_monitor")]));
@@ -626,5 +685,56 @@ mod tests {
         assert_eq!(note.expect("note")["recommendation"], "recall DRONE 4");
         assert!(v(&mut t, &officer, "alert:nav_monitor", Verdict::Escalated, Some("again")).is_err(), "decided already");
         assert_eq!(t.counts()["handled"], 2);
+    }
+
+    #[test]
+    fn each_watchs_officer_holds_its_own_items_and_the_area_officer_covers_from_rules_37() {
+        use fleetmesh_decide::officer::Watches;
+        let mut p = policy();
+        p.watches = Some(Watches::default());
+        let rules = RulesConfig::default();
+        assert!(rules.officer_watches());
+        let at = |id: &str, watch: &str| {
+            let (_, mut input, about) = held("deliver", "dispatcher");
+            input.watch = Some(watch.into());
+            (format!("intent:{id}"), input, about)
+        };
+        let v = |verdict| VerdictIn { verdict, note: "why".into(), recommendation: Some("Send".into()), intents: vec![] };
+        let (lead, marina, pier) = (AgentId::new("agent-watch"), AgentId::new("agent-watch-marina"), AgentId::new("agent-watch-pier"));
+        let mut t = Triage::default();
+        t.seen("agent-watch", 999.0);
+        t.seen("agent-watch-marina", 999.0);
+        t.seen("agent-planner", 999.0);
+        let ev = t.step_under(&p, Some(&rules), Time::from_secs(1000), 1000.0, items(vec![], vec![]));
+        assert_eq!(kinds(&ev), ["watch", "watch"], "the planner is no officer");
+        // the marina's goes to its own officer; the pier's officer is not on watch: the area officer's
+        let now = items(vec![at("1", "marina"), at("2", "pier")], vec![]);
+        let ev = t.step_under(&p, Some(&rules), Time::from_secs(1001), 1001.0, now);
+        assert_eq!(kinds(&ev), ["routed", "routed"]);
+        let with: Vec<(String, String)> = t.waiting().into_iter().map(|(k, d)| (k, d["officer"].as_str().unwrap_or("").to_string())).collect();
+        assert_eq!(with, [("intent:1".to_string(), "agent-watch-marina".to_string()), ("intent:2".to_string(), "agent-watch".to_string())]);
+        assert_eq!(t.waiting_for(Some("agent-watch-marina")).len(), 1);
+        // an officer has no say on another's item; the area officer has on any
+        assert!(t.check(&p, &rules, &marina, "intent:2", &v(Verdict::Escalated)).is_err());
+        assert!(t.check(&p, &rules, &pier, "intent:1", &v(Verdict::Escalated)).is_err(), "not on watch");
+        t.verdict(&p, &rules, &lead, "intent:1", v(Verdict::TurnedDown), Time::from_secs(1002)).expect("the area officer's, over the watch");
+        // the marina's officer goes quiet: only what it held is released
+        let now = items(vec![at("1", "marina"), at("2", "pier"), at("3", "marina")], vec![]);
+        t.seen("agent-watch", 1010.0);
+        let ev = t.step_under(&p, Some(&rules), Time::from_secs(1011), 1011.0, now);
+        assert_eq!(kinds(&ev), ["routed"]);
+        let now = items(vec![at("1", "marina"), at("2", "pier"), at("3", "marina")], vec![]);
+        t.seen("agent-watch", 1025.0);
+        let ev = t.step_under(&p, Some(&rules), Time::from_secs(1026), 1026.0, now);
+        assert_eq!(kinds(&ev), ["watch", "released"]);
+        assert!(t.view("intent:3").0 && !t.view("intent:2").0, "the area officer still holds its own");
+        // under older rules the table is not read: one officer, as before
+        let r36 = RulesConfig { rules_version: fleetmesh_decide::OFFICER_WATCHES_SINCE - 1, ..Default::default() };
+        let mut t = Triage::default();
+        t.seen("agent-watch", 999.0);
+        t.seen("agent-watch-marina", 999.0);
+        assert_eq!(kinds(&t.step_under(&p, Some(&r36), Time::from_secs(1000), 1000.0, items(vec![], vec![]))), ["watch"]);
+        t.step_under(&p, Some(&r36), Time::from_secs(1001), 1001.0, items(vec![at("1", "marina")], vec![]));
+        assert_eq!(t.waiting()[0].1["officer"], "agent-watch");
     }
 }

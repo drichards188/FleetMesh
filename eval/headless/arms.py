@@ -1182,7 +1182,12 @@ class CarefulArm(Arm):
             fam = str(inc.get("family"))
             if not (fam in families or any(p in families for p in family_parts(fam))):
                 continue
-            if inc.get("hub") in hubs_in_force or t - self.played.get(iid, float("-inf")) < REPLAY_AFTER_S:
+            # rules 37: a pattern of the area names its hubs; its one play is adopted at each of them
+            # with none in force yet
+            area = [str(h) for h in inc.get("hubs") or []]
+            open_hubs = [h for h in area if h not in hubs_in_force]
+            if (not open_hubs if area else inc.get("hub") in hubs_in_force) \
+                    or t - self.played.get(iid, float("-inf")) < REPLAY_AFTER_S:
                 continue
             rec = recs.get(iid) if play.get("prefer_recommended", True) else None
             # the officer's pattern card leads with its play: adopted at the first look
@@ -1215,6 +1220,9 @@ class CarefulArm(Arm):
                 continue
             if forced is not None:
                 why += "; " + FORCED_REASON.format(option=forced)
+            if area and body.get("kind") in ("limits", "ground_stop"):
+                body = {**{k: v for k, v in body.items() if k != "hub"}, "hubs": open_hubs}
+                why += f"; one play for its {len(open_hubs)} hubs"
             return inc, body, f"{str(play.get('reason') or 'one decision for the pattern').strip()} ({why})", about
         return None
 

@@ -100,6 +100,7 @@ import subprocess
 import sys
 import time
 import tomllib
+import threading
 import traceback
 import dataclasses
 from dataclasses import dataclass, field
@@ -109,7 +110,8 @@ from typing import Any
 from . import REPO
 from .arms import (ARMS, Action, Arm, hold_codes, intent_id, make_arm, matrix_cell, parcel_of, parse_force, request_of,
                    risk_class, view_body)
-from .officer import OFFICERS, WINDOW_S, Budgets, OfficerConfig, base_kind, label, make_officer, wakes_per_hour
+from .officer import (OFFICERS, WINDOW_S, Budgets, OfficerConfig, base_kind, label, make_officer, make_team,
+                      wakes_per_hour)
 from .sim import BINARY, Sim
 
 TRUTH_EVERY_S = 10.0
@@ -788,6 +790,8 @@ class RunConfig:
     # a batch's preflight of the model CLI (a JSON file): this run checks the CLI's version and
     # login but makes no model call of its own to check it
     preflight_from: str | None = None
+    # rules 37: one officer per watch under the area officer (`site`, `hub`; `none`: one officer)
+    officer_watches: str = "none"
     # the careful arm's rule table (default eval/headless/careful.toml)
     careful_table: str | None = None
     # the table arms' person (eval/headless/person.py): fitted to published figures, or as scripted
@@ -838,11 +842,13 @@ class RunConfig:
         """The run's group: the arm, with the officer named when there is one."""
         return label(self.arm, self.officer)
 
-    def officer_config(self, run_s: float = 3600.0) -> OfficerConfig:
+    def officer_config(self, run_s: float = 3600.0, sites: int | None = None) -> OfficerConfig:
         """The officer's configuration for a run of `run_s` simulated seconds (its order window and
-        drain): its budgets by the run's sites and length where not given."""
+        drain): its budgets by the run's sites and length where not given (`sites`: the sites this
+        officer covers, a watch's officer one)."""
+        sites = self.sites if sites is None else sites
         per_hour = (self.officer_max_wakes_per_hour if self.officer_max_wakes_per_hour is not None
-                    else officer_wakes_per_hour(self.sites, Budgets.triage_batch_s if self.officer_triage_batch_s is None
+                    else officer_wakes_per_hour(sites, Budgets.triage_batch_s if self.officer_triage_batch_s is None
                                                        else self.officer_triage_batch_s))
         return OfficerConfig(kind=self.officer, backend="claude", model=self.officer_model, effort=self.officer_effort,
                              strong_model=self.officer_strong_model, escalation=self.officer_escalation,
@@ -851,7 +857,7 @@ class RunConfig:
                                         else officer_max_wakes(per_hour, run_s)),
                              max_wakes_per_hour=per_hour,
                              max_tokens=(self.officer_max_tokens if self.officer_max_tokens is not None
-                                         else officer_max_tokens(self.sites, run_s)),
+                                         else officer_max_tokens(sites, run_s)),
                              max_usd=self.officer_max_usd,
                              turn_timeout_s=self.officer_turn_timeout_s, allow_other_auth=self.allow_other_auth,
                              triage_batch_s=self.officer_triage_batch_s,
@@ -1057,6 +1063,198 @@ class Stepper:
             self.t = nxt
 
 
+class _Turn:
+    """One officer's turn in a thread of its own (TeamStepper): `target` is the instant it waits
+    for the world to reach."""
+
+    def __init__(self, i: int, officer: Any, wake: Any):
+        self.i = i
+        self.officer = officer
+        self.wake = wake
+        self.target = 0.0
+        self.done = False
+        self.error: BaseException | None = None
+        self.thread: threading.Thread | None = None
+
+
+class _TurnClock:
+    """What a turn sees of the runner (`t`, `end_s`, `advance_to`): waiting for a later instant
+    gives the clock back to the stepper, which moves the world for every officer at once."""
+
+    def __init__(self, st: "TeamStepper", turn: _Turn):
+        self.st = st
+        self.turn = turn
+
+    @property
+    def t(self) -> float:
+        return self.st.t
+
+    @property
+    def end_s(self) -> float:
+        return self.st.end_s
+
+    def advance_to(self, target: float) -> None:
+        target = min(float(target), self.st.end_s)
+        if target <= self.st.t + 1e-9:
+            return
+        self.turn.target = target
+        self.st.park(self.turn)
+
+
+class TeamStepper(Stepper):
+    """The clock for several officers on watch at once (rules 37; officer.py `OfficerTeam`).
+
+    One officer's turn holds the single stepper for as long as it lasts, which is right for one
+    officer and wrong for several: their turns overlap in time. Here each turn runs in a thread of
+    its own and exactly one thread runs at any moment (the stepper's, or one turn's): a turn that
+    waits for a later instant (`advance_to`) hands the clock back, and the stepper moves the world
+    to the earliest instant anything waits for (a stop, a poll, a turn's next call), then lets the
+    turns due there go on, the earliest asked first and the officers in their order at a tie. So a
+    run is the same on every machine, as with one officer. A fake officer's call instants come from
+    its time table and a model officer's from its tokens, never from wall time, so serving the
+    turns one after another changes nothing they see."""
+
+    def __init__(self, sim: Any, end_s: float, operator_stop, next_operator_stop, team: Any):
+        super().__init__(sim, end_s, operator_stop, next_operator_stop, None)
+        self.members = list(team.members)
+        self.next_offs = [0.0 for _ in self.members]
+        self.live: list[_Turn] = []
+        self.cv = threading.Condition()
+        self.running: _Turn | None = None  # the turn that holds the clock (None: the stepper)
+        self.aborted = False
+
+    def next_stop(self) -> float:
+        return min([self.next_op, *self.next_offs])
+
+    # ---- the clock's hand-over ----
+
+    def hand(self, turn: _Turn) -> None:
+        """Let `turn` run until it waits for a later instant or ends."""
+        with self.cv:
+            self.running = turn
+            self.cv.notify_all()
+            while self.running is turn:
+                self.cv.wait()
+
+    def park(self, turn: _Turn) -> None:
+        with self.cv:
+            self.running = None
+            self.cv.notify_all()
+            while self.running is not turn:
+                self.cv.wait()
+        if self.aborted:
+            raise Stopped("the run stopped while this officer's turn was waiting")
+
+    def _body(self, turn: _Turn) -> None:
+        with self.cv:
+            while self.running is not turn:
+                self.cv.wait()
+        try:
+            if not self.aborted:
+                turn.officer.turn(turn.wake, _TurnClock(self, turn))
+        except BaseException as e:  # noqa: BLE001 (raised again by the stepper)
+            turn.error = e
+        finally:
+            turn.done = True
+            with self.cv:
+                self.running = None
+                self.cv.notify_all()
+
+    def _start(self, i: int, wake: Any) -> None:
+        turn = _Turn(i, self.members[i], wake)
+        turn.target = self.t
+        turn.thread = threading.Thread(target=self._body, args=(turn,), name=f"officer-turn-{i}", daemon=True)
+        self.live.append(turn)
+        self.turns += 1
+        turn.thread.start()
+        self._go(turn)
+
+    def _go(self, turn: _Turn) -> None:
+        self.hand(turn)
+        if turn.done:
+            self.live.remove(turn)
+            if turn.error is not None and not self.aborted:
+                raise turn.error
+            if self.t + 1e-9 >= self.next_offs[turn.i]:
+                n = turn.officer.next_stop(self.t)
+                self.next_offs[turn.i] = math.inf if n is None else n
+
+    # ---- the stops ----
+
+    def stop(self, t: float, allow_wake: bool = True):
+        if t + 1e-9 >= self.next_op:
+            self.operator_stop(t)
+            self.next_op = self.next_operator_stop(t) if t + 1e-9 < self.end_s else math.inf
+        for i, m in enumerate(self.members):
+            if t + 1e-9 >= self.next_offs[i]:
+                m.poll(t)
+                wake = m.due(t) if allow_wake else None
+                n = m.next_stop(t)
+                self.next_offs[i] = math.inf if n is None else n
+                if wake is not None:
+                    self._start(i, wake)
+        return None
+
+    def run(self) -> None:
+        try:
+            while True:
+                self.stop(self.t)
+                # the turns whose instant has come, the earliest asked first
+                while True:
+                    due = sorted((x for x in self.live if min(x.target, self.end_s) <= self.t + 1e-9),
+                                 key=lambda x: (x.target, x.i))
+                    if not due:
+                        break
+                    self._go(due[0])
+                if self.t + 1e-9 >= self.end_s and not self.live:
+                    break
+                nxt = min([self.next_stop(), *(x.target for x in self.live)])
+                if nxt <= self.t + 1e-9:
+                    continue
+                nxt = min(nxt, self.end_s)
+                if nxt > self.t:
+                    self.sim.step(nxt)
+                    self.t = nxt
+        finally:
+            # a run that stops early lets every waiting turn end (each raises Stopped where it waits)
+            self.aborted = True
+            for turn in list(self.live):
+                if not turn.done:
+                    self.hand(turn)
+
+
+def watches_of(dispatch: dict, by: str, placed: list[dict] | None) -> tuple[list[str], dict[str, list[str]]]:
+    """The watches of a run and, where they are not the scenario's own sites, their hubs
+    (`[officer.watches] groups`). `hub`: every hub. `site`: with copied sites (`--sites N`, `placed`
+    the copies' hubs, sites.py) one watch per copy, `site-1` the scenario's own hubs and `site-<k>`
+    the k-th copy's; else the scenario's `[[site]]`s, a hub of none a watch of its own."""
+    hubs = [str(h.get("id")) for h in dispatch.get("hub") or [] if isinstance(h, dict) and h.get("id")]
+    if by == "hub":
+        return hubs, {}
+    if placed:
+        groups: dict[str, list[str]] = {}
+        copies = set()
+        for h in placed:
+            hid, of = str(h.get("id")), str(h.get("copy_of"))
+            k = hid[len(of) + 1:] if hid.startswith(of + "-") else hid
+            groups.setdefault(f"site-{k}", []).append(hid)
+            copies.add(hid)
+        groups = {"site-1": [h for h in hubs if h not in copies], **dict(sorted(groups.items(), key=lambda kv: (len(kv[0]), kv[0])))}
+        return list(groups), groups
+    in_site = {h for s_ in dispatch.get("site") or [] for h in s_.get("hubs") or []}
+    names = [str(s_.get("id")) for s_ in dispatch.get("site") or [] if s_.get("hubs")]
+    return names + [h for h in hubs if h not in in_site], {}
+
+
+def watches_table(by: str, groups: dict[str, list[str]]) -> str:
+    """The `[officer.watches]` table a run with several officers adds to its policy."""
+    out = ("\n# eval/headless/run.py --officer-watches: one officer per watch under the area officer "
+           "(rules 37)\n[officer.watches]\n" + f'by = "{"hub" if by == "hub" else "site"}"\n')
+    if groups:
+        out += "[officer.watches.groups]\n" + "".join(f"{k} = {json.dumps(v)}\n" for k, v in groups.items())
+    return out
+
+
 # what an earlier episode in the same run directory left behind
 STALE_FILES = ("decisions.jsonl", "truth.jsonl", "model_calls.jsonl", "model_prompts.jsonl", "error.txt",
                "measures.json", "measure_error.txt", "audit.jsonl", "audit.fleet.json", "officer.jsonl",
@@ -1221,6 +1419,22 @@ def run_episode(cfg: RunConfig) -> dict:
             info["policy_file"] = "policy.toml"
             info["policy_written"] = how
         info["policy_sha256"] = sha256_file(policy_used)
+        watches: list[str] = []
+        if cfg.officer != "none" and cfg.officer_watches != "none":
+            if cfg.officer_watches not in ("site", "hub"):
+                raise ValueError(f"--officer-watches is none, site or hub, not {cfg.officer_watches!r}")
+            if cfg.replay_from:
+                raise ValueError("the what-if's replay runs one officer: not with --officer-watches")
+            if isinstance((tomllib.loads(policy_used.read_text()).get("officer") or {}).get("watches"), dict):
+                raise ValueError(f"{info['policy']} has its own [officer.watches]: run it without --officer-watches")
+            disp = tomllib.loads(_dispatch_file(Path(scenario_dir)).read_text())
+            watches, groups = watches_of(disp, cfg.officer_watches, info.get("sites_placed"))
+            text = policy_used.read_text() + watches_table(cfg.officer_watches, groups)
+            policy_used = run_dir / "policy.toml"
+            policy_used.write_text(text)
+            info["policy_file"] = "policy.toml"
+            info["officer_watches"] = {"by": cfg.officer_watches, "watches": watches, "groups": groups or None}
+            info["policy_sha256"] = sha256_file(policy_used)
         policy_doc = tomllib.loads(policy_used.read_text())
 
         # the arm (a model's preflight comes before the episode starts: fail fast)
@@ -1234,9 +1448,15 @@ def run_episode(cfg: RunConfig) -> dict:
                 arm.preflight()  # type: ignore[attr-defined]
             info["operator"] = arm.describe()
         # the watch officer, if any (its CLI's version and login checked here too)
-        officer = make_officer(cfg.officer_config(end_s), clock=cfg.clock, keep_prompts=cfg.keep_prompts,
-                               replay_from=cfg.replay_from, replay_calls=cfg.replay_calls,
-                               replay_until_s=cfg.replay_until_s, force=cfg.force)
+        if watches:
+            w = (policy_doc.get("officer") or {}).get("watches") or {}
+            officer = make_team(cfg.officer_config(end_s), cfg.officer_config(end_s, sites=1), watches,
+                                cfg.officer_watches, str(w.get("agent_prefix") or "agent-watch-"), clock=cfg.clock,
+                                keep_prompts=cfg.keep_prompts, force=cfg.force)
+        else:
+            officer = make_officer(cfg.officer_config(end_s), clock=cfg.clock, keep_prompts=cfg.keep_prompts,
+                                   replay_from=cfg.replay_from, replay_calls=cfg.replay_calls,
+                                   replay_until_s=cfg.replay_until_s, force=cfg.force)
         if officer is not None:
             if not isinstance(policy_doc.get("officer"), dict):
                 raise ValueError(f"{info['policy']} has no [officer]: an officer arm needs one (rules 7)")
@@ -1282,6 +1502,11 @@ def run_episode(cfg: RunConfig) -> dict:
             "FLEETMESH_POLICY": str(policy_used),
             "FLEETMESH_OPERATORS": arm.operator or "op-script",
         })
+        if hasattr(officer, "members"):
+            # a dev bridge believes the agent ids it is given: the watches' officers beside its own
+            env["FLEETMESH_AGENTS"] = ",".join(["agent-planner", *dict.fromkeys(
+                [str((policy_doc.get("officer") or {}).get("agent") or "agent-watch"),
+                 *(m.agent_given for m in officer.members if m.agent_given)])])
         env.update(cfg.env)
         info["env"] = {k: v for k, v in env.items() if k.startswith("FLEETMESH_")}
         if "FLEETMESH_RULES" in os.environ and "FLEETMESH_RULES" not in env:
@@ -1384,7 +1609,9 @@ def run_episode(cfg: RunConfig) -> dict:
                     new_end = min(stepper.end_s, max(t, math.ceil((last - 1e-9) / cfg.step_s) * cfg.step_s))
                     if new_end < stepper.end_s - 1e-9:
                         stepper.end_s = new_end
-                        if officer is not None and isinstance(getattr(officer, "ctx", None), dict):
+                        if hasattr(officer, "set_end"):
+                            officer.set_end(new_end)
+                        elif officer is not None and isinstance(getattr(officer, "ctx", None), dict):
                             officer.ctx["end_s"] = new_end
                     info["drain_window_s"] = info["drain_s"]
                     info["drain_s"] = round(stepper.end_s - orders_until, 3)
@@ -1424,7 +1651,8 @@ def run_episode(cfg: RunConfig) -> dict:
                 nxt = min(nxt, w)
             return nxt
 
-        stepper = Stepper(sim, end_s, operator_stop, next_operator_stop, officer)
+        stepper = (TeamStepper(sim, end_s, operator_stop, next_operator_stop, officer) if hasattr(officer, "members")
+                   else Stepper(sim, end_s, operator_stop, next_operator_stop, officer))
         stepper.run()
         info["counts"] = counts
         if officer is not None:
@@ -1573,6 +1801,11 @@ def add_run_args(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("--preflight-from", default=None,
                     help="the ai arm: a batch's preflight record (JSON); check the CLI's login but make no model call")
     g = ap.add_argument_group("the watch officer (eval/headless/officer.py)")
+    g.add_argument("--officer-watches", choices=("none", "site", "hub"), default="none",
+                   help="none: one officer (default). site, hub: a hierarchy (rules 37): one officer of the same "
+                        "kind for each watch, which triages its hubs' items, under the area officer, which takes "
+                        "the rest and answers a pattern across hubs with one play. site: each copy with --sites N, "
+                        "else the scenario's own sites; hub: each hub. Every officer has a one-site budget")
     g.add_argument("--officer-model", default="sonnet", help="the officer's model (default sonnet)")
     g.add_argument("--officer-effort", default="medium", help="the officer's effort (default medium)")
     g.add_argument("--officer-strong-model", default=None,
@@ -1662,7 +1895,7 @@ def main(argv: list[str] | None = None) -> int:
                     officer_triage_batch_s=a.officer_triage_batch_s,
                     officer_triage_batch_alert_s=a.officer_triage_batch_alert_s,
                     officer_triage_lead_s=a.officer_triage_lead_s, officer_repeat_window_s=a.officer_repeat_window_s,
-                    officer_heartbeat_s=a.officer_heartbeat_s)
+                    officer_heartbeat_s=a.officer_heartbeat_s, officer_watches=a.officer_watches)
     # a SIGTERM stops the run the way an error does: written down, the episode and officer stopped
     signal.signal(signal.SIGTERM, _stop_on_term)
     info = run_episode(cfg)

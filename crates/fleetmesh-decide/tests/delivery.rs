@@ -2544,11 +2544,12 @@ mod triage {
             agent: Some(agent.into()),
             codes: codes.iter().map(|c| c.to_string()).collect(),
             expires_t: Some(t0().plus_ms(300_000)),
+            watch: None,
         }
     }
 
     fn alert(kind: &str) -> TriageInput {
-        TriageInput { class: ItemClass::Alert, kind: kind.into(), severity: Some("medium".into()), source: None, agent: None, codes: vec![], expires_t: None }
+        TriageInput { class: ItemClass::Alert, kind: kind.into(), severity: Some("medium".into()), source: None, agent: None, codes: vec![], expires_t: None, watch: None }
     }
 
     fn officer() -> AgentId {
@@ -2611,7 +2612,7 @@ mod triage {
         let mut input = held("dispatcher", &[]);
         input.kind = "land_now".into();
         let held_ms = deadlines(&r).0;
-        rec(&mut r, EventBody::TriageRouted { item: "intent:9".into(), input, route: Route::Officer { deadline_t: t0().plus_ms(held_ms) }, about: serde_json::Value::Null });
+        rec(&mut r, EventBody::TriageRouted { item: "intent:9".into(), input, route: Route::Officer { deadline_t: t0().plus_ms(held_ms), to: None }, about: serde_json::Value::Null });
         assert!(whats(&r).iter().any(|w| w == "triage routing differs"), "{:?}", whats(&r));
     }
 
@@ -2654,6 +2655,62 @@ mod triage {
         turned_down(fleetmesh_decide::RULES_VERSION).replays();
         let w = whats(&turned_down(fleetmesh_decide::TURN_DOWN_SPACING_SINCE - 1));
         assert!(w.iter().any(|w| w.contains("outside what the policy lets the officer do")), "{w:?}");
+    }
+
+    #[test]
+    fn several_officers_each_with_its_watch_replay_from_rules_37() {
+        use fleetmesh_decide::OFFICER_WATCHES_SINCE;
+        use fleetmesh_decide::officer::{Watches, route_among};
+        use std::collections::BTreeSet;
+        let marina = || AgentId::new("agent-watch-marina");
+        let pier = || AgentId::new("agent-watch-pier");
+        let escalate = |item: &str, by: AgentId| EventBody::TriageVerdict { item: item.into(), by, verdict: Verdict::Escalated, note: "passed on".into(), recommendation: Some("Send".into()), intents: vec![] };
+        // a run with [officer.watches]: the area officer and two watches' officers on watch, an
+        // order of the marina's routed to its own officer
+        let run = |version: u32| {
+            let mut p = Policy::load(&root().join("sim/policy.toml")).expect("the shipped policy");
+            p.rules.rules_version = version;
+            p.officer.as_mut().expect("[officer]").watches = Some(Watches::default());
+            let mut r = Rig::with_policy(p);
+            let mut on = BTreeSet::new();
+            for a in [officer(), marina(), pier()] {
+                on.insert(a.to_string());
+                rec(&mut r, EventBody::TriageWatch { agent: a, on: true });
+            }
+            r.clock.advance_ms(1000);
+            for (item, watch) in [("intent:7", "marina"), ("intent:8", "marina"), ("intent:9", "pier")] {
+                let input = TriageInput { watch: Some(watch.into()), ..held("dispatcher", &["ENERGY_MARGIN_THIN"]) };
+                let pol = r.engine.policy().clone();
+                let route = route_among(pol.officer.as_ref().expect("[officer]"), &input, r.clock.now(), &pol.rules, &on).expect("an officer is on watch");
+                assert_eq!(route.officer("agent-watch"), format!("agent-watch-{watch}"));
+                rec(&mut r, EventBody::TriageRouted { item: item.into(), input, route, about: serde_json::Value::Null });
+            }
+            r.clock.advance_ms(5_000);
+            r
+        };
+        // its own officer's verdict, and the area officer's over it, replay clean
+        let mut r = run(OFFICER_WATCHES_SINCE);
+        rec(&mut r, escalate("intent:7", marina()));
+        rec(&mut r, escalate("intent:8", officer()));
+        // the pier's officer goes off watch: what it held reaches the person, the others keep theirs
+        rec(&mut r, EventBody::TriageWatch { agent: pier(), on: false });
+        rec(&mut r, EventBody::TriageReleased { item: "intent:9".into(), why: Release::OfficerAbsent });
+        r.replays();
+        // another watch's officer has no say on it
+        let mut r = run(OFFICER_WATCHES_SINCE);
+        rec(&mut r, escalate("intent:7", pier()));
+        assert!(whats(&r).iter().any(|w| w == "a triage verdict by an officer the item was not with"), "{:?}", whats(&r));
+        // an agent that is no officer of the policy
+        let mut r = run(OFFICER_WATCHES_SINCE);
+        rec(&mut r, escalate("intent:7", AgentId::new("agent-planner")));
+        assert!(whats(&r).iter().any(|w| w.contains("not the policy's officer")), "{:?}", whats(&r));
+        // a log that names an officer the item should not have gone to
+        let mut r = run(OFFICER_WATCHES_SINCE);
+        let input = TriageInput { watch: Some("pier".into()), ..held("dispatcher", &["ENERGY_MARGIN_THIN"]) };
+        let held_ms = deadlines(&r).0;
+        let route = Route::Officer { deadline_t: r.clock.now().plus_ms(held_ms), to: Some("agent-watch-marina".into()) };
+        rec(&mut r, EventBody::TriageRouted { item: "intent:10".into(), input, route, about: serde_json::Value::Null });
+        assert!(whats(&r).iter().any(|w| w == "triage routing differs"), "{:?}", whats(&r));
     }
 
     #[test]

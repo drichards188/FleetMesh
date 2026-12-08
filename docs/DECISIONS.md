@@ -1840,3 +1840,32 @@ both aircraft types.
 Found on the way and left: an area binds every vehicle, so an airspace closure stops a car; a
 vehicle held short of an area is then refused for a lost-link plan of "continue", which names the
 wrong reason on the failure.
+
+## 2026-12-08: several officers, a watch each, under an area officer (rules 37)
+
+The question was whether the AI watch officer's help holds as the fleet grows. It did not, for a
+plain reason: one officer triages one item after another, so at four sites it was busy nearly the
+whole hour and most of what it was asked reached the person untriaged at its deadline. Decided:
+
+- **A hierarchy, in the policy** (`[officer.watches]`, schema 14, `OFFICER_WATCHES_SINCE`): an
+  officer per watch (a site, a hub, or a named group of hubs), and the policy's `agent` as the
+  area officer over them. Without the table nothing changes, and a log under older rules replays
+  with one officer as before.
+- **It divides the work, not the authority.** Every officer is bound by the same
+  `[officer.handle]`; none approves. The area officer covers a watch whose officer is off and may
+  rule on any item an officer holds.
+- **One cause across hubs is one decision.** An incident family the policy names, at two or more
+  hubs at once, is one pattern of the area; the area officer recommends one play and the person
+  adopts it once for every hub (each hub's play is still its own record).
+- **Replay** re-derives each routing from who was on watch and checks who gave each verdict.
+
+Checked: the decision crate's and the bridge's tests (a replay test of three officers; a triage
+test of two); a four-site wind-event hour, careful script person, seed 11, with the scripted
+officer alone and as five (area and four sites), both replayed exactly. Alone: 29 turns, busy
+3,462 s, 236 verdicts accepted and 367 refused as too late. As five: 204 turns, 491 accepted and
+38 refused, the person's routed-at-once orders 105 against 204, and one ground stop adopted for
+three hubs. The hour is scripted, so its dollars are not a score; the sweep on generated days
+(`batches/officer-scale.toml`) is.
+
+Left: the model officer has not run in a hierarchy (it costs the maintainer's own login: asked
+first); the console does not show which officer holds an item.

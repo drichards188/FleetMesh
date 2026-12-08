@@ -150,13 +150,40 @@ from .latency import Latency
 if str(REPO / "agents") not in sys.path:
     sys.path.insert(0, str(REPO / "agents"))
 from watch.backend import BackendCrashed, LimitReached, LockdownBreach, PreflightError, excerpt  # noqa: E402
-from watch.picture import Poller, compose, render_mine, render_waiting, waiting_of  # noqa: E402
+from watch.picture import Poller, compose, render_mine, render_waiting, waiting_of, with_me  # noqa: E402
 from watch.repeats import WINDOW_S, Rulings  # noqa: E402
 from watch.wake import Budgets, Wake, Waker, wakes_per_hour, with_policy_wake  # noqa: E402
 
 # `-items`: the same officer triaging item by item (no incidents in its update, no plays: the
 # headless arm that pattern-first triage is compared with, 2026-12-05)
 OFFICERS = ("none", "ai", "fake", "ai-items", "fake-items", "fake-instant")
+# rules 37: the policy's one officer; with [officer.watches], the area officer and a watch's own
+ROLES = ("one", "area", "watch")
+ROLE_TEXT = {
+    "area": """
+
+## Your place: the area officer
+
+You are {agent}, the area officer. Each watch (a site or a hub) has its own officer, an agent named
+{agent}-<watch>, which triages the items of its hubs. Yours are the items of no watch and of a watch
+whose officer is off, listed under "Waiting for your verdict"; an item with another officer is that
+officer's, and you leave it unless its officer is plainly wrong on something grave (you may give a
+verdict on any item an officer holds). A pattern of the area (get_inbox `incidents` with `hubs`: one
+cause at several hubs at once) is yours to answer: recommend one play for it with recommend_play,
+which the person adopts once for every hub it names. You approve nothing, as before.
+""",
+    "watch": """
+
+## Your place: the officer of one watch
+
+You are {agent}, the officer of the watch {watch}. The items of its hubs come to you and are listed
+under "Waiting for your verdict"; an item with another officer is not yours and the bridge refuses
+your verdict on it. Over you is the area officer, {lead}, which answers a pattern of the area
+(get_inbox `incidents` with `hubs`: one cause at several hubs at once) with one play: do not
+recommend a play for such a pattern; give your own items of it their verdicts, each on its own,
+saying the area's play covers it where it does. You approve nothing, as before.
+""",
+}
 DEFAULT_AGENT = "agent-watch"
 # the fake officer's time, charged as the model officer's turns were (2026-12-06)
 FAKE_TIME_FILE = Path(__file__).resolve().parent / "fake_officer_time.toml"
@@ -540,18 +567,19 @@ def to_advise(tri: Any) -> bool:
     return isinstance(tri, dict) and tri.get("stage") == "bypassed" and tri.get("advice") == "pending"
 
 
-def advise_items(inbox: dict) -> set[str]:
+def advise_items(inbox: dict, me: str | None = None) -> set[str]:
     """The items of a `get_inbox` answer that are the person's already and wait for the officer's
     advice (rules 28)."""
     out: set[str] = set()
     for x in (inbox.get("pending") or []) + (inbox.get("alerts") or []):
         tri = x.get("triage") if isinstance(x, dict) else None
-        if to_advise(tri) and tri.get("item"):
+        if to_advise(tri) and tri.get("item") and with_me(tri, me):
             out.add(str(tri["item"]))
     return out
 
 
-def waiting_items(inbox: dict, deadlines: dict[str, float] | None = None) -> list[tuple[str, str, str]]:
+def waiting_items(inbox: dict, deadlines: dict[str, float] | None = None,
+                  me: str | None = None) -> list[tuple[str, str, str]]:
     """The items of a `get_inbox` answer (the officer's view) that wait for its verdict:
     (item, class, kind), soonest deadline first where the wake said it (`triage.item` changes'
     `deadline_t`), else in the Inbox's order; then (rules 28) those that are the person's already
@@ -562,7 +590,7 @@ def waiting_items(inbox: dict, deadlines: dict[str, float] | None = None) -> lis
     for cls, xs in (("held", inbox.get("pending") or []), ("alert", inbox.get("alerts") or [])):
         for x in xs:
             tri = x.get("triage") if isinstance(x, dict) else None
-            if not (isinstance(tri, dict) and tri.get("item")):
+            if not (isinstance(tri, dict) and tri.get("item")) or not with_me(tri, me):
                 continue
             advise = to_advise(tri)
             if tri.get("stage") == "with_officer" or advise:
@@ -698,7 +726,16 @@ class HeadlessOfficer:
     wants the clock stopped next (None: off watch)."""
 
     def __init__(self, cfg: OfficerConfig, clock: str = "charged", latency: Latency | None = None,
-                 backend: Any = None, keep_prompts: bool = True):
+                 backend: Any = None, keep_prompts: bool = True, agent: str | None = None, role: str = "one",
+                 watch: str | None = None):
+        if role not in ROLES:
+            raise ValueError(f"an officer's role is one of {', '.join(ROLES)}, not {role!r}")
+        # rules 37 (docs/design/watch-officer.md section 13): `one` is the policy's one officer;
+        # with [officer.watches], `area` is that agent over the watches' officers and `watch` the
+        # officer of one watch (`agent`, its id; `watch`, its watch's name)
+        self.role = role
+        self.watch = watch
+        self.agent_given = agent
         if cfg.kind not in ("ai", "fake"):
             raise ValueError(f"an officer is ai or fake, not {cfg.kind!r}")
         if clock not in ("charged", "paused"):
@@ -765,6 +802,7 @@ class HeadlessOfficer:
         self.verdicts: dict[str, dict[str, int]] = {}
         self.other_tools: dict[str, int] = {}
         self._files: dict[str, Any] = {}
+        self._shared_files = False
         # the model's token charge so far and the tool calls it covered: the step between a turn's
         # calls (`call_step_s`)
         self.charged_calls = 0
@@ -773,6 +811,11 @@ class HeadlessOfficer:
         # its n-th verdict on the item), and how many verdicts each item has had
         self.force: dict[str, str] = {}
         self.verdict_n: dict[str, int] = {}
+
+    @property
+    def me(self) -> str | None:
+        """The agent whose items this officer triages: its own with several officers, any with one."""
+        return None if self.role == "one" else self.agent
 
     def call_step_s(self) -> float:
         """The simulated seconds between two tool calls inside a turn: the run's token charge per
@@ -815,7 +858,7 @@ class HeadlessOfficer:
         off = policy_officer(ctx.get("policy") or {})
         if off is None:
             raise ValueError("the run's policy has no [officer]: nothing would be routed to an officer")
-        self.agent = str(off.get("agent") or DEFAULT_AGENT)
+        self.agent = self.agent_given or str(off.get("agent") or DEFAULT_AGENT)
         self.policy = off
         self.handle_alerts = set(((off.get("handle") or {}).get("alerts")) or [])
         self.turn_down = dict(((off.get("handle") or {}).get("turn_down")) or {})
@@ -825,7 +868,10 @@ class HeadlessOfficer:
         # where not set by hand, as the live driver takes it from get_policy
         self.policy_wake = with_policy_wake(self.waker.budgets, ctx.get("policy") or {}, self.cfg.triage_given())
         run_dir = ctx.get("run_dir")
-        if run_dir is not None:
+        if ctx.get("files") is not None:
+            # a team's officers write the same files, each record under its agent (OfficerTeam)
+            self._files, self._shared_files = ctx["files"], True
+        elif run_dir is not None:
             self._files["log"] = open(Path(run_dir) / "officer.jsonl", "a")
             self._files["calls"] = open(Path(run_dir) / "model_calls.jsonl", "a")
             if self.keep_prompts:
@@ -852,6 +898,9 @@ class HeadlessOfficer:
         # the brief as scripts/up.sh writes it for a live officer: the title, then the scenario's brief
         brief = f"# {sc.get('title') or ''}\n\n{(sc.get('brief') or '').strip()}"
         self.prompt_text = build_prompt(brief, tasking=False, tool_prefix=FLEETMESH_PREFIX, patterns=self.cfg.patterns)
+        if self.role != "one":
+            self.prompt_text += ROLE_TEXT[self.role].format(agent=self.agent, watch=self.watch,
+                                                            lead=str(self.policy.get("agent") or DEFAULT_AGENT))
         self.cli_dir = make_run_dir(None)
         prompt_path = self.cli_dir / "system-prompt.md"
         prompt_path.write_text(self.prompt_text)
@@ -899,7 +948,7 @@ class HeadlessOfficer:
         if self.cli_dir is not None:
             shutil.rmtree(self.cli_dir, ignore_errors=True)
             self.cli_dir = None
-        for f in self._files.values():
+        for f in ([] if self._shared_files else self._files.values()):
             try:
                 f.close()
             except OSError:
@@ -911,6 +960,8 @@ class HeadlessOfficer:
     def _write(self, which: str, rec: dict) -> None:
         f = self._files.get(which)
         if f is not None:
+            if self.role != "one":
+                rec = {**rec, "agent": self.agent}
             f.write(json.dumps(rec, default=str, ensure_ascii=False) + "\n")
             f.flush()
 
@@ -919,7 +970,8 @@ class HeadlessOfficer:
 
     def describe(self) -> dict:
         b = self.backend.describe() if self.backend is not None and hasattr(self.backend, "describe") else None
-        return {"id": self.agent, "kind": "model" if self.kind == "ai" else "fake", "backend": self.cfg.backend if self.kind == "ai" else "fake",
+        return {"id": self.agent, "role": self.role, "watch": self.watch,
+                "kind": "model" if self.kind == "ai" else "fake", "backend": self.cfg.backend if self.kind == "ai" else "fake",
                 "model": self.cfg.model if self.kind == "ai" else None,
                 "strong_model": (self.cfg.strong_model or self.cfg.model) if self.kind == "ai" else None,
                 "effort": self.cfg.effort if self.kind == "ai" else None, "escalation": self.waker.escalation,
@@ -1096,8 +1148,8 @@ class HeadlessOfficer:
             inbox = self.aio.run_until_complete(self.session.call("get_inbox"))
         except Exception:  # noqa: BLE001 (the update goes out without the list)
             inbox = None
-        waiting = render_waiting(inbox, now, patterns=self.cfg.patterns)
-        n_waiting = len(waiting_of(inbox)) if isinstance(inbox, dict) else 0
+        waiting = render_waiting(inbox, now, patterns=self.cfg.patterns, me=self.me)
+        n_waiting = len(waiting_of(inbox, self.me)) if isinstance(inbox, dict) else 0
         self.totals["items_in_updates"] += n_waiting
         text = compose(wake, mine, self.budget_line(wake), notes, now, first=wake.reason == "start",
                        tasking=None, me=self.agent, can_reply=False, waiting=waiting)
@@ -1191,11 +1243,11 @@ class HeadlessOfficer:
     def _fake_calls(self) -> Iterator[tuple[str, dict]]:
         inbox = yield ("get_inbox", {})
         view = (inbox or {}).get("structured") or {}
-        items = waiting_items(view, self.wake_deadlines)
+        items = waiting_items(view, self.wake_deadlines, self.me)
         ok = lambda out: not (out or {}).get("is_error") and "protocol_error" not in (out or {})  # noqa: E731
         cards = {f"intent:{c.get('id')}": c for c in view.get("pending") or [] if isinstance(c, dict)}
         # rules 28: the items that are the person's already and wait only for advice
-        adv = advise_items(view)
+        adv = advise_items(view, self.me)
         self.advise_seen |= adv
         alert_of = {str((a.get("triage") or {}).get("item") or f"alert:{a.get('id')}"): a
                     for a in view.get("alerts") or [] if isinstance(a, dict)}
@@ -1220,18 +1272,32 @@ class HeadlessOfficer:
             # pattern first: the play its table gives each incident with items waiting, recommended
             # once while none is recommended or in force at its hub, before any verdict; each item
             # of an incident escalated naming it
-            recs = {r.get("incident") for r in view.get("recommended_plays") or [] if isinstance(r, dict)}
+            # rules 37: a pattern of the area (`hubs`) is the area officer's to answer, once for all
+            # its hubs, again when it reaches another; a watch's officer leaves the play to it and
+            # gives its own items their verdicts
+            rec_hubs = {r.get("incident"): set(r.get("hubs") or []) for r in view.get("recommended_plays") or []
+                        if isinstance(r, dict)}
+            recs = set(rec_hubs)
             hubs = {p.get("hub") for p in view.get("plays") or [] if isinstance(p, dict)}
             codes = self.play_codes if self.play_codes is not None else default_play_codes()
             pending = list(cards.values())
+            mine = {k for k, _, _ in items}
             for inc in view.get("incidents") or []:
                 if not isinstance(inc, dict) or not inc.get("waiting"):
                     continue
                 iid = str(inc.get("id"))
+                area = [str(h) for h in inc.get("hubs") or []]
+                if self.role == "watch" and not mine & {str(k) for k in inc["waiting"]}:
+                    continue
+                if area and iid in recs and not set(area) <= rec_hubs[iid]:
+                    recs.discard(iid)  # it reached another hub: recommended again for all of them
                 choice = plays_by_pattern.choose(self.play_table, inc, pending, codes, self.play_trend, self._fake_t)
                 play = ""
-                if inc.get("hub") in hubs:
+                if all(h in hubs for h in area or [inc.get("hub")]):
                     play = "; a play is in force at its hub"
+                elif area and self.role == "watch":
+                    play = ("; the area officer's play for it covers it" if iid in recs
+                            else "; one pattern of the area, the area officer's to answer")
                 elif choice["kind"] in ("limits", "ground_stop"):
                     body = choice["body"]
                     if iid not in recs:
@@ -1244,7 +1310,7 @@ class HeadlessOfficer:
                             recs.add(iid)
                     if iid in recs:
                         play = f"; the {body['kind'].replace('_', ' ')} play recommended for it covers it"
-                elif choice["kind"] == "controls" and iid not in recs:
+                elif choice["kind"] == "controls" and iid not in recs and not (area and self.role == "watch"):
                     # a fault family: the controls the bridge offers on its card, one call each
                     for c in choice["controls"]:
                         b = c.get("body") or {}
@@ -1371,6 +1437,10 @@ class HeadlessOfficer:
                 if not isinstance(inc, dict):
                     continue
                 waiting = [str(k) for k in inc.get("waiting") or [] if str(k) in by_item]
+                if self.role != "one" and len(waiting) != len(inc.get("waiting") or []):
+                    # rules 37: a pattern's one verdict is for every item of it waiting; with
+                    # another officer's among them, each of this officer's gets its own
+                    continue
                 groups: dict[tuple, list[str]] = {}
                 for k in waiting:
                     groups.setdefault((by_item[k]["verdict"], by_item[k].get("note"), by_item[k].get("recommendation")), []).append(k)
@@ -1732,6 +1802,115 @@ class ReplayOfficer(HeadlessOfficer):
         super().close()
 
 
+class OfficerTeam:
+    """The officers of one run under `[officer.watches]` (rules 37): the area officer (the policy's
+    `agent`) and one officer per watch, each a `HeadlessOfficer` with its own agent id, session,
+    wakes and budgets. They write the run's officer files together, each record under its `agent`,
+    and their spend is summed (`officer_spend`, with each officer's own under `by_officer`). The
+    runner steps them with `TeamStepper` (run.py): their turns overlap in simulated time."""
+
+    def __init__(self, lead: HeadlessOfficer, watches: dict[str, HeadlessOfficer], by: str):
+        self.lead = lead
+        self.watches = watches
+        self.by = by
+        self.members: list[HeadlessOfficer] = [lead, *watches.values()]
+        self._files: dict[str, Any] = {}
+
+    @property
+    def kind(self) -> str:
+        return self.lead.kind
+
+    @property
+    def off(self) -> dict | None:
+        """The first officer that went off watch before the others, if any (the run is flagged)."""
+        offs = [{**m.off, "agent": m.agent} for m in self.members if m.off is not None]
+        return min(offs, key=lambda o: o["at_s"]) if offs else None
+
+    def set_end(self, end_s: float) -> None:
+        for m in self.members:
+            m.ctx["end_s"] = end_s
+
+    def preflight(self) -> dict:
+        # one CLI, one login: checked once
+        info = self.lead.preflight()
+        for m in self.members[1:]:
+            m.preflight_info = info
+        return info
+
+    def begin(self, ctx: dict) -> None:
+        run_dir = ctx.get("run_dir")
+        if run_dir is not None:
+            self._files["log"] = open(Path(run_dir) / "officer.jsonl", "a")
+            self._files["calls"] = open(Path(run_dir) / "model_calls.jsonl", "a")
+            if self.lead.keep_prompts:
+                self._files["prompts"] = open(Path(run_dir) / "model_prompts.jsonl", "a")
+        for m in self.members:
+            m.begin({**ctx, "files": self._files if run_dir is not None else None})
+
+    def describe(self) -> dict:
+        return {**self.lead.describe(),
+                "team": {"by": self.by, "area": self.lead.agent, "watches": {w: m.agent for w, m in self.watches.items()},
+                         "officers": len(self.members)},
+                "officers": [m.describe() for m in self.members]}
+
+    def summary(self) -> dict:
+        each = {m.agent: m.summary()["officer_spend"] for m in self.members}
+        total = _sum_spend(list(each.values()))
+        total["off_watch"] = self.off
+        total["budget"] = {"each": True, **each[self.lead.agent]["budget"]}
+        total["by_officer"] = each
+        return {"officer_spend": total}
+
+    def close(self) -> None:
+        for m in self.members:
+            try:
+                m.close()
+            except Exception:  # noqa: BLE001 (closing is best effort)
+                pass
+        for f in self._files.values():
+            try:
+                f.close()
+            except OSError:
+                pass
+        self._files = {}
+
+
+def _sum_spend(parts: list[dict]) -> dict:
+    """Several officers' spend as one: numbers added (a spend no officer reported stays None),
+    tables added key by key, the rest the first's."""
+    out: dict[str, Any] = {}
+    for part in parts:
+        for k, v in part.items():
+            if isinstance(v, bool) or isinstance(v, str):
+                out.setdefault(k, v)
+            elif isinstance(v, (int, float)):
+                out[k] = round((out.get(k) or 0) + v, 6)
+            elif isinstance(v, dict) and all(isinstance(x, (int, float, dict)) or x is None for x in v.values()):
+                out[k] = _sum_spend([out[k], v]) if isinstance(out.get(k), dict) else _sum_spend([v])
+            else:
+                out.setdefault(k, v)
+    return out
+
+
+def make_team(cfg: OfficerConfig, watch_cfg: OfficerConfig, watches: list[str], by: str, prefix: str,
+              clock: str = "charged", keep_prompts: bool = True, force: dict[str, str] | None = None) -> OfficerTeam:
+    """The area officer (`cfg`) and one officer for each of `watches` (`watch_cfg` each, its agent
+    `<prefix><watch>`), all of one kind."""
+    from dataclasses import replace
+
+    lead = make_officer(replace(cfg), clock=clock, keep_prompts=keep_prompts, force=force)
+    if lead is None:
+        raise ValueError("a team of officers needs an officer kind (--officer)")
+    lead.role = "area"
+    mine = {}
+    for w in watches:
+        m = make_officer(replace(watch_cfg, kind=cfg.kind, patterns=cfg.patterns, timing=cfg.timing), clock=clock,
+                         keep_prompts=keep_prompts, force=force)
+        m.role, m.watch, m.agent_given = "watch", w, f"{prefix}{w}"
+        mine[w] = m
+    return OfficerTeam(lead, mine, by)
+
+
 def make_officer(cfg: OfficerConfig, clock: str = "charged", keep_prompts: bool = True,
                  replay_from: str | None = None, replay_calls: int | None = None,
                  replay_until_s: float | None = None, force: dict[str, str] | None = None) -> HeadlessOfficer | None:
@@ -1760,5 +1939,5 @@ def make_officer(cfg: OfficerConfig, clock: str = "charged", keep_prompts: bool 
 
 
 __all__ = ["OFFICERS", "OfficerConfig", "HeadlessOfficer", "Intervals", "own_time", "label", "parse_label",
-           "make_officer", "ReplayOfficer", "recorded_calls", "waiting_items", "fake_verdict", "policy_officer", "PreflightError", "BackendCrashed",
+           "make_officer", "make_team", "OfficerTeam", "ROLES", "ReplayOfficer", "recorded_calls", "waiting_items", "fake_verdict", "policy_officer", "PreflightError", "BackendCrashed",
            "base_kind", "patterns_of", "Budgets", "WINDOW_S", "wakes_per_hour"]

@@ -218,6 +218,11 @@ def render(c: dict) -> str:
                     f"{c.get('proposed_by') or 'a person'} ({codes}){left}")
         return (f"{t} TRIAGE {c.get('item')}: alert {c.get('item_kind')} ({c.get('severity')}) on "
                 f"{about.get('callsign') or about.get('uid')}, the bridge's detail {quote(about.get('detail', ''))}{left}")
+    if k == "pattern.area":
+        return (f"{t} PATTERN OF THE AREA {c.get('incident')}: one cause ({c.get('family')}) at {len(c.get('hubs') or [])} "
+                f"hubs at once ({', '.join(c.get('hubs') or [])}), codes {', '.join(c.get('codes') or []) or 'none'}; "
+                f"{c.get('waiting')} items wait with the officers. Recommend one play for it (recommend_play with this "
+                "incident): the person adopts it once for every hub named")
     if k == "triage.gone":
         return f"{t} {c.get('item')} no longer waits for you (decided, released to the person at its deadline, or gone)"
     if k == "feed.reset":
@@ -263,13 +268,19 @@ def _codes_of(card: dict) -> list[str]:
     return out
 
 
-def waiting_of(inbox: dict) -> list[dict]:
+def with_me(tri: Any, me: str | None) -> bool:
+    """Whether an item's triage says it is with the officer `me` (rules 37: with several officers
+    each item names its own; `me` None, or a view that names none: every item)."""
+    return me is None or not isinstance(tri, dict) or tri.get("officer") in (None, me)
+
+
+def waiting_of(inbox: dict, me: str | None = None) -> list[dict]:
     """The items of a `get_inbox` answer (the officer's view) that wait for its verdict, soonest
     deadline first: each with its key, class, kind, vehicles, codes or detail, and deadline."""
     out: list[dict] = []
     for card in inbox.get("pending") or []:
         tri = card.get("triage") if isinstance(card, dict) else None
-        if isinstance(tri, dict) and tri.get("stage") == "with_officer" and tri.get("item"):
+        if isinstance(tri, dict) and tri.get("stage") == "with_officer" and tri.get("item") and with_me(tri, me):
             out.append({"item": tri["item"], "class": "held", "kind": str(card.get("kind")),
                         "uids": card.get("uids") or [], "codes": _codes_of(card),
                         "proposed_by": ((card.get("source") or {}).get("id") if isinstance(card.get("source"), dict) else None),
@@ -278,7 +289,7 @@ def waiting_of(inbox: dict) -> list[dict]:
                         "deadline_t": tri.get("deadline_t")})
     for a in inbox.get("alerts") or []:
         tri = a.get("triage") if isinstance(a, dict) else None
-        if isinstance(tri, dict) and tri.get("stage") == "with_officer" and tri.get("item"):
+        if isinstance(tri, dict) and tri.get("stage") == "with_officer" and tri.get("item") and with_me(tri, me):
             out.append({"item": tri["item"], "class": "alert", "kind": str(a.get("kind")),
                         "uids": [a.get("uid")] if a.get("uid") is not None else [],
                         "callsign": a.get("callsign"), "severity": a.get("severity"), "detail": a.get("detail"),
@@ -309,7 +320,7 @@ def _waiting_line(w: dict, now: float) -> str:
             f"{quote(w.get('detail', ''))}{left}")
 
 
-def render_waiting(inbox: dict | None, now: float, patterns: bool = True) -> str | None:
+def render_waiting(inbox: dict | None, now: float, patterns: bool = True, me: str | None = None) -> str | None:
     """What waits for the officer's verdict now, for the head of its update (2026-12-05, bd
     fleetmesh-ic4.8): every item, not only the ones that came since the last update, so one wake
     settles them all. With `patterns`, the items of one incident (`incidents`, its `waiting` keys:
@@ -318,7 +329,7 @@ def render_waiting(inbox: dict | None, now: float, patterns: bool = True) -> str
     None when nothing waits (or the read failed)."""
     if not isinstance(inbox, dict):
         return None
-    items = waiting_of(inbox)
+    items = waiting_of(inbox, me)
     if not items:
         return None
     by_key = {w["item"]: w for w in items}
@@ -343,11 +354,12 @@ def render_waiting(inbox: dict | None, now: float, patterns: bool = True) -> str
             iid = inc.get("id")
             rec = recs.get(iid)
             rec_s = (f"you recommended {rec.get('kind')} at {hms(rec.get('t'))}" if rec else "none recommended yet")
-            in_force = [f"{p.get('kind')} (play {p.get('id')})" for p in plays if p.get("hub") == inc.get("hub")]
+            in_force = [f"{p.get('kind')} (play {p.get('id')})" for p in plays
+                        if p.get("hub") in (inc.get("hubs") or [inc.get("hub")])]
             others = inc.get("others") or []
             lines.append(
                 f"Pattern {iid}: {inc.get('held', 0)} held and {inc.get('alerts', 0)} alerts of one cause "
-                f"({inc.get('family')}) at {inc.get('hub')} in ten minutes, codes {', '.join(inc.get('codes') or []) or 'none'}; "
+                f"({inc.get('family')}) at {', '.join(inc.get('hubs') or []) or inc.get('hub')} in ten minutes, codes {', '.join(inc.get('codes') or []) or 'none'}; "
                 f"{len(mine)} wait for you; play: {rec_s}; in force at the hub: {', '.join(in_force) or 'none'}"
                 + (f"; NOT of this cause at this hub (triage each on its own): {', '.join(others)}" if others else ""))
             for k in mine:

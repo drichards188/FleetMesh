@@ -37,7 +37,8 @@ has no transport meaning as scheduled for removal, not as design to extend.
   policy value for a variant; `--arm careful` is a rule-table script operator; the
   script people take their times, misses and advice-following from published figures
   (`eval/headless/person.toml`; `--person ideal` is the fixed-time script as before); `--officer ai|fake`
-  adds the watch officer to any arm; `--water off` runs in still water. `python -m eval.headless.whatif
+  adds the watch officer to any arm (`--officer-watches site|hub`: one officer per watch under an
+  area officer, rules 37); `--water off` runs in still water. `python -m eval.headless.whatif
   <run dir>` runs a finished run again with each decision changed and says which were right
   (`whatif.json`; `--force <point>=<option>` forces one in any run). The scored hour is generated, not scripted: `harbour-city-drawn` has a
   `draw.toml` and each seed draws its day (gust, fog, which carrier is faulty, a defect notice right

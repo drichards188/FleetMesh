@@ -327,8 +327,7 @@ impl Decision {
     /// [`Self::recommend_play`] with what a rules 25 play names (`extra`: its `area`, `scope`, `to`,
     /// `recall`), for an incident or, from rules 25, one alert's card (`alert:<id>`).
     pub fn recommend_control(&self, by: &fleetmesh_decide::AgentId, incident: &str, kind: PlayKind, limits: PlayLimits, extra: Value, why: &str) -> Result<Value, DecisionError> {
-        let officer = self.lock().engine.policy().officer.as_ref().map(|o| o.agent.clone());
-        if officer.as_deref() != Some(by.as_str()) {
+        if !self.is_officer(by) {
             return Err(DecisionError::new(403, "only the run's watch officer recommends a play".to_string()));
         }
         if why.trim().is_empty() {
@@ -338,6 +337,7 @@ impl Decision {
             return Err(DecisionError::new(422, format!("these decision rules take no {} (rules {})", kind.as_str(), fleetmesh_decide::FAULT_DECISIONS_SINCE)));
         }
         let view = self.inbox_json_for_agents();
+        let mut area_hubs: Option<Value> = None;
         // rules 25: a control for one alert's card (a single vehicle down, a hub out)
         let hub = if let Some(aid) = incident.strip_prefix("alert:").filter(|_| self.rules.at_least(fleetmesh_decide::FAULT_DECISIONS_SINCE)) {
             let Some(a) = view["alerts"].as_array().and_then(|l| l.iter().find(|a| a["id"] == aid)).cloned() else {
@@ -349,12 +349,17 @@ impl Decision {
             let Some(inc) = view["incidents"].as_array().and_then(|l| l.iter().find(|i| i["id"] == incident)).cloned() else {
                 return Err(DecisionError::new(404, format!("no incident {incident} in your view (get_inbox: incidents)")));
             };
+            // rules 37: a pattern of the area names its hubs: the one play is adopted at each
+            area_hubs = inc.get("hubs").filter(|h| h.as_array().is_some_and(|a| !a.is_empty())).cloned();
             inc["hub"].clone()
         };
         if kind == PlayKind::Limits && limits.is_empty() {
             return Err(DecisionError::new(400, "a limits play names its limits".to_string()));
         }
         let mut rec = json!({ "incident": incident, "hub": hub, "kind": kind, "limits": limits, "why": why, "by": by.as_str(), "t": self.clock.now().0 as f64 / 1000.0 });
+        if let Some(h) = area_hubs {
+            rec["hubs"] = h;
+        }
         if let Value::Object(x) = extra {
             // what the person's adoption would ask for besides (a limits play's codes, a stop's
             // length): advice on the card, deciding nothing

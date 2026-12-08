@@ -96,6 +96,8 @@ struct Digest {
     /// Rules 7: the Inbox items waiting for the watch officer's triage, by item key, with what
     /// to say about each (docs/design/watch-officer.md).
     triage: BTreeMap<String, Value>,
+    /// Rules 37: the patterns of the area with items waiting, by id and hubs (the area officer's).
+    patterns: BTreeMap<String, Value>,
     /// The newest vehicle event this digest covers (its `RecentEvent::seq`).
     events_seq: u64,
 }
@@ -212,6 +214,7 @@ fn digest(mcp: &Mcp) -> (Digest, Vec<RecentEvent>) {
         );
     }
     d.triage = mcp.decision.triage_waiting().into_iter().collect();
+    d.patterns = mcp.decision.area_patterns().into_iter().collect();
     let events = mcp.decision.recent_events(None, EVENTS_PER_READ);
     d.events_seq = events.first().map_or(0, |e| e.seq);
     (d, events)
@@ -349,6 +352,12 @@ fn diff(a: &Digest, b: &Digest, events: &[RecentEvent]) -> Diff {
             out.push(("triage.item", None, about.clone()));
         }
     }
+    // rules 37: one cause at several hubs became a pattern of the area, or reached another hub
+    for (key, about) in &b.patterns {
+        if !a.patterns.contains_key(key) {
+            out.push(("pattern.area", None, about.clone()));
+        }
+    }
     for (item, about) in &a.triage {
         if !b.triage.contains_key(item) {
             out.push(("triage.gone", None, with(about, json!({ "now": "no longer waiting for you (decided, released to the person at its deadline, or gone from the Inbox)" }))));
@@ -450,13 +459,17 @@ impl Feed {
             _ => st.seq,
         };
         let truncated = since.is_some() && !reset && from + 1 < oldest;
+        // rules 37: with several officers, an officer is woken for what is with it, not for
+        // another officer's items (the area officer may still give a verdict on any)
+        let officer = mcp.decision.is_officer(agent);
+        let theirs = |c: &Change| officer && (c.kind.starts_with("triage.") || c.kind == "pattern.area") && c.detail["officer"].as_str().is_some_and(|o| o != agent.as_str());
         let picked: Vec<&Change> = st
             .ring
             .iter()
-            .filter(|c| c.seq > from)
+            .filter(|c| c.seq > from && !theirs(c))
             .take(limit)
             .collect();
-        let more = st.ring.iter().filter(|c| c.seq > from).count() > picked.len();
+        let more = st.ring.iter().filter(|c| c.seq > from && !theirs(c)).count() > picked.len();
         let last = picked.last().map_or(st.seq.max(from), |c| c.seq);
         let changes: Vec<Value> = picked
             .into_iter()

@@ -2449,8 +2449,7 @@ impl Decision {
     /// officer's action; it decides nothing. Only the run's watch officer, at most
     /// [`SUMMARY_MAX_CHARS`].
     pub fn post_summary(&self, by: &fleetmesh_decide::AgentId, text: &str) -> Result<Value, DecisionError> {
-        let officer = self.lock().engine.policy().officer.as_ref().map(|o| o.agent.clone());
-        if officer.as_deref() != Some(by.as_str()) {
+        if !self.is_officer(by) {
             return Err(DecisionError::new(403, "only the run's watch officer posts the summary".to_string()));
         }
         let text = text.trim();
@@ -2473,6 +2472,32 @@ impl Decision {
         self.triage.lock().unwrap_or_else(|e| e.into_inner()).waiting()
     }
 
+    /// Rules 37: the patterns of the area with items waiting for an officer, each under its id and
+    /// hubs (a pattern that reaches another hub is news again), for the area officer's change feed
+    /// (`pattern.area`). None without `[officer.watches]`.
+    pub fn area_patterns(&self) -> Vec<(String, Value)> {
+        let lead = {
+            let core = self.lock();
+            let pol = core.engine.policy();
+            match pol.officer.as_ref() {
+                Some(o) if o.watches.is_some() && pol.rules.officer_watches() => o.agent.clone(),
+                _ => return Vec::new(),
+            }
+        };
+        let view = self.inbox_json_for_agents();
+        let mut out = Vec::new();
+        for i in view["incidents"].as_array().map(Vec::as_slice).unwrap_or_default() {
+            let hubs: Vec<&str> = i["hubs"].as_array().map(|h| h.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+            let waiting = i["waiting"].as_array().map_or(0, Vec::len);
+            if hubs.is_empty() || waiting == 0 {
+                continue;
+            }
+            let key = format!("{}|{}", i["id"].as_str().unwrap_or_default(), hubs.join(","));
+            out.push((key, json!({ "incident": i["id"], "family": i["family"], "hubs": hubs, "codes": i["codes"], "waiting": waiting, "officer": lead })));
+        }
+        out
+    }
+
     /// Whether the person sees an Inbox item now (`intent:<id>`, `alert:<id>`): not while the watch
     /// officer holds it or it is arriving to the officer (rules 7). Takes the triage lock, so the
     /// decision lock, if held at all, was taken first (the one order the two are taken in).
@@ -2482,10 +2507,31 @@ impl Decision {
 
     /// An agent made an MCP call: the watch officer's presence (rules 7).
     pub fn agent_seen(&self, agent: &fleetmesh_decide::AgentId) {
-        let officer = self.lock().engine.policy().officer.as_ref().map(|o| o.agent.clone());
-        if officer.as_deref() == Some(agent.as_str()) {
-            self.triage.lock().unwrap_or_else(|e| e.into_inner()).seen(clock::wall());
+        if self.is_officer(agent) {
+            self.triage.lock().unwrap_or_else(|e| e.into_inner()).seen(agent.as_str(), clock::wall());
         }
+    }
+
+    /// Whether `agent` is one of the run's watch officers: the policy's officer, or from rules 37
+    /// (with `[officer.watches]`) a watch's own.
+    pub fn is_officer(&self, agent: &fleetmesh_decide::AgentId) -> bool {
+        let watches = self.rules.officer_watches();
+        self.lock().engine.policy().officer.as_ref().is_some_and(|o| if watches { o.is_officer(agent.as_str()) } else { o.agent == agent.as_str() })
+    }
+
+    /// Rules 37: the watch a hub belongs to under the policy's `[officer.watches]`: its site (the
+    /// scenario's `[[site]]`), or the hub itself where it is of no site or the watches are by hub.
+    pub(super) fn watch_of_hub(&self, w: &fleetmesh_decide::officer::Watches, hub: &str) -> String {
+        if let Some(g) = w.group_of(hub) {
+            return g.to_string();
+        }
+        let by = w.by;
+        if by == fleetmesh_decide::officer::WatchBy::Site
+            && let Some(site) = self.rt().scenario.as_ref().and_then(|s| s.sites.iter().find(|x| x.hubs.iter().any(|h| h == hub)).map(|x| x.id.clone()))
+        {
+            return site;
+        }
+        hub.to_string()
     }
 
     /// Rules 28: a play taken from an alert's or a pattern's card: an `operator.action`
@@ -2511,9 +2557,8 @@ impl Decision {
     /// Rules 28: the watch officer acted (an MCP call other than its change feed's poll): what
     /// keeps it on watch while it holds an item ([`fleetmesh_decide::OFFICER_ADVISES_SINCE`]).
     pub fn agent_acted(&self, agent: &fleetmesh_decide::AgentId) {
-        let officer = self.lock().engine.policy().officer.as_ref().map(|o| o.agent.clone());
-        if officer.as_deref() == Some(agent.as_str()) {
-            self.triage.lock().unwrap_or_else(|e| e.into_inner()).acted(clock::wall());
+        if self.is_officer(agent) {
+            self.triage.lock().unwrap_or_else(|e| e.into_inner()).acted(agent.as_str(), clock::wall());
         }
     }
 
@@ -2595,17 +2640,32 @@ impl Decision {
     fn step_triage(&self, alerts: Vec<alerts::Alert>) {
         let officer = self.lock().engine.policy().officer.clone();
         let Some(officer) = officer else { return };
+        let (mut held, left) = {
+            let core = self.lock();
+            let held: Vec<_> = core.engine.inbox().into_iter().map(triage::held_item).collect();
+            // why an order the officer held is no longer waiting: its state now
+            let left: BTreeMap<String, String> = core
+                .engine
+                .intents()
+                .filter(|i| !matches!(i.state(), fleetmesh_decide::State::PendingApproval))
+                .map(|i| (triage::intent_key(i.id()), format!("{:?}", i.state()).to_lowercase()))
+                .collect();
+            (held, left)
+        };
+        let mut alert_items: Vec<_> = alerts.iter().map(triage::alert_item).collect();
+        // rules 37: each item's watch, from its vehicle's hub (read with no lock held: the hub's
+        // read takes the world's and the runtime's)
+        if let Some(w) = officer.watches.as_ref().filter(|_| self.rules.officer_watches()) {
+            for (_, input, about) in held.iter_mut() {
+                let uid = about["uids"].as_array().and_then(|u| u.first()).and_then(|u| u.as_u64().or_else(|| u.as_str().and_then(|s| s.parse().ok())));
+                input.watch = uid.and_then(|u| self.hub_of(u as crate::vehicle::Uid)).map(|h| self.watch_of_hub(w, &h));
+            }
+            for ((_, input, _), a) in alert_items.iter_mut().zip(alerts.iter()) {
+                input.watch = self.alert_hub(a).map(|h| self.watch_of_hub(w, &h));
+            }
+        }
         let mut core = self.lock();
         let now = self.clock.now();
-        let held: Vec<_> = core.engine.inbox().into_iter().map(triage::held_item).collect();
-        let alert_items: Vec<_> = alerts.iter().map(triage::alert_item).collect();
-        // why an order the officer held is no longer waiting: its state now
-        let left: BTreeMap<String, String> = core
-            .engine
-            .intents()
-            .filter(|i| !matches!(i.state(), fleetmesh_decide::State::PendingApproval))
-            .map(|i| (triage::intent_key(i.id()), format!("{:?}", i.state()).to_lowercase()))
-            .collect();
         let events = {
             let mut t = self.triage.lock().unwrap_or_else(|e| e.into_inner());
             t.step_under(&officer, Some(&self.rules), now, clock::wall(), triage::Items { held, alerts: alert_items, left })
@@ -2852,7 +2912,16 @@ impl Decision {
                 }
                 // rules 28: a pattern of lost links at one hub (a tower's outage) offers a ground
                 // stop of its departures until the links are back
-                if i.family == "link" && self.rules.alert_controls() && !i.hub.is_empty() && !self.plays_in_force().iter().any(|p| p.kind == fleetmesh_decide::plays::PlayKind::GroundStop && p.hub == i.hub) {
+                // rules 37: a pattern of the area offers the one stop for each of its hubs not stopped yet
+                let stopped = |h: &str| self.plays_in_force().iter().any(|p| p.kind == fleetmesh_decide::plays::PlayKind::GroundStop && p.hub == h);
+                let open_hubs: Vec<&String> = i.hubs.iter().filter(|h| !stopped(h)).collect();
+                if i.family == "link" && self.rules.alert_controls() && !open_hubs.is_empty() {
+                    v["controls"] = json!([{
+                        "id": "ground_stop", "label": format!("Stop departures from the {} hubs losing their links until the links are back", open_hubs.len()),
+                        "why": "the vehicles at these hubs are losing their links together (a shared cause: a backhaul, a carrier); nothing leaves them without you until you lift it, and those out come home on their own failsafes",
+                        "method": "POST", "path": "/api/plays", "body": { "kind": "ground_stop", "hubs": open_hubs, "recall": false, "incident": i.id, "control": "ground_stop" },
+                    }]);
+                } else if i.family == "link" && self.rules.alert_controls() && i.hubs.is_empty() && !i.hub.is_empty() && !stopped(&i.hub) {
                     v["controls"] = json!([{
                         "id": "ground_stop", "label": format!("Stop departures from {} until the links are back", self.hub_name(&i.hub)),
                         "why": "the vehicles there are losing their links together (a shared cause: a tower, a backhaul); nothing leaves the hub without you until you lift it, and those out come home on their own failsafes",

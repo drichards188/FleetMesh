@@ -173,6 +173,8 @@ TRIGGERS: tuple[Row, ...] = (
     # spoof or jam) goes to the stronger model. One that left you without a verdict is a note.
     Row("triage.item", always, lambda c: c.get("item_kind") in GRAVE_TRIAGE,
         "an Inbox item waits for your triage verdict"),
+    # rules 37: one cause at several hubs is one pattern of the area (the area officer's feed only)
+    Row("pattern.area", always, never, "one cause at several hubs is a pattern of the area: one play answers it"),
 )
 ROWS = {r.kind: r for r in TRIGGERS}
 
