@@ -147,6 +147,11 @@ pub struct NestFacts {
     /// and no pack of it is ever swapped.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pad_charge_s: Option<f64>,
+    /// Rules 35 ([`crate::rules::TERRAIN_FOLLOW_SINCE`]): its heights are above the ground under
+    /// it, not above its base: its missions go out in the terrain frame and its autopilot follows
+    /// the ground (the catalog's `terrain_follow`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub terrain_follow: bool,
 }
 
 impl NestFacts {
@@ -336,6 +341,7 @@ struct RawPlatform {
     drop_hover_s: Option<f64>,
     cruise_agl_m: Option<f64>,
     pad_charge_s: Option<f64>,
+    terrain_follow: Option<bool>,
     /// Rules 11: crew aboard and seats for riders (absent: none).
     crew: Option<u32>,
     seats: Option<u32>,
@@ -451,6 +457,7 @@ impl Catalog {
                             drop_hover_s: ok(r.drop_hover_s),
                             cruise_agl_m: ok(r.cruise_agl_m),
                             pad_charge_s: ok(r.pad_charge_s),
+                            terrain_follow: r.terrain_follow.unwrap_or(false),
                         };
                         (n != NestFacts::default()).then_some(n)
                     },

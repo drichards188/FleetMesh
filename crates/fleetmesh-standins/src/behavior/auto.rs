@@ -30,7 +30,7 @@ pub struct Auto {
 /// Motors off (disarmed, or a flat battery): an aircraft above the ground falls. Returns
 /// whether it is on the ground.
 pub fn fall(st: &mut State, dt: f64) -> bool {
-    let ground = st.home.2;
+    let ground = st.ground();
     if st.alt - ground < 0.5 {
         st.vz = 0.0;
         return true;
@@ -267,6 +267,7 @@ pub(super) mod testkit {
                 hold_point: (LAT, LON),
                 aground: false,
                 motor_out: false,
+                ground_m: None,
                 demand: 0.0,
             };
             b.spawn(&spec, &mut st);

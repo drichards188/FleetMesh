@@ -1646,6 +1646,51 @@ no false evidence; every scripted build-up ended in a breach.
   place, the live menu, the model officer and the fitted person on generated days.
 
 
+## 2026-12-08: an aircraft's heights are above the ground under it (rules 35)
+
+Every height the task layer sent was above the vehicle's home. Over the hills of the stand-in
+place that made the published figures false: the "50 m" cruise passed as low as 7 m under the
+real ground (the stand-in has no ground but its home's, so nothing struck), and a "7 m" delivery
+hover over a customer on a hill stood up to 43 m under it. The owner asked for the fix in the
+vehicle, where ArduPilot has it.
+
+- **ArduPilot follows terrain itself, and that is what is used.** A mission item in the terrain
+  frame (MAV_FRAME_GLOBAL_TERRAIN_ALT) is flown at its height above the ground under the aircraft,
+  from the autopilot's terrain database (`TERRAIN_ENABLE`); `WP_TER_MARGIN` (10 m) stops its
+  advance while the ground outruns its climb, and `RTL_ALT_TYPE = 1` makes its own return home
+  follow the ground too. This is height keeping, not obstacle avoidance: ArduPilot's avoidance
+  (proximity sensors, BendyRuler) needs sensors a mission does not, and a building or a crane the
+  terrain data does not hold is still not seen.
+- **The stand-in does the same** (behavior/copter.rs). With `TERRAIN_ENABLE` it reads the ground
+  under it (tidewater's elevation live, the baked grid headless), flies a terrain-frame item
+  above it, applies the margin, returns home above it, and lands on it, where its ground was its
+  home's height everywhere. The stand-in's default is 0 (ArduCopter's is 1), so no other
+  platform's flight changes. Without terrain data ArduCopter fails a terrain item; the stand-in
+  flies it above home and does not model that failsafe.
+- **The platform asks for it** (`TERRAIN_FOLLOW_SINCE`): `terrain_follow = true` and
+  `standin_params = { TERRAIN_ENABLE = 1, RTL_ALT_TYPE = 1, RTL_ALT_M = 50 }` on both Wing
+  aircraft. The task layer then sends its missions in the terrain frame and plans no heights of
+  its own. It also has such an aircraft climb to its cruise height where it is before it moves
+  off (over its pad after loading, over the drop point after delivering): a leg from a 7 m hover
+  straight toward a 50 m waypoint crossed rising ground within 2 m.
+- **In the air is the aircraft's own word.** A hover in a valley below its base reads under zero
+  above home, which the bridge took for on the ground. It now takes the land detector's state
+  (EXTENDED_SYS_STATE) where it has a fresh one.
+- **Its own return was too low.** A battery failsafe's return flew at `RTL_ALT_M` 15 m; over
+  ground it follows that left 5 m of margin at 26 m/s. It returns at its cruise height.
+- **Not done:** an aircraft that meets the ground in flight slides along it in the stand-in and
+  does not crash; a real SITL vehicle needs terrain tiles the bridge does not serve
+  (TERRAIN_REQUEST); the climb and descent rates are ArduCopter's defaults (2.5 and 1.5 m/s),
+  nothing being published, so the vertical legs make a flight about 25 s longer.
+
+Checked against the truth log's height above the surface grid, three headless runs (seed 7),
+each replayed exactly. At cruise speed the aircraft was 7 m under to 98 m over the ground before
+(162 of 736 samples under 30 m); now 25 to 94 m, median 50.0, 1 sample of 2,174 under 30 m.
+Stopped over a drop point it stands at 7 m. Flights average 3.2 to 3.4 minutes (2.9 to 3.0
+before; published: under four on average). Nobody deciding: 40 by air, 38 by courier, 70 on
+time, 8 late, 3 failed. Approvals alone: 48 and 30, 73, 5, 3. The careful person: 39 and 43,
+67, 15, none failed. The three crates' tests and clippy pass.
+
 ## 2026-12-08: the nest's aircraft loads, delivers and charges as published (rules 34)
 
 The first cut loaded an aircraft in a second, let go from 10 m at once, cruised at the task
@@ -1675,7 +1720,7 @@ aircraft works, and loading and charging decide how many orders a nest can fly.
   judgement). The bridge raises it `landed_away` with the cause `motor` and offers the crew only.
   A fault may also wait until its vehicle is `away_m` from home, so it strikes on the way.
 - **Its cruise height is above the nest's ground**, not the ground under it: the task layer does
-  not follow terrain. Left as it is and said in scenarios.md.
+  not follow terrain. (Rules 35, above, changed this.)
 
 Checked with the same three headless runs (seed 7), each replayed exactly, and the three crates'
 tests and clippy. Every flight shows the 30 s loading hover and the 30 s over the spot; flights

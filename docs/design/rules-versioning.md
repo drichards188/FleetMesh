@@ -411,6 +411,13 @@ is raised `landed_away` with the cause `motor` and the recovery crew as its only
 offered no work until it says the failure is cleared. All of it is the bridge's; the engine
 re-derives each decision from the facts logged with it, which now carry `nest`.
 
+Rules 35 (2026-12-08), `TERRAIN_FOLLOW_SINCE`: an aircraft whose catalog entry says
+`terrain_follow` (carried in `nest`) has its missions sent in the terrain frame, climbs to its
+cruise height where it is before it moves off, and is flown by its autopilot above the ground
+under it; under older rules every height is above its home. From the same version the bridge
+takes a vehicle's own land detector's word for whether it is in the air where it has a fresh one.
+All of it is the bridge's and the task layer's; no rule reads a height differently.
+
 Replay
 flags a log whose version is older than a
 marker it contains (an event that

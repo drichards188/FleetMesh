@@ -176,6 +176,7 @@ impl Vehicle {
             hold_point: (lat, lon),
             aground: false,
             motor_out: false,
+            ground_m: None,
             demand: 0.0,
         };
         match cfg.start_at {
@@ -208,6 +209,7 @@ impl Vehicle {
                 );
             }
         }
+        behavior.tune(&params, &cfg.spec);
         let fix = behavior.gps(&st).0 as u8
             >= mavlink::dialects::ardupilotmega::GpsFixType::GPS_FIX_TYPE_3D_FIX as u8;
         let nav = Nav::new(&mut rng, (st.lat, st.lon, st.alt), Aid::for_firmware(firmware), fix);
@@ -668,7 +670,7 @@ impl Vehicle {
         let airborne = self.airborne();
         let in_flight = if self.aircraft() { airborne } else { self.st.armed && !self.moored };
         let (lat, lon, alt) = self.truth();
-        crate::hazard::Status { in_flight, airborne, lat, lon, agl_m: alt - self.st.home.2, moved_m: self.st.speed.abs() * dt, dt, away_m: crate::geo::distance_m(lat, lon, self.st.home.0, self.st.home.1) }
+        crate::hazard::Status { in_flight, airborne, lat, lon, agl_m: alt - self.st.ground(), moved_m: self.st.speed.abs() * dt, dt, away_m: crate::geo::distance_m(lat, lon, self.st.home.0, self.st.home.1) }
     }
 
     /// Act on one strike as the autopilot would, say what it would say, and record it (a miss and
@@ -853,7 +855,7 @@ impl Vehicle {
             by: None,
             struck_s: now,
             struck_at: (lat, lon),
-            from_agl_m: alt - self.st.home.2,
+            from_agl_m: alt - self.st.ground(),
             parachute,
             parcel: self.gripper == Some(true),
         }
@@ -1060,7 +1062,8 @@ impl Vehicle {
     /// Disarmed on the ground (not afloat: a boat drifts), its true position does not move,
     /// whatever its estimate does: the error is what the estimate is off it.
     fn pin_on_ground(&mut self) {
-        if self.st.armed || self.airborne() || self.behavior.wants_conditions() {
+        // (a copter that takes conditions takes them for its terrain: it does not drift)
+        if self.st.armed || self.airborne() || (self.behavior.wants_conditions() && self.firmware != Firmware::Copter) {
             self.ground_pin = None;
             return;
         }

@@ -15,6 +15,7 @@ use mavlink::dialects::ardupilotmega::{
 
 use super::auto::{Auto, Nav};
 use super::{Behavior, Command, Ctx, Tick, modes};
+use crate::conditions::Sample;
 use crate::config::Spec;
 use crate::geo::{M_PER_DEG, wrap180};
 use crate::kinematics::{Out, State};
@@ -35,7 +36,15 @@ const DEFAULTS: &[(&str, MavParamType, f32)] = &[
     ("PILOT_SPD_UP", F32, 2.5),
     ("PILOT_SPD_DN", F32, 0.0),
     ("DISARM_DELAY", I8, 10.0),
+    // Terrain following (AP_Terrain, AC_WPNav). ArduCopter's own TERRAIN_ENABLE default is 1; the
+    // stand-in's is 0, so that only a platform that asks for it (its `standin_params`) reads the
+    // ground under it: every other one flies over its home's height, as before.
+    ("TERRAIN_ENABLE", I8, 0.0),
+    ("RTL_ALT_TYPE", I8, 0.0),
+    ("WP_TER_MARGIN", F32, 10.0),
 ];
+/// Within this of its home its ground is its home's (the pad it left), whatever the grid says there.
+const HOME_GROUND_M: f64 = 15.0;
 const F32: MavParamType = MavParamType::MAV_PARAM_TYPE_REAL32;
 const I32: MavParamType = MavParamType::MAV_PARAM_TYPE_INT32;
 const I8: MavParamType = MavParamType::MAV_PARAM_TYPE_INT8;
@@ -55,6 +64,12 @@ struct Tune {
     /// PILOT_SPD_DN, 0 meaning PILOT_SPD_UP
     pilot_dn: f64,
     disarm_delay: f64,
+    /// TERRAIN_ENABLE: it knows the ground under it (a terrain-frame item is flown above it)
+    terrain: bool,
+    /// RTL_ALT_TYPE 1: its return keeps its height above the terrain, not above home
+    rtl_terrain: bool,
+    /// WP_TER_MARGIN: it stops its advance while further than this under a terrain item's height
+    ter_margin: f64,
 }
 
 impl Tune {
@@ -83,8 +98,18 @@ impl Tune {
                 d("PILOT_SPD_UP").max(0.1)
             },
             disarm_delay: d("DISARM_DELAY"),
+            terrain: d("TERRAIN_ENABLE") >= 1.0,
+            rtl_terrain: d("RTL_ALT_TYPE") >= 1.0,
+            ter_margin: d("WP_TER_MARGIN").max(0.1),
         }
     }
+}
+
+/// Whether a mission item's height is above the terrain (MAV_FRAME_GLOBAL_TERRAIN_ALT).
+#[allow(deprecated)]
+fn terrain_frame(it: &mavlink::dialects::ardupilotmega::MISSION_ITEM_INT_DATA) -> bool {
+    use mavlink::dialects::ardupilotmega::MavFrame;
+    matches!(it.frame, MavFrame::MAV_FRAME_GLOBAL_TERRAIN_ALT | MavFrame::MAV_FRAME_GLOBAL_TERRAIN_ALT_INT)
 }
 
 /// how fast a pilot descent builds up, as SITL shows it
@@ -146,6 +171,11 @@ pub struct Copter {
     delay_s: Option<f64>,
     vel: (f64, f64),
     k: Tune,
+    /// its return's height above the terrain (RTL_ALT_TYPE 1), fixed as its climb ends
+    rtl_agl: f64,
+    /// the terrain item's height it last held within a metre (None: not yet on this height):
+    /// WP_TER_MARGIN stops it only once it was there and the ground has outrun its climb
+    on_profile: Option<f32>,
     /// the mode the behavior last saw (a failsafe changes modes behind its back)
     mode_seen: &'static str,
 }
@@ -168,6 +198,8 @@ impl Copter {
             hold_alt: 0.0,
             delay_s: None,
             vel: (0.0, 0.0),
+            rtl_agl: 15.0,
+            on_profile: None,
             k: Tune {
                 wp_spd: 10.0,
                 spd_up: 2.5,
@@ -180,6 +212,9 @@ impl Copter {
                 land_alt_low: 10.0,
                 pilot_dn: 2.5,
                 disarm_delay: 10.0,
+                terrain: false,
+                rtl_terrain: false,
+                ter_margin: 10.0,
             },
             mode_seen: "STABILIZE",
         }
@@ -492,31 +527,40 @@ impl Copter {
 
     fn rtl_goal(&mut self, st: &State) -> Goal {
         let (hlat, hlon, halt) = st.home;
-        let rtl_alt = (halt + self.k.rtl_alt).max(st.alt);
+        // RTL_ALT_TYPE 1 with its terrain known: the return's height is above the ground under
+        // it, all the way (ArduCopter's terrain-following RTL); else above home
+        let follow = self.k.terrain && self.k.rtl_terrain;
+        let base = if follow { st.ground() } else { halt };
+        let rtl_alt = (base + self.k.rtl_alt).max(st.alt);
         loop {
             match self.rtl {
                 Rtl::Climb => {
-                    if st.alt >= halt + self.k.rtl_alt - 0.5 {
+                    if st.alt >= base + self.k.rtl_alt - 0.5 {
                         self.hold_alt = rtl_alt;
+                        self.rtl_agl = rtl_alt - base;
                         self.rtl = Rtl::Return;
                         continue;
                     }
                     return Goal {
                         to: Some(st.hold_point),
                         stop: true,
-                        vert: Vert::Alt(halt + self.k.rtl_alt),
+                        vert: Vert::Alt(base + self.k.rtl_alt),
                     };
                 }
                 Rtl::Return => {
                     let (e, n) = offset_m(st, hlat, hlon);
                     if e.hypot(n) < self.k.wp_radius && st.speed < 0.5 {
+                        self.hold_alt = st.alt;
                         self.rtl = Rtl::Loiter(self.k.rtl_loit_s);
                         continue;
                     }
+                    let alt = if follow { base + self.rtl_agl } else { self.hold_alt };
+                    // WP_TER_MARGIN, as on a terrain item: the ground outran its climb
+                    let lagging = follow && st.alt < alt - self.k.ter_margin;
                     return Goal {
-                        to: Some((hlat, hlon)),
+                        to: (!lagging).then_some((hlat, hlon)),
                         stop: true,
-                        vert: Vert::Alt(self.hold_alt),
+                        vert: Vert::Alt(alt),
                     };
                 }
                 Rtl::Loiter(left) => {
@@ -554,7 +598,7 @@ impl Copter {
         let here = (st.lat, st.lon);
         match nav.command {
             MavCmd::MAV_CMD_NAV_TAKEOFF | MavCmd::MAV_CMD_NAV_VTOL_TAKEOFF => {
-                let alt = st.home.2 + f64::from(nav.item.z);
+                let alt = st.ground() + f64::from(nav.item.z);
                 if st.alt >= alt - 0.3 {
                     self.hold_alt = st.alt.max(alt);
                     self.auto.done(t.mission, t.out, None);
@@ -592,8 +636,18 @@ impl Copter {
         }
     }
 
+    /// The height an item is flown at, m above MSL. A terrain-frame item's is above the ground
+    /// under the aircraft now, as ArduCopter's terrain following takes it, where it knows its
+    /// terrain (`TERRAIN_ENABLE`); one that does not flies it above home (ArduCopter would fail
+    /// the item for want of terrain data: the stand-in does not model that failsafe).
     fn nav_alt(&self, st: &State, nav: &Nav) -> f64 {
-        if nav.item.z == 0.0 { st.alt } else { nav.alt }
+        if nav.item.z == 0.0 {
+            st.alt
+        } else if self.k.terrain && terrain_frame(&nav.item) {
+            st.ground() + f64::from(nav.item.z)
+        } else {
+            nav.alt
+        }
     }
 
     /// Waypoint-like items (WP, LOITER_TIME, LOITER_TURNS, ...): go there; done on arrival
@@ -620,6 +674,7 @@ impl Copter {
         } else {
             self.k.wp_radius.max(st.speed * 1.5)
         };
+        let now_alt = st.alt;
         let arrived = e.hypot(n) < reach && (st.alt - alt).abs() < 1.0;
         if arrived {
             let left = self.delay_s.get_or_insert(hold_s);
@@ -632,8 +687,23 @@ impl Copter {
                 self.auto.done(t.mission, t.out, Some(text));
             }
         }
+        // WP_TER_MARGIN: flying a terrain item's height, the ground has risen faster than it
+        // climbs and it is more than the margin under its height: it stops its advance and
+        // climbs until it is back within it (a leg to a new height is a climb, not a lag)
+        let mut lagging = false;
+        if self.k.terrain && terrain_frame(&nav.item) {
+            if self.on_profile.is_some_and(|z| z != nav.item.z) {
+                self.on_profile = None;
+            }
+            if (now_alt - alt).abs() < 1.0 {
+                self.on_profile = Some(nav.item.z);
+            }
+            lagging = self.on_profile.is_some() && now_alt < alt - self.k.ter_margin;
+        } else {
+            self.on_profile = None;
+        }
         Goal {
-            to: Some(to),
+            to: (!lagging).then_some(to),
             stop,
             vert: Vert::Alt(alt),
         }
@@ -652,7 +722,7 @@ impl Copter {
         };
         hover(st, &mut self.vel, to, g.stop, k.wp_spd, acc, dt);
         // vertical
-        let ground = st.home.2;
+        let ground = st.ground();
         let touched = match g.vert {
             Vert::Alt(alt) => {
                 let alt = alt.max(ground);
@@ -715,6 +785,16 @@ impl Behavior for Copter {
         !self.landed
     }
 
+    fn tune(&mut self, params: &Params, spec: &Spec) {
+        self.k = Tune::read(params, spec);
+    }
+
+    /// With `TERRAIN_ENABLE` it takes the ground's height under it (tidewater's, or the headless
+    /// simulator's baked grid), as ArduCopter reads its terrain database.
+    fn wants_conditions(&self) -> bool {
+        self.k.terrain
+    }
+
     fn extra_params(&self, spec: &Spec) -> Vec<(&'static str, MavParamType, f32)> {
         let mut v = vec![("WP_SPD", F32, spec.cruise_mps as f32)];
         v.extend_from_slice(DEFAULTS);
@@ -744,6 +824,13 @@ impl Behavior for Copter {
 
     fn step(&mut self, t: &mut Tick) {
         self.k = Tune::read(t.params, t.spec);
+        // the ground under it: its terrain's away from home, where it knows it
+        t.st.ground_m = if self.k.terrain {
+            let (e, n) = offset_m(t.st, t.st.home.0, t.st.home.1);
+            t.water.filter(|_| e.hypot(n) > HOME_GROUND_M).and_then(Sample::surface_m)
+        } else {
+            None
+        };
         if t.st.mode != self.mode_seen {
             self.on_mode(t.st, t.mission, t.out);
         }
@@ -759,7 +846,7 @@ impl Behavior for Copter {
             self.rtl = Rtl::Loiter(left - t.dt);
         }
         let goal = self.goal(t);
-        let climbing = matches!(goal.vert, Vert::Alt(a) if a > t.st.home.2 + 0.3);
+        let climbing = matches!(goal.vert, Vert::Alt(a) if a > t.st.ground() + 0.3);
         if self.landed && climbing {
             self.landed = false; // takeoff
         }

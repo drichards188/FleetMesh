@@ -233,7 +233,10 @@ impl Decision {
                 .iter()
                 .filter_map(|c| {
                     let platform = c.read(|v| v.identity.as_ref().and_then(|i| i.str("platform")).map(str::to_string))?;
-                    Some((c.uid, self.catalog.get(&platform)?.nest.clone()?))
+                    let mut nest = self.catalog.get(&platform)?.nest.clone()?;
+                    // rules 35: its heights above the ground under it
+                    nest.terrain_follow &= self.rules.terrain_follow();
+                    Some((c.uid, nest))
                 })
                 .collect();
         }

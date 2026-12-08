@@ -4596,6 +4596,7 @@ fn rules_32_heights_of_ours_are_read_on_one_datum() {
     // and a courier is a vehicle of a courier base from rules 33 (COURIER_BASES_SINCE; the bridge's)
     assert!(under(COURIER_BASES_SINCE).courier_bases() && !under(COURIER_BASES_SINCE - 1).courier_bases());
     assert!(under(NEST_AIRCRAFT_SINCE).nest_aircraft() && !under(NEST_AIRCRAFT_SINCE - 1).nest_aircraft());
+    assert!(under(TERRAIN_FOLLOW_SINCE).terrain_follow() && !under(TERRAIN_FOLLOW_SINCE - 1).terrain_follow());
 }
 
 #[test]

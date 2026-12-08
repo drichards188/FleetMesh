@@ -158,6 +158,10 @@ pub trait Behavior: Send {
         None
     }
 
+    /// Its parameters as the vehicle starts with them (the seeded table, then its platform's own),
+    /// for a behavior whose needs depend on one (a copter's `TERRAIN_ENABLE`). Default: nothing.
+    fn tune(&mut self, _params: &Params, _spec: &Spec) {}
+
     /// Whether the behavior gets tidewater conditions: currents, depth and grounding for
     /// boats and subs, elevation for a ground vehicle, wind for a sailboat or a blimp.
     fn wants_conditions(&self) -> bool {

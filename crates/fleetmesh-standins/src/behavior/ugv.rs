@@ -425,6 +425,7 @@ mod tests {
             hold_point: (37.8, -122.45),
             aground: false,
             motor_out: false,
+            ground_m: None,
             demand: 0.0,
         };
         let mut m = Mission::default();

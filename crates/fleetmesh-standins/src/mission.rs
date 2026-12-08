@@ -810,6 +810,7 @@ mod tests {
             hold_point: (37.7, -122.4),
             aground: false,
             motor_out: false,
+            ground_m: None,
             demand: 0.0,
         }
     }

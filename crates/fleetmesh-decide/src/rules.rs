@@ -289,7 +289,7 @@ pub enum UnknownEndurance {
 /// with the rules it was produced under. `run.started` records it. FleetMesh starts at 1;
 /// new behaviour is gated on a named `*_SINCE` constant set to the version that adds it
 /// (never a literal), and replay is taught the same gate in the same change.
-pub const RULES_VERSION: u32 = NEST_AIRCRAFT_SINCE;
+pub const RULES_VERSION: u32 = TERRAIN_FOLLOW_SINCE;
 
 /// Rules 2: delivery points are approved ahead of time and a person is asked only about an
 /// exception (docs/DECISIONS.md, 2026-11-25, "Routine deliveries need no person"). A drop zone
@@ -1360,6 +1360,17 @@ pub const COURIER_BASES_SINCE: u32 = 33;
 /// charge.
 pub const NEST_AIRCRAFT_SINCE: u32 = 34;
 
+/// Rules 35: an aircraft whose catalog entry says `terrain_follow` flies its heights above the
+/// ground under it. Until now every height the task layer sent was above the vehicle's home, so a
+/// "50 m" cruise over a hill 40 m higher than its base passed 10 m above the roofs and a "7 m"
+/// delivery hover over it was under the ground. The task layer sends such a vehicle's mission in
+/// the terrain frame (MAV_FRAME_GLOBAL_TERRAIN_ALT), which is how ArduPilot is told to follow
+/// terrain, and the autopilot does the following: the bridge plans no heights of its own. The
+/// bridge also takes a vehicle's own land detector's word for whether it is in the air where it has
+/// a fresh one, since a height above home no longer says (a hover in a valley below its base reads
+/// under zero).
+pub const TERRAIN_FOLLOW_SINCE: u32 = 35;
+
 /// Rules 28: how far from the order's points a visibility sample still counts, m: the weather
 /// grid's spacing (sim/scenarios' `[terrain]`, about a kilometre), so the cell an order crosses is
 /// read and no other.
@@ -1888,6 +1899,11 @@ impl RulesConfig {
     /// Rules 34: [`NEST_AIRCRAFT_SINCE`].
     pub fn nest_aircraft(&self) -> bool {
         self.at_least(NEST_AIRCRAFT_SINCE)
+    }
+
+    /// Rules 35: [`TERRAIN_FOLLOW_SINCE`].
+    pub fn terrain_follow(&self) -> bool {
+        self.at_least(TERRAIN_FOLLOW_SINCE)
     }
 }
 

@@ -366,7 +366,7 @@ pub fn extended_sys_state(v: &Vehicle) -> Option<MavMessage> {
         MavLandedState::MAV_LANDED_STATE_ON_GROUND
     } else if st.mode == "LAND" || (st.armed && st.vz < -0.2 && matches!(st.mode, "RTL" | "QLAND" | "QRTL")) {
         MavLandedState::MAV_LANDED_STATE_LANDING
-    } else if st.armed && st.vz > 0.2 && st.alt - st.home.2 < 10.0 {
+    } else if st.armed && st.vz > 0.2 && st.alt - st.ground() < 10.0 {
         MavLandedState::MAV_LANDED_STATE_TAKEOFF
     } else {
         MavLandedState::MAV_LANDED_STATE_IN_AIR

@@ -1097,6 +1097,22 @@ impl Task<'_> {
         mission_alt(self.caps, cruise, home_alt, self.ctx.op.slot)
     }
 
+    /// Rules 35 (`fleetmesh_decide::TERRAIN_FOLLOW_SINCE`): a mission's heights above the ground
+    /// under the vehicle (MAV_FRAME_GLOBAL_TERRAIN_ALT), for one whose platform follows terrain:
+    /// its autopilot keeps each height over the ground it crosses. Every other vehicle's stay
+    /// above its home.
+    #[allow(deprecated)]
+    fn framed(&self, mut items: Vec<Item>) -> Vec<Item> {
+        if self.ctx.nest.as_ref().is_some_and(|n| n.terrain_follow) && self.kind.flying() {
+            for it in &mut items {
+                if is_nav(it.command) && it.frame == apm::MavFrame::MAV_FRAME_GLOBAL_RELATIVE_ALT_INT {
+                    it.frame = apm::MavFrame::MAV_FRAME_GLOBAL_TERRAIN_ALT_INT;
+                }
+            }
+        }
+        items
+    }
+
     /// Rules 34: the loading hover of a delivery this aircraft starts from the ground (height m,
     /// seconds), where its platform has one.
     fn load_hover(&self) -> Option<(f64, f64)> {
@@ -1138,7 +1154,18 @@ impl Task<'_> {
                 let mut hold = Item::nav(apm::MavCmd::MAV_CMD_NAV_LOITER_TIME, pos.0, pos.1, a);
                 hold.p[0] = s as f32;
                 items.push(hold);
+                // rules 35: one that follows terrain climbs to its cruise height over its pad
+                // before it leaves (it does not cross the ground beside its base at its loading
+                // height on a slant)
+                if self.ctx.nest.as_ref().is_some_and(|n| n.terrain_follow) {
+                    items.push(Item::waypoint(pos.0, pos.1, alt));
+                }
             }
+        }
+        // rules 35: one that follows terrain and is in the air already (over a drop point at its
+        // delivery height, on a hold) goes to its cruise height where it is before it moves off
+        if !takeoff && self.kind.flying() && self.ctx.nest.as_ref().is_some_and(|n| n.terrain_follow) {
+            items.push(Item::waypoint(pos.0, pos.1, alt));
         }
         // rules 22: the transit the decision engine routed round land or a no-go area
         if let Some(via) = self.ctx.params.via.as_ref().and_then(|m| m.get(&self.v().uid)) {
@@ -1267,6 +1294,8 @@ impl Task<'_> {
         done: impl FnMut(&Vehicle) -> bool,
         mut progress: impl FnMut(&Vehicle) -> String,
     ) -> Result {
+        let items = self.framed(items);
+        let candidates: Vec<Vec<Item>> = candidates.into_iter().map(|c| self.framed(c)).collect();
         let adopted = match self.ctx.resume {
             Resume::Fresh | Resume::Undelivered | Resume::Ended => {
                 self.deliver_mission(&items, OnVehicle::Other).await?;

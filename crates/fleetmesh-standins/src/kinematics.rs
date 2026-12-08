@@ -27,6 +27,9 @@ pub struct State {
     /// A motor failed and it lands (or landed) under control: it takes no other mode and does not
     /// arm again until a crew has had it.
     pub motor_out: bool,
+    /// The ground's height under it, m above MSL, where it knows its terrain (a copter with
+    /// `TERRAIN_ENABLE`, away from its home); None: its home's height, as everywhere before.
+    pub ground_m: Option<f64>,
     pub aground: bool,
     /// speed demand of the last physics step, m/s (`turn_and_accelerate` records it; VFR_HUD
     /// throttle and the battery load come from it)
@@ -36,6 +39,11 @@ pub struct State {
 impl State {
     pub fn depth(&self) -> f64 {
         (-self.alt).max(0.0)
+    }
+
+    /// The ground under it, m above MSL: its terrain's where it knows it, else its home's.
+    pub fn ground(&self) -> f64 {
+        self.ground_m.unwrap_or(self.home.2)
     }
 }
 

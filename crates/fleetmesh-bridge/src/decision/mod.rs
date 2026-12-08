@@ -820,6 +820,8 @@ impl Decision {
         // rules 28: the vehicles read their coming down across link gaps and from their
         // heartbeat's emergency
         world.set_gap_aware(rules.down_evidence());
+        // rules 35: a vehicle's own land detector says whether it is in the air
+        world.set_own_airborne(rules.terrain_follow());
         let places = load_places(&world)?;
         let scenario = Decision::load_scenario(&world.cfg.root, &rules)?;
         let queue_cfg = p.policy.queue();

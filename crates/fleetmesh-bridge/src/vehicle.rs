@@ -340,6 +340,10 @@ pub struct Vehicle {
     /// Rules 28 ([`fleetmesh_decide::DOWN_EVIDENCE_SINCE`]): its coming down is read across link
     /// gaps and from its heartbeat's emergency (the world's flag when it connected).
     pub gap_aware: bool,
+    /// Rules 35 ([`fleetmesh_decide::TERRAIN_FOLLOW_SINCE`]): whether it is in the air is its own
+    /// land detector's word where it has a fresh one, not its height above home (which a vehicle
+    /// following terrain does not keep: over a valley below its base it reads under zero).
+    pub own_airborne: bool,
     /// Rules 28: it was found disarmed with an altitude from before a gap (that altitude, and
     /// when): its next position says whether it landed or came down.
     disarm_pending: Option<(f64, f64)>,
@@ -1131,6 +1135,12 @@ impl Vehicle {
     }
 
     pub fn airborne(&self) -> bool {
+        if self.own_airborne
+            && self.kind.and_then(Kind::airborne_alt).is_some()
+            && let Some(on_ground) = self.reports_on_ground(clock::wall())
+        {
+            return !on_ground;
+        }
         match (self.kind.and_then(Kind::airborne_alt), self.alt_rel) {
             (Some(min), Some(alt)) => alt > min,
             _ => false,

@@ -427,6 +427,10 @@ first are `wing_drone` and `wing_drone_large`, each figure with its source besid
   on its pad.
 - `cruise_agl_m`: its missions fly at that height above its base (the task layer's default for a
   multirotor otherwise).
+- `terrain_follow` (rules 35, `TERRAIN_FOLLOW_SINCE`): every height above is above the ground
+  under the aircraft, not above its base. Its missions go out in the terrain frame and its
+  autopilot follows the ground (ArduPilot's `TERRAIN_ENABLE`; the platform's `standin_params` turn
+  the stand-in's on); it climbs to its cruise height where it is before it moves off.
 - `drop_alt_m`, `drop_hover_s`: at the drop point it goes down to that height (10 m otherwise)
   and holds that long while the line lowers the order, after the drop-time look where there is
   one, before it lets go.

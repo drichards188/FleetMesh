@@ -106,7 +106,9 @@ load_alt_m = 7            # FAA EA: it "takes off from the ground vertically to 
 load_hover_s = 30
 drop_alt_m = 7            # FAA EA: "hovers at 23 feet AGL for approximately 30 seconds while lowering its package" (Wing's pages: 20 to 25 ft)
 drop_hover_s = 30
-cruise_agl_m = 50         # FAA EA: en route at 150 to 300 ft AGL, typically 165 ft (above its nest's ground here: the task layer does not follow terrain)
+cruise_agl_m = 50         # FAA EA: en route at 150 to 300 ft AGL, typically 165 ft
+terrain_follow = true     # its heights are above the ground under it (FAA EA gives every height "AGL"): its missions go out in the terrain frame (rules 35)
+standin_params = { TERRAIN_ENABLE = 1, RTL_ALT_TYPE = 1, RTL_ALT_M = 50 }  # ArduCopter's terrain following; its own return home (a failsafe's) follows the ground too, at its cruise height
 pad_charge_s = 1800       # FAA EA: "charged wirelessly from nest charging pads where aircraft sit between deliveries"; no pack is swapped. The time is a judgement (none is published): a flat pack full in half an hour
 typical_alt_m = 50        # FAA EA: cruises at 150 to 300 ft above the ground, typically 165 ft
 link = "cellular"         # a judgement: Wing publishes no link; its pilots oversee from a remote centre
@@ -130,7 +132,9 @@ load_alt_m = 7            # FAA EA: it "takes off from the ground vertically to 
 load_hover_s = 30
 drop_alt_m = 7            # FAA EA: "hovers at 23 feet AGL for approximately 30 seconds while lowering its package" (Wing's pages: 20 to 25 ft)
 drop_hover_s = 30
-cruise_agl_m = 50         # FAA EA: en route at 150 to 300 ft AGL, typically 165 ft (above its nest's ground here: the task layer does not follow terrain)
+cruise_agl_m = 50         # FAA EA: en route at 150 to 300 ft AGL, typically 165 ft
+terrain_follow = true     # its heights are above the ground under it (FAA EA gives every height "AGL"): its missions go out in the terrain frame (rules 35)
+standin_params = { TERRAIN_ENABLE = 1, RTL_ALT_TYPE = 1, RTL_ALT_M = 50 }  # ArduCopter's terrain following; its own return home (a failsafe's) follows the ground too, at its cruise height
 pad_charge_s = 1800       # FAA EA: "charged wirelessly from nest charging pads where aircraft sit between deliveries"; no pack is swapped. The time is a judgement (none is published): a flat pack full in half an hour
 typical_alt_m = 50
 link = "cellular"

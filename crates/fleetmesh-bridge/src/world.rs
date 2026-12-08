@@ -194,6 +194,9 @@ pub struct World {
     /// vehicle's coming down across link gaps and from its heartbeat's emergency; each vehicle
     /// takes it as it connects ([`World::set_gap_aware`]).
     gap_aware: std::sync::atomic::AtomicBool,
+    /// Rules 35 ([`fleetmesh_decide::TERRAIN_FOLLOW_SINCE`]): a vehicle's own land detector says
+    /// whether it is in the air; each takes it as it connects ([`World::set_own_airborne`]).
+    own_airborne: std::sync::atomic::AtomicBool,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -216,6 +219,7 @@ impl World {
             swarm_cache: crate::swarms::Cache::default(),
             coverage: OnceLock::new(),
             gap_aware: std::sync::atomic::AtomicBool::new(false),
+            own_airborne: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
@@ -225,6 +229,15 @@ impl World {
         self.gap_aware.store(on, std::sync::atomic::Ordering::Relaxed);
         for c in self.vehicles() {
             c.write(|v| v.gap_aware = on);
+        }
+    }
+
+    /// Rules 35: whether the vehicles take their own land detector's word for being in the air
+    /// (the run's decision rules say), those connected already too.
+    pub fn set_own_airborne(&self, on: bool) {
+        self.own_airborne.store(on, std::sync::atomic::Ordering::Relaxed);
+        for c in self.vehicles() {
+            c.write(|v| v.own_airborne = on);
         }
     }
 
@@ -256,7 +269,11 @@ impl World {
     #[cfg(test)]
     pub fn insert_vehicle(&self, cell: Arc<VehicleCell>) {
         let gap_aware = self.gap_aware.load(std::sync::atomic::Ordering::Relaxed);
-        cell.write(|v| v.gap_aware = gap_aware);
+        let own_airborne = self.own_airborne.load(std::sync::atomic::Ordering::Relaxed);
+        cell.write(|v| {
+            v.gap_aware = gap_aware;
+            v.own_airborne = own_airborne;
+        });
         self.vehicles
             .write()
             .unwrap_or_else(|e| e.into_inner())
@@ -317,7 +334,11 @@ impl World {
             identity,
         ));
         let gap_aware = self.gap_aware.load(std::sync::atomic::Ordering::Relaxed);
-        cell.write(|v| v.gap_aware = gap_aware);
+        let own_airborne = self.own_airborne.load(std::sync::atomic::Ordering::Relaxed);
+        cell.write(|v| {
+            v.gap_aware = gap_aware;
+            v.own_airborne = own_airborne;
+        });
         self.vehicles
             .write()
             .unwrap_or_else(|e| e.into_inner())
