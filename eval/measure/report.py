@@ -448,6 +448,16 @@ def _text_risk(r: dict[str, Any]) -> list[str]:
     ms = r.get("model_spend") or {}
     if ms.get("by_actor_usd") or ms.get("unpriced_actors"):
         L.append(f"  models' spend by actor: {ms.get('by_actor_usd')} ({ms.get('note')})")
+    # measure-18: risk as a rate, beside the money and never in it (METRICS.md 8.7)
+    rt = r.get("rates") or {}
+    if rt.get("available"):
+        f, t1 = rt.get("fatalities_per_million_flight_hours") or {}, rt.get("tier_1_events_per_1000_flight_hours") or {}
+        tg = rt.get("target_fatalities_per_flight_hour")
+        tgs = "none set" if not isinstance(tg, (int, float)) else f"{tg * 1e6:g}"
+        L.append(f"  risk as a rate over {rt.get('flight_hours')} flight hours: people killed on the ground per million "
+                 f"flight hours {f.get('central')} (inputs low {f.get('low')}, high {f.get('high')}; target "
+                 f"{tgs}); tier 1 events per 1,000 flight hours {t1.get('central')} (low "
+                 f"{t1.get('low')}, high {t1.get('high')})")
     for h in (r.get("exposure") or {}).get("hazards") or []:
         if h.get("computable"):
             L.append(f"  {h['id']} ({h['type']}, compress {h['compress']:g}): {h['exposed_airborne_h']} airborne h, "

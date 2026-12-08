@@ -201,6 +201,23 @@ FIELDS: list[tuple[str, str, Callable[[dict[str, Any]], Any], int, str]] = [
      lambda m: _g(m, "risk", "model_spend", "usd"), 2, "usd"),
     ("bottom_line_without_model_usd", "bottom line without the models' spend (measure-17's)",
      lambda m: _g(m, "risk", "bottom_line", "without_model_spend", "usd"), 0, "usd"),
+    # measure-18: risk as a rate per flight hour, never folded into the money (METRICS.md 8.7)
+    ("flight_hours", "flight hours", lambda m: _g(m, "risk", "rates", "flight_hours"), 1, "num"),
+    ("fatal_pmfh", "expected people killed on the ground per million flight hours",
+     lambda m: _g(m, "risk", "rates", "fatalities_per_million_flight_hours", "central"), 3, "num"),
+    ("fatal_pmfh_low", "the same, every input at its low",
+     lambda m: _g(m, "risk", "rates", "fatalities_per_million_flight_hours", "low"), 3, "num"),
+    ("fatal_pmfh_high", "the same, every input at its high",
+     lambda m: _g(m, "risk", "rates", "fatalities_per_million_flight_hours", "high"), 3, "num"),
+    ("fatal_target_pmfh", "the target level per million flight hours",
+     lambda m: (lambda t: None if t is None else t * 1e6)(_num(_g(m, "risk", "rates", "target_fatalities_per_flight_hour"))),
+     2, "num"),
+    ("tier1_p1000fh", "expected tier 1 events per 1,000 flight hours",
+     lambda m: _g(m, "risk", "rates", "tier_1_events_per_1000_flight_hours", "central"), 3, "num"),
+    ("tier1_p1000fh_low", "the same, every input at its low",
+     lambda m: _g(m, "risk", "rates", "tier_1_events_per_1000_flight_hours", "low"), 3, "num"),
+    ("tier1_p1000fh_high", "the same, every input at its high",
+     lambda m: _g(m, "risk", "rates", "tier_1_events_per_1000_flight_hours", "high"), 3, "num"),
     ("third_party_usd", "harm to people, expected", lambda m: _g(m, "risk", "third_party", "usd"), 0, "usd"),
     ("pause_usd", "pause after a tier 1 event, expected", lambda m: _g(m, "risk", "pause", "usd"), 0, "usd"),
     ("risk_airframe_usd", "airframe risk by exposure (expected, real rate)",
@@ -435,6 +452,7 @@ PAIRED: list[tuple[str, str, str, int, str]] = [
     ("unread", "never looked at", "diff", 2, "share"),
     ("recall", "decision-alert recall", "own", 3, "share"),
     ("bottom_line_usd", "bottom line, $", "diff", 0, "usd"),
+    ("fatal_pmfh", "people killed per million flight hours", "diff", 3, "num"),
 ]
 # below this many seeds, each pair is shown and no change is summarised as a mean (compare.MIN_PAIRS)
 MIN_PAIRS = 5
@@ -840,6 +858,7 @@ def html_expert(data: dict[str, Any], batch: dict[str, Any] | None = None) -> st
                      "an hour's, since a short run's rate would be an extrapolation.</p>")
         P.append(_schedule_html(gs, pr, causes, many_ops, many_variants, scales))
         P.append(_money_html(gs, many_ops, many_variants, scales))
+        P.append(_rates_html(gs, many_ops, many_variants, scales))
         P.append(_paired_html(pr, many_ops, many_variants, scales))
         P.append(_scenario_table(gs, many_ops, many_variants, scales))
         P.append(_charts(gs, pr, many_ops, many_variants))
@@ -1049,6 +1068,36 @@ def _money_html(gs: list[dict[str, Any]], many_ops: bool, many_variants: bool, s
             f"what a rejection or a stop avoided is priced only through the risk it did not take.{note} Means over "
             "seeds, the range under each.</p>"
             + _table(["size", "arm", "runs", *(h for _, h in cols)], rows, 2))
+
+
+RATE_COLS = (("flight_hours", "flight hours"), ("fatal_pmfh", "people killed per million flight hours"),
+             ("fatal_pmfh_low", "inputs at their low"), ("fatal_pmfh_high", "inputs at their high"),
+             ("fatal_target_pmfh", "target level"), ("tier1_p1000fh", "tier 1 events per 1,000 flight hours"),
+             ("tier1_p1000fh_low", "inputs at their low"), ("tier1_p1000fh_high", "inputs at their high"),
+             ("tier_1_without_proxy", "tier 1 harms counted"))
+
+
+def _rates_html(gs: list[dict[str, Any]], many_ops: bool, many_variants: bool, scales: bool) -> str:
+    """measure-18: risk as the count a regulator approves against, per flight hour, beside the
+    target level; never folded into the money (METRICS.md 8.7)."""
+    if not any(g["fatal_pmfh"]["mean"] is not None for g in gs):
+        return ""
+    rows = [[_e(_size(g, scales)), _e(_who(g, many_ops, many_variants)), _e(g["runs"])] + [_cell(g, k) for k, _ in RATE_COLS]
+            for g in gs]
+    return ("<h3>Risk as a rate, beside the target</h3>"
+            "<p class='muted'>A regulator approves an operation against a count, not dollars: JARUS SORA's target level "
+            "for ground risk (the cost list's [risk_target], with its source) is one person killed on the ground per "
+            "million flight hours. These are the same "
+            "events the money above prices, as counts at the real rate: the expected strikes by exposure where they "
+            "were, the vehicles down that exposure does not price (each divided by its compression) and the margins "
+            "flown thin (their chance of a loss), with the people a vehicle coming down there is expected to kill. "
+            "\"Inputs at their low\" and \"at their high\" set every input at its low or high together: each hazard's "
+            "rate range and the ranges the cost list gives for the people exposed, the area struck and the chance a "
+            "person struck is killed. A tier 1 event is a vehicle down near people; no published rate target exists "
+            "for it, and the count beside it is what the run itself recorded. Never added to the bottom line: the "
+            "bottom line already prices these events in dollars. A rate from one simulated hour of a design mix of "
+            "trouble is not an operation's rate over its life.</p>"
+            + _table(["size", "arm", "runs", *(h for _, h in RATE_COLS)], rows, 2))
 
 
 def _scenario_table(gs: list[dict[str, Any]], many_ops: bool, many_variants: bool, scales: bool) -> str:

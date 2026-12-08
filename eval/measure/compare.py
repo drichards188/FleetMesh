@@ -264,6 +264,19 @@ HEADLINE: list[tuple[str, str, Callable[[dict[str, Any]], Any], bool | None]] = 
      lambda m: _g(m, "risk", "bottom_line", "without_model_spend", "usd"), True),
     ("bottom_line_without_model_spend_per_order_hour_usd", "bottom line without the models' spend, $ an hour of orders",
      lambda m: _g(m, "risk", "bottom_line", "without_model_spend", "usd_per_order_hour"), True),
+    # measure-18: risk as a rate per flight hour, beside the money and never in it (METRICS.md 8.7)
+    ("flight_hours", "flight hours (the truth's airborne vehicle-hours)", lambda m: _g(m, "risk", "rates", "flight_hours"),
+     None),
+    *[(f"fatalities_per_million_fh{'' if k == 'central' else '_' + k}",
+       f"expected people killed on the ground per million flight hours at the real rate{lab} (the target level is in "
+       "the cost list's [risk_target])", (lambda k: lambda m: _g(m, "risk", "rates", "fatalities_per_million_flight_hours", k))(k),
+       False) for k, lab in (("central", ""), ("low", ", every input at its low"), ("high", ", every input at its high"))],
+    ("fatalities_times_target", "expected people killed per flight hour, times the target level",
+     lambda m: _g(m, "risk", "rates", "times_the_target", "central"), False),
+    *[(f"tier_1_expected_per_1000_fh{'' if k == 'central' else '_' + k}",
+       f"expected tier 1 events (a vehicle down near people) per 1,000 flight hours at the real rate{lab}",
+       (lambda k: lambda m: _g(m, "risk", "rates", "tier_1_events_per_1000_flight_hours", k))(k), False)
+      for k, lab in (("central", ""), ("low", ", every input at its low"), ("high", ", every input at its high"))],
 ]
 
 

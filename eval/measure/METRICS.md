@@ -30,6 +30,11 @@ Each change is a definition:
   CLI's own dollar estimate (a list price, which a subscription is not billed by). measure-17
   reported it (section 3.8) and charged nothing. The bottom line without it, measure-17's, is kept
   beside it (`bottom_line.without_model_spend`) so older comparisons can be read.
+- **Risk as a rate beside the dollars** (section 8.7, `risk.rates`; bd fleetmesh-0w9): the expected
+  people killed on the ground and the expected tier 1 events, each per flight hour at the real rate,
+  with every input at its low and its high, beside JARUS SORA's target level of one death on the
+  ground per million flight hours (sim/costs.toml [risk_target]). The same events the bottom line
+  prices, as the count a regulator approves against; never added to the money.
 
 `measure-17` (2026-12-11) prices what lateness costs the operator beyond the contract's own terms,
 and takes its risk and cost figures from sources where one was found (sim/costs.toml 2026-12-11):
@@ -1723,7 +1728,9 @@ the seed; places and carriers come from the scenario's fleet and dispatch files.
   is set by the arm that bore least. None where the seed has one run.
 - **measure-18's rows**: the models' spend (`model_spend_usd`, the CLI's own estimate) and the
   bottom line without it (`bottom_line_without_model_spend_usd`, in the run and an hour of orders),
-  each with its paired difference like every headline row.
+  each with its paired difference like every headline row; the flight hours, the expected people
+  killed on the ground per million flight hours (central, low, high) and its multiple of the target,
+  and the expected tier 1 events per 1,000 flight hours (central, low, high) (section 8.7).
 - **What the officer did** (measure-15, `officer_did`, compare.py `officer_line`): one line per
   (scenario, group, size) where the watch officer was on the run, the mean per run of the items it
   handled (settled), turned down and escalated, the advice it gave and the items released untriaged,
@@ -1850,7 +1857,10 @@ and listed, as one that did not finish.
 **measure-18 changes to the page.** The money table adds the models' spend (the operator arm's and
 the watch officer's, the CLI's own estimate) before the bottom line, which now charges it, and the
 bottom line without it (measure-17's) as its last column; the officer's cost table says the spend
-is in the bottom line.
+is in the bottom line. A table of risk as a rate follows the money (section 8.7): by size and arm,
+the flight hours, the expected people killed on the ground per million flight hours with every input
+at its low and its high, the target level, the expected tier 1 events per 1,000 flight hours with
+theirs, and the tier 1 harms the run counted; the paired lines add the death rate.
 
 **measure-10 changes to the page**, each answering a review:
 
@@ -2420,6 +2430,56 @@ comparisons.
 below each vehicle on land: `people_class` says only water or land), a collision (from measure-15
 the contact proxy is priced as the loss it risked, a judged probability, not as a collision), and a
 restriction drawn as a polygon.
+
+### 8.7 Risk as a rate (`risk.rates`, measure-18; bd fleetmesh-0w9)
+
+A regulator approves an operation against a count, not dollars: JARUS SORA 2.5 sets a target level
+for ground risk of one person killed on the ground per million flight hours (Annex F section 1.2.1,
+as EASA's AMC and GM to Regulation (EU) 2019/947 and the UK CAA's UK SORA cite it; sim/costs.toml
+[risk_target] `fatalities_per_flight_hour` with its `source`). The bottom line prices the same events
+in dollars; this gives them as counts, per flight hour, beside it and **never folded into it**.
+
+    expected people killed = sum over the expected strikes by exposure, by place (section 8.6)
+                               x people killed by one strike there
+                           + sum over the vehicles down that exposure does not price (realised)
+                               x people killed by one coming down where it did / its compression
+                           + sum over the margins flown thin (section 8.6)
+                               x their chance of a loss x the aircraft that would fall x people
+                                 killed by one falling where it was / its compression
+
+    people killed by one strike = people per m2 (by the place, as harm to people reads it)
+                                  x exposed share x crash area x P(fatal | a person struck)
+
+`fatal_per_strike` reads [third_party]; a fall and a canopy descent each have their own P(fatal); a
+failsafe's landing, a false down and water strike no one. **Tier 1 events** are the same sums of
+strikes near people (a vehicle down within `near_place_m` of a hub or a drop point, never on a hub's
+own controlled ground), with the margins' chance of a loss: the events the pause is charged for.
+
+- `flight_hours`: the truth's airborne vehicle-hours (section 4's `harm.exposure`); null with a
+  reason when the truth has none.
+- `expected_fatalities` and `expected_tier_1_events`, each `low`, `central` and `high`, and split by
+  source (`exposure`, `realised`, `margins_flown_thin`).
+- `fatalities_per_flight_hour`, `fatalities_per_million_flight_hours`, `tier_1_events_per_flight_hour`,
+  `tier_1_events_per_1000_flight_hours`: over the flight hours.
+- `target_fatalities_per_flight_hour` and `target_source`; `times_the_target` by level and
+  `within_target` (the central at or below the target, a point estimate). `tier_1_target` is null: no
+  published rate exists, and evaluation.md 8.1's own mark (no tier 1 harm) is a count per run.
+- **The range** is every input at its low together, and at its high together: each hazard's
+  `rate_low` and `rate_high` (scaling its expected strikes), and the ranges the cost list's comments
+  give for the people exposed (0.076 to 0.3), the crash area (2.0 to 7.4 m2), the near-place factor
+  (1 to 3.6), controlled ground (0 to 0.25 of the city's density) and P(fatal | struck) (a fall 0.3 to
+  1, a canopy 0 to 0.86), made machine-readable from cost list 2026-12-12 (`*_range`) with no new
+  figure; and each margin's least and most chance of a loss. A vehicle down counted as realised
+  keeps its count at every level. The range is wide by construction (every judgement at its end at
+  once); the central is the bottom line's own pricing.
+
+Reading it: one simulated hour of a design mix of trouble is not an operation's rate over its life,
+and SORA's target is for the latter; the rate compares configurations, and the ratio to the target
+says how far a configuration's risk taken is from the level an authority accepts, not whether an
+operation would be approved. On the three wing-doordash seed 7 runs (no officer) no exposure hazard
+applies to their aircraft, so every expected death comes from the margins flown thin: central 0,
+0.002 and 0.047 per million flight hours for careful, approve-all and silent, high 14, 4.3 and 46
+(a reserve breached low over a hub's apron, counted only at controlled ground's high density).
 
 ## 9. The queueing baseline (`queue`; evaluation.md section 3.2)
 

@@ -187,6 +187,41 @@ def hurt_per_strike(costs: dict[str, Any], kind: str, cls: str) -> float:
 PAUSE_LEVELS = ("low", "central", "high")
 
 
+def _at_level(tp: dict[str, Any], key: str, level: str) -> float | None:
+    """measure-18: an input of [third_party] at a level: its figure, or the low or high of its
+    `<key>_range` (the range the cost list's comments give, made machine-readable)."""
+    c = _num(tp.get(key))
+    r = tp.get(f"{key}_range")
+    if level == "central" or not isinstance(r, dict) or _num(r.get(level)) is None:
+        return c
+    return _num(r.get(level))
+
+
+def fatal_per_strike(costs: dict[str, Any], kind: str | None, cls: str, level: str = "central") -> float | None:
+    """measure-18: the expected people killed on the ground by one vehicle coming down (`fall` or
+    `canopy`) at a place of class `cls`: density (by the place, as `harm_per_strike`) x exposed share
+    x crash area x P(fatal | a person struck), each at `level` (central, or every input at its low or
+    its high: `exposed_share_range`, `crash_area_m2_range`, `near_place_factor_range`,
+    `controlled_factor_range`, `fatal_if_struck_range`)."""
+    tp = costs.get("third_party") or {}
+    if kind not in ("fall", "canopy") or cls == "water":
+        return 0.0
+    dens, share, area = _num(tp.get("people_per_m2")), _at_level(tp, "exposed_share", level), \
+        _at_level(tp, "crash_area_m2", level)
+    fatal = _num((tp.get("struck_fall" if kind == "fall" else "struck_canopy") or {}).get("fatal"))
+    if level != "central":
+        fr = ((tp.get("fatal_if_struck_range") or {}).get(kind) or {})
+        fatal = _num(fr.get(level)) if _num(fr.get(level)) is not None else fatal
+    if None in (dens, share, area, fatal):
+        return None
+    if cls == "near":
+        dens *= _at_level(tp, "near_place_factor", level) or 1.0
+    if cls == "controlled":
+        f = _at_level(tp, "controlled_factor", level)
+        dens *= f if f is not None else 1.0
+    return min(1.0, dens * share * area * fatal)
+
+
 def pause_probability(costs: dict[str, Any], kind: str | None, cls: str = "near", level: str = "central") -> float | None:
     """measure-15: the chance a tier 1 event (a vehicle down near people) brings a pause, by how bad
     it is (sim/costs.toml [pause]): 1 - (1 - p_hurt x probability_if_hurt) x (1 - probability of a
@@ -543,6 +578,9 @@ def near_misses(tr: dict[str, Any] | None, costs: dict[str, Any], where: Places,
         if d.get("airborne"):
             down_at[str(d.get("uid"))].append(float(d.get("t") or 0.0))
     out: dict[str, Any] = {"available": True, "by_kind": {}, "usd_range": {lv: 0.0 for lv in PAUSE_LEVELS}}
+    # measure-18: the people killed and the tier 1 events the margins risked, as counts (risk_rates)
+    fat_tot = {lv: 0.0 for lv in PAUSE_LEVELS}
+    t1_tot = {lv: 0.0 for lv in PAUSE_LEVELS}
     sigma = nm.get("reserve_sigma_pct") or {}
     # a crew's retrieval of a vehicle landed away ([landed_away] crew_h at the hub's loaded wage)
     wage = _num((costs.get("hub") or {}).get("handler_wage_usd_per_h"))
@@ -628,6 +666,11 @@ def near_misses(tr: dict[str, Any] | None, costs: dict[str, Any], where: Places,
                 st = [c for x, c in (pack_strikes or {}).get(str(e.get("uid")), []) if x <= t + DOWN_AFTER_RESERVE_S]
                 comp = st[-1] if st else 1.0
             usd = {lv: p_lv[lv] * (loss + pause_lv["central"]) / comp for lv in PAUSE_LEVELS}
+            # the aircraft that would fall where it was: both of a pair, a reserve's `reserve_fall_share`
+            falls = float(len(plats)) * (fs if kind == "reserve" else 1.0)
+            for lv in PAUSE_LEVELS:
+                fat_tot[lv] += p_lv[lv] * falls * (fatal_per_strike(costs, "fall", cls, lv) or 0.0) / comp
+                t1_tot[lv] += p_lv[lv] * falls * (1.0 if cls == "near" else 0.0) / comp
             rows.append({"t_s": round(t, 1), "uids": e.get("uids") or [e.get("uid")], "place": cls,
                          "probability": round(p_lv["central"], 6), **({"compress": comp} if comp > 1.0 else {}),
                          **({"min_air_pct": e.get("min_air_pct")} if kind == "reserve" else
@@ -643,6 +686,8 @@ def near_misses(tr: dict[str, Any] | None, costs: dict[str, Any], where: Places,
                                 "rows": rows[:50]}
     out["usd"] = round(out["usd_range"]["central"], 2)
     out["usd_range"] = {lv: round(x, 2) for lv, x in out["usd_range"].items()}
+    out["expected_fatalities"] = {lv: round(x, 9) for lv, x in fat_tot.items()}
+    out["expected_tier_1_events"] = {lv: round(x, 9) for lv, x in t1_tot.items()}
     return out
 
 
@@ -738,6 +783,78 @@ def compression_adjustment(shortfall: dict[str, Any], regime: dict[str, Any] | N
         rows.append({"cause": "stand_down", "hazard": a.get("hazard"), "play": s.get("play"), "compress": c,
                      "value_lost_usd": round(usd, 2), "penalties_usd": round(pen, 2), "added_back_usd": round(add, 2)})
     return {"usd": round(back, 2), "rows": rows}
+
+
+def risk_rates(exp: dict[str, Any], real: dict[str, Any], near: dict[str, Any], costs: dict[str, Any],
+               flight_h: float | None) -> dict[str, Any]:
+    """measure-18 (METRICS.md 8.7): risk as the count a regulator approves against, beside the
+    dollars and never folded into them: the expected people killed on the ground and the expected
+    tier 1 events (a vehicle down near people), each at the real rate, per flight hour, at every
+    input's low, central and high together, against the cost list's [risk_target]. From what the
+    money already computes: the expected strikes by exposure by place (each hazard's rate, its
+    `rate_low` and `rate_high`), the vehicles down that exposure does not price (realised, divided by
+    their compression) and the margins flown thin (their chance of a loss)."""
+    def blank() -> dict[str, float]:
+        return {lv: 0.0 for lv in PAUSE_LEVELS}
+    fat = {"exposure": blank(), "realised": blank(), "margins_flown_thin": blank()}
+    t1 = {"exposure": blank(), "realised": blank(), "margins_flown_thin": blank()}
+    for h in exp.get("hazards") or []:
+        if not h.get("computable"):
+            continue
+        kind = EXPOSURE_TYPES.get(str(h.get("type")))
+        rate = _num(h.get("rate")) or 0.0
+        scale = {lv: (1.0 if lv == "central" or not rate or _num(h.get(f"rate_{lv}")) is None
+                      else float(_num(h.get(f"rate_{lv}"))) / rate) for lv in PAUSE_LEVELS}
+        for cls, n in (h.get("expected_strikes_by_place") or {}).items():
+            for lv in PAUSE_LEVELS:
+                fat["exposure"][lv] += float(n) * scale[lv] * (fatal_per_strike(costs, kind, cls, lv) or 0.0)
+                if cls == "near":
+                    t1["exposure"][lv] += float(n) * scale[lv]
+    for e in real.get("events") or []:
+        kind = STRIKE_KIND.get(e.get("outcome"))
+        comp = float(e.get("compress") or 1.0)
+        for lv in PAUSE_LEVELS:
+            fat["realised"][lv] += (fatal_per_strike(costs, kind, str(e.get("place")), lv) or 0.0) / comp
+            if kind and e.get("place") == "near":
+                t1["realised"][lv] += 1.0 / comp
+    for lv in PAUSE_LEVELS:
+        fat["margins_flown_thin"][lv] += float((near.get("expected_fatalities") or {}).get(lv) or 0.0)
+        t1["margins_flown_thin"][lv] += float((near.get("expected_tier_1_events") or {}).get(lv) or 0.0)
+    f_tot = {lv: sum(x[lv] for x in fat.values()) for lv in PAUSE_LEVELS}
+    t_tot = {lv: sum(x[lv] for x in t1.values()) for lv in PAUSE_LEVELS}
+    tgt = costs.get("risk_target") or {}
+    target = _num(tgt.get("fatalities_per_flight_hour"))
+    ok = flight_h is not None and flight_h > 0
+
+    def per(x: dict[str, float], k: float = 1.0) -> dict[str, float] | None:
+        return {lv: round(v / float(flight_h) * k, 12 if k == 1.0 else 6) for lv, v in x.items()} if ok else None
+    f_ph = per(f_tot)
+    return {
+        "available": ok,
+        **({} if ok else {"reason": "no airborne hours in the truth (no truth samples, or nothing flew)"}),
+        "flight_hours": None if flight_h is None else round(float(flight_h), 4),
+        "flight_hours_from": "the truth's airborne vehicle-hours (harm.exposure.airborne_vehicle_hours)",
+        "expected_fatalities": {lv: round(v, 9) for lv, v in f_tot.items()},
+        "expected_fatalities_by_source": {k: {lv: round(v, 9) for lv, v in x.items()} for k, x in fat.items()},
+        "fatalities_per_flight_hour": f_ph,
+        "fatalities_per_million_flight_hours": per(f_tot, 1e6),
+        "target_fatalities_per_flight_hour": target,
+        "target_source": tgt.get("source"),
+        "times_the_target": ({lv: round(v / target, 4) for lv, v in f_ph.items()} if f_ph and target else None),
+        "within_target": (f_ph["central"] <= target) if f_ph and target else None,
+        "expected_tier_1_events": {lv: round(v, 9) for lv, v in t_tot.items()},
+        "expected_tier_1_events_by_source": {k: {lv: round(v, 9) for lv, v in x.items()} for k, x in t1.items()},
+        "tier_1_events_per_flight_hour": per(t_tot),
+        "tier_1_events_per_1000_flight_hours": per(t_tot, 1e3),
+        "tier_1_target": None,
+        "tier_1_target_reason": ("no published rate: evaluation.md 8.1's own mark is no tier 1 harm in a run, a count, "
+                                 "not a rate"),
+        "levels": ("low: every input at its low together (each hazard's rate_low, the low of each [third_party] range, "
+                   "each margin's least chance of a loss); high: every input at its high together; central as the "
+                   "bottom line prices them"),
+        "note": ("a count at the real rate, never folded into the money (the bottom line prices the same harm in "
+                 "dollars); the same events the dollars price, so the two are read side by side, never added"),
+    }
 
 
 MODEL_SPEND_NOTE = ("the CLI's own dollar estimate of each model's calls (run.json `model_spend` for the operator arm, "
@@ -848,6 +965,8 @@ def compute_risk(m: Model, run: dict[str, Any], truth: list[dict[str, Any]], val
         "near_misses": near,
         "compression_adjustment": adj,
         "model_spend": ms,
+        # measure-18: risk as a rate per flight hour, against the target level (METRICS.md 8.7)
+        "rates": risk_rates(exp, real, near, costs, _num((tr or {}).get("airborne_vehicle_hours"))),
         "third_party": {"usd": -lines["third_party_harm"], "realised_usd": real["third_party_usd"],
                         "expected_usd": exp.get("expected_third_party_usd"),
                         "per_fall_usd": {c: _r(harm_per_strike(costs, "fall", c)) for c in PLACE_CLASSES},

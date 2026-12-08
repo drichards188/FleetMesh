@@ -14,7 +14,8 @@
 # "Active" is airborne for an aircraft and moving (0.5 m/s or more) for a ground or surface
 # vehicle, from the simulator's truth samples; km is the distance between those samples.
 # Not counted: insurance (see [insurance]), the hub's rent and chargers, software and its people,
-# supervisors above the operator, a model's spend (reported apart).
+# supervisors above the operator, a model's spend (reported apart; from measure-18 a line of the
+# bottom line, never of the operating cost).
 #
 # From version 2026-12-07 (measure-12) every happening with a real cost has one here, each with its
 # source or marked a judgement with its range: a delivery by ground courier, a van between hubs, a
@@ -37,6 +38,10 @@
 # the spread of injuries (bounded, still judged), the pauses on record, the regulatory penalty as
 # the FAA assesses it, navigation and gauge errors, the van trip, the hub's handling time, the
 # plane's and the boat's energy, the soft tow. What is still a judgement says so beside it.
+#
+# Version 2026-12-12 (measure-18) adds no price: it makes machine-readable the ranges the harm to
+# people already states ([third_party] `*_range`) and adds the target level a regulator approves
+# ground risk against ([risk_target]), so risk is reported as a rate beside the dollars.
 #
 # Sources: P primary, S secondary, with a confidence; "judgement" marks a figure no source
 # gives. Most vehicle figures are judgements: no maker publishes a delivery aircraft's price or
@@ -392,6 +397,31 @@ struck_canopy = { fatal = 0.02, mais4 = 0.03, mais3 = 0.15, mais2 = 0.3, mais1 =
 # (under version 2026-12-10: $42,500, $85,000 and $1,900). The spreads over injury levels, the mix
 # of descents, near_place_factor and controlled_factor are still judgements; the measures give the
 # line halved and doubled.
+#
+# measure-18: the ranges given above, machine-readable, for risk as a rate (people killed per flight
+# hour; eval/measure/risk.py `fatal_per_strike`, METRICS.md section 8.7): each input at its low
+# together and at its high together. No new figure: each is the range its comment above states with
+# its source (exposed share 0.076 to 0.3; crash area 2.0 to 7.4 m2; near-place factor 1 to 3.6;
+# controlled ground 0 to 0.25; a person struck by a fall killed 0.3 to 1, by a canopy 0 to 0.86).
+exposed_share_range = { low = 0.076, high = 0.3 }
+crash_area_m2_range = { low = 2.0, high = 7.4 }
+near_place_factor_range = { low = 1.0, high = 3.6 }
+controlled_factor_range = { low = 0.0, high = 0.25 }
+fatal_if_struck_range = { fall = { low = 0.3, high = 1.0 }, canopy = { low = 0.0, high = 0.86 } }
+
+[risk_target]
+# measure-18: the level a regulator approves third-party ground risk against, for risk as a rate
+# beside the dollars (eval/measure/risk.py `risk_rates`, METRICS.md section 8.7). JARUS SORA 2.5
+# Annex F section 1.2.1 sets a target level of safety for ground risk of one fatality of an
+# uninvolved person per million flight hours, chosen so that drones pose no more risk to third
+# parties than manned aviation (as EASA's AMC and GM to Regulation (EU) 2019/947 and the UK CAA's
+# AMC1 to Article 11, UK SORA, cite it; S, high; the Annex's own text not read here). The air risk
+# targets beside it (1e-7 mid-air collisions a flight hour, 1e-9 under air traffic separation) are
+# not used: the simulator has no collision model. An order of magnitude to set a rate beside, not a
+# limit any authority has set for these operations; and a target for an operation's flight hours
+# over its life, not for one simulated hour's design mix of trouble.
+fatalities_per_flight_hour = 1e-6
+source = "JARUS SORA 2.5 Annex F section 1.2.1, as EASA's AMC and GM to (EU) 2019/947 and the UK CAA's UK SORA cite it"
 
 [pause]
 # Operations paused after a tier 1 event (a vehicle down where people are: near a hub or a drop

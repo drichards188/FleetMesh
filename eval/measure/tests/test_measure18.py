@@ -50,3 +50,42 @@ def test_an_actor_that_called_a_model_with_no_dollars_is_listed_not_guessed():
     assert got["usd"] == 0.0 and got["unpriced_actors"] == ["officer"] and "floor" in got["note"]
     # the scripted officer calls no model: nothing to price, nothing unpriced
     assert model_spend_line({"by_actor": {"officer": {"turns": 0, "usd": None}}})["unpriced_actors"] == []
+
+
+WIND = {"id": "wind-upset", "type": "wind_upset", "per": "flight_hour", "rate": 0.09, "rate_low": 0.03,
+        "rate_high": 0.3, "compress": 1.0, "when": {"gust_above_mps": 11.0, "at_mps": 14.0, "cap_mps": 20.0},
+        "platforms": ["delivery_drone"]}
+
+
+def test_risk_is_a_rate_per_flight_hour_beside_the_target_never_in_the_money(tmp_path):
+    r = flown(tmp_path / "a", gust=14.0, hazards=[WIND])["risk"]
+    rt = r["rates"]
+    assert rt["available"] and rt["flight_hours"] == pytest.approx(1.0, rel=0.02)
+    # 0.09 canopy descents in the city an hour, each killing 0.00719 x 0.1 x 3.35 m2 x 0.02 people
+    per = 0.00719 * 0.1 * 3.35 * 0.02
+    assert rt["expected_fatalities"]["central"] == pytest.approx(0.09 * per, rel=0.02)
+    assert rt["fatalities_per_million_flight_hours"]["central"] == pytest.approx(0.09 * per * 1e6, rel=0.03)
+    # every input at its low (the rate's 0.03, a canopy's chance of killing 0) and at its high together
+    assert rt["expected_fatalities"]["low"] == 0.0
+    hi = 0.3 * 0.00719 * 0.3 * 7.4 * 0.86
+    assert rt["expected_fatalities"]["high"] == pytest.approx(hi, rel=0.02)
+    assert rt["target_fatalities_per_flight_hour"] == 1e-6
+    assert rt["times_the_target"]["central"] == pytest.approx(0.09 * per / 1e-6, rel=0.03)
+    # a strike in the city is no tier 1 event (that is near people)
+    assert rt["expected_tier_1_events"]["central"] == 0.0
+    # the money is as it was: the rate is beside it
+    assert "rates" not in r["bottom_line"]["lines_usd"]
+
+
+def test_people_killed_per_strike_follow_the_place_and_the_level():
+    from eval.measure.cost import load_costs
+    from eval.measure.risk import fatal_per_strike
+
+    costs, _, _ = load_costs()
+    city = fatal_per_strike(costs, "fall", "city")
+    assert city == pytest.approx(0.00719 * 0.1 * 3.35 * 0.5)
+    assert fatal_per_strike(costs, "fall", "near") == pytest.approx(2.0 * city)
+    assert fatal_per_strike(costs, "fall", "water") == 0.0 and fatal_per_strike(costs, "fall", "controlled") == 0.0
+    # the controlled ground's high (0.25 of the city's density) counts at the high level
+    assert fatal_per_strike(costs, "fall", "controlled", "high") == pytest.approx(0.00719 * 0.25 * 0.3 * 7.4 * 1.0)
+    assert fatal_per_strike(costs, None, "city") == 0.0, "a failsafe's landing strikes no one"
