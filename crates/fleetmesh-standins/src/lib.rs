@@ -30,3 +30,4 @@ pub mod nav;
 pub mod params;
 pub mod telemetry;
 pub mod vehicle;
+pub mod winch;

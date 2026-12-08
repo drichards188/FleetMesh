@@ -318,6 +318,10 @@ fn command(v: &mut Vehicle, from: (u8, u8), c: Cmd) {
             v.set_gripper(c.p[1] == 1.0);
             MavResult::MAV_RESULT_ACCEPTED
         }
+        // param2: the action (WINCH_ACTIONS); a vehicle with no winch does not know the command
+        MAV_CMD_DO_WINCH if v.winch.is_some() => {
+            if v.winch_command(c.p[1] as u8) { MavResult::MAV_RESULT_ACCEPTED } else { MavResult::MAV_RESULT_FAILED }
+        }
         // param1 1: reboot the autopilot. On the ground and disarmed only, as ArduPilot refuses it
         // armed. 2026-12-06: the C2's word that the vehicle was inspected (a stand-down's end):
         // a fault its release or airframe batch carries and that has not yet struck it is put

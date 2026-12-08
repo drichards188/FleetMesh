@@ -51,6 +51,28 @@ at_s = 1980
 away_m = 600              # on its way, not in the loading hover over its pad
 effect = { vehicle = "motor_loss", controlled = true }
 
+# Someone pulls on an aircraft's line as it lowers an order. Wing: "the tether would release itself
+# with the package and the drone would return to the site". The line lets go at the aircraft, with
+# the order on it; the aircraft comes home and flies no order until a crew has fitted a new line
+# (the platform's `tether_refit_s`, a judgement). It strikes the aircraft's next delivery after the
+# time given.
+[[fault]]
+id = "line-pull"
+type = "tether_pull"
+uids = [21]
+at_s = 600
+effect = { vehicle = "tether_pull" }
+
+# A winch jams as it reels in after a delivery. Nothing is published about this; the stand-in
+# abandons the line after ten seconds (a judgement: flying off with it hanging is worse), with the
+# same result for the aircraft. The order was delivered.
+[[fault]]
+id = "winch-jam"
+type = "winch_jam"
+uids = [1]
+at_s = 2800
+effect = { vehicle = "winch_jam" }
+
 # The ground crew has a landed aircraft back at the nest a quarter of an hour after it came down (a
 # judgement: Wing says a team is sent, not how long it takes).
 [recovery]

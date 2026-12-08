@@ -31,9 +31,11 @@ headline = "A drone nest with merchants and couriers, as Wing and DoorDash run t
 bullets = [
   "5 to 20 min: one kitchen falls behind; its orders are ready late",
   "8 min: a customer's yard is not clear; the aircraft waits, keeps the order and a courier takes it",
+  "12 min: someone pulls an aircraft's line; it lets go with the order, and the aircraft needs a new line",
   "14 to 30 min: a gust front passes the aircraft's limits; new orders go by courier while the nest cannot fly",
   "33 min: an aircraft loses a motor and comes down",
   "40 to 52 min: the police close a block; 46 min: a mobile tower drops; 52 min: the nest loses power",
+  "about 50 min: a winch jams after a delivery and its line is abandoned",
 ]
 
 # the place's baked grids (eval/headless/bake_world.py), from the repository root

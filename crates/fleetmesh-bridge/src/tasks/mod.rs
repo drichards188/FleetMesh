@@ -12,6 +12,7 @@
 
 mod caps;
 mod exec;
+pub use exec::NOT_LOWERED;
 mod op;
 #[cfg(test)]
 pub(crate) mod tests;

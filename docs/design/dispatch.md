@@ -434,6 +434,16 @@ first are `wing_drone` and `wing_drone_large`, each figure with its source besid
 - `drop_alt_m`, `drop_hover_s`: at the drop point it goes down to that height (10 m otherwise)
   and holds that long while the line lowers the order, after the drop-time look where there is
   one, before it lets go.
+- `tether_m`, `tether_refit_s` (rules 36, `TETHER_SINCE`): it delivers with a winch on a line
+  that long. The task layer has the winch deliver (MAV_CMD_DO_WINCH, WINCH_DELIVER) from the
+  hover, after the drop-time look where there is one, and the order counts as let go only when the
+  hook has let go on the ground. A line that did not get it down (the hover higher than the line
+  is long, no line) fails the op `order not lowered`, and the order comes home as one whose drop
+  zone did not look clear does (the code `ORDER_NOT_LOWERED`). An aircraft whose winch says its
+  line is gone (WINCH_STATUS, and its words for why) is raised `line_lost`, comes home, and is
+  given no order until `tether_refit_s` after it is on the ground at a base, when the bridge tells
+  it a line is loaded (WINCH_LOAD_LINE). During its loading hover the hook goes down to the
+  person at the pad and back (WINCH_LOAD_PAYLOAD).
 - `pad_charge_s`: it charges whenever it stands disarmed at a base that has power, a flat pack
   full in that time. The bridge tells it each dispatch step (and tells it the charger is off when
   the base loses power); a `hub` event says when one begins to charge and with what. It is never

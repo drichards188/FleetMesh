@@ -289,7 +289,7 @@ pub enum UnknownEndurance {
 /// with the rules it was produced under. `run.started` records it. FleetMesh starts at 1;
 /// new behaviour is gated on a named `*_SINCE` constant set to the version that adds it
 /// (never a literal), and replay is taught the same gate in the same change.
-pub const RULES_VERSION: u32 = TERRAIN_FOLLOW_SINCE;
+pub const RULES_VERSION: u32 = TETHER_SINCE;
 
 /// Rules 2: delivery points are approved ahead of time and a person is asked only about an
 /// exception (docs/DECISIONS.md, 2026-11-25, "Routine deliveries need no person"). A drop zone
@@ -1371,6 +1371,19 @@ pub const NEST_AIRCRAFT_SINCE: u32 = 34;
 /// under zero).
 pub const TERRAIN_FOLLOW_SINCE: u32 = 35;
 
+/// Rules 36: an aircraft whose catalog entry gives a line (`tether_m`) delivers with its winch.
+/// Until now the delivery hover was a timer and the order was let go from the hover's height by
+/// the gripper, whatever was under it. The task layer has the winch deliver (MAV_CMD_DO_WINCH,
+/// the action WINCH_DELIVER): the line pays out, the hook lets go once the order is on the
+/// ground, and the line reels in; the aircraft holds its hover until the line is home. An order
+/// the line did not get to the ground (the hover higher than the line is long, no line, nothing on
+/// the hook) is not let go: the op fails `order not lowered`, and the dispatcher brings the order
+/// home as it does one whose drop zone did not look clear. An aircraft that says its line is gone
+/// (pulled off with the order as it lowered it, or abandoned by a jammed winch) is raised
+/// `line_lost` once and given no order until it says a line is loaded, which the bridge tells it
+/// `tether_refit_s` after it is back on the ground at a base. The bridge's and the task layer's.
+pub const TETHER_SINCE: u32 = 36;
+
 /// Rules 28: how far from the order's points a visibility sample still counts, m: the weather
 /// grid's spacing (sim/scenarios' `[terrain]`, about a kilometre), so the cell an order crosses is
 /// read and no other.
@@ -1904,6 +1917,11 @@ impl RulesConfig {
     /// Rules 35: [`TERRAIN_FOLLOW_SINCE`].
     pub fn terrain_follow(&self) -> bool {
         self.at_least(TERRAIN_FOLLOW_SINCE)
+    }
+
+    /// Rules 36: [`TETHER_SINCE`].
+    pub fn tether(&self) -> bool {
+        self.at_least(TETHER_SINCE)
     }
 }
 

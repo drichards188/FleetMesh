@@ -352,6 +352,7 @@ mod tests {
             aground: false,
             motor_out: false,
             ground_m: None,
+            winch_busy: false,
             demand: 0.0,
         }
     }

@@ -1646,6 +1646,54 @@ no false evidence; every scripted build-up ended in a breach.
   place, the live menu, the model officer and the fitted person on generated days.
 
 
+## 2026-12-08: the order goes down on a line, with a winch (rules 36)
+
+The delivery hover was a timer: the aircraft held 30 s and the gripper let go from 7 m, whatever
+was under it. Wing lowers the order: it "hovers at about 25 feet, using a winch and tether system
+to gently lower the package to the ground", "automatically releases the package, retracts the
+tether", and if someone pulls on the line "the tether would release itself with the package and
+the drone would return to the site" (wing.com/safety and Wing's pages). The owner asked for the
+tether with its limits and what goes wrong with it.
+
+- **The winch is ArduPilot's** (AP_Winch: MAV_CMD_DO_WINCH with MAVLink's WINCH_ACTIONS, state in
+  WINCH_STATUS), modelled in the stand-in (winch.rs): the line pays out at its rate until the
+  order is on the ground under the aircraft, the hook lets go after 2 s there, and the line
+  reels in. The task layer commands the delivery and counts the order let go only then
+  (`TETHER_SINCE`; dispatch.md). During the loading hover the hook goes down to the person at the
+  pad and back.
+- **Its limits.** The line has a length: an aircraft hovering higher above the ground than its
+  line is long gets nothing down, lets nothing go, reels the order back in and brings it home
+  (`order not lowered`, handled as a drop zone that did not look clear is). This is why terrain
+  following came first: before it a hover over a hill stood under the ground and one over a
+  valley stood 30 m up. The aircraft cannot leave with its line out: its hover lasts until the
+  line is home. A full delivery from 7 m takes 25 s, inside the published "approximately 30
+  seconds".
+- **What goes wrong** (`[[fault]]` effects `tether_pull`, `winch_jam`). A pull while it lowers an
+  order: the line lets go at the aircraft with the order on it, as Wing says. A jam as it reels
+  in after a delivery: the line is abandoned after 10 s. Either leaves the aircraft with no line.
+  It is raised `line_lost` to the person with nothing to decide, comes home, and is given no
+  order until a crew has fitted a line (`tether_refit_s`).
+- **Judgements, marked where set:** the line's length (10 m) and speed (0.6 m/s, fitted to the
+  published half minute), the 2 s for the hook to let go, the jam and its 10 s (nothing is
+  published about a winch that stops), and the 5 minutes to fit a line.
+- **The winch's state is telemetry, not words.** The bridge first read the stand-in's status
+  texts; about one in ten was lost on the emulated mobile link, which would leave an aircraft
+  with no line taking orders. It now reads WINCH_STATUS (streamed at 0.5 Hz on a full link, as
+  the gripper's servo is), and the text only says why.
+- **Not modelled:** the order swinging in wind, line tension, a line caught on something other
+  than by a pull, a hook that does not let go, and what lies at the spot afterwards (the line
+  and, after a pull, the order: the card tells the person to have them collected, and nothing
+  tracks that they were).
+
+Checked with three headless runs (seed 7), each replayed exactly, and the four crates' tests and
+clippy. Every air delivery went by winch; the pull struck at 12 min and the jam at 50 to 55 min
+in each run, both aircraft came home, were offered nothing, and had a new line 9 and 7 minutes
+later. Nobody deciding: 38 by air, 40 by courier, 68 on time, 10 late, 3 failed, 1 open. Approvals
+alone: 42 and 32, 71, 3, 3, 5 open. The careful person: 38 and 43, 60, 21, none failed, 1 open.
+Flights average 2.8 to 3.1 minutes (published: under four on average). The figures move between
+entries mostly by timing: which aircraft is caught by the police closure or a blocked spot
+changes with every second added to a flight (fleetmesh-2b5).
+
 ## 2026-12-08: an aircraft's heights are above the ground under it (rules 35)
 
 Every height the task layer sent was above the vehicle's home. Over the hills of the stand-in

@@ -86,6 +86,8 @@ pub struct Mission {
     pub new_home: Option<(f64, f64, f64)>,
     /// DO_GRIPPER passed: true grabs (loads the parcel), false releases it
     pub gripper_cmd: Option<bool>,
+    /// DO_WINCH passed: its action (param2, WINCH_ACTIONS)
+    pub winch_cmd: Option<u8>,
     /// the next AUTO resumes at the current item whatever MIS_RESTART says (AP_Mission's
     /// set_force_resume, as ArduPlane's RTL_AUTOLAND sets it for its landing sequence)
     pub force_resume: bool,
@@ -626,6 +628,11 @@ impl Mission {
                 self.gripper_cmd = Some(it.param2 == 1.0);
                 None
             }
+            // param2: the action (WINCH_ACTIONS)
+            MavCmd::MAV_CMD_DO_WINCH => {
+                self.winch_cmd = Some(it.param2 as u8);
+                None
+            }
             // every other DO_ / CONDITION_ item: done (or not modelled), never flown
             _ => None,
         }
@@ -811,6 +818,7 @@ mod tests {
             aground: false,
             motor_out: false,
             ground_m: None,
+            winch_busy: false,
             demand: 0.0,
         }
     }

@@ -2247,6 +2247,10 @@ impl Decision {
             if self.motor_failed(uid) {
                 continue;
             }
+            // rules 36: nor one with no line, until a crew has fitted one
+            if self.line_lost(uid).is_some() {
+                continue;
+            }
             if self.rt().cooldown.get(uid).is_some_and(|until| world.t.0 < *until) {
                 continue;
             }
@@ -2840,13 +2844,17 @@ impl Decision {
                 }
                 // the drop-time look: the zone stayed not clear, the parcel is still aboard. The
                 // safe thing is done already (nothing was let go); bring it home and tell the person
-                if let Some(why) = self.op_failure(id).filter(|d| d.starts_with("drop zone not clear"))
+                // (rules 36: or its line did not get the order to the ground)
+                let not_lowered = crate::tasks::NOT_LOWERED;
+                if let Some(why) = self.op_failure(id).filter(|d| d.starts_with("drop zone not clear") || (self.rules.tether() && d.starts_with(not_lowered)))
                     && state == State::Failed
                 {
+                    let line = why.starts_with(not_lowered);
+                    let why = why.trim_start_matches(not_lowered).trim_start_matches(": ").to_string();
                     let zone = self.rt().parcels.get(&p).map(|r| r.spec.to.clone()).unwrap_or_default();
                     let mut end = self.order_end("look", uid, id, state, now);
                     end.ended = "kept";
-                    end.codes = vec!["DROP_NOT_CLEAR".into()];
+                    end.codes = vec![if line { "ORDER_NOT_LOWERED" } else { "DROP_NOT_CLEAR" }.into()];
                     self.parcel_ended(&p, end);
                     self.log_delivery(
                         "look",
@@ -4633,6 +4641,7 @@ impl Decision {
         let swap_below = SWAP_BELOW_PCT;
         // rules 34: an aircraft standing on its pad charges there
         self.pad_charging(&world);
+        self.line_refit(&world);
         self.propose_swaps(&world, &busy, swap_below, now).await;
         // rules 4: a vehicle idle at another base than its own, with no parcel waiting there, goes home
         let busy = self.send_visitors_home(&world, busy, &open, swap_below, now).await;
@@ -6191,6 +6200,69 @@ impl Decision {
                     &format!("{} is on its pad at {} at {battery:.0}%: charging, full in about {:.0} min", self.callsign_of(uid), self.hub_name(&hub), full_s * (1.0 - battery / 100.0) / 60.0),
                     json!({ "hub": hub, "pad_charge": true, "battery_pct": battery.round(), "full_in_s": (full_s * (1.0 - battery / 100.0)).round() }),
                 );
+            }
+        }
+    }
+
+    /// Rules 36: an aircraft whose winch said its line is gone (pulled off with the order as it
+    /// lowered it, or abandoned by a jammed winch) is said to the person once and given no order
+    /// (`free_vehicles`); once it has stood on the ground at a base for its platform's
+    /// `tether_refit_s` a crew has fitted a new line: the bridge tells it so (MAV_CMD_DO_WINCH,
+    /// WINCH_LOAD_LINE), and it works again when it says the line is loaded.
+    fn line_refit(&self, world: &fleetmesh_decide::WorldSnapshot) {
+        if !self.rules.tether() {
+            return;
+        }
+        for (uid, v) in &world.vehicles {
+            let Some(refit_s) = v.platform.as_ref().and_then(|p| p.nest.as_ref()).filter(|n| n.tether_m.is_some()).map(|n| n.tether_refit_s.unwrap_or(0.0)) else { continue };
+            let Some(cell) = bridge_uid(uid).and_then(|b| self.world.vehicles().into_iter().find(|c| c.uid == b)) else { continue };
+            let name = self.callsign_of(uid);
+            let Some(said) = cell.read(|v| v.line_lost.clone()) else {
+                let (told, since) = {
+                    let mut rt = self.rt();
+                    (rt.controls.line_said.remove(uid), rt.controls.line_since.remove(uid))
+                };
+                if told && since.is_some() {
+                    self.log_delivery("hub", Some(uid), None, &format!("{name} has a new line: it takes orders again"), json!({ "line": "fitted" }));
+                }
+                continue;
+            };
+            if self.rt().controls.line_said.insert(uid.clone()) {
+                let pulled = said.to_ascii_lowercase().contains("pulled");
+                let (problem, recommend) = if pulled {
+                    (
+                        format!("{name}'s line was pulled as it lowered an order: it let the line go, with the order on it"),
+                        "nothing is needed for safety. The order is on the ground with the line: check with the customer that it arrived whole, and have the line collected".to_string(),
+                    )
+                } else {
+                    (
+                        format!("{name}'s winch jammed after a delivery and it let its line go"),
+                        "nothing is needed for safety. The order was delivered; the line lies at the drop point: have it collected".to_string(),
+                    )
+                };
+                self.log_delivery("vehicle", Some(uid), None, &format!("{problem} ({said})"), json!({ "line": "lost", "pulled": pulled }));
+                self.raise(
+                    format!("line_lost:{uid}"),
+                    Issue {
+                        kind: "line_lost",
+                        uid: Some(uid.clone()),
+                        problem,
+                        did: format!("it comes home and is given no order until a crew has fitted a new line (about {:.0} min once it is on its pad)", refit_s / 60.0),
+                        recommend,
+                        at_wall_s: crate::clock::wall(),
+                        until_ms: Some(world.t.0 + (self.auto().issue_show_s * 1000.0) as i64),
+                        intent: None,
+                        track_ids: Vec::new(),
+                    },
+                );
+            }
+            if self.on_ground_at_hub(uid).is_none() {
+                self.rt().controls.line_since.remove(uid);
+                continue;
+            }
+            let since = *self.rt().controls.line_since.entry(uid.clone()).or_insert(world.t.0);
+            if (world.t.0 - since) as f64 >= refit_s * 1000.0 {
+                cell.send(&crate::mav::command_long(cell.sysid, crate::mav::apm::MavCmd::MAV_CMD_DO_WINCH, 0, [1.0, 7.0, 0.0, 0.0, 0.0, 0.0, 0.0]));
             }
         }
     }

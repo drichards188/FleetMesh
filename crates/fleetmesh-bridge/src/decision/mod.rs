@@ -2398,7 +2398,7 @@ impl Decision {
         // the issues automation raised (a drop zone that stayed not clear, a zone nobody approved);
         // a delivery op that failed on its drop-time look is said by its issue, not again as a
         // failed task
-        alerts.retain(|a| !(a.kind == "task_failed" && a.detail.starts_with("drop zone not clear")));
+        alerts.retain(|a| !(a.kind == "task_failed" && (a.detail.starts_with("drop zone not clear") || a.detail.starts_with(crate::tasks::NOT_LOWERED))));
         // an op that failed on a dispatcher's order it is about to try again (an upload or a
         // command with no answer): automation handles it, and tells the person if it cannot
         alerts.retain(|a| !(matches!(a.kind, "task_failed" | "ack_timeout") && self.dispatcher_retrying(a.uid, a.intent_id)));

@@ -179,6 +179,10 @@ pub struct ControlsState {
     pub charging_in_place: BTreeMap<DUid, (i64, String)>,
     /// Rules 34: aircraft charging on their pads (said once a stay).
     pub on_pad: BTreeSet<DUid>,
+    /// Rules 36: aircraft whose lost line was said to the person, and since when each has stood
+    /// on the ground at a base without one (ms).
+    pub line_said: BTreeSet<DUid>,
+    pub line_since: BTreeMap<DUid, i64>,
     /// Rules 28: why each vehicle that came down did (`pack`, `weather`, else its words), and why
     /// each one landed away did (`battery`, `failsafe`), fixed when it was raised.
     pub down_causes: BTreeMap<DUid, &'static str>,
@@ -1338,6 +1342,16 @@ impl Decision {
         }
         let Some(b) = bridge_uid(uid) else { return false };
         self.world.vehicles().into_iter().find(|c| c.uid == b).is_some_and(|c| c.read(|v| v.battery_failsafe.is_some()))
+    }
+
+    /// Rules 36: what the vehicle's winch said when its line went (pulled off or abandoned), until
+    /// it says a line is loaded.
+    pub(super) fn line_lost(&self, uid: &DUid) -> Option<String> {
+        if !self.rules.tether() {
+            return None;
+        }
+        let b = bridge_uid(uid)?;
+        self.world.vehicles().into_iter().find(|c| c.uid == b).and_then(|c| c.read(|v| v.line_lost.clone()))
     }
 
     /// Rules 34: whether the vehicle said a motor failed and it landed under control.

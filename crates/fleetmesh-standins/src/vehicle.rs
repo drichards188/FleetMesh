@@ -116,6 +116,8 @@ pub struct Vehicle {
     /// the payload gripper: None neutral (nothing grabbed yet), Some(true) grabbed (a parcel
     /// aboard), Some(false) released. Reported as the gripper servo's PWM (SERVO_OUTPUT_RAW).
     pub gripper: Option<bool>,
+    /// Its delivery winch (winch.rs), for a platform with a line (`tether_m`).
+    pub winch: Option<crate::winch::Winch>,
     /// still tied up where it spawned (`VehicleConfig::moored`) until it first arms
     pub moored: bool,
     /// when the next acoustic status is due (sim seconds)
@@ -177,6 +179,7 @@ impl Vehicle {
             aground: false,
             motor_out: false,
             ground_m: None,
+            winch_busy: false,
             demand: 0.0,
         };
         match cfg.start_at {
@@ -230,6 +233,8 @@ impl Vehicle {
         let moored = cfg.moored && cfg.start_at.is_none();
         // a scenario's parcel aboard at the start: the gripper closed on it, as a loaded vehicle's
         let gripper = cfg.parcel_aboard.then_some(true);
+        // a platform with a line has a winch (a judgement where the catalog gives no rate: 0.6 m/s)
+        let winch = cfg.spec.handling.tether_m.filter(|m| m.is_finite() && *m > 0.0).map(|m| crate::winch::Winch::new(m, cfg.spec.handling.tether_mps.unwrap_or(0.6)));
         Ok(Vehicle {
             cfg,
             behavior,
@@ -260,6 +265,7 @@ impl Vehicle {
             ground_pin: None,
             landed_away: None,
             gripper,
+            winch,
             moored,
             acoustic_next: 0.0,
             announced_seq: None,
@@ -492,6 +498,10 @@ impl Vehicle {
         if let Some(g) = self.mission.gripper_cmd.take() {
             self.set_gripper(g);
         }
+        if let Some(a) = self.mission.winch_cmd.take() {
+            self.winch_command(a);
+        }
+        self.winch_step(dt);
         if let Some(home) = self.mission.new_home.take() {
             self.st.home = home;
             self.streams.once.push(HOME_POSITION_DATA::ID);
@@ -616,6 +626,44 @@ impl Vehicle {
         );
     }
 
+    /// MAV_CMD_DO_WINCH, or a mission's DO_WINCH item (winch.rs): whether its winch took it. It
+    /// says what it starts or why it does not.
+    pub fn winch_command(&mut self, action: u8) -> bool {
+        let (airborne, loaded) = (self.airborne(), self.gripper == Some(true));
+        let Some(w) = self.winch.as_mut() else { return false };
+        let said = w.command(action, airborne, loaded);
+        self.st.winch_busy = w.busy();
+        match said {
+            Ok(text) => {
+                self.text(MavSeverity::MAV_SEVERITY_INFO, &text);
+                true
+            }
+            Err(text) => {
+                self.text(MavSeverity::MAV_SEVERITY_WARNING, &text);
+                false
+            }
+        }
+    }
+
+    /// Its winch's step: the line pays out and reels in; the order leaves the aircraft when the
+    /// hook lets go on the ground, or with the line when it is pulled off.
+    fn winch_step(&mut self, dt: f64) {
+        let agl = self.truth().2 - self.st.ground();
+        let Some(w) = self.winch.as_mut() else { return };
+        if !w.busy() {
+            self.st.winch_busy = false;
+            return;
+        }
+        let s = w.step(dt, agl);
+        self.st.winch_busy = w.busy();
+        for (sev, text) in s.texts {
+            self.text(sev, &text);
+        }
+        if s.released {
+            self.set_gripper(false);
+        }
+    }
+
     /// The gripper servo's PWM as ArduPilot's gripper writes it (GRIP_NEUTRAL 1500, GRIP_GRAB 1900,
     /// GRIP_RELEASE 1100): neutral until the first command.
     pub fn gripper_pwm(&self) -> u16 {
@@ -735,6 +783,19 @@ impl Vehicle {
                             self.down_pending = Some(self.down_info(&o.kind, o.id.clone(), o.cause.clone(), o.source, "fell", false, now));
                         }
                         json!({})
+                    }
+                    // each waits in the winch for its next delivery
+                    Effect::TetherPull => {
+                        if let Some(w) = self.winch.as_mut() {
+                            w.pull = true;
+                        }
+                        json!({ "winch": self.winch.is_some(), "waits_for": "its next delivery" })
+                    }
+                    Effect::WinchJam => {
+                        if let Some(w) = self.winch.as_mut() {
+                            w.jam = true;
+                        }
+                        json!({ "winch": self.winch.is_some(), "waits_for": "its next delivery" })
                     }
                     Effect::BatteryGap { health } => {
                         // placed: the pack fitted holds `health` of its rating (an aged pack); drawn,

@@ -123,6 +123,10 @@ pub struct Spec {
 /// before).
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct Handling {
+    /// The line it lowers an order on from a hover (winch.rs): its length, m, and how fast it
+    /// pays out and reels in, m/s (the catalog's `tether_m`, `tether_mps`). None: it has no winch.
+    pub tether_m: Option<f64>,
+    pub tether_mps: Option<f64>,
     /// Speeding up, m/s/s.
     pub accel_mps2: Option<f64>,
     /// Slowing for a planned stop (a waypoint it stops at, coming to rest where it holds), m/s/s.

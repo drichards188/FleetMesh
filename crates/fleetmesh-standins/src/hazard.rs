@@ -23,6 +23,10 @@
 //!   WPR25LA063): the autopilot believes it has landed and disarms ("Disarming motors"), and the
 //!   aircraft falls with no parachute (an autopilot that thinks it is on the ground does not
 //!   release one).
+//! - **`tether_pull`**, **`winch_jam`**: an aircraft with a delivery winch (winch.rs). The pull
+//!   waits for its next delivery: with a few metres of line out the line lets go at the aircraft,
+//!   order and all. The jam waits for its next reel-in after a delivery: the winch stops, and the
+//!   line is abandoned. Either leaves the aircraft with no line until a crew loads one.
 //! - **`battery_gap`**: the pack holds less than it should. Placed, the pack fitted holds
 //!   `health` of its rating (an aged pack); drawn (a strike anywhere in a flight), a cell group
 //!   fails and what the pack still truly holds drops to `health` of it. The monitor counts
@@ -99,6 +103,10 @@ pub enum Effect {
     Upset { parachute: bool },
     ObstacleStrike,
     FalseLanding,
+    /// Its line is pulled on its next delivery (winch.rs): it lets go at the aircraft, order and all.
+    TetherPull,
+    /// Its winch jams on its next reel-in, and the line is abandoned.
+    WinchJam,
     BatteryGap { health: [f64; 2] },
     LinkDropout { duration_s: [f64; 2] },
     GnssDegrade { severity: f64, duration_s: [f64; 2] },
@@ -113,6 +121,8 @@ impl Effect {
             Effect::Upset { .. } => "upset",
             Effect::ObstacleStrike => "obstacle_strike",
             Effect::FalseLanding => "false_landing",
+            Effect::TetherPull => "tether_pull",
+            Effect::WinchJam => "winch_jam",
             Effect::BatteryGap { .. } => "battery_gap",
             Effect::LinkDropout { .. } => "link_loss",
             Effect::GnssDegrade { .. } => "gnss_degraded",
@@ -144,9 +154,11 @@ impl Effect {
                 "upset" => Effect::Upset { parachute: chute() },
                 "obstacle_strike" => Effect::ObstacleStrike,
                 "false_landing" => Effect::FalseLanding,
+                "tether_pull" => Effect::TetherPull,
+                "winch_jam" => Effect::WinchJam,
                 "battery_gap" => Effect::BatteryGap { health: range(t.get("health"), [0.6, 0.8])? },
                 other => {
-                    return Err(format!("effect vehicle = {other:?} (motor_loss, upset, obstacle_strike, false_landing or battery_gap)"));
+                    return Err(format!("effect vehicle = {other:?} (motor_loss, upset, obstacle_strike, false_landing, tether_pull, winch_jam or battery_gap)"));
                 }
             }
         } else if let Some(v) = s("link") {

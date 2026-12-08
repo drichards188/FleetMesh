@@ -164,6 +164,10 @@ impl Auto {
                 if self.started != Some(m.seq) {
                     apmission::started(m.seq, it.command, out);
                 }
+                // its winch's action (param2, WINCH_ACTIONS): the vehicle takes it this step
+                if it.command == MavCmd::MAV_CMD_DO_WINCH {
+                    m.winch_cmd = Some(it.param2 as u8);
+                }
                 m.seq += 1;
                 self.started = None;
                 continue;
@@ -268,6 +272,7 @@ pub(super) mod testkit {
                 aground: false,
                 motor_out: false,
                 ground_m: None,
+                winch_busy: false,
                 demand: 0.0,
             };
             b.spawn(&spec, &mut st);

@@ -33,6 +33,7 @@ pub fn type_name(cmd: MavCmd) -> &'static str {
         MAV_CMD_DO_CHANGE_SPEED => "ChangeSpeed",
         MAV_CMD_DO_SET_HOME => "SetHome",
         MAV_CMD_DO_JUMP => "Jump",
+        MAV_CMD_DO_WINCH => "Winch",
         MAV_CMD_DO_LAND_START => "LandStart",
         MAV_CMD_DO_VTOL_TRANSITION => "VTOLTransition",
         MAV_CMD_CONDITION_DELAY => "CondDelay",

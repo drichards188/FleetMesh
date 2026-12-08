@@ -418,6 +418,14 @@ under it; under older rules every height is above its home. From the same versio
 takes a vehicle's own land detector's word for whether it is in the air where it has a fresh one.
 All of it is the bridge's and the task layer's; no rule reads a height differently.
 
+Rules 36 (2026-12-08), `TETHER_SINCE`: an aircraft whose catalog entry gives a line (`tether_m`,
+carried in `nest` with `tether_refit_s`) delivers with its winch (MAV_CMD_DO_WINCH), where the
+delivery hover was a timer and the gripper let go from the hover's height. An order the line did
+not get to the ground fails the op `order not lowered` and comes home (a `look` event, the code
+`ORDER_NOT_LOWERED`); an aircraft whose line is gone is raised `line_lost` and offered no work
+until it says a line is loaded. The bridge's and the task layer's; the engine's checks are
+unchanged.
+
 Replay
 flags a log whose version is older than a
 marker it contains (an event that

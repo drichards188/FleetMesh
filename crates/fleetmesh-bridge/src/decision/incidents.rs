@@ -138,6 +138,8 @@ fn kind_family(kind: &str, under: Under) -> Option<&'static str> {
         Some("link")
     } else if kind == "drop_not_clear" {
         Some("drop zone")
+    } else if kind == "line_lost" {
+        Some("line lost")
     } else if kind == "vehicle_down" {
         // rules 24: vehicles that came down (raised only from rules 24)
         Some("vehicle down")

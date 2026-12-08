@@ -152,6 +152,15 @@ pub struct NestFacts {
     /// the ground (the catalog's `terrain_follow`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub terrain_follow: bool,
+    /// Rules 36 ([`crate::rules::TETHER_SINCE`]): it lowers its order on a line this long, m,
+    /// from its delivery hover, with a winch (the catalog's `tether_m`): the order is let go only
+    /// on the ground, and not at all where the hover is higher than the line is long.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tether_m: Option<f64>,
+    /// Rules 36: one that lost its line (pulled off, or abandoned by a jammed winch) has a new one
+    /// fitted this many seconds after it is back on its pad (`tether_refit_s`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tether_refit_s: Option<f64>,
 }
 
 impl NestFacts {
@@ -342,6 +351,8 @@ struct RawPlatform {
     cruise_agl_m: Option<f64>,
     pad_charge_s: Option<f64>,
     terrain_follow: Option<bool>,
+    tether_m: Option<f64>,
+    tether_refit_s: Option<f64>,
     /// Rules 11: crew aboard and seats for riders (absent: none).
     crew: Option<u32>,
     seats: Option<u32>,
@@ -458,6 +469,8 @@ impl Catalog {
                             cruise_agl_m: ok(r.cruise_agl_m),
                             pad_charge_s: ok(r.pad_charge_s),
                             terrain_follow: r.terrain_follow.unwrap_or(false),
+                            tether_m: ok(r.tether_m),
+                            tether_refit_s: ok(r.tether_refit_s),
                         };
                         (n != NestFacts::default()).then_some(n)
                     },

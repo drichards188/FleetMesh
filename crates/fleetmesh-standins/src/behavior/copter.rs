@@ -679,7 +679,8 @@ impl Copter {
         if arrived {
             let left = self.delay_s.get_or_insert(hold_s);
             *left -= t.dt;
-            if *left <= 0.0 {
+            // it does not leave a hold with its winch's line out (winch.rs)
+            if *left <= 0.0 && !st.winch_busy {
                 self.delay_s = None;
                 self.hold_alt = alt;
                 t.st.hold_point = to;

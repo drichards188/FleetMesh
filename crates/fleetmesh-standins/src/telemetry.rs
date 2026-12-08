@@ -49,6 +49,7 @@ pub const KNOWN: &[u32] = &[
     HOME_POSITION_DATA::ID,
     SERVO_OUTPUT_RAW_DATA::ID,
     EXTENDED_SYS_STATE_DATA::ID,
+    WINCH_STATUS_DATA::ID,
 ];
 
 pub fn known(id: u32) -> bool {
@@ -175,6 +176,7 @@ pub fn build(v: &Vehicle, id: u32) -> Option<MavMessage> {
         AUTOPILOT_VERSION_DATA::ID => autopilot_version(v),
         EKF_STATUS_REPORT_DATA::ID => ekf_status_report(v),
         EXTENDED_SYS_STATE_DATA::ID => extended_sys_state(v)?,
+        WINCH_STATUS_DATA::ID => winch_status(v)?,
         HIGH_LATENCY2_DATA::ID => high_latency2(v),
         HOME_POSITION_DATA::ID => home_position(v),
         SERVO_OUTPUT_RAW_DATA::ID => servo_output_raw(v),
@@ -374,6 +376,18 @@ pub fn extended_sys_state(v: &Vehicle) -> Option<MavMessage> {
     Some(MavMessage::EXTENDED_SYS_STATE(EXTENDED_SYS_STATE_DATA {
         vtol_state: MavVtolState::MAV_VTOL_STATE_UNDEFINED,
         landed_state,
+    }))
+}
+
+/// WINCH_STATUS, as AP_Winch sends it: the line out and its state. None for a vehicle with no
+/// winch. Tension, voltage, current and temperature are not modelled (0).
+fn winch_status(v: &Vehicle) -> Option<MavMessage> {
+    let w = v.winch.as_ref()?;
+    Some(MavMessage::WINCH_STATUS(WINCH_STATUS_DATA {
+        time_usec: v.time_boot_ms() * 1000,
+        line_length: w.out_m as f32,
+        status: MavWinchStatusFlag::from_bits_truncate(w.flags()),
+        ..Default::default()
     }))
 }
 

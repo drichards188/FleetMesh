@@ -326,6 +326,15 @@ pub struct Vehicle {
     /// Rules 34: when it said a motor failed and it is landing under control ("Motor failure:
     /// ..."): it does not fly again until a crew has had it (its word that the failure is cleared, or its next arming, clears the mark).
     pub motor_failed: Option<f64>,
+    /// Rules 36 ([`fleetmesh_decide::TETHER_SINCE`]): its winch said its line is gone (pulled off,
+    /// or abandoned), in its words; none once it says a line is loaded.
+    pub line_lost: Option<String>,
+    /// Rules 36: its winch said it did not get its order down (the line ran out above the ground,
+    /// no line, nothing on the hook), in its words; none once it starts lowering again.
+    pub winch_fail: Option<String>,
+    /// Rules 36: its winch's own state (WINCH_STATUS: the status flags, the line out in m); none
+    /// for a vehicle that sends none.
+    pub winch: Option<(u32, f64)>,
     /// Rules 26: its pack's voltage and current as SYS_STATUS reports them (V, A), beside the
     /// gauge's charge: a pack weaker than its gauge reads low for the charge it claims.
     pub battery_v: Option<f64>,
@@ -434,6 +443,11 @@ pub const DISARM_FRESH_S: f64 = 3.0;
 /// Rules 28: how long an aircraft's landed state counts after it was heard, s: its stream's
 /// slowest rate (0.2 Hz on a reduced link) three times over.
 pub const LANDED_STATE_FRESH_S: f64 = 15.0;
+
+/// MAV_WINCH_STATUS_FLAG bits the bridge reads: healthy, fully retracted, and the line abandoned.
+pub const WINCH_HEALTHY: u32 = 1;
+pub const WINCH_FULLY_RETRACTED: u32 = 2;
+pub const WINCH_ABANDON_LINE: u32 = 1024;
 
 /// How it came down, in the words the damage fact keeps: its motors stopped in the air.
 pub const DISARMED_ALOFT_HOW: &str = "its motors stopped in the air";
@@ -742,6 +756,17 @@ impl Vehicle {
                 let s = m.landed_state as u8;
                 self.landed_state = (s != 0).then(|| (s, clock::wall()));
             }
+            MavMessage::WINCH_STATUS(m) => {
+                let flags = m.status.bits();
+                self.winch = Some((flags, f64::from(m.line_length)));
+                // no line (abandoned, or pulled off): said by its state whether or not its words
+                // came through; healthy again once a line is loaded
+                if flags & WINCH_ABANDON_LINE != 0 {
+                    self.line_lost.get_or_insert_with(|| "Winch: no line".into());
+                } else if flags & WINCH_HEALTHY != 0 {
+                    self.line_lost = None;
+                }
+            }
             MavMessage::MISSION_CURRENT(m) => self.mission_seq = Some(m.seq),
             MavMessage::STATUSTEXT(m) => {
                 let text = mav::chars_to_string(&m.text);
@@ -775,6 +800,18 @@ impl Vehicle {
                         self.motor_failed = None;
                     } else if lower.starts_with("motor failure") && self.motor_failed.is_none() {
                         self.motor_failed = Some(clock::wall());
+                    }
+                    // rules 36: its winch's own words (the stand-in's winch.rs; AP_Winch says less)
+                    if let Some(w) = lower.strip_prefix("winch: ") {
+                        if w.starts_with("line pulled") || w.starts_with("line abandoned") {
+                            self.line_lost = Some(text.clone());
+                        } else if w.starts_with("line loaded") {
+                            self.line_lost = None;
+                        } else if w.starts_with("lowering") {
+                            self.winch_fail = None;
+                        } else if w.starts_with("line out") || w.starts_with("no line") || w.starts_with("nothing on") || w.starts_with("not in a hover") {
+                            self.winch_fail = Some(text.clone());
+                        }
                     }
                     let kind = if lower.contains("failsafe") || battery {
                         "failsafe"

@@ -361,6 +361,14 @@ impl Item {
     }
 }
 
+/// Rules 36: its winch is done and did not deliver: it said so, or its line is home (or gone)
+/// with the order still on its hook. Read once its hover over the drop point is over.
+fn winch_gave_up(v: &Vehicle) -> bool {
+    use crate::vehicle::{WINCH_ABANDON_LINE, WINCH_FULLY_RETRACTED};
+    v.winch_fail.is_some()
+        || (v.payload_pwm.is_some_and(|p| p > 1300) && v.winch.is_some_and(|(f, _)| f & (WINCH_FULLY_RETRACTED | WINCH_ABANDON_LINE) != 0))
+}
+
 /// A navigation command (it has a position, in a frame): MAV_CMD_NAV_* (below
 /// MAV_CMD_NAV_LAST, 95).
 fn is_nav(c: apm::MavCmd) -> bool {
@@ -428,6 +436,13 @@ const STALL_MIN_CLIMB_M: f64 = 1.0;
 /// rules 34: the loading hover over its pad, the hover while its line lowers the order): not a
 /// stall.
 const PLANNED_HOLD: &str = "holding as planned";
+/// MAV_CMD_DO_WINCH param2 (WINCH_ACTIONS): lower the order, let it go on the ground, reel in.
+const WINCH_DELIVER: f32 = 4.0;
+/// Present the hook to be loaded, and reel in.
+const WINCH_LOAD_PAYLOAD: f32 = 9.0;
+/// How a delivery whose line did not get the order to the ground ends: the op's failure starts
+/// with this, which the dispatcher reads to bring the order home (as `drop zone not clear`).
+pub const NOT_LOWERED: &str = "order not lowered";
 
 impl StallWatch {
     fn new() -> StallWatch {
@@ -1113,6 +1128,11 @@ impl Task<'_> {
         items
     }
 
+    /// Rules 36 (`fleetmesh_decide::TETHER_SINCE`): whether it delivers on a line with a winch.
+    fn tether(&self) -> bool {
+        self.kind.flying() && self.ctx.nest.as_ref().is_some_and(|n| n.tether_m.is_some())
+    }
+
     /// Rules 34: the loading hover of a delivery this aircraft starts from the ground (height m,
     /// seconds), where its platform has one.
     fn load_hover(&self) -> Option<(f64, f64)> {
@@ -1151,6 +1171,11 @@ impl Task<'_> {
             it.p[0] = if self.kind == Kind::Plane { 15.0 } else { 0.0 }; // plane: takeoff pitch
             items.push(it);
             if let Some((a, s)) = load {
+                // rules 36: one with a line lowers its hook to the person at the pad, who hangs
+                // the order on it, and reels it in (WINCH_LOAD_PAYLOAD), during the hover
+                if self.tether() {
+                    items.push(Item::command(apm::MavCmd::MAV_CMD_DO_WINCH, [1.0, WINCH_LOAD_PAYLOAD, 0.0, 0.0]));
+                }
                 let mut hold = Item::nav(apm::MavCmd::MAV_CMD_NAV_LOITER_TIME, pos.0, pos.1, a);
                 hold.p[0] = s as f32;
                 items.push(hold);
@@ -1550,6 +1575,8 @@ impl Task<'_> {
         let nest = self.ctx.nest.clone().filter(|_| action == "deliver" && hover);
         let drop_alt = nest.as_ref().and_then(|n| n.drop_alt_m).unwrap_or(DROP_ALT_M);
         let drop_s = nest.as_ref().and_then(|n| n.drop_hover_s).unwrap_or(0.0);
+        // rules 36: its winch lowers the order from the hover and lets it go on the ground
+        let tether = nest.is_some() && self.tether();
         let build = |takeoff: bool| {
             let mut items = self.mission_prefix(alt, takeoff);
             for [lon, lat] in &route {
@@ -1563,13 +1590,19 @@ impl Task<'_> {
                 // (MAV_CMD_DO_GRIPPER, the servo the params define); a fixed wing drops from its height
                 if hover {
                     items.push(Item::waypoint(end_lat, end_lon, drop_alt));
-                    if drop_s > 0.0 {
+                    if tether {
+                        items.push(Item::command(apm::MavCmd::MAV_CMD_DO_WINCH, [1.0, WINCH_DELIVER, 0.0, 0.0]));
+                    }
+                    if drop_s > 0.0 || tether {
+                        // (with a winch the hover lasts until the line is home, at least this long)
                         let mut hold = Item::nav(apm::MavCmd::MAV_CMD_NAV_LOITER_TIME, end_lat, end_lon, drop_alt);
-                        hold.p[0] = drop_s as f32;
+                        hold.p[0] = drop_s.max(1.0) as f32;
                         items.push(hold);
                     }
                 }
-                items.push(Item::command(apm::MavCmd::MAV_CMD_DO_GRIPPER, [0.0, 0.0, 0.0, 0.0]));
+                if !(hover && tether) {
+                    items.push(Item::command(apm::MavCmd::MAV_CMD_DO_GRIPPER, [0.0, 0.0, 0.0, 0.0]));
+                }
                 if hover {
                     items.push(Item::waypoint(end_lat, end_lon, alt));
                 }
@@ -1620,13 +1653,13 @@ impl Task<'_> {
             v.mission_seq.is_some_and(|s| s > end_wp || (kind == Kind::Blimp && s == end_wp))
                 && v.distance_to(end_lat, end_lon).is_some_and(|d| d < tol)
                 && (!kind.flying() || v.airborne())
-                && (!sees_release || v.payload_pwm.is_none_or(|p| p <= 1300))
+                && (!sees_release || v.payload_pwm.is_none_or(|p| p <= 1300) || (tether && winch_gave_up(v)))
         };
         let has_takeoff = self.caps.takeoff.is_some();
         // rules 34: the items it holds still on by plan (the loading hover after its takeoff, the
         // hover before its release)
-        let load_seq = (self.needs_takeoff() && self.load_hover().is_some()).then_some(2usize);
-        let lower_seq = (sees_release && hover && drop_s > 0.0).then(|| total.saturating_sub(4));
+        let load_seq = (self.needs_takeoff() && self.load_hover().is_some()).then_some(if self.tether() { 3usize } else { 2 });
+        let lower_seq = (sees_release && hover && (drop_s > 0.0 || tether)).then(|| total.saturating_sub(if tether { 3 } else { 4 }));
         let progress = move |v: &Vehicle| match v.mission_seq {
             Some(seq) if Some(usize::from(seq)) == load_seq => format!("{PLANNED_HOLD}: over its pad while the order is loaded"),
             Some(seq) if Some(usize::from(seq)) == lower_seq => format!("{PLANNED_HOLD}: over the drop zone while its line lowers the order"),
@@ -1648,6 +1681,9 @@ impl Task<'_> {
         if action == "home" && self.ctx.home_at_hub && self.ctx.resume == Resume::Fresh {
             self.home_at(end_lat, end_lon).await;
         }
+        if tether {
+            self.v().write(|v| v.winch_fail = None);
+        }
         self.run_mission_to(items, candidates, done, progress).await?;
         // the drop-time look, before anything is let go
         if let Some(look) = &look {
@@ -1657,6 +1693,31 @@ impl Task<'_> {
             "pickup" => {
                 self.op().narrate("at the pickup site: loading");
                 self.grip(true).await?;
+            }
+            "deliver" if looked_release && tether => {
+                // rules 36: the zone looked clear from the hover: its winch lowers the order, lets
+                // it go on the ground and reels in
+                self.op().narrate("over the drop zone, clear: lowering the order on its line");
+                let sent = self.command_long(apm::MavCmd::MAV_CMD_DO_WINCH, &[1.0, WINCH_DELIVER], |_| false).await;
+                if sent.is_err() && self.v().read(|v| v.winch_fail.is_none()) {
+                    sent?;
+                }
+                // let go, or its winch gave up: it said so, it has no line, or its line went out
+                // and is home again with the order still on it
+                let mut out = false;
+                self.wait_until(
+                    move |v| {
+                        out |= v.winch.is_some_and(|(_, m)| m > 0.3);
+                        v.payload_pwm.is_none_or(|p| p <= 1300) || v.winch_fail.is_some() || v.line_lost.is_some() || (out && winch_gave_up(v))
+                    },
+                    |v, _| match v.winch {
+                        Some((_, m)) if m > 0.0 => format!("over the drop zone while its line lowers the order ({m:.0} m out)"),
+                        _ => "over the drop zone while its line lowers the order".into(),
+                    },
+                    None,
+                )
+                .await?;
+                self.not_lowered()?;
             }
             "deliver" if looked_release => {
                 // the zone looked clear from the low hover: let go
@@ -1682,19 +1743,35 @@ impl Task<'_> {
                 self.grip(false).await?;
             }
             "deliver" => {
-                // the release item passed in the mission: its servo says it let go
+                // the release item passed in the mission: its servo says it let go (rules 36: or
+                // its winch says it did not get the order down)
                 self.wait_until(
-                    |v| v.payload_pwm.is_none_or(|p| p <= 1300),
+                    move |v| v.payload_pwm.is_none_or(|p| p <= 1300) || (tether && winch_gave_up(v)),
                     |v, _| format!("waiting for the gripper (servo {:?})", v.payload_pwm),
                     None,
                 )
                 .await?;
+                self.not_lowered()?;
             }
             _ => {}
         }
         self.op().set(OpState::Done, what.to_string());
         self.op().set_progress(Some("holding at the route's end".into()));
         Ok(())
+    }
+
+    /// Rules 36: a delivery whose winch said it did not get the order down fails with the order
+    /// aboard: the detail starts with [`NOT_LOWERED`], which the dispatcher reads to bring it home.
+    fn not_lowered(&self) -> Result {
+        if !self.tether() {
+            return Ok(());
+        }
+        let (aboard, why) = self.v().read(|v| (v.payload_pwm.is_some_and(|p| p > 1300), v.winch_fail.clone().or(v.line_lost.clone())));
+        if !aboard {
+            return Ok(());
+        }
+        let why = why.unwrap_or_else(|| "its line came back with the order on it".into());
+        fail(format!("{NOT_LOWERED}: {}; the parcel is kept aboard", why.trim_start_matches("Winch: ")))
     }
 
     /// The drop-time look ([`super::DropLook`]): look at the zone until it is clear, waiting and

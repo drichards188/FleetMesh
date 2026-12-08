@@ -30,6 +30,8 @@ pub struct State {
     /// The ground's height under it, m above MSL, where it knows its terrain (a copter with
     /// `TERRAIN_ENABLE`, away from its home); None: its home's height, as everywhere before.
     pub ground_m: Option<f64>,
+    /// Its winch's line is out or moving (winch.rs): it holds its hover until the line is home.
+    pub winch_busy: bool,
     pub aground: bool,
     /// speed demand of the last physics step, m/s (`turn_and_accelerate` records it; VFR_HUD
     /// throttle and the battery load come from it)

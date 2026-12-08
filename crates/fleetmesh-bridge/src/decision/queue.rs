@@ -236,6 +236,11 @@ impl Decision {
                     let mut nest = self.catalog.get(&platform)?.nest.clone()?;
                     // rules 35: its heights above the ground under it
                     nest.terrain_follow &= self.rules.terrain_follow();
+                    // rules 36: its line and winch
+                    if !self.rules.tether() {
+                        nest.tether_m = None;
+                        nest.tether_refit_s = None;
+                    }
                     Some((c.uid, nest))
                 })
                 .collect();
