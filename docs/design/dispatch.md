@@ -415,6 +415,33 @@ What it does not do: it does not decline or defer a parcel because its commitmen
 it does not move a vehicle from one hub to another for a cut-off, and it does not weigh a stake
 against a risk; a person or the officer weighs that on the card.
 
+
+### An aircraft that lives on a pad (rules 34)
+
+A platform may say in the catalog (sim/platforms.toml) how it loads, delivers and charges; the
+first are `wing_drone` and `wing_drone_large`, each figure with its source beside it.
+
+- `load_alt_m`, `load_hover_s`: a delivery it starts from the ground takes off to that height and
+  holds there that long while the order is hung on its line, then climbs away. The hover is part
+  of the delivery's mission, not of the pickup, so an order held for a person keeps the aircraft
+  on its pad.
+- `cruise_agl_m`: its missions fly at that height above its base (the task layer's default for a
+  multirotor otherwise).
+- `drop_alt_m`, `drop_hover_s`: at the drop point it goes down to that height (10 m otherwise)
+  and holds that long while the line lowers the order, after the drop-time look where there is
+  one, before it lets go.
+- `pad_charge_s`: it charges whenever it stands disarmed at a base that has power, a flat pack
+  full in that time. The bridge tells it each dispatch step (and tells it the charger is off when
+  the base loses power); a `hub` event says when one begins to charge and with what. It is never
+  given a pack swap and is not kept from work under the swap threshold: the energy rule says
+  whether what it holds covers an order, so a scenario sets `[rules.delivery.energy] drop_hover_s`
+  to the two hovers together.
+
+The bridge hands the task layer each vehicle's entry with its order (`NEST_AIRCRAFT_SINCE`); the
+engine's checks are unchanged. An aircraft that says a motor failed and lands under control
+("Motor failure: ...") is `landed_away` with the cause `motor`: its card offers the recovery crew
+only, and the dispatcher gives it nothing until it says the failure is cleared.
+
 ## 5. What is deterministic and logged
 
 `assign` is deterministic: all sorting is stable, ties break by id, no randomness, no wall clock,

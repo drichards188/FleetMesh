@@ -1645,6 +1645,50 @@ no false evidence; every scripted build-up ended in a breach.
 - **Not yet:** false alerts other than a defect notice (needs the bridge), a gust that differs by
   place, the live menu, the model officer and the fitted person on generated days.
 
+
+## 2026-12-08: the nest's aircraft loads, delivers and charges as published (rules 34)
+
+The first cut loaded an aircraft in a second, let go from 10 m at once, cruised at the task
+layer's 30 m, swapped a pack in two minutes (the scenario's `swap_s` never reached the task layer)
+and brought an aircraft with a failed motor down under a parachute. None of that is how Wing's
+aircraft works, and loading and charging decide how many orders a nest can fly.
+
+- **The platform says how it works, and any platform may** (`NEST_AIRCRAFT_SINCE`; dispatch.md,
+  "An aircraft that lives on a pad"). `wing_drone` and `wing_drone_large` carry `load_alt_m` 7 and
+  `load_hover_s` 30 (it "takes off from the ground vertically to an altitude of 23 feet AGL and
+  hovers for 30 seconds while the package is loaded"), `drop_alt_m` 7 and `drop_hover_s` 30 (it
+  "hovers at 23 feet AGL for approximately 30 seconds while lowering its package"), `cruise_agl_m`
+  50 (150 to 300 ft, typically 165) and `pad_charge_s` (it is "charged wirelessly from nest
+  charging pads where aircraft sit between deliveries"; no pack is swapped), all from the FAA's
+  environmental assessments. The task layer flies them; nothing is specific to the scenario.
+- **Charging is on the pad, and stops with the power.** The nest keeps no packs. An aircraft
+  charges whenever it stands there, and the energy rule alone says whether what it holds covers
+  an order, counting both hovers (`drop_hover_s = 60` in the scenario's policy). When the nest
+  loses power the chargers go off and each aircraft flies on what it has.
+- **The charging time is a judgement.** None is published. `pad_charge_s = 1800` (a flat pack
+  full in half an hour) is marked as one where it is set.
+- **A failed motor lands the aircraft; it does not fall.** Wing's aircraft has 16 propellers and
+  no parachute, and makes "a slow, controlled landing at a safe location" while a ground team is
+  sent. The fault's effect takes `controlled = true`: the stand-in says so in its own words (not
+  ArduPilot's thrust-loss report, which means a fall), lands where it is, takes no other mode and
+  does not arm until a crew has had it (`[recovery] landed_away_s`, 15 minutes here, a
+  judgement). The bridge raises it `landed_away` with the cause `motor` and offers the crew only.
+  A fault may also wait until its vehicle is `away_m` from home, so it strikes on the way.
+- **Its cruise height is above the nest's ground**, not the ground under it: the task layer does
+  not follow terrain. Left as it is and said in scenarios.md.
+
+Checked with the same three headless runs (seed 7), each replayed exactly, and the three crates'
+tests and clippy. Every flight shows the 30 s loading hover and the 30 s over the spot; flights
+from the order to fly to the release now average 2.9 to 3.0 minutes (published: under four on
+average), 131 of 135 under four, the longest 4.3. No run proposed a pack swap. Of 82 orders, with
+approvals alone the nest flew 51 and couriers took 28: 75 on time, 4 late, 3 failed (all three in
+a courier's hands at the police closure: fleetmesh-764, fleetmesh-gbo). The careful person: 41
+and 41, 70 on time, 12 late, none failed. Nobody deciding: 43 and 36, 73 on time, 6 late, 3
+failed and none left out, where 13 were left out before: aircraft no longer stand idle under the
+swap threshold waiting for a pack. The aircraft with the failed motor landed 0.5 to 0.6 km out
+with its order aboard in each run and the crew had it back 15 minutes later. These figures
+replace the last entry's, and are a showcase's, not a score.
+
 ## 2026-12-08: a marketplace's site as Wing and DoorDash publish theirs (rules 33)
 
 On 7 December 2026 Wing and DoorDash said they would take drone delivery to 50 communities in 10
@@ -1675,7 +1719,7 @@ merchants and the failover to a courier added, and the aircraft's performance as
 - **Modelled as a multirotor.** The engine treats a `vtol` as fixed wing (loiter holds, a slip
   release), which is wrong for an aircraft that hovers to load and to deliver; a `copter` at the
   published cruise speed with its endurance fitted to the published range is closer. Its wing's
-  cruise power, a 7 m drop hover and the loading hover at the nest are not modelled.
+  cruise power is not modelled (its hovers and its charging are, from rules 34: the next entry).
 - **The place is a stand-in.** Terrain, wind and weather exist here for the Golden Gate only.
 - **It is a showcase.** The hour is scripted; its figures are never quoted as a score.
 

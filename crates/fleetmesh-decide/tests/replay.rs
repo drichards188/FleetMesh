@@ -30,6 +30,7 @@ fn facts(id: &str, endurance_h: Option<f64>, t: Time) -> VehicleFacts {
             typical_alt_m: None,
             draft_m: None,
             land_now: None,
+            nest: None,
             formation: None,
             crew: 0,
             seats: 0,

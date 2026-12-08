@@ -474,14 +474,19 @@ cover the Golden Gate only, so the nest stands in San Francisco.
 | 5 to 20 min | one kitchen takes 2.5 times as long | nothing can: the due time runs from the order; late orders show as at risk |
 | 8 to 16 min | people in a customer's yard | the aircraft does not leave; after `auto_after_s` a courier has the order |
 | 13 to 31 min | a gust front, past the hard limit from about 18 to 22 min | marginal orders held for a person; the nest stops by itself; new orders go by courier; a person may ground-stop the nest |
-| 33 min | an aircraft loses a motor | it comes down at the nest as it leaves; `vehicle_down` to the person, who may stand its batch down for inspection; its order goes by courier |
+| 33 min on | an aircraft loses a motor on its next flight, 600 m out | it lands where it is under power, intact (no parachute); `landed_away` to the person, whose only choice is the recovery crew; it takes no mode and does not arm until the crew has it back, 15 min later |
 | 40 to 52 min | the police close a block | one on its way is held short, to the person; orders into it are refused and given to a courier, who is held short too |
 | 46 to 51 min | a mobile tower drops | vehicles under it fly on their plan; home after 30 s unheard |
-| 52 min | the nest loses power | it flies on the charge its pads hold; `hub_outage` to the person |
+| 52 min | the nest loses power | its pads stop charging; each aircraft flies on what it holds, as far as the energy rule lets it; `hub_outage` to the person |
+
+From rules 34 the aircraft loads, delivers and charges as its catalog entry says (dispatch.md, "An
+aircraft that lives on a pad"): 30 s at 7 m over its pad while the order is hung on its line, a
+cruise at 50 m, 30 s at 7 m over the spot while the line lowers it, and charging on its pad
+between flights with no pack ever swapped.
 
 What it does not match: the aircraft cruises on a wing and the stand-in is a multirotor at the
-published cruise speed with an endurance fitted to the published range; the drop hover is at the
-engine's 10 m, not 7 m; no wind, gust or visibility limit is published, so the shipped policy's
-are used; pad charging is the hub's pack swap with the pack free again at once; an area binds
-every vehicle, so the closure stops cars too.
+published cruise speed with an endurance fitted to the published range; its cruise height is
+above the nest's ground, not the ground below it; no wind, gust or visibility limit and no pad
+charging time is published, so the shipped policy's limits and a half-hour charge are used; an
+area binds every vehicle, so the closure stops cars too.
 

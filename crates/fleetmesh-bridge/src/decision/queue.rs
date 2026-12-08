@@ -226,6 +226,17 @@ impl Decision {
         // rules 30: a return to a hub moves the vehicle's home there, for its own failsafe
         order.home_at_hub = self.rules.home_at_hub();
         order.own_failsafe_left = self.rules.own_failsafe_left();
+        // rules 34: each vehicle's loading and delivery hovers, as its platform's entry gives them
+        if self.rules.nest_aircraft() {
+            order.nest = order
+                .vehicles
+                .iter()
+                .filter_map(|c| {
+                    let platform = c.read(|v| v.identity.as_ref().and_then(|i| i.str("platform")).map(str::to_string))?;
+                    Some((c.uid, self.catalog.get(&platform)?.nest.clone()?))
+                })
+                .collect();
+        }
         // a pickup by a vehicle already on the hub's pads loads it there
         self.pickup_in_place(&released.task, &mut order);
         let tasking = self.world.tasks.dispatch(AuthorizedOrder {

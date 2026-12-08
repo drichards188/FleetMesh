@@ -177,6 +177,8 @@ pub struct ControlsState {
     /// Rules 28: vehicles whose own pack a hub with none in stock charges where they stand: when
     /// it is ready (ms), and the hub.
     pub charging_in_place: BTreeMap<DUid, (i64, String)>,
+    /// Rules 34: aircraft charging on their pads (said once a stay).
+    pub on_pad: BTreeSet<DUid>,
     /// Rules 28: why each vehicle that came down did (`pack`, `weather`, else its words), and why
     /// each one landed away did (`battery`, `failsafe`), fixed when it was raised.
     pub down_causes: BTreeMap<DUid, &'static str>,
@@ -1338,6 +1340,15 @@ impl Decision {
         self.world.vehicles().into_iter().find(|c| c.uid == b).is_some_and(|c| c.read(|v| v.battery_failsafe.is_some()))
     }
 
+    /// Rules 34: whether the vehicle said a motor failed and it landed under control.
+    pub(super) fn motor_failed(&self, uid: &DUid) -> bool {
+        if !self.rules.nest_aircraft() {
+            return false;
+        }
+        let Some(b) = bridge_uid(uid) else { return false };
+        self.world.vehicles().into_iter().find(|c| c.uid == b).is_some_and(|c| c.read(|v| v.motor_failed.is_some()))
+    }
+
     /// Rules 26: whether the drop point of the parcel a vehicle carries is inside the area of a
     /// `keepout:<area>:<uid>` alert.
     pub(super) fn drop_inside_area(&self, uid: &DUid, alert_id: &str) -> bool {
@@ -1440,10 +1451,17 @@ impl Decision {
         // rules 26: one its battery failsafe set down says so (its pack is low, whatever its gauge)
         let pack = self.rules.fault_evidence() && self.battery_failsafe(uid);
         // rules 28: the cause its card shows is the one its words give, fixed now
+        // rules 34: one a failed motor set down under control says so, and does not fly on
+        let motor = self.motor_failed(uid);
         if self.rules.down_evidence() {
-            self.rt().controls.landed_causes.insert(uid.clone(), if pack { "battery" } else { "failsafe" });
+            self.rt().controls.landed_causes.insert(uid.clone(), if motor { "motor" } else if pack { "battery" } else { "failsafe" });
         }
-        let (problem, recommend) = if pack {
+        let (problem, recommend) = if motor {
+            (
+                format!("{name} is on the ground away from any hub, {near}{what}: a motor failed and it landed under control, intact"),
+                "keep it there for the recovery crew: it does not arm again until they have had it".to_string(),
+            )
+        } else if pack {
             let of = self.pack_batch_of(uid).map_or(String::new(), |b| format!(" (pack batch {b})"));
             (
                 format!("{name} is on the ground away from any hub, {near}{what}: its battery failsafe landed it, its pack{of} too low to go on"),
@@ -1990,6 +2008,10 @@ impl Decision {
                 out.push(vehicle("deliver", "Send it round", "on to its drop by a way planned round the area"));
                 out.push(vehicle("hold", "Hold it there", "it waits where it is until the area is gone"));
                 out.push(vehicle("home", "Bring it home", "back to its base with what it carries (not a try)"));
+            }
+            "landed_away" if self.motor_failed(&u) => {
+                // rules 34: a failed motor set it down: only the crew moves it
+                out.push(vehicle("hold", "Keep it for the recovery crew", "a motor failed: it stays where it is, and what it carries waits with it until the crew brings both in"));
             }
             "landed_away" if self.rules.fault_evidence() && self.battery_failsafe(&u) => {
                 // rules 26: its battery failsafe set it down: its pack holds less than it needs

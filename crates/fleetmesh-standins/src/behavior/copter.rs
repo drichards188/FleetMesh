@@ -310,6 +310,11 @@ impl Copter {
         if name == c.st.mode {
             return MavResult::MAV_RESULT_ACCEPTED;
         }
+        if c.st.motor_out && name != "LAND" {
+            // landing on a failed motor: no other mode until a crew has had it
+            text(c.out, MavSeverity::MAV_SEVERITY_CRITICAL, "Mode change failed: motor failure");
+            return MavResult::MAV_RESULT_FAILED;
+        }
         let fail = |out: &mut Vec<Out>, why: &str| {
             text(
                 out,
@@ -381,6 +386,10 @@ impl Copter {
         if m.p[0] == 1.0 {
             if c.st.armed {
                 return MavResult::MAV_RESULT_ACCEPTED;
+            }
+            if c.st.motor_out {
+                text(c.out, MavSeverity::MAV_SEVERITY_CRITICAL, "PreArm: Motors: failed motor");
+                return MavResult::MAV_RESULT_FAILED;
             }
             if !allows_arming(c.st.mode) {
                 text(

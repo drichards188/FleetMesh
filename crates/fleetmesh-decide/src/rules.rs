@@ -289,7 +289,7 @@ pub enum UnknownEndurance {
 /// with the rules it was produced under. `run.started` records it. FleetMesh starts at 1;
 /// new behaviour is gated on a named `*_SINCE` constant set to the version that adds it
 /// (never a literal), and replay is taught the same gate in the same change.
-pub const RULES_VERSION: u32 = COURIER_BASES_SINCE;
+pub const RULES_VERSION: u32 = NEST_AIRCRAFT_SINCE;
 
 /// Rules 2: delivery points are approved ahead of time and a person is asked only about an
 /// exception (docs/DECISIONS.md, 2026-11-25, "Routine deliveries need no person"). A drop zone
@@ -1346,6 +1346,20 @@ pub const ORBIT_CLEAR_SINCE: u32 = 32;
 /// each is logged by value (a `parcel` event of state `courier` with `by`, `base` and `reason`).
 pub const COURIER_BASES_SINCE: u32 = 33;
 
+/// Rules 34: an aircraft that lives on a charging pad and loads and delivers from a hover, as its
+/// catalog entry says (sim/platforms.toml `load_alt_m`, `load_hover_s`, `drop_alt_m`,
+/// `drop_hover_s`, `cruise_agl_m`, `pad_charge_s`; [`crate::catalog::NestFacts`]). The bridge gives
+/// the task layer each vehicle's entry with its order, and the task layer flies it: at its own
+/// cruise height, and with its two hovers, up from the pad to the loading height and held there
+/// while the order is hung on its line, and at the drop point down to the delivery height and held
+/// while the line lowers it, where every multirotor went straight to 10 m and let go at once. One
+/// with `pad_charge_s` is never given a pack swap and is not kept from work under the swap
+/// threshold: it charges whenever it stands disarmed on a pad of a base that has power (the
+/// bridge's word to it, each dispatch step), a flat pack full in `pad_charge_s`, and the energy
+/// rule alone says whether what it holds covers an order. A `hub` event says when one begins to
+/// charge.
+pub const NEST_AIRCRAFT_SINCE: u32 = 34;
+
 /// Rules 28: how far from the order's points a visibility sample still counts, m: the weather
 /// grid's spacing (sim/scenarios' `[terrain]`, about a kilometre), so the cell an order crosses is
 /// read and no other.
@@ -1869,6 +1883,11 @@ impl RulesConfig {
     /// chooses the mode ([`COURIER_BASES_SINCE`]).
     pub fn courier_bases(&self) -> bool {
         self.at_least(COURIER_BASES_SINCE)
+    }
+
+    /// Rules 34: [`NEST_AIRCRAFT_SINCE`].
+    pub fn nest_aircraft(&self) -> bool {
+        self.at_least(NEST_AIRCRAFT_SINCE)
     }
 }
 

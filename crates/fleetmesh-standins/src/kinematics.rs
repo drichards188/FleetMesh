@@ -24,6 +24,9 @@ pub struct State {
     pub armed: bool,
     pub mode: &'static str,
     pub hold_point: (f64, f64),
+    /// A motor failed and it lands (or landed) under control: it takes no other mode and does not
+    /// arm again until a crew has had it.
+    pub motor_out: bool,
     pub aground: bool,
     /// speed demand of the last physics step, m/s (`turn_and_accelerate` records it; VFR_HUD
     /// throttle and the battery load come from it)

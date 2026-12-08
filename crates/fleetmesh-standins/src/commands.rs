@@ -437,6 +437,11 @@ fn arm(v: &mut Vehicle, c: &Cmd) -> MavResult {
     if !arm && v.airborne() && c.p[1] != 21196.0 {
         return MavResult::MAV_RESULT_FAILED; // no disarming in flight (unless forced)
     }
+    if arm && !v.st.armed && v.st.motor_out {
+        // a failed motor fails its pre-arm checks until a crew has had the aircraft
+        v.text(MavSeverity::MAV_SEVERITY_CRITICAL, "PreArm: Motors: failed motor");
+        return MavResult::MAV_RESULT_FAILED;
+    }
     if arm
         && !v.st.armed
         && let Some(why) = v.behavior.arming_refusal(&v.st)
@@ -489,6 +494,11 @@ fn firmware_lacks_mode(fw: Firmware, name: &str) -> bool {
 /// GCS_MAVLINK::_set_mode_common returns when the vehicle's set_mode fails; ArduRover (and
 /// ArduSub, with the mode's name) say so as well: "Flight mode change failed".
 fn request_mode(v: &mut Vehicle, name: &'static str) -> MavResult {
+    if v.st.motor_out && name != "LAND" {
+        // landing on a failed motor: it takes no other mode until a crew has had it
+        v.text(MavSeverity::MAV_SEVERITY_CRITICAL, "Mode change failed: motor failure");
+        return MavResult::MAV_RESULT_FAILED;
+    }
     let Some(name) = v
         .behavior
         .mode_number(name)

@@ -175,6 +175,7 @@ impl Vehicle {
             mode: passive,
             hold_point: (lat, lon),
             aground: false,
+            motor_out: false,
             demand: 0.0,
         };
         match cfg.start_at {
@@ -303,6 +304,10 @@ impl Vehicle {
     }
 
     pub fn set_mode(&mut self, name: &'static str) {
+        // landing on a failed motor: no other mode until a crew has had it
+        if self.st.motor_out && name != "LAND" {
+            return;
+        }
         if name != self.st.mode {
             self.st.mode = name;
             self.st.hold_point = (self.st.lat, self.st.lon);
@@ -624,6 +629,10 @@ impl Vehicle {
     /// armed (the word comes as it lands, before it disarms): it charges once disarmed. Whether it
     /// took it.
     pub fn charge_in_place(&mut self, full_s: f64) -> bool {
+        if full_s == 0.0 && self.charging_s.take().is_some() {
+            // the charger is switched off (its base lost power)
+            return true;
+        }
         if self.airborne() || full_s <= 0.0 {
             return false;
         }
@@ -659,7 +668,7 @@ impl Vehicle {
         let airborne = self.airborne();
         let in_flight = if self.aircraft() { airborne } else { self.st.armed && !self.moored };
         let (lat, lon, alt) = self.truth();
-        crate::hazard::Status { in_flight, airborne, lat, lon, agl_m: alt - self.st.home.2, moved_m: self.st.speed.abs() * dt, dt }
+        crate::hazard::Status { in_flight, airborne, lat, lon, agl_m: alt - self.st.home.2, moved_m: self.st.speed.abs() * dt, dt, away_m: crate::geo::distance_m(lat, lon, self.st.home.0, self.st.home.1) }
     }
 
     /// Act on one strike as the autopilot would, say what it would say, and record it (a miss and
@@ -679,7 +688,19 @@ impl Vehicle {
             }
             Event::Effect(e, mut o) => {
                 let detail = match e {
-                    Effect::MotorLoss { parachute } => {
+                    Effect::MotorLoss { controlled: true, .. } if aircraft && self.airborne() && self.st.armed => {
+                        // motors to spare: it says so and lands where it is under power, intact
+                        // (a forced landing: a crew fetches it if that is away from home)
+                        // (its own words, not ArduPilot's thrust-loss report, which says it fell)
+                        self.text(MavSeverity::MAV_SEVERITY_CRITICAL, "Motor failure: landing under control");
+                        self.set_mode("LAND");
+                        self.st.motor_out = true;
+                        let mut d = self.down_info(&o.kind, o.id.clone(), o.cause.clone(), o.source, "forced_landing", false, now);
+                        d.by = Some("motor_loss");
+                        self.forced = Some(d);
+                        json!({ "parachute": false, "controlled": true })
+                    }
+                    Effect::MotorLoss { parachute, .. } => {
                         let chute = parachute && aircraft;
                         if aircraft {
                             self.text(EMERGENCY, "Potential Thrust Loss (1)");
@@ -961,6 +982,9 @@ impl Vehicle {
         self.reset_battery();
         self.gripper = None;
         self.forced = None;
+        if std::mem::take(&mut self.st.motor_out) {
+            self.text(MavSeverity::MAV_SEVERITY_INFO, "Motor failure cleared");
+        }
         self.streams.once.push(HOME_POSITION_DATA::ID);
         let r1 = |x: f64| (x * 10.0).round() / 10.0;
         let mut rec = json!({

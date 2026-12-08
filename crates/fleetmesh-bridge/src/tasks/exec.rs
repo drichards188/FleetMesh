@@ -145,6 +145,9 @@ pub struct OpCtx {
     /// decision rules 30 (`fleetmesh_decide::OWN_FAILSAFE_LEFT_SINCE`): a hold whose mode the
     /// vehicle's own battery failsafe overrides ends (failed), not waited on for ever
     pub own_failsafe_left: bool,
+    /// decision rules 34 (`fleetmesh_decide::NEST_AIRCRAFT_SINCE`): its platform's loading and
+    /// delivery hovers (none: as every multirotor)
+    pub nest: Option<fleetmesh_decide::catalog::NestFacts>,
 }
 
 /// Decision rules 30: a home already this near where a return lands the vehicle is left as it is,
@@ -421,6 +424,11 @@ struct StallWatch {
 /// A change of height, m, that counts as moving (a climb or a descent in place).
 const STALL_MIN_CLIMB_M: f64 = 1.0;
 
+/// How a progress note begins while the vehicle holds still because its mission says so (decision
+/// rules 34: the loading hover over its pad, the hover while its line lowers the order): not a
+/// stall.
+const PLANNED_HOLD: &str = "holding as planned";
+
 impl StallWatch {
     fn new() -> StallWatch {
         StallWatch {
@@ -435,7 +443,7 @@ impl StallWatch {
             (Some(a), Some(b)) => (a - b).abs() >= STALL_MIN_CLIMB_M,
             _ => false,
         };
-        if v.groundspeed.unwrap_or(0.0) >= STALL_MIN_SPEED || climbed {
+        if v.groundspeed.unwrap_or(0.0) >= STALL_MIN_SPEED || climbed || base.starts_with(PLANNED_HOLD) {
             self.moving_at = now;
             self.alt_at = v.alt_rel;
         } else if self.alt_at.is_none() {
@@ -1076,6 +1084,10 @@ impl Task<'_> {
         if let Some(share) = &self.ctx.params.share {
             return share.alt_m.unwrap_or(self.caps.alt.0);
         }
+        // rules 34: its platform's own cruise height above its base
+        if let Some(a) = self.ctx.nest.as_ref().and_then(|n| n.cruise_agl_m) {
+            return a;
+        }
         let (cruise, home_alt) = self.v().read(|s| {
             (
                 s.identity.as_ref().and_then(|i| i.num("cruise_alt_m")),
@@ -1083,6 +1095,15 @@ impl Task<'_> {
             )
         });
         mission_alt(self.caps, cruise, home_alt, self.ctx.op.slot)
+    }
+
+    /// Rules 34: the loading hover of a delivery this aircraft starts from the ground (height m,
+    /// seconds), where its platform has one.
+    fn load_hover(&self) -> Option<(f64, f64)> {
+        if self.ctx.params.action.as_deref() != Some("deliver") || !self.kind.flying() {
+            return None;
+        }
+        self.ctx.nest.as_ref()?.load()
     }
 
     /// Whether a mission built now starts with a takeoff (grounded aircraft).
@@ -1107,9 +1128,17 @@ impl Task<'_> {
         if let Some(cmd) = self.caps.takeoff
             && takeoff
         {
-            let mut it = Item::nav(cmd, 0.0, 0.0, alt.min(takeoff_alt(self.kind)));
+            // rules 34: one loaded in a hover rises from its pad to the loading height and holds
+            // there while the order is hung on its line, then climbs away
+            let load = self.load_hover();
+            let mut it = Item::nav(cmd, 0.0, 0.0, load.map_or(alt.min(takeoff_alt(self.kind)), |(a, _)| a));
             it.p[0] = if self.kind == Kind::Plane { 15.0 } else { 0.0 }; // plane: takeoff pitch
             items.push(it);
+            if let Some((a, s)) = load {
+                let mut hold = Item::nav(apm::MavCmd::MAV_CMD_NAV_LOITER_TIME, pos.0, pos.1, a);
+                hold.p[0] = s as f32;
+                items.push(hold);
+            }
         }
         // rules 22: the transit the decision engine routed round land or a no-go area
         if let Some(via) = self.ctx.params.via.as_ref().and_then(|m| m.get(&self.v().uid)) {
@@ -1488,6 +1517,10 @@ impl Task<'_> {
                 return Ok(());
             }
         }
+        // rules 34: its platform's own delivery hover (height, and how long its line takes)
+        let nest = self.ctx.nest.clone().filter(|_| action == "deliver" && hover);
+        let drop_alt = nest.as_ref().and_then(|n| n.drop_alt_m).unwrap_or(DROP_ALT_M);
+        let drop_s = nest.as_ref().and_then(|n| n.drop_hover_s).unwrap_or(0.0);
         let build = |takeoff: bool| {
             let mut items = self.mission_prefix(alt, takeoff);
             for [lon, lat] in &route {
@@ -1495,12 +1528,17 @@ impl Task<'_> {
             }
             if looked_release {
                 // down to the low hover over the zone, held there while it looks
-                items.push(Item::waypoint(end_lat, end_lon, DROP_ALT_M));
+                items.push(Item::waypoint(end_lat, end_lon, drop_alt));
             } else if flies && action == "deliver" && !land_release {
                 // a multirotor goes down to a low hover over the zone and lets the parcel go
                 // (MAV_CMD_DO_GRIPPER, the servo the params define); a fixed wing drops from its height
                 if hover {
-                    items.push(Item::waypoint(end_lat, end_lon, DROP_ALT_M));
+                    items.push(Item::waypoint(end_lat, end_lon, drop_alt));
+                    if drop_s > 0.0 {
+                        let mut hold = Item::nav(apm::MavCmd::MAV_CMD_NAV_LOITER_TIME, end_lat, end_lon, drop_alt);
+                        hold.p[0] = drop_s as f32;
+                        items.push(hold);
+                    }
                 }
                 items.push(Item::command(apm::MavCmd::MAV_CMD_DO_GRIPPER, [0.0, 0.0, 0.0, 0.0]));
                 if hover {
@@ -1510,7 +1548,7 @@ impl Task<'_> {
             if land_end {
                 items.push(Item::nav(apm::MavCmd::MAV_CMD_NAV_LAND, end_lat, end_lon, 0.0));
             } else if looked_release {
-                items.push(Item::nav(apm::MavCmd::MAV_CMD_NAV_LOITER_UNLIM, end_lat, end_lon, DROP_ALT_M));
+                items.push(Item::nav(apm::MavCmd::MAV_CMD_NAV_LOITER_UNLIM, end_lat, end_lon, drop_alt));
             } else if let Some(layer) = hold_alt {
                 // decision rules 17: at a hub's holding position it climbs into the holding layer
                 // over the point and holds there
@@ -1556,7 +1594,13 @@ impl Task<'_> {
                 && (!sees_release || v.payload_pwm.is_none_or(|p| p <= 1300))
         };
         let has_takeoff = self.caps.takeoff.is_some();
+        // rules 34: the items it holds still on by plan (the loading hover after its takeoff, the
+        // hover before its release)
+        let load_seq = (self.needs_takeoff() && self.load_hover().is_some()).then_some(2usize);
+        let lower_seq = (sees_release && hover && drop_s > 0.0).then(|| total.saturating_sub(4));
         let progress = move |v: &Vehicle| match v.mission_seq {
+            Some(seq) if Some(usize::from(seq)) == load_seq => format!("{PLANNED_HOLD}: over its pad while the order is loaded"),
+            Some(seq) if Some(usize::from(seq)) == lower_seq => format!("{PLANNED_HOLD}: over the drop zone while its line lowers the order"),
             Some(seq) if usize::from(seq) > usize::from(end_wp) => "holding at the route's end".into(),
             Some(seq) if usize::from(seq) >= prefix => format!("waypoint {}/{n}", (usize::from(seq) + 1 - prefix).min(n)),
             _ if has_takeoff && !v.airborne() => "taking off".into(),
@@ -1587,6 +1631,11 @@ impl Task<'_> {
             }
             "deliver" if looked_release => {
                 // the zone looked clear from the low hover: let go
+                if drop_s > 0.0 {
+                    // rules 34: it holds its hover while its line lowers the order to the ground
+                    self.op().narrate(format!("over the drop zone, clear: lowering the order on its line ({drop_s:.0} s)"));
+                    sleep(Duration::from_secs_f64(drop_s)).await;
+                }
                 self.op().narrate("over the drop zone, clear: releasing");
                 self.grip(false).await?;
             }

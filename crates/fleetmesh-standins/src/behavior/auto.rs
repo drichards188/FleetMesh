@@ -266,6 +266,7 @@ pub(super) mod testkit {
                 mode: b.hold_mode(),
                 hold_point: (LAT, LON),
                 aground: false,
+                motor_out: false,
                 demand: 0.0,
             };
             b.spawn(&spec, &mut st);

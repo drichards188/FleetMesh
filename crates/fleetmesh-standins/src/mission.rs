@@ -809,6 +809,7 @@ mod tests {
             mode: "AUTO",
             hold_point: (37.7, -122.4),
             aground: false,
+            motor_out: false,
             demand: 0.0,
         }
     }

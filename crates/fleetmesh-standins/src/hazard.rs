@@ -93,7 +93,9 @@ pub const WORLD_FILE: &str = "sim/world-hazards.toml";
 /// What a vehicle-side disruption does (module doc).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Effect {
-    MotorLoss { parachute: bool },
+    /// `controlled`: an aircraft with motors to spare lands where it is under power (no canopy,
+    /// no fall): a forced landing, intact where it comes down.
+    MotorLoss { parachute: bool, controlled: bool },
     Upset { parachute: bool },
     ObstacleStrike,
     FalseLanding,
@@ -135,7 +137,10 @@ impl Effect {
         let chute = || t.get("parachute").and_then(toml::Value::as_bool).unwrap_or(true);
         let e = if let Some(v) = s("vehicle") {
             match v {
-                "motor_loss" => Effect::MotorLoss { parachute: chute() },
+                "motor_loss" => {
+                    let controlled = t.get("controlled").and_then(toml::Value::as_bool).unwrap_or(false);
+                    Effect::MotorLoss { parachute: chute() && !controlled, controlled }
+                }
                 "upset" => Effect::Upset { parachute: chute() },
                 "obstacle_strike" => Effect::ObstacleStrike,
                 "false_landing" => Effect::FalseLanding,
@@ -451,6 +456,9 @@ pub struct Fault {
     pub at_s: f64,
     pub uids: Vec<u32>,
     pub spacing_s: f64,
+    /// It strikes a vehicle only this far from its home or farther, m (`away_m`, default 0:
+    /// wherever it is): one placed to strike on the way, not as it lifts off.
+    pub away_m: f64,
     pub effect: Effect,
     /// The release, batch or pack batch it is a property of (none: only the vehicles named).
     pub tags: Tags,
@@ -704,6 +712,7 @@ impl Catalog {
                 cause: str_of(t, "cause"),
                 at_s: t.get("at_s").and_then(num).unwrap_or(0.0),
                 spacing_s: t.get("spacing_s").and_then(num).unwrap_or(0.0).max(0.0),
+                away_m: t.get("away_m").and_then(num).unwrap_or(0.0).max(0.0),
                 id,
                 uids,
                 effect,
@@ -931,6 +940,8 @@ pub struct Status {
     /// Distance it truly moved this step, m.
     pub moved_m: f64,
     pub dt: f64,
+    /// How far it truly is from its home, m.
+    pub away_m: f64,
 }
 
 /// Where a strike comes from, and its own drawn values.
@@ -1217,7 +1228,7 @@ impl VehicleHazards {
         while k < self.placed.len() {
             let (from, i) = self.placed[k];
             let f = &self.cat.faults[i];
-            if now >= from && (!f.effect.needs_flight() || s.in_flight) {
+            if now >= from && (!f.effect.needs_flight() || s.in_flight) && s.away_m >= f.away_m {
                 let values = Rng(key(self.seed, &["fault", &f.id, &self.uid.to_string()]));
                 out.push(Event::Effect(
                     f.effect.clone(),
@@ -1504,7 +1515,7 @@ from_s = 0
     }
 
     fn flying(dt: f64) -> Status {
-        Status { in_flight: true, airborne: true, lat: 37.81, lon: -122.45, agl_m: 60.0, moved_m: 12.0 * dt, dt }
+        Status { in_flight: true, airborne: true, lat: 37.81, lon: -122.45, agl_m: 60.0, moved_m: 12.0 * dt, dt, away_m: 0.0 }
     }
 
     /// (uid, tenth of a second, type, id, phase) of every event of `hs` over `secs` at 10 Hz,

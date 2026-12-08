@@ -274,6 +274,9 @@ pub struct TaskOrder {
     /// decision rules 30 (`fleetmesh_decide::OWN_FAILSAFE_LEFT_SINCE`): a hold its own battery
     /// failsafe overrides ends, so the vehicle is not left busy with it
     pub own_failsafe_left: bool,
+    /// decision rules 34 (`fleetmesh_decide::NEST_AIRCRAFT_SINCE`): each vehicle's loading and
+    /// delivery hovers as its platform's catalog entry gives them (none: as every multirotor)
+    pub nest: HashMap<Uid, fleetmesh_decide::catalog::NestFacts>,
 }
 
 impl TaskOrder {
@@ -325,6 +328,7 @@ impl TaskOrder {
             touchdown: false,
             home_at_hub: false,
             own_failsafe_left: false,
+            nest: HashMap::new(),
         })
     }
 }
@@ -450,6 +454,7 @@ impl TaskManager {
                 touchdown: order.touchdown,
                 home_at_hub: order.home_at_hub,
                 own_failsafe_left: order.own_failsafe_left,
+                nest: order.nest.get(&v.uid).cloned(),
             };
             exec::spawn(ctx);
         }

@@ -40,15 +40,21 @@ at_s = 480
 duration_s = 480
 count = 3
 
-# An aircraft loses a motor in flight and comes down slowly. Wing's aircraft carry no parachute:
-# it says one with a failed motor makes "a slow, controlled landing at a safe location". The
-# stand-in's parachute descent is the nearest thing to that it has.
+# An aircraft loses a motor in flight. Wing's aircraft have 16 propellers and no parachute; with a
+# failed motor one makes "a slow, controlled landing at a safe location" and a ground crew is sent
+# (`controlled`: it lands where it is under power, intact, and waits to be fetched).
 [[fault]]
 id = "motor-1"
 type = "motor_loss"
 uids = [19]
 at_s = 1980
-effect = { vehicle = "motor_loss", parachute = true }
+away_m = 600              # on its way, not in the loading hover over its pad
+effect = { vehicle = "motor_loss", controlled = true }
+
+# The ground crew has a landed aircraft back at the nest a quarter of an hour after it came down (a
+# judgement: Wing says a team is sent, not how long it takes).
+[recovery]
+landed_away_s = 900
 
 # The police close a block for twelve minutes, street and air alike (an area in this engine binds
 # every vehicle): nothing of ours enters it, and one already on its way is held short for a person.

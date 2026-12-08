@@ -2238,7 +2238,13 @@ impl Decision {
             else {
                 continue;
             };
-            if world.t.ms_since(batt.t) > 30_000 || batt.value < threshold_pct {
+            // rules 34: one that charges on its pad has no swap to wait for: the energy rule alone
+            // says whether what it holds covers an order
+            if world.t.ms_since(batt.t) > 30_000 || (batt.value < threshold_pct && !self.pad_charged(v)) {
+                continue;
+            }
+            // rules 34: nor one that said a motor failed, until that is cleared
+            if self.motor_failed(uid) {
                 continue;
             }
             if self.rt().cooldown.get(uid).is_some_and(|until| world.t.0 < *until) {
@@ -4625,6 +4631,8 @@ impl Decision {
         };
         // a swap for a vehicle that came home low, before the next parcel
         let swap_below = SWAP_BELOW_PCT;
+        // rules 34: an aircraft standing on its pad charges there
+        self.pad_charging(&world);
         self.propose_swaps(&world, &busy, swap_below, now).await;
         // rules 4: a vehicle idle at another base than its own, with no parcel waiting there, goes home
         let busy = self.send_visitors_home(&world, busy, &open, swap_below, now).await;
@@ -6101,6 +6109,8 @@ impl Decision {
             .vehicles
             .iter()
             .filter(|(u, _)| !busy.contains(*u))
+            // rules 34: one that charges on its pad is never swapped
+            .filter(|(_, v)| !self.pad_charged(v))
             .filter_map(|(u, v)| {
                 let (pos, batt) = (v.position.as_ref()?.value, v.battery_pct.as_ref()?);
                 let (hub, d) = places.nearest_hub(pos)?;
@@ -6138,6 +6148,49 @@ impl Decision {
             self.rt().want_pack.remove(&uid);
             if let Some(id) = id {
                 self.rt().jobs.insert(uid.clone(), Job::new(None, Stage::Swap, Some(id), now.0));
+            }
+        }
+    }
+
+    /// Rules 34: whether this vehicle's platform charges on its pad (`pad_charge_s`).
+    pub(super) fn pad_charged(&self, v: &fleetmesh_decide::VehicleFacts) -> bool {
+        self.rules.nest_aircraft() && v.platform.as_ref().and_then(|p| p.nest.as_ref()).and_then(|n| n.pad_charge_s).is_some()
+    }
+
+    /// Rules 34: each aircraft of a pad-charged platform standing at a base that has power is told
+    /// its charger is on (MAV_CMD_USER_2, param1 the seconds a flat pack takes: its platform's
+    /// `pad_charge_s`); the vehicle charges while it is disarmed on the ground and stops when it is
+    /// full or leaves. Said in the log once a stay, with what it holds.
+    fn pad_charging(&self, world: &fleetmesh_decide::WorldSnapshot) {
+        if !self.rules.nest_aircraft() {
+            return;
+        }
+        let dark: BTreeSet<String> = {
+            let rt = self.rt();
+            rt.hubs_out.keys().cloned().chain(rt.controls.power_out.iter().cloned()).collect()
+        };
+        for (uid, v) in &world.vehicles {
+            let Some(full_s) = v.platform.as_ref().and_then(|p| p.nest.as_ref()).and_then(|n| n.pad_charge_s) else { continue };
+            let Some(cell) = bridge_uid(uid).and_then(|b| self.world.vehicles().into_iter().find(|c| c.uid == b)) else { continue };
+            // on the ground at a base with power, and not one that came down there
+            let hub = self.on_ground_at_hub(uid).filter(|h| !dark.contains(h) && cell.read(|v| v.damage.is_none()));
+            let Some(hub) = hub else {
+                // off its pad, or the base's power went while it stood there: the charger is off
+                if self.rt().controls.on_pad.remove(uid) && self.on_ground_at_hub(uid).is_some() {
+                    cell.send(&crate::mav::command_long(cell.sysid, crate::mav::apm::MavCmd::MAV_CMD_USER_2, 0, [0.0; 7]));
+                }
+                continue;
+            };
+            cell.send(&crate::mav::command_long(cell.sysid, crate::mav::apm::MavCmd::MAV_CMD_USER_2, 0, [full_s as f32, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]));
+            let battery = v.battery_pct.as_ref().map_or(100.0, |b| b.value);
+            if self.rt().controls.on_pad.insert(uid.clone()) && battery < 95.0 {
+                self.log_delivery(
+                    "hub",
+                    Some(uid),
+                    None,
+                    &format!("{} is on its pad at {} at {battery:.0}%: charging, full in about {:.0} min", self.callsign_of(uid), self.hub_name(&hub), full_s * (1.0 - battery / 100.0) / 60.0),
+                    json!({ "hub": hub, "pad_charge": true, "battery_pct": battery.round(), "full_in_s": (full_s * (1.0 - battery / 100.0)).round() }),
+                );
             }
         }
     }

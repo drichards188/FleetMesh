@@ -122,6 +122,40 @@ impl LandNowBehavior {
     }
 }
 
+/// Rules 34 ([`crate::rules::NEST_AIRCRAFT_SINCE`]): how an aircraft that lives on a charging pad
+/// loads, delivers and charges (the catalog's `load_alt_m`, `load_hover_s`, `drop_alt_m`,
+/// `drop_hover_s`, `cruise_agl_m`, `pad_charge_s`; each absent where the catalog has none).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct NestFacts {
+    /// It is loaded in a hover over its pad at this height, m above the ground, for
+    /// `load_hover_s` seconds, before it leaves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub load_alt_m: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub load_hover_s: Option<f64>,
+    /// It delivers from a hover at this height, m above the drop point, held `drop_hover_s`
+    /// seconds while its line lowers the order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drop_alt_m: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drop_hover_s: Option<f64>,
+    /// It cruises at this height above its base, m (the task layer's default for a multirotor
+    /// otherwise).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cruise_agl_m: Option<f64>,
+    /// It charges on its pad whenever it stands there, a flat pack full in this many seconds,
+    /// and no pack of it is ever swapped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pad_charge_s: Option<f64>,
+}
+
+impl NestFacts {
+    /// The loading hover (height m, seconds), where both are given.
+    pub fn load(&self) -> Option<(f64, f64)> {
+        Some((self.load_alt_m?, self.load_hover_s?))
+    }
+}
+
 /// What the decision layer needs to know about a platform type.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PlatformFacts {
@@ -165,6 +199,10 @@ pub struct PlatformFacts {
     /// the platform's autopilot kind decides.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub land_now: Option<LandNowBehavior>,
+    /// Rules 34 ([`crate::rules::NEST_AIRCRAFT_SINCE`]): a pad-based aircraft's loading, delivery
+    /// and charging ([`NestFacts`]). Absent for every other platform and in older logs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nest: Option<NestFacts>,
     /// Rules 34 ([`crate::rules::GROUP_ORDER_SINCE`]): the type's separation and band for a group
     /// order's layout ([`crate::group::Formation`]: the catalog's `sep_m`, `alt_band_m` and
     /// `depth_band_m` over the default by autopilot kind, every figure an estimate). Put on the
@@ -291,6 +329,13 @@ struct RawPlatform {
     depth_band_m: Option<[f64; 2]>,
     loiter_radius_m: Option<f64>,
     typical_alt_m: Option<f64>,
+    /// Rules 34: a pad-based aircraft's loading, delivery and charging ([`NestFacts`]).
+    load_alt_m: Option<f64>,
+    load_hover_s: Option<f64>,
+    drop_alt_m: Option<f64>,
+    drop_hover_s: Option<f64>,
+    cruise_agl_m: Option<f64>,
+    pad_charge_s: Option<f64>,
     /// Rules 11: crew aboard and seats for riders (absent: none).
     crew: Option<u32>,
     seats: Option<u32>,
@@ -397,6 +442,18 @@ impl Catalog {
                     typical_alt_m: r.typical_alt_m.filter(|c| c.is_finite() && *c > 0.0),
                     draft_m: r.draft_m.filter(|c| c.is_finite() && *c >= 0.0),
                     land_now: r.land_now,
+                    nest: {
+                        let ok = |x: Option<f64>| x.filter(|c| c.is_finite() && *c > 0.0);
+                        let n = NestFacts {
+                            load_alt_m: ok(r.load_alt_m),
+                            load_hover_s: ok(r.load_hover_s),
+                            drop_alt_m: ok(r.drop_alt_m),
+                            drop_hover_s: ok(r.drop_hover_s),
+                            cruise_agl_m: ok(r.cruise_agl_m),
+                            pad_charge_s: ok(r.pad_charge_s),
+                        };
+                        (n != NestFacts::default()).then_some(n)
+                    },
                     formation: None,
                     crew: r.crew.unwrap_or(0),
                     seats: r.seats.unwrap_or(0),

@@ -157,8 +157,8 @@ lon = -122.4685
 lat = 37.7808
 radius_m = 60
 pads = 24
-# the aircraft charge on their pads; a "pack" here is a pad's charger (policy.toml)
-packs = 24
+# the aircraft charge on their pads (sim/platforms.toml `pad_charge_s`): the nest keeps no packs
+packs = 0
 
 [[hub]]
 id = "hub-kerb"

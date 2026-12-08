@@ -400,6 +400,17 @@ before). No rules 28 move goes to or from a courier base. Each is a `parcel` eve
 when an order is placed with a merchant (`[[merchant]]`: its preparation and the walk to the base
 make `ready_s`); a scenario with no merchants logs none.
 
+Rules 34 (2026-12-08), `NEST_AIRCRAFT_SINCE`: an aircraft that lives on a charging pad loads,
+delivers and charges as its catalog entry says (`load_alt_m`, `load_hover_s`, `drop_alt_m`,
+`drop_hover_s`, `cruise_agl_m`, `pad_charge_s`; the facts carry them as `nest`, absent for every
+other platform and in older logs). The task layer flies its cruise height and its two hovers, where
+every multirotor took off to 30 m and let go from 10 m at once. One with `pad_charge_s` is never
+proposed a pack swap, is not kept from work under the swap threshold, and is told its charger is on
+while it stands at a base with power (a `hub` event when it begins); one that said a motor failed
+is raised `landed_away` with the cause `motor` and the recovery crew as its only control, and is
+offered no work until it says the failure is cleared. All of it is the bridge's; the engine
+re-derives each decision from the facts logged with it, which now carry `nest`.
+
 Replay
 flags a log whose version is older than a
 marker it contains (an event that

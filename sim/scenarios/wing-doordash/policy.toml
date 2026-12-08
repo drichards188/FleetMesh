@@ -10,17 +10,11 @@ pickup_s = 300.0
 speed_mps = 9.0
 detour = 1.0
 
-# The aircraft charge on their pads between flights, and nobody swaps a pack: a "swap" here is a
-# top-up on the pad (10 minutes, a judgement: the operator publishes no charging time) and the
-# charger is free again at once.
-[rules.delivery.hub]
-swap_s = 600
-charge_s = 1
-
-# The aircraft hovers at the spot for about 30 seconds while it lowers the order (the FAA's
-# assessments: "hovers at 23 feet AGL for approximately 30 seconds").
+# The aircraft hovers twice on a delivery, and the energy rule counts both: 30 seconds at 23 ft over
+# its pad while the order is hung on its line, and 30 seconds at the spot while the line lowers it
+# (the FAA's assessments; sim/platforms.toml has the heights).
 [rules.delivery.energy]
-drop_hover_s = 30.0
+drop_hover_s = 60.0
 
 # The plan expected of these platforms when their mobile link is lost, as the delivery fleet's own
 # (sim/links.toml `lost_link_s` 30: a short loss aborts nothing; home after 30 s; a car's timer adds

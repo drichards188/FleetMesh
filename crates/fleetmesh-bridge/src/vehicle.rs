@@ -323,6 +323,9 @@ pub struct Vehicle {
     /// "Battery 1 is low" or "critical"): its own failsafe action runs, and the dispatcher gives it
     /// nothing more until a fresh pack (a charge reported back over 90%) clears it.
     pub battery_failsafe: Option<f64>,
+    /// Rules 34: when it said a motor failed and it is landing under control ("Motor failure:
+    /// ..."): it does not fly again until a crew has had it (its word that the failure is cleared, or its next arming, clears the mark).
+    pub motor_failed: Option<f64>,
     /// Rules 26: its pack's voltage and current as SYS_STATUS reports them (V, A), beside the
     /// gauge's charge: a pack weaker than its gauge reads low for the charge it claims.
     pub battery_v: Option<f64>,
@@ -763,6 +766,11 @@ impl Vehicle {
                     let battery = lower.starts_with("battery") && (lower.contains(" is low") || lower.contains(" is critical"));
                     if battery && self.battery_failsafe.is_none() {
                         self.battery_failsafe = Some(clock::wall());
+                    }
+                    if lower.starts_with("motor failure cleared") || lower.starts_with("arming motors") {
+                        self.motor_failed = None;
+                    } else if lower.starts_with("motor failure") && self.motor_failed.is_none() {
+                        self.motor_failed = Some(clock::wall());
                     }
                     let kind = if lower.contains("failsafe") || battery {
                         "failsafe"
