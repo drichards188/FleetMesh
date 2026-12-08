@@ -9,7 +9,7 @@ from eval import launcher as L
 NAMES = ["harbour-city", "wind-event", "coastal-boat", "harbour-city-day", "harbour-city-marine-layer", "wind-event-stakes",
          "fault-link-loss", "fault-gnss-degraded", "fault-gnss-spoof", "fault-motor-loss", "fault-common-mode",
          "fault-battery-gap", "fault-failed-delivery", "fault-hub-outage", "fault-obstacle", "fault-restriction",
-         "fault-fog", "fault-tower-outage"]
+         "fault-fog", "fault-tower-outage", "harbour-city-drawn"]
 
 
 @pytest.fixture(scope="module")
