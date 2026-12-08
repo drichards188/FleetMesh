@@ -9,7 +9,7 @@ at a time.
 
 Each run is its own process (`python -m eval.headless.run`, its output in the run directory's
 `runner.log`) with its own working directory. A batch is resumable: a run directory whose
-run.json says `ok` is skipped unless `--force`. Runs that call a model (the ai arm, or the ai
+run.json says `ok` is skipped unless `--rerun`. Runs that call a model (the ai arm, or the ai
 officer) run with their own, lower, parallelism (`--parallel-ai`, default 1) inside the overall
 `--parallel`, so a batch does not fan out a burst of model calls. `--parallel` has no cap of its
 own: an episode's port block is a label only (eval/headless/run.py PORT_SLOTS), so runs beyond
@@ -442,7 +442,7 @@ def load_config(args: argparse.Namespace) -> dict:
             "officers": officers, "variants": variants, "run": run, "ai": ai, "officer": officer,
             "parallel": int(parallel), "parallel_ai": max(0, min(int(parallel_ai), int(parallel))),
             "parallel_sites": parallel_sites, "config_file": args.config,
-            "baseline": args.baseline or raw.get("baseline"), "force": bool(args.force), "keep_raw": bool(getattr(args, "keep_raw", False)),
+            "baseline": args.baseline or raw.get("baseline"), "force": bool(args.rerun), "keep_raw": bool(getattr(args, "keep_raw", False)),
             "preflight_file": getattr(args, "preflight_from", None),
             "flags": {"no_measure": bool(args.no_measure), "allow_other_auth": bool(args.allow_other_auth),
                       "no_keep_prompts": bool(args.no_keep_prompts),
@@ -596,7 +596,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="the most sites running at once, each run counting its sites (16: two 8-site runs; "
                          "default no bound)")
     ap.add_argument("--baseline", default=None, help="variant/arm for eval.measure.compare")
-    ap.add_argument("--force", action="store_true", help="run again even where an ok run.json is")
+    # `--rerun`, not `--force`: a run's own `--force <point>=<option>` (the what-if) is add_run_args'
+    ap.add_argument("--rerun", action="store_true", help="run again even where an ok run.json is")
     ap.add_argument("--keep-raw", action="store_true",
                     help="leave each run's audit.jsonl and truth.jsonl uncompressed (default: gzip them when "
                          "the run ends; a run's audit log shrinks about tenfold)")

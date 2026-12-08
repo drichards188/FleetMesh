@@ -13,7 +13,7 @@ from eval.headless import batch
 
 def args(**kw) -> argparse.Namespace:
     base = dict(config=None, scenarios=None, seeds=None, scales=None, arms=None, variant=None, policy=None, sets=[],
-                set_new=False, envs=[], out=None, parallel=None, parallel_ai=None, baseline=None, force=False,
+                set_new=False, envs=[], out=None, parallel=None, parallel_ai=None, baseline=None, rerun=False,
                 no_measure=False, allow_other_auth=False, no_keep_prompts=False)
     base.update({k: None for k in batch.RUN_KEYS + batch.AI_KEYS})
     base.update(kw)
