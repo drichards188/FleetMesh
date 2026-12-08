@@ -229,6 +229,22 @@ FIELDS: list[tuple[str, str, Callable[[dict[str, Any]], Any], int, str]] = [
      lambda m: _g(m, "risk", "bottom_line", "staffed", "usd"), 0, "usd"),
     ("bottom_line_staffed_per_hour_usd", "bottom line at the people needed, an hour of orders",
      lambda m: _g(m, "risk", "bottom_line", "staffed", "usd_per_order_hour"), 0, "usd"),
+    # measure-18: what the decisions not to send forwent and avoided (METRICS.md 5.3)
+    ("ns_count", "decisions not to send", lambda m: _g(m, "not_sent", "count"), 1, "num"),
+    ("ns_forgone_usd", "their value forgone", lambda m: _g(m, "not_sent", "value_forgone_usd"), 0, "usd"),
+    ("ns_est_usd", "their expected harm avoided, the estimate",
+     lambda m: _g(m, "not_sent", "estimate", "expected_harm_avoided_usd", "central"), 0, "usd"),
+    ("ns_est_low_usd", "the same, a 5 min window",
+     lambda m: _g(m, "not_sent", "estimate", "expected_harm_avoided_usd", "low"), 0, "usd"),
+    ("ns_est_high_usd", "the same, a 30 min window",
+     lambda m: _g(m, "not_sent", "estimate", "expected_harm_avoided_usd", "high"), 0, "usd"),
+    ("ns_not_estimated", "of them not estimated", lambda m: _g(m, "not_sent", "estimate", "not_estimated"), 1, "num"),
+    ("ns_wf_scored", "of them the what-if ran", lambda m: _g(m, "not_sent", "whatif", "scored"), 1, "num"),
+    ("ns_wf_not_sent", "better not sent by the what-if", lambda m: _g(m, "not_sent", "whatif", "better_not_sent"), 1,
+     "num"),
+    ("ns_wf_sent", "better sent by the what-if", lambda m: _g(m, "not_sent", "whatif", "better_sent"), 1, "num"),
+    ("ns_wf_harm_usd", "harm avoided by the what-if", lambda m: _g(m, "not_sent", "whatif", "harm_avoided_usd"), 0,
+     "usd"),
     ("third_party_usd", "harm to people, expected", lambda m: _g(m, "risk", "third_party", "usd"), 0, "usd"),
     ("pause_usd", "pause after a tier 1 event, expected", lambda m: _g(m, "risk", "pause", "usd"), 0, "usd"),
     ("risk_airframe_usd", "airframe risk by exposure (expected, real rate)",
@@ -872,6 +888,7 @@ def html_expert(data: dict[str, Any], batch: dict[str, Any] | None = None) -> st
         P.append(_schedule_html(gs, pr, causes, many_ops, many_variants, scales))
         P.append(_money_html(gs, many_ops, many_variants, scales))
         P.append(_rates_html(gs, many_ops, many_variants, scales))
+        P.append(_not_sent_html(gs, many_ops, many_variants, scales))
         P.append(_paired_html(pr, many_ops, many_variants, scales))
         P.append(_scenario_table(gs, many_ops, many_variants, scales))
         P.append(_charts(gs, pr, many_ops, many_variants))
@@ -1091,6 +1108,32 @@ RATE_COLS = (("flight_hours", "flight hours"), ("fatal_pmfh", "people killed per
              ("fatal_target_pmfh", "target level"), ("tier1_p1000fh", "tier 1 events per 1,000 flight hours"),
              ("tier1_p1000fh_low", "inputs at their low"), ("tier1_p1000fh_high", "inputs at their high"),
              ("tier_1_without_proxy", "tier 1 harms counted"))
+
+
+NOT_SENT_COLS = (("ns_count", "decisions not to send"), ("ns_forgone_usd", "value forgone, $"),
+                 ("ns_est_usd", "harm avoided, the estimate, $"), ("ns_est_low_usd", "5 min window"),
+                 ("ns_est_high_usd", "30 min window"), ("ns_not_estimated", "not estimated"),
+                 ("ns_wf_scored", "the what-if ran"), ("ns_wf_not_sent", "better not sent"),
+                 ("ns_wf_sent", "better sent"), ("ns_wf_harm_usd", "harm avoided, the what-if, $"))
+
+
+def _not_sent_html(gs: list[dict[str, Any]], many_ops: bool, many_variants: bool, scales: bool) -> str:
+    """measure-18: what each arm's decisions not to send forwent and avoided (METRICS.md 5.3)."""
+    if not any(g["ns_count"]["mean"] for g in gs):
+        return ""
+    rows = [[_e(_size(g, scales)), _e(_who(g, many_ops, many_variants)), _e(g["runs"])]
+            + [_cell(g, k) for k, _ in NOT_SENT_COLS] for g in gs]
+    return ("<h3>What not sending forwent and avoided</h3>"
+            "<p class='muted'>Each held order rejected, each item the officer turned down and each ground stop: the "
+            "value it forwent (the parcel's own loss and penalty, a stop's charged value), and what it avoided from two "
+            "sources. The estimate needs no rerun: the risk taken per airborne hour by the flights of the same hub and "
+            "platform within 15 minutes (5 and 30 beside it), priced as the bottom line prices a strike, times the "
+            "order's planned flight time; it assumes the order would have flown and met what those flights met, so it "
+            "reads high where the engine's own checks would have held it anyway, and a car or a boat is not estimated "
+            "(the exposure prices flights). The what-if ran the hour again with the decision changed, where a "
+            "whatif.json is beside the run; its counts are above the run's noise floor, its dollars are the harm lines "
+            "it kept. Neither is a verdict alone, and no arm is ranked on money alone.</p>"
+            + _table(["size", "arm", "runs", *(h for _, h in NOT_SENT_COLS)], rows, 2))
 
 
 def _rates_html(gs: list[dict[str, Any]], many_ops: bool, many_variants: bool, scales: bool) -> str:

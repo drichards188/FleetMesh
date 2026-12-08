@@ -241,4 +241,7 @@ def test_rejections_and_ground_stops_lose_schedule(tmp_path):
     # open 1,000 s past a due time that is no cut-off: the lateness credit so far, 10 cents a minute
     assert stop["jobs_late_or_missed"] == 1 and stop["penalties_usd"] == pytest.approx(1.67)
     hb = ltd["harm_beside"]
-    assert hb["held_orders_rejected"] == 1 and hb["harm_avoided"] is None
+    assert hb["held_orders_rejected"] == 1
+    # measure-18: harm avoided points to not_sent; with no truth there is nothing to estimate from
+    assert hb["harm_avoided"]["estimate_usd"]["central"] is None and hb["harm_avoided"]["whatif_usd"] is None
+    assert m["not_sent"]["count"] == 2 and m["not_sent"]["estimate"]["not_estimated"] == 2

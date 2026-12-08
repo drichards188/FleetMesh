@@ -148,6 +148,7 @@ def text_run(m: dict[str, Any]) -> str:
     L += _text_spend(m.get("spend") or {})
     L += _text_queue(m.get("queue") or {})
     L += _text_staffing(m.get("staffing") or {}, ((m.get("risk") or {}).get("bottom_line") or {}).get("staffed") or {})
+    L += _text_not_sent(m.get("not_sent") or {})
     hm = m["harm"]
     L.append("")
     L.append("HARM AND PRECURSORS (counts; rate per 1,000 vehicle-hours with its exact 95% interval)")
@@ -508,6 +509,34 @@ def queue_table(q: dict[str, Any]) -> tuple[list[str], list[list[Any]]]:
     rows.append(["queue pending, max", _f(_dig(q.get("poisson"), ("queue", "max_mean")), 1) + " (mean of runs)",
                  _f(_dig(q.get("trace"), ("queue", "max_mean")), 1), _f(_dig(q.get("observed"), ("queue", "max")))])
     return ["measure", "predicted, Poisson", "predicted, own arrivals", "observed"], rows
+
+
+def _text_not_sent(ns: dict[str, Any]) -> list[str]:
+    """measure-18: what each decision not to send forwent and avoided (METRICS.md 5.3)."""
+    if not ns.get("count"):
+        return []
+    e = ns.get("estimate") or {}
+    wf = ns.get("whatif") or {}
+    h = e.get("expected_harm_avoided_usd") or {}
+    L = ["", f"NOT SENT (measure-18): {ns['count']} decisions ({', '.join(f'{k} {v['count']}' for k, v in (ns.get('by_kind') or {}).items())}), "
+             f"value forgone {_usd(ns.get('value_forgone_usd'))}"]
+    L.append(f"  the estimate (no rerun): expected harm avoided {_usd(h.get('central'))} ({_usd(h.get('low'))} with a "
+             f"5 min window, {_usd(h.get('high'))} with 30); {e.get('not_estimated')} not estimated "
+             f"({'; '.join(e.get('not_estimated_why') or []) or 'none'})")
+    if wf.get("available"):
+        L.append(f"  the what-if: {wf.get('scored')} run again, {wf.get('better_not_sent')} better not sent, "
+                 f"{wf.get('better_sent')} better sent, {wf.get('within_the_floor')} within the floor "
+                 f"(${wf.get('floor_usd')}); harm avoided {_usd(wf.get('harm_avoided_usd'))}, value forgone "
+                 f"{_usd(wf.get('value_forgone_usd'))}")
+    else:
+        L.append(f"  the what-if: {wf.get('reason')}")
+    for r in ns.get("decisions") or []:
+        c = (r.get("estimate") or {}).get("central") or {}
+        w = r.get("whatif") or {}
+        L.append(f"    {r['kind']} {r['item']} at {r.get('t_s')} s ({r.get('hub')}): forgone {_usd(r.get('value_forgone_usd'))}; "
+                 f"estimate {_usd(c.get('usd')) if c else (r.get('estimate') or {}).get('why')}"
+                 + (f"; what-if {w.get('better')} by {_usd(w.get('bottom_line_gain_usd'))}" if w else ""))
+    return L
 
 
 def _text_staffing(st: dict[str, Any], staffed: dict[str, Any]) -> list[str]:

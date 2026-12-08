@@ -317,11 +317,20 @@ def _needs(when: dict[str, Any]) -> list[str]:
     return out
 
 
+# measure-18: the ledger of risk taken, by vehicle and minute (not_sent.py's estimate reads it)
+LEDGER_BIN_S = 60.0
+
+
 def exposure(m: Model, truth: list[dict[str, Any]], regime: dict[str, Any] | None, costs: dict[str, Any],
-             platforms: dict[str, dict[str, Any]], where: Places, schedule_per_hour: float | None) -> dict[str, Any]:
+             platforms: dict[str, dict[str, Any]], where: Places, schedule_per_hour: float | None,
+             ledger: dict[str, Any] | None = None) -> dict[str, Any]:
     """Each hazard of EXPOSURE_TYPES in the run's regime: its exposure in the truth, the expected
     strikes at its real rate, and what they are expected to cost (airframe, harm to people, the
-    pause of a tier 1 event), with the strikes that did land beside it."""
+    pause of a tier 1 event), with the strikes that did land beside it. With `ledger` (measure-18),
+    also each vehicle's airborne seconds and the expected cost, people killed and tier 1 events of
+    the risk it took, by minute (`ledger["by"][(uid, minute)]` = [usd, killed, tier 1],
+    `ledger["air_s"][(uid, minute)]`, `ledger["platform"][uid]`), for an estimate of what a flight
+    not flown would have met (not_sent.py)."""
     hazards = [h for h in (regime or {}).get("hazards") or [] if isinstance(h, dict)
                and h.get("type") in EXPOSURE_TYPES and (_num(h.get("rate")) or 0.0) > 0]
     if not truth:
@@ -347,6 +356,9 @@ def exposure(m: Model, truth: list[dict[str, Any]], regime: dict[str, Any] | Non
     # charged to the place under the vehicle then; the hours in the conditions below are shown beside
     ids = {h["id"] for h in hazards}
     integrated: set[str] = set()
+    raw: dict[tuple[str, int], dict[tuple[str, str, bool], float]] = defaultdict(lambda: defaultdict(float))
+    if ledger is not None:
+        ledger.update({"bin_s": LEDGER_BIN_S, "by": {}, "air_s": defaultdict(float), "platform": {}})
     last: dict[tuple[str, str], float] = {}
     prev = None
     for s in truth:
@@ -367,7 +379,10 @@ def exposure(m: Model, truth: list[dict[str, Any]], regime: dict[str, Any] | Non
                 last[(uid, hid)] = float(x)
                 inc = float(x) - before if float(x) >= before else float(x)
                 if inc > 0:
-                    acc[hid]["integral"][where.of_sample(v, float(lat), float(lon))] += inc
+                    c = where.of_sample(v, float(lat), float(lon))
+                    acc[hid]["integral"][c] += inc
+                    if ledger is not None:
+                        raw[(uid, int(t // LEDGER_BIN_S))][(hid, c, True)] += inc
         if dt <= 0:
             continue
         for v in s.get("ours") or []:
@@ -376,6 +391,9 @@ def exposure(m: Model, truth: list[dict[str, Any]], regime: dict[str, Any] | Non
             if not isinstance(lat, (int, float)) or not isinstance(lon, (int, float)) or not airborne(uid, v):
                 continue
             plat = meta[uid]["platform"]
+            if ledger is not None:
+                ledger["air_s"][(uid, int(t // LEDGER_BIN_S))] += dt
+                ledger["platform"][uid] = plat
             cls = None
             for h in hazards:
                 if h.get("platforms") and plat not in h["platforms"]:
@@ -393,6 +411,8 @@ def exposure(m: Model, truth: list[dict[str, Any]], regime: dict[str, Any] | Non
                     continue
                 cls = cls or where.of_sample(v, float(lat), float(lon))
                 a["weighted_h"][cls] += f * dt / 3600.0
+                if ledger is not None:
+                    raw[(uid, int(t // LEDGER_BIN_S))][(h["id"], cls, False)] += f * dt / 3600.0
     out = []
     struck = _struck(m)
     for h in hazards:
@@ -458,6 +478,32 @@ def exposure(m: Model, truth: list[dict[str, Any]], regime: dict[str, Any] | Non
                     "expected_strikes_at_compressed_rate": round(n * float(h.get("compress") or 1.0), 4)})
         out.append(row)
     done = [r for r in out if r.get("computable")]
+    if ledger is not None:
+        # the platforms some hazard is priced for (None: a hazard that names none applies to all)
+        named = [h.get("platforms") for h in hazards if any(r["id"] == h["id"] for r in done)]
+        ledger["priced_platforms"] = (None if any(not x for x in named)
+                                      else sorted({p for x in named for p in x}))
+        # each minute's risk taken, priced as the rows above price a strike
+        unit: dict[str, tuple[bool, float, dict[str, tuple[float, float, float]]]] = {}
+        for r in done:
+            kind = EXPOSURE_TYPES[r["type"]]
+            h = next(x for x in hazards if x["id"] == r["id"])
+            air = airframe_per_strike(costs, (h.get("platforms") or ["delivery_drone"])[0], kind) or 0.0
+            pz = pause_per_event(costs, schedule_per_hour, kind=kind) or 0.0
+            unit[r["id"]] = (r["id"] in integrated, float(r.get("rate_per_airborne_h") or 0.0),
+                             {c: (air + (harm_per_strike(costs, kind, c) or 0.0) + (pz if c == "near" else 0.0),
+                                  fatal_per_strike(costs, kind, c) or 0.0, 1.0 if c == "near" else 0.0)
+                              for c in PLACE_CLASSES})
+        for key, xs in raw.items():
+            got = [0.0, 0.0, 0.0]
+            for (hid, c, from_integral), x in xs.items():
+                u = unit.get(hid)
+                if u is None or u[0] != from_integral:
+                    continue
+                n = x if from_integral else x * u[1]
+                for j in range(3):
+                    got[j] += n * u[2][c][j]
+            ledger["by"][key] = got
     return {"available": True, "hazards": out,
             "expected_airframe_usd": _r(sum(r["expected_airframe_usd"] or 0.0 for r in done)),
             "expected_third_party_usd": _r(sum(r["expected_third_party_usd"] or 0.0 for r in done)),
@@ -922,7 +968,8 @@ def compute_risk(m: Model, run: dict[str, Any], truth: list[dict[str, Any]], val
                  shortfall: dict[str, Any], cost: dict[str, Any], costs: dict[str, Any] | None,
                  platforms: dict[str, dict[str, Any]], places: dict[str, list[dict[str, Any]]],
                  sd: Path | None, tr: dict[str, Any] | None = None,
-                 spend: dict[str, Any] | None = None, staffing: dict[str, Any] | None = None) -> dict[str, Any]:
+                 spend: dict[str, Any] | None = None, staffing: dict[str, Any] | None = None,
+                 ledger: dict[str, Any] | None = None) -> dict[str, Any]:
     """The `risk` section: exposure, realised losses at the real rate, harm to people, the pause,
     incursions, and the bottom line with its sensitivity (METRICS.md section 8.6). `spend` is the
     run's model spend by actor (triage.compute_spend): from measure-18 a line of the bottom line."""
@@ -933,7 +980,7 @@ def compute_risk(m: Model, run: dict[str, Any], truth: list[dict[str, Any]], val
     where = Places(places, _num(tp.get("near_place_m")) or 60.0, water_of(sd))
     sched = _num((shortfall or {}).get("schedule_usd"))
     sched_ph = sched / (m.rate_s / 3600.0) if sched is not None and m.rate_s > 0 else None
-    exp = exposure(m, truth, regime, costs, platforms, where, sched_ph)
+    exp = exposure(m, truth, regime, costs, platforms, where, sched_ph, ledger)
     priced = set(exp.get("priced_by_exposure") or [])
     real = realised(cost.get("losses") or {}, costs, where, priced, sched_ph, regime)
     inc = incursions(m, truth, sd, costs, platforms)

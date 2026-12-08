@@ -42,6 +42,13 @@ Each change is a definition:
   the ceiling and the replications; vehicles per person needed; and a second bottom line with the
   operator's wage at that staffing (`risk.bottom_line.staffed`) beside the as-run one. A queueing
   estimate from a run flown with one person, not something a run did.
+- **What a decision not to send avoided** (section 5.3, `not_sent`; bd fleetmesh-8ab.13): each
+  rejection, turn-down and ground stop with the value it forwent and the harm it avoided, from the
+  what-if where whatif.json is beside the run (counts above its noise floor, dollars beside them)
+  and from an estimate with no rerun (its hub's flights' risk an airborne hour around the time,
+  times its planned flight time; sim/costs.toml [not_sent], judgement). `harm_avoided` in section
+  2.8 and the shortfall's decisions, null until now, carries both and points there. The measures
+  read whatif.json and its sha256 is in the cache key.
 
 `measure-17` (2026-12-11) prices what lateness costs the operator beyond the contract's own terms,
 and takes its risk and cost figures from sources where one was found (sim/costs.toml 2026-12-11):
@@ -667,9 +674,12 @@ beside the harm on the other side:
 - `harm_beside`: the run's tier 1 harms (without the contact proxy) and tier 2 harms (section 4),
   the held orders approved (or gone on at their deadline) and how many were followed by a harm of
   any tier for their vehicles or parcel (`approved_then_a_harm_any_tier`, from section 5's impact
-  rows), and the held orders rejected and expired. `harm_avoided` is null: what a rejection or a
-  stop avoided cannot be seen in the run that made it; it needs the truth check (the engine run on
-  the true world), not built.
+  rows), and the held orders rejected and expired. Until measure-17 `harm_avoided` was null: what
+  a rejection or a stop avoided cannot be seen in the run that made it. From measure-18 it holds
+  the run's two readings of it, `estimate_usd` (low, central, high) and `whatif_usd` (null with no
+  whatif.json or no line above its floor), and points to `not_sent` (section 5.3), where each
+  decision has both; `harm_avoided_reason` is null. The shortfall's `decisions.harm_avoided`
+  (section 2.9) carries the same.
 
 For a cause-by-cause shortfall measure, a penalty for a missed commitment maps from: the `job`
 delivery event's `data.commitment` (`name`, `cut_off`, `miss_usd`, `miss_after_s`,
@@ -1567,7 +1577,9 @@ marks. Neither says whether a decision was right. The what-if does, for the run 
 episode is deterministic, so the same hour is run again with one decision changed and everything
 after it left to the same people and rules, and both futures are priced by the same bottom line
 (section 8.6, `risk.bottom_line.usd`). `python -m eval.headless.whatif <run dir>` writes
-`whatif.json` beside the run; it is not part of `measures.json` and no measure reads it.
+`whatif.json` beside the run; it is not part of `measures.json`, and until measure-17 no measure
+read it (from measure-18 section 5.3 does, and its sha256 is in the cache key, so a what-if run
+after the measures recomputes them).
 
 - **Decision points.** The table arms record each in decisions.jsonl under `whatif`: its `point`
   (`<item>#<n>`, the n-th time the person decided the item), the `options` it had, the one `taken`,
@@ -1647,6 +1659,74 @@ the seed; places and carriers come from the scenario's fleet and dispatch files.
   dollars. The gust is the same over the whole place (the fog is local). The only false evidence
   drawn is the defect notice. Seeds 1 to 6 were looked at while building; `batches/generated.toml`
   uses 101 on.
+
+### 5.3 What a decision not to send forwent and avoided (`not_sent`, measure-18; bd fleetmesh-8ab.13)
+
+Over-caution and good caution looked alike: section 2.8 and the shortfall's `decision` cause say
+what a rejection or a ground stop cost the schedule, and what it avoided was null. `not_sent`
+(eval/measure/notsent.py) gives each decision not to send both numbers, from two sources, and
+says which each came from.
+
+- **The decisions** (`decisions`, the first 100; `count`, `by_kind`): each held order rejected
+  (`rejection`, by the person or a script), each the officer turned down (`turn_down`), and each
+  ground stop (`ground_stop`, section 2.9's `ground_stops`). A rejection's `value_forgone_usd` is
+  its parcel's own loss and penalty by the end of the run (it may have been sent again later); a
+  stop's is the value the shortfall charged to it. A stand-down is not here: it answers a fault in
+  a batch, which the exposure does not carry.
+- **From the what-if** (`whatif`; `source` says so): where whatif.json is beside the run (section
+  5.1), each decision not to send it forked: a held order rejected (against `approve`), an item the
+  officer turned down (against `escalated`), a grounding control taken from an alert's card
+  (`ground_stop`, a `stand_down*`, a `closure`; against the better of `leave` and `ack`), and a
+  play adopted for a pattern whose recorded kind is a grounding or is not recorded (against
+  `none`). For each: `bottom_line_gain_usd` (not sending less sending, by the bottom line),
+  `better` (`not sent`, `sent`, `within the floor`), and where whatif.py kept both options' lines
+  (it keeps an alternative's only where it differs by more than the floor) the `value_forgone_usd`
+  (value earned and penalties, sent less not sent), the `harm_avoided_usd` and each harm line's part
+  (`harm_avoided_by_line_usd`: realised losses, airframes by exposure, harm to people, the pause,
+  regulatory, near misses; sent less not sent, each a cost so positive is avoided). The summary
+  counts the decisions, those better not sent, better sent and within the floor, those whose harm
+  avoided and value forgone are above the floor, with the dollars beside them (null with
+  `lines_reason` where every decision was within its floor). A rejection or stop in the run's
+  record that a point forked carries it (`whatif`).
+- **The estimate with no rerun** (`estimate`; always, `source` and `better_needs` say what it is):
+  conditions along a route not flown are not in the truth (it carries gust, visibility, height and
+  what is under each vehicle only where vehicles were). The proxy is the risk taken per airborne
+  hour by the flights that did fly from the same hub on the same platform around the same time:
+  section 8.6's exposure, kept by vehicle and minute (`risk.exposure`'s ledger: each hazard's
+  expected strikes, priced as the exposure prices a strike, the airframe, the harm to people by the
+  place under it and the pause for a strike near people; with the people killed and tier 1 events
+  of section 8.7), over the peers' airborne seconds in the window, times the order's planned flight
+  time (out and back over its job's distance at its platform's `cruise_mps`). The window is
+  sim/costs.toml [not_sent] `window_s` either side of the decision (judgement: 900 s, with 300 and
+  1,800 s for `low` and `high`); a ground stop's is the window before it, times the orders of its
+  hub it held (ordered before it ended, not sent, delivered or failed before it began). Each
+  estimated decision has `usd`, `killed` and `tier_1` at each window, the peers' airborne hours and
+  `peers`; the run's sums are `expected_harm_avoided_usd`, `expected_killed_avoided` and
+  `expected_tier_1_avoided` (low, central, high are the windows, not a bound). Null with the
+  reason (`why`) where nothing of its kind flew from its hub in the window, where its platform never
+  flew (a car or a boat: the exposure prices flights only), or where its distance or cruise speed
+  is unknown. Where the run's regime prices no hazard by exposure for its platform (the
+  wing-doordash drones), the estimate is 0 and its `note` says that is by construction, not a
+  finding.
+- **What it assumes, plainly.** That the order would have flown (the engine's own checks might
+  have held it anyway, which is why the what-if can find a stop changed nothing), that it would
+  have met what its hub's flights met, and that the hazards the regime prices by exposure are the
+  risk (no near misses, no regulatory line, nothing of a fault a stand-down or a rejection
+  answered). A better estimate needs the world to log, for each hub and minute, the conditions
+  along the routes it would fly (gust, visibility, what is under each leg), or the engine's check of
+  the order run on the true conditions at the time (evaluation.md section 2.6's truth check).
+
+First reading, four scripted-officer runs from the what-if check (careful script, scripted
+officer; read-only): on drawn seed 2 the two weather ground stops were better not sent by the
+what-if ($391 and $2,104 above a $13 floor; harm avoided $579 and $2,019, value forgone $77 and
+-$46), and the estimate put them at $0.34 and $82. On drawn seed 4 the weather stop was better not
+sent by $11,975 (floor $128) and the estimate put it at $4,730; the 11 rejections forwent $110
+with $2.80 of estimated harm (five of them cars, not estimated). On drawn seed 5 (floor $1,219)
+and on the wind event (floor $30) every stop was within its floor while the estimate put them at
+$10,658 and $79,026. Where the what-if finds a stop changed the hour by less than its floor,
+the orders it held did not carry the risk the estimate assumes (the engine's own gust holds may
+have kept them on the ground either way; not checked here), so the estimate reads high there. Read
+the two side by side; neither is a verdict alone.
 
 ## 6. Comparing runs (`compare`)
 
@@ -1739,8 +1819,11 @@ the seed; places and carriers come from the scenario's fleet and dispatch files.
   killed on the ground per million flight hours (central, low, high) and its multiple of the target,
   and the expected tier 1 events per 1,000 flight hours (central, low, high) (section 8.7); the
   people needed (central, low, high), vehicles per person needed and the bottom line at the people
-  needed, in the run and an hour of orders (section 9.3). The sweep adds the people needed, vehicles
-  per person needed and both bottom lines an hour of orders at each point.
+  needed, in the run and an hour of orders (section 9.3); the decisions not to send, their value
+  forgone, their expected harm avoided by the estimate (central and its 5 and 30 minute windows) and
+  the people killed it avoided, and, where whatif.json is beside the run, how many the what-if found
+  better not sent and better sent and the harm it found avoided (section 5.3). The sweep adds the
+  people needed, vehicles per person needed and both bottom lines an hour of orders at each point.
 - **What the officer did** (measure-15, `officer_did`, compare.py `officer_line`): one line per
   (scenario, group, size) where the watch officer was on the run, the mean per run of the items it
   handled (settled), turned down and escalated, the advice it gave and the items released untriaged,
@@ -1873,7 +1956,10 @@ at its low and its high, the target level, the expected tier 1 events per 1,000 
 theirs, and the tier 1 harms the run counted; the paired lines add the death rate. The scenario
 table adds the people needed (with the fewest and the most) and vehicles per person needed (section
 9.3), the money table the people needed and the bottom line at them beside the as-run one, and the
-paired lines both.
+paired lines both. A table of what not sending forwent and avoided follows the rates (section 5.3):
+by size and arm, the decisions not to send, their value forgone, their harm avoided by the estimate
+(with its 5 and 30 minute windows) and how many were not estimated, and the what-if's count run
+again, better not sent, better sent and harm avoided, where runs have a whatif.json.
 
 **measure-10 changes to the page**, each answering a review:
 

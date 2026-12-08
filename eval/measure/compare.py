@@ -290,6 +290,23 @@ HEADLINE: list[tuple[str, str, Callable[[dict[str, Any]], Any], bool | None]] = 
      lambda m: _g(m, "risk", "bottom_line", "staffed", "usd"), True),
     ("bottom_line_staffed_per_order_hour_usd", "bottom line at the people needed, $ an hour of orders",
      lambda m: _g(m, "risk", "bottom_line", "staffed", "usd_per_order_hour"), True),
+    # measure-18: what the decisions not to send forwent and avoided (METRICS.md 5.3), the estimate
+    # with no rerun always, the what-if's only where whatif.json is beside the run
+    ("not_sent", "decisions not to send (rejections, turn-downs, ground stops)", lambda m: _g(m, "not_sent", "count"),
+     None),
+    ("not_sent_value_forgone_usd", "their value forgone, $", lambda m: _g(m, "not_sent", "value_forgone_usd"), False),
+    *[(f"not_sent_harm_avoided_estimate{'' if k == 'central' else '_' + k}_usd",
+       f"their expected harm avoided, the estimate with no rerun{lab}, $",
+       (lambda k: lambda m: _g(m, "not_sent", "estimate", "expected_harm_avoided_usd", k))(k), True)
+      for k, lab in (("central", ""), ("low", ", 5 min window"), ("high", ", 30 min window"))],
+    ("not_sent_killed_avoided_estimate", "their expected people killed avoided, the estimate",
+     lambda m: _g(m, "not_sent", "estimate", "expected_killed_avoided", "central"), True),
+    ("not_sent_better_not_sent_whatif", "of them better not sent by the what-if (above its floor)",
+     lambda m: _g(m, "not_sent", "whatif", "better_not_sent"), True),
+    ("not_sent_better_sent_whatif", "of them better sent by the what-if (above its floor)",
+     lambda m: _g(m, "not_sent", "whatif", "better_sent"), False),
+    ("not_sent_harm_avoided_whatif_usd", "their harm avoided by the what-if, $ (lines above its floor)",
+     lambda m: _g(m, "not_sent", "whatif", "harm_avoided_usd"), True),
 ]
 
 

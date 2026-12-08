@@ -41,8 +41,9 @@
 #
 # Version 2026-12-12 (measure-18) adds no price: it makes machine-readable the ranges the harm to
 # people already states ([third_party] `*_range`), adds the target level a regulator approves
-# ground risk against ([risk_target]), so risk is reported as a rate beside the dollars, and the
-# utilisation ceiling the people a fleet needs are staffed to ([staffing]).
+# ground risk against ([risk_target]), so risk is reported as a rate beside the dollars, the
+# utilisation ceiling the people a fleet needs are staffed to ([staffing]), and the window of
+# flights an order not sent is estimated from ([not_sent], judgement).
 #
 # Sources: P primary, S secondary, with a confidence; "judgement" marks a figure no source
 # gives. Most vehicle figures are judgements: no maker publishes a delivery aircraft's price or
@@ -422,6 +423,16 @@ fatal_if_struck_range = { fall = { low = 0.3, high = 1.0 }, canopy = { low = 0.0
 # read here). A lower ceiling needs more people.
 utilisation_ceiling = { low = 0.65, central = 0.7, high = 0.75 }
 utilisation_source = "Cummings and Guerlain 2007 (0.7); Schmidt 1978 through a secondary source (0.65 to 0.75); docs/design/attention-cost.md section 2"
+
+[not_sent]
+# measure-18: the estimate with no rerun of what an order not sent would have met
+# (eval/measure/notsent.py, METRICS.md section 5.3): the risk taken per airborne hour by the
+# flights of its hub's own vehicles of its platform within this many seconds either side of the
+# decision (a ground stop's: before it), times its planned flight time. Judgement: 15 minutes
+# central, about the time a gust front or a fog bank takes to pass a hub and long enough to hold
+# a few flights of a 36-vehicle fleet; 5 minutes (closer in time, fewer flights) and 30 minutes
+# (more flights, conditions further from the decision's).
+window_s = { low = 300.0, central = 900.0, high = 1800.0 }
 
 [risk_target]
 # measure-18: the level a regulator approves third-party ground risk against, for risk as a rate

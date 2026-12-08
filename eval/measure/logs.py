@@ -188,6 +188,8 @@ class RunDir:
     # measure-12: the bridge's own fleet file the runner wrote (`work/bridge-fleet.json`): each
     # vehicle's uid, home hub and, where the scenario names them, release and batches (optional)
     bridge_fleet: list[dict[str, Any]] | None = None
+    # measure-18: the what-if's file beside the run (eval/headless/whatif.py), where it ran (optional)
+    whatif: dict[str, Any] | None = None
 
 
 def slim_model_call(rec: dict[str, Any]) -> dict[str, Any]:
@@ -281,5 +283,14 @@ def read_run_dir(path: Path | str) -> RunDir:
             bridge_fleet = [v for v in (got.get("vehicles") if isinstance(got, dict) else got) or [] if isinstance(v, dict)]
         except (json.JSONDecodeError, AttributeError, TypeError):
             bridge_fleet = None
+    whatif = None
+    wf = path / "whatif.json"
+    if wf.exists():
+        try:
+            got = json.loads(wf.read_text())
+            whatif = got if isinstance(got, dict) else None
+        except json.JSONDecodeError:
+            whatif = {"error": "whatif.json is not JSON"}
     return RunDir(path=path, run=run, audit=audit, truth=truth, decisions=decisions, fleet=fleet, missing=missing,
-                  officer_log=officer_log, model_calls=model_calls, inbox=inbox, bridge_fleet=bridge_fleet)
+                  officer_log=officer_log, model_calls=model_calls, inbox=inbox, bridge_fleet=bridge_fleet,
+                  whatif=whatif)

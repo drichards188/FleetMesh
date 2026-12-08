@@ -23,6 +23,7 @@ from .oversight import KNOBS, PASS_MARKS_VERSION, compute_oversight, vehicle_cou
 from .queue import compute_queue
 from .risk import compute_risk
 from .shortfall import CAUSES_PATH, compute_shortfall
+from .notsent import compute_not_sent
 from .staffing import compute_staffing
 from .scenario import REPO, dispatch_name, load_dispatch, load_platforms, load_reference, places, run_scenario_dir
 from .triage import compute_spend, compute_triage
@@ -268,8 +269,20 @@ def compute_dir(rd: RunDir, costs_path: Path | None = None) -> dict[str, Any]:
     # measure-12: risk priced by exposure and at the real rate, harm to people, and the bottom line
     # measure-18: the people the fleet needs to keep oversight at the pass marks (METRICS.md 9.3)
     staffing = compute_staffing(m, decisions, rd.inbox, run, costs, n_veh, over)
+    ledger: dict[str, Any] = {}
     risk = compute_risk(m, run, rd.truth, value, shortfall, cost, costs, platforms, pl, sd, tr=tr, spend=spend,
-                        staffing=staffing)
+                        staffing=staffing, ledger=ledger)
+    # measure-18: what each decision not to send forwent and avoided (METRICS.md 5.3)
+    not_sent = compute_not_sent(m, outcomes, shortfall, ledger, rd.whatif, decisions, costs, platforms)
+    avoided = {"harm_avoided": {"estimate_usd": not_sent["estimate"]["expected_harm_avoided_usd"],
+                                "whatif_usd": (not_sent["whatif"].get("harm_avoided_usd")
+                                               if not_sent["whatif"].get("available") else None),
+                                "see": "not_sent (METRICS.md 5.3)"},
+               "harm_avoided_reason": None}
+    if value.get("available") and isinstance(value["lost_to_decisions"].get("harm_beside"), dict):
+        value["lost_to_decisions"]["harm_beside"].update(avoided)
+    if isinstance(shortfall.get("decisions"), dict):
+        shortfall["decisions"].update(avoided)
     return {
         "version": VERSION,
         "header": header(rd, m, n_veh, cost),
@@ -282,6 +295,7 @@ def compute_dir(rd: RunDir, costs_path: Path | None = None) -> dict[str, Any]:
         "spend": spend,
         "queue": queue,
         "staffing": staffing,
+        "not_sent": not_sent,
         "harm": harm,
         "nav": compute_nav(m, rd.truth),
         "hub": hub,
@@ -326,6 +340,7 @@ def cache_key(run_dir: Path | str, costs_path: Path | None = None) -> dict[str, 
     files["run.json"] = _sha256(run_dir / "run.json")
     files["audit.fleet.json"] = _sha256(run_dir / "audit.fleet.json")
     files["work/bridge-fleet.json"] = _sha256(run_dir / "work" / "bridge-fleet.json")
+    files["whatif.json"] = _sha256(run_dir / "whatif.json")
     return {
         "version": VERSION,
         "inputs": files,
