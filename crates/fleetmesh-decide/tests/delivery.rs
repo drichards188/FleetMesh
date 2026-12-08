@@ -4593,6 +4593,8 @@ fn rules_32_heights_of_ours_are_read_on_one_datum() {
     expect(&run_with(home, &w, &under(ONE_DATUM_SINCE)), RuleId::Separation, Outcome::Fail, Some("SEP_ROUTE_CONFLICT"));
     // the bridge's holding positions keep clear of an orbit's reach from the same version (ORBIT_CLEAR_SINCE)
     assert!(under(ORBIT_CLEAR_SINCE).orbit_clear() && !under(ORBIT_CLEAR_SINCE - 1).orbit_clear());
+    // and a courier is a vehicle of a courier base from rules 33 (COURIER_BASES_SINCE; the bridge's)
+    assert!(under(COURIER_BASES_SINCE).courier_bases() && !under(COURIER_BASES_SINCE - 1).courier_bases());
 }
 
 #[test]

@@ -289,7 +289,7 @@ pub enum UnknownEndurance {
 /// with the rules it was produced under. `run.started` records it. FleetMesh starts at 1;
 /// new behaviour is gated on a named `*_SINCE` constant set to the version that adds it
 /// (never a literal), and replay is taught the same gate in the same change.
-pub const RULES_VERSION: u32 = ORBIT_CLEAR_SINCE;
+pub const RULES_VERSION: u32 = COURIER_BASES_SINCE;
 
 /// Rules 2: delivery points are approved ahead of time and a person is asked only about an
 /// exception (docs/DECISIONS.md, 2026-11-25, "Routine deliveries need no person"). A drop zone
@@ -1329,6 +1329,23 @@ pub const ONE_DATUM_SINCE: u32 = 32;
 /// bridge's (the hold's position is logged with its order).
 pub const ORBIT_CLEAR_SINCE: u32 = 32;
 
+/// Rules 33: a courier is a vehicle where the scenario has courier bases, and the marketplace
+/// chooses the mode. A ground courier was a timer (rules 25 and 28: a parcel handed over counted
+/// delivered after the policy's `[couriers]` time), and a base that could not take an order declined
+/// it. A scenario's dispatch file may now name, for a base, the base whose vehicles are couriers
+/// (`[couriers] bases`: people driving their own cars from the kerb beside a drone nest, as a
+/// marketplace's couriers do). From rules 33, for a parcel of such a base: a hand-over to a courier
+/// (a person's `courier` control, a divert to couriers) moves it to the courier base, where the
+/// dispatcher gives it to a courier's vehicle after the policy's `[couriers] pickup_s` (the courier
+/// accepts and comes to the counter); an order its base cannot take at intake (the base closed, under
+/// a ground stop or past a hard weather limit, the order over every aircraft's payload room there,
+/// or its drop point one the scenario lists as served by ground only) goes by courier and is not
+/// declined; and, where the scenario sets `[couriers] auto_after_s`, a parcel that waits that long
+/// at its base with no vehicle, or that came back undelivered, fails over to a courier by itself.
+/// The rules 28 move between a site's bases is not made to or from a courier base. The bridge's;
+/// each is logged by value (a `parcel` event of state `courier` with `by`, `base` and `reason`).
+pub const COURIER_BASES_SINCE: u32 = 33;
+
 /// Rules 28: how far from the order's points a visibility sample still counts, m: the weather
 /// grid's spacing (sim/scenarios' `[terrain]`, about a kilometre), so the cell an order crosses is
 /// read and no other.
@@ -1846,6 +1863,12 @@ impl RulesConfig {
     /// ([`ORBIT_CLEAR_SINCE`]).
     pub fn orbit_clear(&self) -> bool {
         self.at_least(ORBIT_CLEAR_SINCE)
+    }
+
+    /// Rules 33: whether a courier is a vehicle of a scenario's courier base and the marketplace
+    /// chooses the mode ([`COURIER_BASES_SINCE`]).
+    pub fn courier_bases(&self) -> bool {
+        self.at_least(COURIER_BASES_SINCE)
     }
 }
 

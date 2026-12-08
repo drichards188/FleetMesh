@@ -386,6 +386,20 @@ engine's and the bridge's. `ORBIT_CLEAR_SINCE`: a holding position keeps clear o
 orbiting near its layer by twice that one's loiter radius and the air minimum's marginal band (at
 least the old 200 m); the bridge's.
 
+Rules 33 (2026-12-08), `COURIER_BASES_SINCE`: a base's couriers are vehicles. Where a scenario's
+dispatch file names a courier base for a base (`[couriers] bases`), a hand-over to a courier (a
+card's courier, a divert to couriers) moves the parcel to that base, where one of its vehicles
+collects it after the policy's `[couriers] pickup_s`, in place of the courier that was a timer;
+intake gives the couriers an order the base cannot carry (a drop point listed `ground_only`, a mass
+over what the base's vehicles carry with room, the base out, stopped or past a hard weather limit)
+where it was declined or left to wait; and with `auto_after_s` set, automation hands over one that
+has waited that long with no vehicle, one aboard a vehicle that has waited that long without
+leaving, one that came back undelivered and one a vehicle's tries were given up on (which failed
+before). No rules 28 move goes to or from a courier base. Each is a `parcel` event of state
+`courier` with `by` "vehicle", the base and the reason; the bridge's. An `order` event is logged
+when an order is placed with a merchant (`[[merchant]]`: its preparation and the walk to the base
+make `ready_s`); a scenario with no merchants logs none.
+
 Replay
 flags a log whose version is older than a
 marker it contains (an event that

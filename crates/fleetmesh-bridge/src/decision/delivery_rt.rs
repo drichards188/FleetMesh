@@ -204,6 +204,72 @@ struct DispatchToml {
     observations: ObsToml,
     automation: Automation,
     site: Vec<Site>,
+    merchant: Vec<Merchant>,
+    couriers: Option<CourierBases>,
+}
+
+/// A merchant whose orders a base carries (`[[merchant]]` of a scenario's dispatch file): a
+/// restaurant or a shop at the mall a drone nest stands in. An order of the demand placed with it
+/// is prepared there (`prep_s`), then carried to its base's loading point (`carry_s`), and is ready
+/// to load only then; its due time runs from when it was placed. The world's, not a rule's: no
+/// decision reads it, and each order is logged by value when it is placed (an `order` event).
+#[derive(Debug, Clone, Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Merchant {
+    pub id: String,
+    pub name: String,
+    /// The bases whose orders it makes (none: every base of the demand).
+    #[serde(default)]
+    pub hubs: Vec<String>,
+    /// How long it takes to prepare an order, s: drawn evenly between the two, from a stream of
+    /// the seed of its own.
+    pub prep_s: [f64; 2],
+    /// From its counter to the base's loading point, s (staff walk it over). Not taken at a
+    /// courier base: the courier collects at the counter.
+    #[serde(default)]
+    pub carry_s: f64,
+    /// Its share of the orders against the other merchants' (default 1).
+    #[serde(default = "default_weight")]
+    pub weight: f64,
+    /// Times its kitchen falls behind: each `[at_s, duration_s, factor]`, an order placed in the
+    /// window taking `factor` times its drawn preparation.
+    #[serde(default)]
+    pub backlog: Vec<[f64; 3]>,
+    /// Where it is (display only).
+    #[serde(default)]
+    pub lon: Option<f64>,
+    #[serde(default)]
+    pub lat: Option<f64>,
+}
+
+fn default_weight() -> f64 {
+    1.0
+}
+
+/// Courier bases (`[couriers]` of a scenario's dispatch file; rules 33,
+/// [`fleetmesh_decide::COURIER_BASES_SINCE`]): for a base, the base whose vehicles are couriers,
+/// people driving their own cars who take what the first base's own vehicles do not.
+#[derive(Debug, Clone, Default, Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CourierBases {
+    /// For a base, its courier base.
+    pub bases: BTreeMap<String, String>,
+    /// A parcel that has waited this long at its base with no vehicle, or that came back
+    /// undelivered, goes to a courier by itself, s. None: only a person's decision or intake's
+    /// mode choice hands one over.
+    #[serde(default)]
+    pub auto_after_s: Option<f64>,
+    /// Drop points the bases' own vehicles do not serve (an address with no clear spot for a
+    /// tether): an order for one goes by courier at intake.
+    #[serde(default)]
+    pub ground_only: Vec<String>,
+}
+
+impl CourierBases {
+    /// Whether `hub` is a courier base, or a base that has one.
+    pub fn touches(&self, hub: &str) -> bool {
+        self.bases.iter().any(|(k, v)| k == hub || v == hub)
+    }
 }
 
 /// A site: bases (hubs) that work together at one place, as a Marina's drone pads and its car kerb
@@ -414,6 +480,11 @@ pub struct ParcelSpec {
     /// The scenario named its due time (`due_s`), rather than the loader's default: its job's
     /// due time is `due_s`; otherwise its class's own (`sim/prices.toml`).
     pub due_named: bool,
+    /// The merchant it was ordered from (`[[merchant]]`), when it was placed there and how long
+    /// the merchant took to prepare it, s: none for a parcel that starts at its base.
+    pub merchant: Option<String>,
+    pub placed_s: Option<f64>,
+    pub prep_s: Option<f64>,
 }
 
 /// The scenario as the bridge runs it.
@@ -440,6 +511,9 @@ pub struct Scenario {
     pub disruptions: super::disruptions::World,
     /// The sites its bases are grouped under (display only).
     pub sites: Vec<Site>,
+    /// Its merchants (`[[merchant]]`) and its courier bases (`[couriers]`; rules 33).
+    pub merchants: Vec<Merchant>,
+    pub couriers: Option<CourierBases>,
     /// Rules 26: its own draws keyed by whole words ([`hash_words`]).
     pub words: bool,
 }
@@ -544,6 +618,9 @@ impl Scenario {
                 aboard: p.aboard.clone(),
                 service: p.service.clone(),
                 due_named: p.due_s.is_some(),
+                merchant: None,
+                placed_s: None,
+                prep_s: None,
             })
             .collect();
         if let Some(g) = &d.demand {
@@ -554,6 +631,11 @@ impl Scenario {
             let mut rng = Rng(stream_seed(sc.seed, "demand", words));
             // the commitment classes' own stream: one draw a parcel, whatever it gets
             let mut crng = Rng(stream_seed(sc.seed, "commitments", words));
+            // the merchants' own stream: two draws an order (which merchant, how long it takes)
+            let mut mrng = Rng(stream_seed(sc.seed, "merchants", words));
+            if d.merchant.iter().any(|m| !(m.prep_s[0] >= 0.0 && m.prep_s[1] >= m.prep_s[0] && m.carry_s >= 0.0 && m.weight >= 0.0) || m.backlog.iter().any(|b| !(b[1] >= 0.0 && b[2] > 0.0))) {
+                return Err(format!("{dname}: [[merchant]]: prep_s is [least, most] with neither under 0, carry_s and weight 0 or more, and each backlog [at_s, duration_s, factor] with a factor over 0"));
+            }
             let rate = (g.rate_per_min * scale / 60.0).max(1e-9);
             let until = g.until_s.unwrap_or(duration_s);
             let mut t = g.from_s;
@@ -593,18 +675,48 @@ impl Scenario {
                     Some((name, c)) if priority < 3 && (c.hubs.is_empty() || c.hubs.contains(&hub)) => (Some(name.clone()), c.due_s, true),
                     _ => (g.service.clone(), due, named_due.is_some()),
                 };
+                // an order placed with a merchant is ready once prepared and carried to its base
+                // (a courier collects at the counter); its due time runs from when it was placed
+                let placed = t.round();
+                let mut ready = placed;
+                let (mut merchant, mut prep) = (None, None);
+                if !d.merchant.is_empty() {
+                    let (mu, pu) = (mrng.unit(), mrng.unit());
+                    let serving: Vec<&Merchant> = d.merchant.iter().filter(|m| m.hubs.is_empty() || m.hubs.contains(&hub)).collect();
+                    let total: f64 = serving.iter().map(|m| m.weight).sum();
+                    if total > 0.0 {
+                        let mut acc = 0.0;
+                        let m = serving
+                            .iter()
+                            .find(|m| {
+                                acc += m.weight / total;
+                                mu < acc
+                            })
+                            .or(serving.last())
+                            .expect("a merchant serves it");
+                        let factor = m.backlog.iter().filter(|b| placed >= b[0] && placed < b[0] + b[1]).map(|b| b[2]).fold(1.0, f64::max);
+                        let took = ((m.prep_s[0] + pu * (m.prep_s[1] - m.prep_s[0])) * factor).round();
+                        let at_courier = d.couriers.as_ref().is_some_and(|c| c.bases.values().any(|b| *b == hub));
+                        ready = placed + took + if at_courier { 0.0 } else { m.carry_s.round() };
+                        merchant = Some(m.id.clone());
+                        prep = Some(took);
+                    }
+                }
                 parcels.push(ParcelSpec {
                     id: format!("p-{n:04}"),
                     from: hub,
                     to: zone,
                     mass_kg: (mass * 10.0).round() / 10.0,
-                    ready_s: t.round(),
-                    due_s: t.round() + due,
+                    ready_s: ready,
+                    due_s: placed + due,
                     priority,
                     class: "normal".into(),
                     aboard: None,
                     service,
                     due_named,
+                    placed_s: merchant.is_some().then_some(placed),
+                    merchant,
+                    prep_s: prep,
                 });
             }
         }
@@ -629,6 +741,8 @@ impl Scenario {
             store,
             automation: d.automation,
             sites: d.site,
+            merchants: d.merchant,
+            couriers: d.couriers,
             disruptions,
             words,
         })
@@ -856,7 +970,9 @@ impl Prices {
         let c = self.last_mile.get(class)?;
         let km = km.map(|k| round_to(k, 3));
         let price = round_to(c.base_usd + c.per_km_usd * km.unwrap_or(0.0) + c.per_kg_usd * p.mass_kg, 2);
-        let due_s = if p.due_named { p.due_s } else { p.ready_s + c.due_s };
+        // an order placed with a merchant is ordered when it was placed, not when it is ready
+        let ordered_s = p.placed_s.unwrap_or(p.ready_s);
+        let due_s = if p.due_named { p.due_s } else { ordered_s + c.due_s };
         let mut data = json!({
             "mode": "last_mile",
             "class": class,
@@ -866,7 +982,7 @@ impl Prices {
             "mass_kg": p.mass_kg,
             "distance_km": km,
             "price_usd": price,
-            "ordered_s": p.ready_s,
+            "ordered_s": ordered_s,
             "due_s": due_s,
             "decay": c.decay,
             "late_is_harm": c.late_is_harm,
@@ -881,6 +997,9 @@ impl Prices {
                 "miss_usd": c.miss_usd,
                 "miss_after_s": c.miss_after_s,
             });
+        }
+        if let Some(m) = &p.merchant {
+            data["merchant"] = json!(m);
         }
         if km.is_none() {
             data["note"] = json!(format!("{} or {} is not a known place: priced without its distance", p.from, p.to));
@@ -1108,8 +1227,8 @@ pub(super) struct Job {
     pub(super) not_before_ms: i64,
     /// Since when automation has been waiting out this job's holds (none: not waiting), ms, and
     /// the codes it waits on.
-    waiting_since_ms: Option<i64>,
-    waiting_on: Vec<String>,
+    pub(super) waiting_since_ms: Option<i64>,
+    pub(super) waiting_on: Vec<String>,
     /// Its holds were waited out as long as automation waits: the next proposal goes as it is.
     escalated: bool,
     /// Rules 3: the route round other traffic the next deliver takes (its waypoints).
@@ -1379,6 +1498,8 @@ pub struct Runtime {
     /// Rules 28 ([`fleetmesh_decide::PARCEL_MOVES_SINCE`]): the parcels moved to another base of
     /// their site once already (never again).
     pub(super) moved_parcels: BTreeSet<String>,
+    /// The orders placed with a merchant whose placing was logged (an `order` event each).
+    order_said: BTreeSet<String>,
     /// Parcels a vehicle is bringing home for a fresh pack, its battery no longer covering their
     /// delivery with margin (bd fleetmesh-7ad): not a try; offered again once it is home.
     pub(super) energy_home: BTreeSet<String>,
@@ -1649,6 +1770,7 @@ impl Decision {
     }
 
     fn release_parcels(&self, now: Time) {
+        self.say_orders(now);
         let mut waiting: BTreeSet<String> = BTreeSet::new();
         // rules 25: an order arriving at a hub that is not taking orders now (a ground stop, the
         // weather past a hard limit, a closure over the hub or the drop zone) is declined at
@@ -1660,6 +1782,11 @@ impl Decision {
                 (rt.parcels.values().filter(|p| p.state == PState::Waiting && p.spec.ready_s <= el).map(|p| p.spec.clone()).collect(), el)
             };
             for spec in arriving {
+                // rules 33: one its base cannot take, where the base has couriers, goes by courier
+                if let Some((base, reason, words)) = self.courier_at_intake(&spec) {
+                    self.to_courier_base(&spec, &base, reason, &words, json!({ "at": "intake" }), now);
+                    continue;
+                }
                 // rules 26: one the person is deciding the hub's work for waits for that decision
                 // (rules 29: one the hub's weather keeps waits for the weather, a bounded time)
                 if self.intake_waits(&spec, el - spec.ready_s) {
@@ -1697,6 +1824,32 @@ impl Decision {
         // rules 25: a parcel ready at a hub a divert empties goes where the divert sends it
         if self.rules.at_least(fleetmesh_decide::FAULT_DECISIONS_SINCE) && !released.is_empty() {
             self.divert_arrivals(&released, now);
+        }
+    }
+
+    /// Each order placed with a merchant, logged once when it is placed (an `order` event): which
+    /// merchant, how long it takes to prepare, and when it will be ready at its base. The world's,
+    /// by value; no decision reads it.
+    fn say_orders(&self, now: Time) {
+        let (placed, names): (Vec<ParcelSpec>, BTreeMap<String, String>) = {
+            let mut guard = self.rt();
+            let el = self.elapsed(&guard, now);
+            let rt = &mut *guard;
+            let v: Vec<ParcelSpec> = rt.parcels.values().filter(|p| p.spec.placed_s.is_some_and(|t| t <= el) && !rt.order_said.contains(&p.spec.id)).map(|p| p.spec.clone()).collect();
+            rt.order_said.extend(v.iter().map(|s| s.id.clone()));
+            let names = if v.is_empty() { BTreeMap::new() } else { rt.scenario.as_ref().map(|s| s.merchants.iter().map(|m| (m.id.clone(), m.name.clone())).collect()).unwrap_or_default() };
+            (v, names)
+        };
+        for s in placed {
+            let (m, took) = (s.merchant.clone().unwrap_or_default(), s.prep_s.unwrap_or(0.0));
+            let name = names.get(&m).cloned().unwrap_or_else(|| m.clone());
+            self.log_delivery(
+                "order",
+                None,
+                Some(&s.id),
+                &format!("order {} placed with {name} for {}: about {:.0} min to prepare, ready at {} {:.0} s in", s.id, s.to, took / 60.0, s.from, s.ready_s),
+                json!({ "merchant": m, "merchant_name": name, "placed_s": s.placed_s, "prep_s": took, "ready_s": s.ready_s, "base": s.from, "to": s.to, "mass_kg": s.mass_kg, "priority": s.priority }),
+            );
         }
     }
 
@@ -2503,7 +2656,7 @@ impl Decision {
     /// A parcel for the tests, ready at `from` for `to`.
     #[cfg(test)]
     pub(super) fn test_parcel(&self, id: &str, from: &str, to: &str, mass_kg: f64, priority: u8) {
-        let spec = ParcelSpec { id: id.into(), from: from.into(), to: to.into(), mass_kg, ready_s: 0.0, due_s: 1800.0, priority, class: "normal".into(), aboard: None, service: None, due_named: true };
+        let spec = ParcelSpec { id: id.into(), from: from.into(), to: to.into(), mass_kg, ready_s: 0.0, due_s: 1800.0, priority, class: "normal".into(), aboard: None, service: None, due_named: true, merchant: None, placed_s: None, prep_s: None };
         let mut r = ParcelRec::new(spec);
         r.state = PState::Ready;
         self.rt().parcels.insert(id.into(), r);
@@ -2865,6 +3018,20 @@ impl Decision {
                         j.intent = None;
                         j.not_before_ms = now.0 + pause;
                     }
+                } else if let Some((spec, base)) = self.courier_for_given_up(&p) {
+                    // rules 33: its base has couriers: one takes the order the vehicle is given up
+                    // on (unloaded at the base, or brought back to it), and the vehicle goes home
+                    {
+                        let mut rt = self.rt();
+                        if let Some(r) = rt.parcels.get_mut(&p) {
+                            r.state = PState::Ready;
+                            r.vehicle = None;
+                        }
+                        rt.jobs.remove(uid);
+                    }
+                    let words = format!("not delivered by {uid} after {tries} tries, the last {}{}", end.ended, if end.codes.is_empty() { String::new() } else { format!(" ({})", end.codes.join(", ")) });
+                    self.to_courier_base(&spec, &base, "given_up", &words, json!({ "at": "failover", "codes": end.codes }), now);
+                    self.propose_return(uid, now, None).await;
                 } else {
                     {
                         let mut rt = self.rt();
@@ -4418,6 +4585,8 @@ impl Decision {
         if !due {
             return;
         }
+        // rules 33: what waits too long at a base with couriers, or came back, goes by courier
+        self.courier_failover(now);
         let world = self.snapshot();
         let r22 = self.rules.at_least(fleetmesh_decide::COMMITMENTS_SINCE);
         let closed = self.hubs_closed();
@@ -4613,14 +4782,16 @@ impl Decision {
             if key.is_empty() {
                 // a vehicle with room free at another base of the same site: the parcel goes there
                 let site = site_of(&p.hub);
-                let may_move = !moves_r28 || {
+                // rules 33: a base with couriers, and a courier base, hand over their own way
+                let couriers = self.rules.courier_bases() && self.rt().scenario.as_ref().and_then(|s| s.couriers.as_ref()).is_some_and(|c| c.touches(&p.hub));
+                let may_move = !couriers && (!moves_r28 || {
                     let (moved, ready_s) = {
                         let rt = self.rt();
                         (rt.moved_parcels.contains(&p.id), rt.parcels.get(&p.id).map_or(run_s, |r| r.spec.ready_s))
                     };
                     let own_carries = fleet.iter().any(|(base, plat, kind)| base.as_deref() == Some(p.hub.as_str()) && fits(plat, *kind, &p));
                     !moved && (!own_carries || run_s - ready_s >= MOVE_AFTER_S)
-                };
+                });
                 let other = if may_move {
                     site.iter()
                         .filter(|h| **h != p.hub)
@@ -7083,6 +7254,9 @@ impl Decision {
                     "class": p.spec.class,
                     "ready_s": p.spec.ready_s,
                     "due_s": p.spec.due_s,
+                    // the merchant it was ordered from, and when (none: it starts at its base)
+                    "merchant": p.spec.merchant,
+                    "placed_s": p.spec.placed_s,
                     "vehicle": p.vehicle,
                     "tries": p.tries,
                     "returns": p.returns,
@@ -7626,6 +7800,9 @@ mod prices_tests {
             aboard: None,
             service: service.map(str::to_string),
             due_named,
+            merchant: None,
+            placed_s: None,
+            prep_s: None,
         }
     }
 

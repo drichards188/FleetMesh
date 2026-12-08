@@ -259,6 +259,9 @@ async fn a_closure_is_in_the_area_set_while_it_stands_and_declines_orders_inside
         aboard: None,
         service: None,
         due_named: false,
+            merchant: None,
+            placed_s: None,
+            prep_s: None,
     };
     assert_eq!(r.d.intake_refusal(&spec).map(|(why, _)| why), Some("closure"), "the hub is inside it");
     // a closure takes an area and nothing else
@@ -325,6 +328,9 @@ async fn from_rules_29_a_closure_holds_back_a_parcel_whose_drop_point_it_holds()
             aboard: None,
             service: None,
             due_named: false,
+            merchant: None,
+            placed_s: None,
+            prep_s: None,
         };
         if version < fleetmesh_decide::CLOSURE_HOLDS_DROPS_SINCE {
             assert_eq!(state, "failed", "rules {version}: refused for the no-go, the parcel failed ({failure:?})");
@@ -401,6 +407,9 @@ async fn from_rules_29_an_order_for_a_hub_its_weather_stops_waits_for_the_weathe
             aboard: None,
             service: None,
             due_named: false,
+            merchant: None,
+            placed_s: None,
+            prep_s: None,
         };
         let stop = r.d.adopt_play(&op1(), PlayAsk { lift: Some("conditions".into()), ..ground_stop("hub-presidio") }).expect("adopted");
         let waits = version >= fleetmesh_decide::WEATHER_ORDERS_WAIT_SINCE;

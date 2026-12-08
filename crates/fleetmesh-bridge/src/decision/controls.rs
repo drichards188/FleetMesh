@@ -756,6 +756,11 @@ impl Decision {
     /// own fields): delivered after the courier's handoff and ride, logged as a `parcel` event of
     /// state `courier` with its trip (one courier trip each).
     pub(super) fn to_courier(&self, spec: &ParcelSpec, hub: &str, how: &str, extra: Value, now: Time) {
+        // rules 33: where the hub has a courier base, the courier is one of its vehicles
+        if let Some(base) = self.courier_base(hub) {
+            self.to_courier_base(spec, &base, "person", how, extra, now);
+            return;
+        }
         let from_at = self.places.hubs.get(hub).map(|h| h.at());
         let zone = self.places.drop_zones.get(&spec.to).map(|z| z.at());
         let d = match (from_at, zone) {
@@ -784,6 +789,188 @@ impl Decision {
         );
         // rules 28: one at risk is not at risk any more
         self.clear_at_risk(&spec.id, "handed to a ground courier");
+    }
+
+    /// Rules 33 ([`fleetmesh_decide::COURIER_BASES_SINCE`]): the courier base of `hub`, if the
+    /// scenario names one (`[couriers] bases`).
+    pub(super) fn courier_base(&self, hub: &str) -> Option<String> {
+        if !self.rules.courier_bases() {
+            return None;
+        }
+        self.rt().scenario.as_ref()?.couriers.as_ref()?.bases.get(hub).cloned()
+    }
+
+    /// Rules 33: a parcel of a base goes to that base's couriers (`base`): it is a parcel of the
+    /// courier base from now, offered to a courier's vehicle once one has accepted it and come to
+    /// the counter (the policy's `[couriers] pickup_s`), never moved again. Logged as a `parcel`
+    /// event of state `courier` (one courier's fee, as the timer's hand-over is) with `by`
+    /// `vehicle`, the base, why (`reason`: `person`, `address`, `payload`, `outage`, `ground_stop`,
+    /// `weather`, `returned`, `waited`, `held` or `given_up`) and the time the policy gives a courier for the trip.
+    pub(super) fn to_courier_base(&self, spec: &ParcelSpec, base: &str, reason: &str, words: &str, extra: Value, now: Time) {
+        let from = spec.from.clone();
+        let d = match (self.places.hubs.get(base).map(|h| h.at()), self.places.drop_zones.get(&spec.to).map(|z| z.at())) {
+            (Some(a), Some(b)) => haversine_m(a, b),
+            _ => 2_000.0,
+        };
+        let pickup_s = self.lock().engine.policy().couriers.clone().unwrap_or_default().pickup_s;
+        let eta_s = self.courier_s(d);
+        {
+            let mut rt = self.rt();
+            rt.moved_parcels.insert(spec.id.clone());
+            if let Some(r) = rt.parcels.get_mut(&spec.id) {
+                r.spec.from = base.to_string();
+                r.vehicle = None;
+                r.not_before_ms = now.0 + (pickup_s * 1000.0) as i64;
+            }
+        }
+        let mut data = json!({ "state": "courier", "by": "vehicle", "base": base, "from": from, "to": spec.to, "reason": reason, "why": words, "pickup_s": pickup_s.round(), "eta_s": eta_s.round(), "distance_m": d.round(), "trips": 1 });
+        if let (Some(o), Value::Object(e)) = (data.as_object_mut(), extra) {
+            o.extend(e);
+        }
+        self.log_delivery(
+            "parcel",
+            None,
+            Some(&spec.id),
+            &format!("parcel {} goes by courier from {} ({words}): a courier collects it in about {:.0} min", spec.id, self.hub_name(base), pickup_s / 60.0),
+            data,
+        );
+        self.clear_at_risk(&spec.id, "handed to a courier");
+    }
+
+    /// Rules 33: why an order arriving for `spec`'s base goes by courier instead, if the base has
+    /// couriers and cannot take it: (the courier base, the reason, in words). Its drop point is
+    /// one the scenario serves by ground only; it is over what any aircraft based there carries
+    /// with room; the base is out; or the base takes no orders (a ground stop, the weather past
+    /// a hard limit). A closure over the base or the drop point declines it as before: no
+    /// vehicle of anyone's goes there.
+    pub(super) fn courier_at_intake(&self, spec: &ParcelSpec) -> Option<(String, &'static str, String)> {
+        let base = self.courier_base(&spec.from)?;
+        let ground_only = self.rt().scenario.as_ref().and_then(|s| s.couriers.as_ref()).is_some_and(|c| c.ground_only.contains(&spec.to));
+        let hub = self.hub_name(&spec.from);
+        if ground_only {
+            return Some((base, "address", format!("{} is not served by air", spec.to)));
+        }
+        if let Some(room) = self.base_room_kg(&spec.from)
+            && spec.mass_kg > room
+        {
+            return Some((base, "payload", format!("{} kg is over the {room:.2} kg an aircraft of {hub} carries with room", spec.mass_kg)));
+        }
+        if self.hubs_closed().contains(&spec.from) {
+            return Some((base, "outage", format!("{hub} is out")));
+        }
+        match self.intake_refusal(spec) {
+            Some((why, words)) if why != "closure" => Some((base, why, words)),
+            _ => None,
+        }
+    }
+
+    /// Rules 33: the parcel `p` and its base's courier base, where the scenario hands parcels over by
+    /// itself (`[couriers] auto_after_s`) and `p` has not gone to a courier already: what takes a
+    /// delivery automation gives up on rather than the parcel failing.
+    pub(super) fn courier_for_given_up(&self, p: &str) -> Option<(ParcelSpec, String)> {
+        if !self.rules.courier_bases() {
+            return None;
+        }
+        let rt = self.rt();
+        let c = rt.scenario.as_ref()?.couriers.as_ref()?;
+        c.auto_after_s?;
+        let spec = rt.parcels.get(p)?.spec.clone();
+        let base = c.bases.get(&spec.from)?.clone();
+        (!rt.moved_parcels.contains(p)).then_some((spec, base))
+    }
+
+    /// The most a vehicle based at `hub` carries within the payload rule's hold band in still air,
+    /// kg (none: no vehicle based there has a payload limit).
+    fn base_room_kg(&self, hub: &str) -> Option<f64> {
+        let hold = self.rules.delivery_rules().payload.hold_frac;
+        let mut most: Option<f64> = None;
+        for c in self.world.vehicles() {
+            if self.home_hub(&duid(c.uid), None).as_deref() != Some(hub) {
+                continue;
+            }
+            let Some(p) = c.read(|v| v.identity.as_ref().and_then(|i| i.str("platform")).map(str::to_string)) else { continue };
+            let max = self.catalog.get(&p).and_then(|f| f.payload_kg)?;
+            most = Some(most.map_or(max * hold, |m: f64| m.max(max * hold)));
+        }
+        most
+    }
+
+    /// Rules 33: the parcels waiting at a base with couriers that go to a courier by themselves,
+    /// where the scenario says so (`[couriers] auto_after_s`): one that came back undelivered, one
+    /// whose base is out or takes no orders now, and one that has waited that long with no vehicle.
+    /// Once each.
+    pub(super) fn courier_failover(&self, now: Time) {
+        if !self.rules.courier_bases() {
+            return;
+        }
+        let (after, waiting): (f64, Vec<(ParcelSpec, u32, f64)>) = {
+            let rt = self.rt();
+            let Some(c) = rt.scenario.as_ref().and_then(|s| s.couriers.as_ref()) else { return };
+            let Some(after) = c.auto_after_s else { return };
+            let el = self.elapsed(&rt, now);
+            let waiting = rt
+                .parcels
+                .values()
+                .filter(|p| p.state == PState::Ready && p.vehicle.is_none() && c.bases.contains_key(&p.spec.from) && !rt.moved_parcels.contains(&p.spec.id))
+                .map(|p| (p.spec.clone(), p.returns, el - p.spec.ready_s))
+                .collect();
+            (after, waiting)
+        };
+        let closed = self.hubs_closed();
+        for (spec, returns, waited_s) in waiting {
+            let Some(base) = self.courier_base(&spec.from) else { continue };
+            let hub = self.hub_name(&spec.from);
+            let (reason, words) = if returns > 0 {
+                ("returned", format!("it came back to {hub} undelivered"))
+            } else if closed.contains(&spec.from) {
+                ("outage", format!("{hub} is out"))
+            } else if let Some((why, words)) = self.intake_refusal(&spec).filter(|(why, _)| *why != "closure") {
+                (why, words)
+            } else if waited_s >= after {
+                ("waited", format!("it has waited {:.0} min at {hub} with no vehicle", waited_s / 60.0))
+            } else {
+                continue;
+            };
+            self.to_courier_base(&spec, &base, reason, &words, json!({ "at": "failover", "waited_s": waited_s.round() }), now);
+        }
+        // one loaded on a vehicle that has not left: the base cannot fly it now (the weather), or
+        // automation has waited out its holds for `auto_after_s` (a drop point not clear, the
+        // gust there, the base's own sequencing): it is taken off and a courier has it
+        let held: Vec<(fleetmesh_decide::Uid, ParcelSpec, f64, Vec<String>)> = {
+            let rt = self.rt();
+            rt.jobs
+                .iter()
+                .filter(|(_, j)| j.stage == Stage::Deliver && j.intent.is_none() && !j.by_play)
+                .filter_map(|(uid, j)| {
+                    let since = j.waiting_since_ms?;
+                    let p = rt.parcels.get(j.parcel.as_ref()?)?;
+                    (p.state == PState::Loaded && p.tries == 0 && !rt.moved_parcels.contains(&p.spec.id)).then(|| (uid.clone(), p.spec.clone(), (now.0 - since) as f64 / 1000.0, j.waiting_on.clone()))
+                })
+                .collect()
+        };
+        for (uid, spec, held_s, codes) in held {
+            let Some(base) = self.courier_base(&spec.from) else { continue };
+            if self.vehicle_hub(&uid).as_deref() != Some(spec.from.as_str()) {
+                continue;
+            }
+            let hub = self.hub_name(&spec.from);
+            let (reason, words) = if let Some((why, words)) = self.intake_refusal(&spec).filter(|(why, _)| *why != "closure") {
+                (why, words)
+            } else if held_s >= after {
+                ("held", format!("{uid} has waited {:.0} min at {hub} with it aboard ({})", held_s / 60.0, codes.join(", ")))
+            } else {
+                continue;
+            };
+            {
+                let mut rt = self.rt();
+                if let Some(r) = rt.parcels.get_mut(&spec.id) {
+                    r.state = PState::Ready;
+                    r.vehicle = None;
+                }
+                rt.jobs.remove(&uid);
+            }
+            self.to_courier_base(&spec, &base, reason, &words, json!({ "at": "failover", "unloaded_from": uid, "held_s": held_s.round(), "codes": codes }), now);
+        }
     }
 
     /// Parcels waiting at a hub a divert empties (one a recall brought back, one whose try ended
@@ -1111,7 +1298,14 @@ impl Decision {
                             did: format!(
                                 "departures from {name} stop on their own and new orders there {}; {out} drone(s) on deliveries from it are still out in it; {waiting} parcel(s) wait there, {urgent} with a commitment",
                                 // rules 29: they wait for the weather before intake declines them
-                                if self.rules.weather_orders_wait() { format!("wait up to {:.0} min for it, then are declined", INTAKE_WEATHER_WAIT_S / 60.0) } else { "are declined".to_string() }
+                                if let Some(base) = self.courier_base(&hub) {
+                                    // rules 33: its couriers take them
+                                    format!("go by courier from {}", self.hub_name(&base))
+                                } else if self.rules.weather_orders_wait() {
+                                    format!("wait up to {:.0} min for it, then are declined", INTAKE_WEATHER_WAIT_S / 60.0)
+                                } else {
+                                    "are declined".to_string()
+                                }
                             ),
                             recommend: "bring the drones in the air home (a ground stop that lifts itself when it clears), and hand the parcels that cannot wait to ground couriers".into(),
                             at_wall_s: crate::clock::wall(),

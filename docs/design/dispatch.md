@@ -378,6 +378,39 @@ real site's busiest, so that they are a few parcels an hour, not the largest lin
 under a ground stop, the weather past a hard limit or a closure is declined at intake (incidents.md
 section 7): a lost sale with its reason, no job and no commitment; one a divert covers is taken.
 
+### Merchants and a base's couriers (rules 33)
+
+A scenario may say who makes the orders and who else can carry them (the first is
+sim/scenarios/wing-doordash).
+
+- `[[merchant]]` (id, name, `prep_s = [low, high]`, `carry_s`, `weight`, optional `hubs` and
+  `backlog = [[at_s, duration_s, factor]]`): each generated order is placed with one of the
+  merchants serving its base, drawn by weight from a stream of its own (so a scenario without
+  merchants draws the same orders as before). The order is placed when the generator says, is
+  prepared for a time drawn between the two (times a backlog's factor while one stands) and is
+  walked to the base in `carry_s`; `ready_s` is the sum, and the due time runs from the placing, so
+  a slow kitchen eats the promise. An `order` event says so when it is placed. A courier collects
+  at the counter: `carry_s` is not added for a base that is a courier base.
+- `[couriers] bases = { "<base>" = "<courier base>" }` names the base whose vehicles (cars with a
+  driver, the `dasher` platform) take what the first cannot. `ground_only = [zones]` lists drop
+  points with no spot an aircraft may use; `auto_after_s` lets automation hand over by itself.
+- At intake the order goes to the couriers, with the reason, when its drop point is ground-only
+  (`address`), it is heavier than the base's vehicles carry with room (`payload`), or the base is
+  out, under a ground stop or past a hard weather limit (`outage`, `ground_stop`, `weather`). A
+  closure by a person still declines.
+- After intake, with `auto_after_s`: an order with no vehicle after that long (`waited`), one
+  aboard a vehicle that has waited that long without leaving, or at once if the base cannot fly
+  (`held`, or the refusal's reason), one that came back (`returned`) and one whose vehicle's tries
+  were given up on (`given_up`).
+- A person's hand-over (a `parcel_at_risk` card's courier, a divert to couriers) goes the same way.
+
+The hand-over moves the parcel to the courier base, ready after the policy's `[couriers]
+pickup_s`; from there it is an ordinary parcel that base's vehicles are assigned, checked and sent
+with like any other, and it is charged the courier's fee (sim/costs.toml `[courier]`). What this
+does not model: the marketplace's own choice of mode before the order reaches the site (price,
+the customer's choice of "drone" at checkout), an order split over two aircraft, a courier
+declining an offer, and couriers arriving and leaving through the hour.
+
 What it does not do: it does not decline or defer a parcel because its commitment is already lost,
 it does not move a vehicle from one hub to another for a cut-off, and it does not weigh a stake
 against a risk; a person or the officer weighs that on the card.
