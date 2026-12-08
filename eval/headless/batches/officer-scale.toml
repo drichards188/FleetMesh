@@ -1,0 +1,60 @@
+# Does the watch officer's help hold as the fleet grows? Generated days (harbour-city-drawn: each
+# seed draws its gust, fog, faulty carrier, notices, outages and stakes), the drone hubs copied 1,
+# 2, 4 and 8 times, the careful script person alone and with the scripted watch officer, and with
+# the officers as a hierarchy (one per site under an area officer, rules 37).
+#   .venv/bin/python -m eval.headless.batch --config eval/headless/batches/officer-scale.toml
+#   .venv/bin/python -m eval.measure compare logs/headless/batches/officer-scale --html out.html
+# What to read (eval/measure/METRICS.md): the bottom line an order hour with the models' spend in
+# it, the people needed to meet the oversight marks (`staffing`) and the bottom line at that
+# staffing, and expected deaths per million flight hours beside the target, each against vehicles.
+# The person's speed is the largest thing borrowed from the literature, so two variants rerun one
+# seed with a fast and a slow reader (eval/headless/person.toml's low and high).
+# Limits, said wherever a number from this is quoted: the person is a script fitted to published
+# figures and the officer here a rule table, so this is evidence about the arrangement, not about
+# people or a model; with more sites the day's set pieces happen at the first site only
+# (run.json `sites_not_copied`). The model officer costs the maintainer's own login:
+#   ... --arms careful+officer --only-variants base,watches --sites 1,4 --seeds 101
+# An 8-site hour runs about half an hour and leaves about 0.45 GB: `--sites 8 --parallel 2`.
+out = "logs/headless/batches/officer-scale"
+scenarios = ["harbour-city-drawn"]
+seeds = [101, 102, 103]
+scales = [1.0]
+sites = [1, 2, 4, 8]
+arms = ["careful", "careful+fake-officer"]
+parallel = 4
+parallel_sites = 12
+baseline = "base/careful"
+
+[[variant]]
+name = "base"
+
+# one officer per site under an area officer
+[[variant]]
+name = "watches"
+arms = ["careful+fake-officer"]
+sites = [2, 4, 8]
+run = { officer_watches = "site" }
+
+[[variant]]
+name = "person-fast"
+seeds = [101]
+run = { person_set = { "archetype.careful.time" = "low", "archetype.careful.switch" = "low", "archetype.careful.regain" = "low" } }
+
+[[variant]]
+name = "person-slow"
+seeds = [101]
+run = { person_set = { "archetype.careful.time" = "high", "archetype.careful.switch" = "high", "archetype.careful.regain" = "high" } }
+
+[[variant]]
+name = "person-fast-watches"
+seeds = [101]
+arms = ["careful+fake-officer"]
+sites = [2, 4, 8]
+run = { officer_watches = "site", person_set = { "archetype.careful.time" = "low", "archetype.careful.switch" = "low", "archetype.careful.regain" = "low" } }
+
+[[variant]]
+name = "person-slow-watches"
+seeds = [101]
+arms = ["careful+fake-officer"]
+sites = [2, 4, 8]
+run = { officer_watches = "site", person_set = { "archetype.careful.time" = "high", "archetype.careful.switch" = "high", "archetype.careful.regain" = "high" } }

@@ -129,6 +129,8 @@ class Variant:
     # cells, or tries a setting at one size
     seeds: list[int] | None = None
     sites: list[int] | None = None
+    # only these arms, each named as it is filed (`careful+fake-officer`; default: the batch's)
+    arms: list[str] | None = None
 
 
 @dataclass
@@ -203,7 +205,7 @@ def _list(v: Any, cast=str) -> list:
 def variants_of(raw: list[dict]) -> list[Variant]:
     out = []
     for v in raw:
-        unknown = set(v) - {"name", "policy", "set", "set_new", "env", "run", "seeds", "sites"}
+        unknown = set(v) - {"name", "policy", "set", "set_new", "env", "run", "seeds", "sites", "arms"}
         if unknown:
             raise ValueError(f"variant {v.get('name')!r}: unknown key(s) {sorted(unknown)}")
         if not v.get("name"):
@@ -220,7 +222,8 @@ def variants_of(raw: list[dict]) -> list[Variant]:
         out.append(Variant(name=str(v["name"]), policy=v.get("policy"), sets=dict(sets),
                            set_new=bool(v.get("set_new", False)),
                            env={str(k): str(x) for k, x in (v.get("env") or {}).items()},
-                           run=dict(run), seeds=v.get("seeds"), sites=v.get("sites")))
+                           run=dict(run), seeds=v.get("seeds"), sites=v.get("sites"),
+                           arms=None if v.get("arms") is None else [str(a) for a in v["arms"]]))
     names = [v.name for v in out]
     if len(set(names)) != len(names):
         raise ValueError(f"variant names repeat: {names}")
@@ -246,6 +249,8 @@ def plan(cfg: dict) -> list[Job]:
                             continue
                         for arm, officer in arm_officers(cfg):
                             if not model_officer_here(cfg, officer, int(seed), int(sites)):
+                                continue
+                            if variant.arms is not None and label(arm, officer) not in variant.arms:
                                 continue
                             job_out = (out / variant.name / label(arm, officer)
                                        / f"{scenario}-s{seed}-{size_tag(float(scale), int(sites))}")

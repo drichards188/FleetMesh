@@ -64,6 +64,9 @@ has no transport meaning as scheduled for removal, not as design to extend.
   runs it as a hook that holds back builds, test suites, headless runs and new agents when room
   or memory is short. `python eval/headless/diskguard.py` prints the state. Delete run sets a
   newer one supersedes, and remove a worktree (with its `target/`) once its branch is merged.
+- Build the release binaries together (`make build`, or one `cargo build --release` naming
+  `-p fleetmesh-headless -p fleetmesh-decide -p fleetmesh-bridge --bins`): a `fleetmesh-replay`
+  built alone gets other library features and reports every line of a good log as not canonical.
 - Never `pkill -f <pattern>` that appears in your own command line (kills your shell). Use
   `make down`.
 - Background tasks here stop after 2 hours: start long runs detached

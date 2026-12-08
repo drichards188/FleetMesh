@@ -1899,5 +1899,15 @@ officer alone and as five (area and four sites), both replayed exactly. Alone: 2
 three hubs. The hour is scripted, so its dollars are not a score; the sweep on generated days
 (`batches/officer-scale.toml`) is.
 
+First pass of that sweep (one generated day, seed 101, measure-18): at one site the careful
+person alone ended at -63 USD and with the scripted officer at 107; at four sites (180 vehicles)
+519 alone, 626 with one officer and 625 with five. One person was enough in all five runs, and
+one officer kept up at four sites, because a generated day's set pieces happen at the first site
+only: the copies are quiet. On the wind-event hour above, where the wind is over every site,
+the same measure asks for 14 people with one officer and 5 with the hierarchy. So the hierarchy
+pays when a disturbance is shared across sites, and the sweep cannot show where one officer
+stops keeping up until every copy draws its own day (bd fleetmesh: "Draw a day at every copied
+site").
+
 Left: the model officer has not run in a hierarchy (it costs the maintainer's own login: asked
 first); the console does not show which officer holds an item.
