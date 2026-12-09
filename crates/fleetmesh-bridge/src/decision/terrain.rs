@@ -123,6 +123,9 @@ pub struct Terrain {
     client: Option<Tidewater>,
     /// The baked land/water grid, read only without tidewater (module doc).
     grid: Option<Arc<Grid>>,
+    /// The place's streets, when the run has a road file (`FLEETMESH_ROADS`): what a ground
+    /// vehicle's delivery is routed along (bd fleetmesh-6y9).
+    roads: Option<Arc<fleetmesh_decide::roads::Roads>>,
     cache: Mutex<Cache>,
     last_error: Mutex<Option<String>>,
     /// When tidewater last failed (wall s).
@@ -138,6 +141,7 @@ impl Terrain {
         Terrain {
             client: None,
             grid: None,
+            roads: None,
             cache: Mutex::default(),
             last_error: Mutex::new(None),
             failed_at: Mutex::new(None),
@@ -176,12 +180,37 @@ impl Terrain {
         Terrain {
             client,
             grid,
+            roads: None,
             cache: Mutex::default(),
             last_error: Mutex::new(err),
             failed_at: Mutex::new(None),
             #[cfg(test)]
             fixed: None,
         }
+    }
+
+    /// With the road file at `path` (gzipped JSON, eval/headless/bake_roads.py). One that does
+    /// not load is said and left out: cars drive the straight line, as without one.
+    pub fn with_roads(mut self, path: Option<&Path>) -> Terrain {
+        let Some(path) = path else { return self };
+        let read = || -> Result<fleetmesh_decide::roads::Roads, String> {
+            let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+            let mut text = String::new();
+            flate2::read::GzDecoder::new(file).read_to_string(&mut text).map_err(|e| e.to_string())?;
+            fleetmesh_decide::roads::Roads::from_json(&text)
+        };
+        match read() {
+            Ok(r) => {
+                eprintln!("roads: {} ({} segments, sha256 {})", path.display(), r.segments(), &r.sha256[..12]);
+                self.roads = Some(Arc::new(r));
+            }
+            Err(e) => eprintln!("roads: {}: {e}; ground vehicles drive the straight line", path.display()),
+        }
+        self
+    }
+
+    pub fn roads(&self) -> Option<&Arc<fleetmesh_decide::roads::Roads>> {
+        self.roads.as_ref()
     }
 
     pub fn configured(&self) -> bool {
@@ -390,6 +419,51 @@ impl super::Decision {
     /// zone, or within that of it) is dropped with every one before it. A boat held for other
     /// traffic after its detour was sent back to the detour's waypoint behind it, and that leg was
     /// refused (bd fleetmesh-3mq).
+    /// bd fleetmesh-6y9: the way along the streets for ground vehicle `b` from where it is to
+    /// `to` (a drop zone, its base), as route points: from the street nearest it to the street
+    /// nearest `to`, by [`fleetmesh_decide::roads::Roads::route`]. A street within
+    /// [`STREET_CLEAR_M`] of a no-go area in force is not driven, nor one that leaves the approved
+    /// areas (the geofence would hold the order for either). None: not a ground vehicle, no road
+    /// file in this run, or no way (the order then goes as before, on the straight line, and the
+    /// rules judge that).
+    pub(super) fn street_way(&self, b: crate::vehicle::Uid, to: LonLat) -> Option<Vec<LonLat>> {
+        let roads = self.terrain.roads()?;
+        let (kind, pos) = self.world.vehicles().into_iter().find(|c| c.uid == b).map(|c| c.read(|v| (v.kind, v.pos)))?;
+        if kind != Some(crate::mav::Kind::Ugv) {
+            return None;
+        }
+        let (lat, lon) = pos?;
+        let areas = self.areas();
+        let now = self.clock.now();
+        let closed: Vec<&fleetmesh_decide::areas::Area> = areas.no_go().filter(|a| a.active_at(now)).collect();
+        let approved: Vec<&fleetmesh_decide::areas::Area> = areas.approved().collect();
+        let memo = std::cell::RefCell::new(std::collections::BTreeMap::<u32, bool>::new());
+        let open = |i: u32| -> bool {
+            if let Some(o) = memo.borrow().get(&i) {
+                return *o;
+            }
+            let pts = roads.points(i);
+            // its points and points between them, no more than STREET_STEP_M apart
+            let mut sampled = Vec::new();
+            for w in pts.windows(2) {
+                let n = (fleetmesh_decide::geo::haversine_m(w[0], w[1]) / STREET_STEP_M).ceil().max(1.0) as usize;
+                sampled.extend((0..n).map(|k| {
+                    let t = k as f64 / n as f64;
+                    LonLat::new(w[0].lon + t * (w[1].lon - w[0].lon), w[0].lat + t * (w[1].lat - w[0].lat))
+                }));
+            }
+            sampled.extend(pts.last().copied());
+            let o = sampled.iter().all(|p| {
+                (approved.is_empty() || approved.iter().any(|a| a.contains(*p)))
+                    && !closed.iter().any(|a| a.contains(*p) || fleetmesh_decide::geo::boundary_distance(*p, a) <= STREET_CLEAR_M)
+            });
+            memo.borrow_mut().insert(i, o);
+            o
+        };
+        let way = roads.route(LonLat::new(lon, lat), to, &fleetmesh_decide::roads::RoadSpeeds::default(), &open, STREET_MAX_POINTS)?;
+        Some(way.pts)
+    }
+
     pub(super) fn via_ahead(&self, b: crate::vehicle::Uid, zone: &str, via: Vec<LonLat>) -> Vec<LonLat> {
         let pos = self.world.vehicles().into_iter().find(|c| c.uid == b).and_then(|c| c.read(|v| v.pos));
         let (Some((lat, lon)), Some(dest)) = (pos, self.places.drop_zones.get(zone).map(|z| z.at())) else {
@@ -412,6 +486,19 @@ impl super::Decision {
 /// How far past a detour's waypoint toward its zone a vehicle counts as past it, and how near it
 /// counts as at it, m (a boat's waypoint radius, sim/params/boat.parm `WP_RADIUS`, with room).
 const VIA_PASSED_M: f64 = 30.0;
+
+/// bd fleetmesh-6y9: how far a street a car is routed along keeps from a no-go area in force, m:
+/// past the geofence's buffer for a ground vehicle and the margin within which the planner would
+/// route the leg again by its grid (`plan::NEAR_MARGIN_M`), so a street way is never replanned
+/// off the street.
+const STREET_CLEAR_M: f64 = 30.0;
+
+/// How far apart a street's points are judged against the areas, m.
+const STREET_STEP_M: f64 = 15.0;
+
+/// The most route points a street way carries: a delivery order names at most 49 before its drop
+/// zone (`intent::MAX_TRANSIT_POINTS`).
+const STREET_MAX_POINTS: usize = 48;
 
 /// The nearest cached sample within `within_m` of `p` (ties: the smaller key).
 fn nearest_cached(cache: &Cache, p: LonLat, within_m: f64) -> Option<NearSample> {

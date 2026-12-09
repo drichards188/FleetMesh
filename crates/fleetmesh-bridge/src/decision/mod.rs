@@ -335,6 +335,9 @@ pub struct Settings {
     /// (`FLEETMESH_LAND_WATER_GRID`; world v3's H1, the headless simulator's worlds): see
     /// [`terrain`]. Not read with a tidewater URL.
     pub land_water: Option<PathBuf>,
+    /// The place's road file (`FLEETMESH_ROADS`, bd fleetmesh-6y9): none, and ground vehicles
+    /// drive the straight line.
+    pub roads: Option<PathBuf>,
     /// Run-time anchors of the audit log (`logs/anchors/<run-id>.anchors`, or
     /// `FLEETMESH_ANCHOR_DIR`; every `FLEETMESH_ANCHOR_EVERY` events, 100, and one for the decisions
     /// of each tick's batch, at its end: [`Decision::tick`]; `FLEETMESH_ANCHOR_CMD` gets each
@@ -390,6 +393,7 @@ impl Settings {
             auth: AuthMode::Dev,
             tidewater: var("FLEETMESH_TIDEWATER_URL"),
             land_water: var("FLEETMESH_LAND_WATER_GRID").map(PathBuf::from),
+            roads: var("FLEETMESH_ROADS").map(PathBuf::from),
             last_run: Some(root.join("logs/audit").join(format!(
                 ".last-run-{}",
                 var("FLEETMESH_HTTP_PORT").and_then(|p| p.parse::<u16>().ok()).unwrap_or(8765)
@@ -669,7 +673,7 @@ impl Decision {
                 sink,
                 audit_path: s.audit.clone(),
                 clock,
-                terrain: Terrain::with_grid(s.tidewater.as_deref(), s.land_water.as_deref()),
+                terrain: Terrain::with_grid(s.tidewater.as_deref(), s.land_water.as_deref()).with_roads(s.roads.as_deref()),
                 operators: s.operators.clone(),
                 consequential_operators: s.consequential_operators.clone(),
                 scripted: s.scripted.clone(),

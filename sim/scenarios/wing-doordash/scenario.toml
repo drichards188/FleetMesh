@@ -43,3 +43,5 @@ bullets = [
 [terrain]
 land_water = "sim/terrain/golden-gate.water.grid.gz"
 surface = "sim/terrain/golden-gate.grid.gz"
+# the streets its couriers drive (eval/headless/bake_roads.py; OpenStreetMap, sim/roads/richmond.provenance.json)
+roads = "sim/roads/richmond.roads.json.gz"

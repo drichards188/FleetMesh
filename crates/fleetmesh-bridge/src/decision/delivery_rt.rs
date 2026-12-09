@@ -5458,8 +5458,13 @@ impl Decision {
             let p = rt.parcels.get(parcel)?;
             (p.spec.to.clone(), self.t0_ms(&rt) + (p.spec.due_s * 1000.0) as i64)
         };
+        // bd fleetmesh-6y9: a ground vehicle goes by the streets, from where it is now
+        let street = self.places.drop_zones.get(&zone).and_then(|z| self.street_way(b, z.at()));
         // a route point the vehicle has already passed is not flown again (bd fleetmesh-3mq)
-        let via = self.via_ahead(b, &zone, via.to_vec());
+        let via = match &street {
+            Some(way) => way.clone(),
+            None => self.via_ahead(b, &zone, via.to_vec()),
+        };
         let release = self
             .world
             .vehicles()
@@ -5485,7 +5490,9 @@ impl Decision {
             uids: vec![b],
             params,
             constraints: Default::default(),
-            rationale: Some(if via.is_empty() {
+            rationale: Some(if street.is_some() {
+                format!("dispatcher: {parcel} is aboard {uid}: take it to {zone} by the streets")
+            } else if via.is_empty() {
                 format!("dispatcher: {parcel} is aboard {uid}: take it to {zone}")
             } else {
                 format!("dispatcher: {parcel} is aboard {uid}: take it to {zone} by a route round other traffic")

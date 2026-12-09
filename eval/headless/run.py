@@ -489,6 +489,7 @@ def scenario_info(name: str) -> dict:
     lw = (sc.get("terrain") or {}).get("land_water")
     return {"name": name, "dir": d, "title": sc.get("title"), "brief": sc.get("brief"),
             "land_water": REPO / lw if lw else LAND_WATER_GRID,
+            "roads": (sc.get("terrain") or {}).get("roads"),
             "seed": int(sc.get("seed", 1)), "duration_s": float(sc.get("duration_s", 3600)),
             "areas": sc.get("areas", "areas"), "policy": sc.get("policy", "sim/policy.toml"),
             "epoch": at.timestamp(), "at": sc["at"]}
@@ -1527,6 +1528,7 @@ def run_episode(cfg: RunConfig) -> dict:
                                 else f"sim/scenarios/{cfg.scenario}/{sc['areas']}"),
             "FLEETMESH_WEATHER_ARCHIVE": "on",
             "FLEETMESH_LAND_WATER_GRID": str(land_water),
+            **({"FLEETMESH_ROADS": str(REPO / sc["roads"])} if sc.get("roads") else {}),
             "FLEETMESH_ANCHORS": "0",
             "FLEETMESH_RESUME": "0",
             "FLEETMESH_RUN_ID": run_id,
