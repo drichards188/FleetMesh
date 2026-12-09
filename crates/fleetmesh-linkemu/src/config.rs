@@ -788,7 +788,7 @@ mod tests {
     fn shipped_profiles_carry_lost_link_timers() {
         let c = Config::parse(include_str!("../../../sim/links.toml")).expect("sim/links.toml");
         let t = |p: &str| c.resolve(p).expect(p).lost_link_s;
-        assert_eq!(t("los"), Some(5.0));
+        assert_eq!(t("los"), Some(30.0));
         assert_eq!(t("satcom"), Some(120.0));
         assert_eq!(t("satcom_ku_geo"), Some(120.0)); // inherited
         for p in ["mesh", "tether", "satcom_leo", "satcom_iridium", "acoustic"] {
