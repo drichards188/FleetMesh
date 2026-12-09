@@ -907,6 +907,7 @@ export default function App({ onMenu }: { onMenu?: () => void }) {
           <MapView
             taskings={taskings}
             vehicles={mapVehicles}
+            fleet={allVehicles}
             selected={selected}
             draft={draft}
             focus={focus}

@@ -40,6 +40,9 @@ export interface Draft {
 
 interface Props {
   vehicles: Vehicle[]
+  /** the whole fleet, those parked in a base's marker too: what the first view frames (a fleet all
+   *  parked at its bases draws no vehicle of its own, and the view must still open on it) */
+  fleet?: Vehicle[]
   /** what each of ours' exception slot under its symbol is made from (vehicleException.ts):
  *  rules 30's standing (a stale one's badge says SILENT, PRESUMED LOST or LOST; before rules 30
    *  the link's LOST, as always) */
@@ -237,7 +240,7 @@ function surfacePoint(m: maplibregl.Map, e: maplibregl.MapMouseEvent): LngLat {
   return water ? [water.lng, water.lat] : [ground.lng, ground.lat]
 }
 
-export function MapView({ vehicles, exceptions, taskings, selected, draft, focus, follow = null, onFollowing, preview = empty, fit, onToggle, onDeselect, onMapClick, onView, layers, clusters = null, coverage = null, weather = null, linkRoute = null, labels = undefined, tooltip: tooltipProp, onHover: onHoverProp, pick = null }: Props) {
+export function MapView({ vehicles, fleet = vehicles, exceptions, taskings, selected, draft, focus, follow = null, onFollowing, preview = empty, fit, onToggle, onDeselect, onMapClick, onView, layers, clusters = null, coverage = null, weather = null, linkRoute = null, labels = undefined, tooltip: tooltipProp, onHover: onHoverProp, pick = null }: Props) {
   // the top view (pitch 0, looking straight down) and the pitch to tilt back to from it
   const [top, setTop] = useState(false)
   const tiltBack = useRef(INITIAL_PITCH)
@@ -1100,7 +1103,7 @@ export function MapView({ vehicles, exceptions, taskings, selected, draft, focus
       if (a.length > 200) a.splice(0, a.length - 200)
     }
 
-    const pts = vehicles.flatMap((v) => (v.position ? [v.position] : []))
+    const pts = fleet.flatMap((v) => (v.position ? [v.position] : []))
     if (pts.length && !lostRef.current) {
       const c: LngLat = [pts.reduce((a, p) => a + p[0], 0) / pts.length, pts.reduce((a, p) => a + p[1], 0) / pts.length]
       if (!fitAt.current || distanceM(fitAt.current, c) > 50_000) {
