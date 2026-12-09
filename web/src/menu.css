@@ -108,8 +108,17 @@ html:has(.mm), html:has(.mm) body { overflow: hidden; }
 
 /* the list */
 .mm-h { margin: 18px 0 8px; display: flex; align-items: baseline; gap: 8px; font: 600 11px var(--mono); letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted); }
-.mm-h:first-child { margin-top: 0; }
+.mm-group:first-child .mm-h { margin-top: 0; }
 .mm-h span { color: var(--text); letter-spacing: 0.02em; }
+/* a group's label opens and closes it */
+.mm-h-btn { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; margin: -4px -6px; padding: 4px 6px; background: none; border: 0; border-radius: 2px; font: inherit; letter-spacing: inherit; text-transform: inherit; color: inherit; text-align: left; transition: color 0.15s; }
+.mm-h-btn:hover { color: var(--text); }
+.mm .mm-h-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.mm-chev { flex: none; align-self: center; width: 0; height: 0; border-style: solid; border-width: 4px 0 4px 6px; border-color: transparent transparent transparent currentColor; transition: transform 0.18s var(--mm-ease); }
+.mm-h-btn[aria-expanded='true'] .mm-chev { transform: rotate(90deg); }
+.mm-h-note { margin-left: auto; display: inline-flex; align-items: center; gap: 7px; font-style: normal; font-size: 10px; letter-spacing: 0.14em; color: var(--muted); }
+.mm-h-note.now { color: var(--accent); }
+.mm-list.touched .mm-card { animation-duration: 0.3s; animation-delay: calc(min(var(--i), 10) * 25ms); }
 .mm-cards { display: flex; flex-direction: column; gap: 6px; }
 .mm-card {
   position: relative; width: 100%; display: flex; align-items: center; gap: 14px; padding: 10px 14px; text-align: left;

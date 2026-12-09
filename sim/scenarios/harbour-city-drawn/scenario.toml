@@ -1,5 +1,6 @@
 name = "harbour-city-drawn"
 title = "Harbour city: a drawn day"
+group = "Harbour city"
 tidewater = "golden-gate-weather"
 # harbour-city's morning; the seed draws the gust and the fog over it (draw.toml)
 at = "2026-06-15T15:00:00Z"

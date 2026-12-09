@@ -1,5 +1,6 @@
 name = "wing-doordash"
 title = "Drone nest and couriers: a marketplace's lunch hour"
+group = "Demo"
 tidewater = "golden-gate-weather"
 # 12:00 on Monday 15 June 2026 (Pacific): a lunch hour. The archive (HRRR, Open-Meteo) has 12 km
 # visibility and gusts of about 6 m/s at the grid point the nest reads; the gust front of the hour

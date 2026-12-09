@@ -1,5 +1,6 @@
 name = "harbour-city"
 title = "Harbour city: a normal hour"
+group = "Harbour city"
 tidewater = "golden-gate-weather"
 # 08:00 on Monday 15 June 2026 (Pacific): an ordinary morning. Over the order hour and the drain that
 # follows (to 18:00 UTC) the archive (HRRR, Open-Meteo) has 12 km visibility or more at every grid

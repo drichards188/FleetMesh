@@ -1,5 +1,6 @@
 name = "coastal-boat"
 title = "Coastal boat leg"
+group = "Wind and water"
 tidewater = "golden-gate-weather"
 # 05:00 local, before the day's ferries and most pleasure craft: the Gate ebbs (1.3 m/s at
 # 12:00Z, slack about 15:00Z), so the outbound leg meets the ebb and any return slack then flood

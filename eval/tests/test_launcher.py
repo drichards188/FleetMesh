@@ -6,7 +6,7 @@ import pytest
 
 from eval import launcher as L
 
-NAMES = ["harbour-city", "wind-event", "coastal-boat", "harbour-city-day", "harbour-city-marine-layer", "wind-event-stakes",
+NAMES = ["harbour-city", "wind-event", "coastal-boat", "harbour-city-day", "harbour-city-marine-layer", "wind-event-stakes", "wing-doordash",
          "fault-link-loss", "fault-gnss-degraded", "fault-gnss-spoof", "fault-motor-loss", "fault-common-mode",
          "fault-battery-gap", "fault-failed-delivery", "fault-hub-outage", "fault-obstacle", "fault-restriction",
          "fault-fog", "fault-tower-outage", "harbour-city-drawn"]
@@ -27,6 +27,8 @@ def test_the_menu_lists_the_delivery_scenarios_in_their_order(entries):
     for e in entries:
         assert e["runnable"] and e["title"] and e["brief"] and e["summary"]["bullets"]
         assert e["cli"] == f"make start SCENARIO={e['id']}"
+    # each is filed under its scenario.toml's group; the menu shows the groups in this order
+    assert list(dict.fromkeys(e["group"] for e in entries)) == ["Harbour city", "Wind and water", "Demo", "Faults"]
 
 
 def test_each_scenario_offers_its_sizes_rates_and_procedures(entries):
@@ -35,7 +37,12 @@ def test_each_scenario_offers_its_sizes_rates_and_procedures(entries):
         sizes = [k["vehicles"] for k in e["scales"]]
         assert sizes[0] == e["vehicles"] and sizes == sorted(sizes, reverse=True) and sizes[-1] >= 1
         assert e["rate"] in e["rates"]
-        assert e["policy"] == "standard" and set(e["policies"]) == {"standard", "strict"}
+        if e["id"] == "wing-doordash":
+            # its own policy file: no other on offer, and a start leaves POLICY to the scenario
+            assert (e["policy"], e["policies"]) == ("own", ["own"])
+            assert "POLICY" not in L.launch_env({}, 5173, L.validate_start({"scenario": e["id"]}, entries), e)
+        else:
+            assert e["policy"] == "standard" and set(e["policies"]) == {"standard", "strict"}
 
 
 def test_the_open_world_comes_last_when_it_runs_here():

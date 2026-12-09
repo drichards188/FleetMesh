@@ -1,5 +1,6 @@
 name = "harbour-city-day"
 title = "Harbour city: an hour of drawn trouble"
+group = "Harbour city"
 tidewater = "golden-gate-weather"
 # harbour-city's clear morning (from 2026-12-06): the trouble is what the seed draws, not the weather
 at = "2026-06-15T15:00:00Z"

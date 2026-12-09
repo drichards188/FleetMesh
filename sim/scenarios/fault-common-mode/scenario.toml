@@ -1,5 +1,6 @@
 name = "fault-common-mode"
 title = "Fault: one cause, two aircraft down"
+group = "Faults"
 tidewater = "golden-gate-weather"
 at = "2026-06-14T17:00:00Z"
 rate = 1

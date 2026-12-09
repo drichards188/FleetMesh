@@ -6,16 +6,18 @@ import { FleetBackdrop, FleetLegend } from './FleetBackdrop'
 import './menu.css'
 
 /** The main menu (`make start`): the delivery scenarios first (the first is the default), then the
- *  open world when it runs here, each with what it has; a scenario's options (its fleet at a
+ *  open world when it runs here, each with what it has, filed under its group's label, which opens
+ *  and closes (the chosen scenario's group starts open; the choice is kept in this browser); a scenario's options (its fleet at a
  *  fraction of its size, its clock, its drop-zone procedure) with its own defaults chosen; the
  *  launch's progress, and the scenario running with Return and End. Over the console, which stays
  *  live behind it while a scenario runs. Behind the menu, a harbour city in cross-section with the
  *  fleet's vehicles going about their deliveries and the links they use, named in the top rail
  *  (FleetBackdrop): decoration, never a run's vehicles. */
 
-const POLICY_LABEL: Record<PolicyId, string> = { standard: 'Standing approvals', strict: 'Strict' }
+const POLICY_LABEL: Record<PolicyId, string> = { standard: 'Standing approvals', strict: 'Strict', own: 'Its own procedure' }
 const POLICY_NOTE: Record<PolicyId, string> = {
   standard: 'Approved delivery points stand: routine deliveries need no person (sim/policy.toml).',
+  own: "The scenario's own policy file (its scenario.toml names it).",
   strict: 'The comparison procedure: a person confirms each drop zone, valid for an hour, before deliveries go there (sim/policy-strict.toml).',
 }
 const AI_LABEL: Record<AiMode, string> = { none: 'None', claude: 'Claude', codex: 'Codex' }
@@ -23,6 +25,16 @@ const AI_NOTE: Record<AiMode, string> = {
   none: 'No AI on watch: every held order and alert comes straight to you.',
   claude: 'The AI watch officer on your own Claude Code login triages every held order and alert first: it settles what the policy lets it, and passes the rest to you with its recommendation. You see what it handled in the Officer log. FleetMesh never sees your credentials.',
   codex: 'The AI watch officer on your own Codex CLI login triages every held order and alert first: it settles what the policy lets it, and passes the rest to you with its recommendation. You see what it handled in the Officer log. FleetMesh never sees your credentials.',
+}
+const GROUPS_KEY = 'fleetmesh.menu.groups'
+/** The groups left open in this browser, or null when none was ever chosen. */
+const storedGroups = (): string[] | null => {
+  try {
+    const v: unknown = JSON.parse(localStorage.getItem(GROUPS_KEY) ?? 'null')
+    return Array.isArray(v) ? v.filter((g): g is string => typeof g === 'string') : null
+  } catch {
+    return null
+  }
 }
 const SCALE_LABEL: Record<string, string> = { '1': 'Full', '0.5': 'Half', '0.25': 'Quarter' }
 const scaleLabel = (k: number) => SCALE_LABEL[String(k)] ?? `${k}x`
@@ -124,13 +136,27 @@ export function Menu({ state, received, lost, onUpdate, onReturn }: MenuProps) {
   const cur = state.current
   const scenarios = state.scenarios
   const startable = scenarios.filter((s) => s.runnable)
-  const delivery = startable.filter((s) => s.kind === 'scenario')
-  const openWorld = startable.filter((s) => s.kind === 'open_world')
+  // the list in its groups (each scenario's `group`), in the order of each group's first scenario
+  const groups = [...new Set(startable.map((s) => s.group))].map((label) => ({ label, items: startable.filter((s) => s.group === label) }))
   // what the backdrop shows now, named faintly in the top rail
   const [scene, setScene] = useState('')
   // chosen: the scenario running, else the default (the first delivery scenario)
   const [selId, setSelId] = useState(() => (isActive(cur) ? cur.scenario : (scenarios.find((s) => s.default)?.id ?? scenarios[0]?.id)))
   const sel = scenarios.find((s) => s.id === selId) ?? scenarios[0]
+  // the groups open: as left in this browser, and always the chosen scenario's own at the start
+  const [open, setOpen] = useState<string[]>(() => [...new Set([...(storedGroups() ?? []), ...(sel ? [sel.group] : [])])])
+  // once a group has been opened by hand its cards come in at once, not after the menu's entrance
+  const [touched, setTouched] = useState(false)
+  const toggle = (label: string) => {
+    const next = open.includes(label) ? open.filter((g) => g !== label) : [...open, label]
+    setOpen(next)
+    setTouched(true)
+    try {
+      localStorage.setItem(GROUPS_KEY, JSON.stringify(next))
+    } catch {
+      // private mode: the choice lasts for this visit
+    }
+  }
   // the launcher's clock, ticking here between its answers
   const [nowMs, setNowMs] = useState(() => Date.now())
   useEffect(() => {
@@ -169,8 +195,7 @@ export function Menu({ state, received, lost, onUpdate, onReturn }: MenuProps) {
     }
   }
 
-  let order = 0
-  const card = (s: Scenario) => {
+  const card = (s: Scenario, order: number) => {
     const live = isActive(cur) && cur.scenario === s.id ? cur : null
     const tone = live ? (live.stage === 'running' ? 'live' : live.stage === 'ended' ? 'ended' : 'busy') : ''
     const facts = cardFacts(s)
@@ -178,7 +203,7 @@ export function Menu({ state, received, lost, onUpdate, onReturn }: MenuProps) {
       <button
         key={s.id}
         className={`mm-card${s.id === sel?.id ? ' sel' : ''}${s.runnable ? '' : ' off'}${s.kind === 'open_world' ? ' world' : ''}${live ? ` now ${tone}` : ''}`}
-        style={{ '--i': order++ } as CSSProperties}
+        style={{ '--i': order } as CSSProperties}
         aria-pressed={s.id === sel?.id}
         onClick={(e) => choose(s.id, e)}
       >
@@ -252,17 +277,35 @@ export function Menu({ state, received, lost, onUpdate, onReturn }: MenuProps) {
                 <p className="mm-sub">Delivery fleet supervision</p>
                 <p className="mm-pitch">One operator over autonomous vehicles in the air, on the ground and on the water: a place for the public to develop informed opinions on how automation at scale can and should be controlled by people.</p>
               </div>
-              <nav className="mm-list" aria-label="Scenarios" onKeyDown={onListKey}>
-                <h2 className="mm-h">
-                  Scenarios <span>{delivery.length}</span>
-                </h2>
-                <div className="mm-cards">{delivery.map(card)}</div>
-                {openWorld.length > 0 && (
-                  <>
-                    <h2 className="mm-h">Open world</h2>
-                    <div className="mm-cards">{openWorld.map(card)}</div>
-                  </>
-                )}
+              <nav className={`mm-list${touched ? ' touched' : ''}`} aria-label="Scenarios" onKeyDown={onListKey}>
+                {groups.map((g, k) => {
+                  const isOpen = open.includes(g.label)
+                  const has = (id: string | undefined) => g.items.some((s) => s.id === id)
+                  return (
+                    <section key={g.label} className="mm-group">
+                      <h2 className="mm-h">
+                        <button className="mm-h-btn" aria-expanded={isOpen} aria-controls={`mm-group-${k}`} onClick={() => toggle(g.label)}>
+                          <i className="mm-chev" aria-hidden="true" />
+                          {g.label} <span>{g.items.length}</span>
+                          {/* closed, it still says what it holds: the scenario running, or the one chosen */}
+                          {!isOpen && isActive(cur) && has(cur.scenario) ? (
+                            <em className="mm-h-note now">
+                              <i className="mm-dot" />
+                              {cardStage(cur.stage)}
+                            </em>
+                          ) : (
+                            !isOpen && has(sel?.id) && <em className="mm-h-note">Chosen</em>
+                          )}
+                        </button>
+                      </h2>
+                      {isOpen && (
+                        <div className="mm-cards" id={`mm-group-${k}`}>
+                          {g.items.map(card)}
+                        </div>
+                      )}
+                    </section>
+                  )
+                })}
                 {startable.length === 0 && <p className="mm-why">No scenario runs here: see the launcher's output for why.</p>}
               </nav>
             </div>

@@ -1,5 +1,6 @@
 name = "harbour-city-marine-layer"
 title = "Harbour city: the marine layer comes in"
+group = "Harbour city"
 tidewater = "golden-gate-weather"
 # 20:00 on Sunday 14 June 2026 (Pacific). The archive (HRRR, Open-Meteo; the weather rule reads the
 # nearest of its 4 km grid points) has the marine layer coming in over the waterfront that evening:

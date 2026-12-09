@@ -35,7 +35,7 @@ The API, on 127.0.0.1 only (the console reaches it through Vite's proxy under /l
 
     GET  /launcher/api/state   the scenarios, and the current launch with its progress
     POST /launcher/api/start   {"scenario": <id>, "scale": 1 | 0.5 | 0.25,
-                               "policy": "standard" | "strict", "ai": "none" | "claude" | "codex",
+                               "policy": "standard" | "strict" | "own", "ai": "none" | "claude" | "codex",
                                "replace": true (end the running one first)}
     POST /launcher/api/end     end the running scenario
     POST /launcher/api/console {"mode": "build" | "dev"}: how the console is served (eval/webconsole.py)
@@ -188,6 +188,13 @@ def tidewater_ready(name: str | None, root: Path = REPO) -> bool:
     return bool(name) and (root / "tidewater" / "scenarios" / f"{name}.toml").exists() and (root / ".venv" / "bin" / "tidewater").exists()
 
 
+# a scenario's own policy file (scenario.toml's `policy`, not one of POLICIES): a start leaves
+# POLICY unset and scripts/scenario_env.py takes the scenario's
+OWN_POLICY = "own"
+# the menu's label for a scenario whose scenario.toml names no `group`
+OTHER_GROUP = "Other scenarios"
+
+
 def policy_id(path: str) -> str | None:
     return next((k for k, v in POLICIES.items() if v == path), None)
 
@@ -208,8 +215,11 @@ def scenario_entry(d: Path, root: Path = REPO) -> dict[str, Any] | None:
         return None
     policies = [k for k, v in POLICIES.items() if (root / v).exists()]
     own_policy = policy_id(str(sc.get("policy", POLICIES["standard"])))
+    if own_policy is None and (root / str(sc["policy"])).is_file():
+        # a policy file of the scenario's own: it runs under that one, with no other on offer
+        own_policy, policies = OWN_POLICY, [OWN_POLICY]
     if own_policy not in policies:
-        say(f"scenario {name} is left out of the menu: its policy {sc.get('policy')!r} is not one the menu knows")
+        say(f"scenario {name} is left out of the menu: its policy {sc.get('policy')!r} is not a file here")
         return None
     rate = sc.get("rate", 1)
     rate = int(rate) if float(rate).is_integer() else float(rate)
@@ -223,6 +233,8 @@ def scenario_entry(d: Path, root: Path = REPO) -> dict[str, Any] | None:
         "order": int(sc.get("order") or 99),
         "default": False,
         "title": str(sc.get("title") or name),
+        # the label the menu files it under (scenario.toml's `group`); groups come in the order of their first scenario
+        "group": str(sc.get("group") or OTHER_GROUP),
         "brief": str(sc.get("brief") or "").strip(),
         "summary": {"headline": str(summary.get("headline", "")), "bullets": [str(b) for b in summary.get("bullets", [])]} if isinstance(summary, dict) else None,
         "runnable": True,
@@ -265,6 +277,7 @@ def open_world_entry(root: Path = REPO) -> dict[str, Any] | None:
         "kind": "open_world",
         "default": False,
         "title": "Open world: the delivery demo fleet",
+        "group": "Open world",
         "brief": (
             f"The delivery demo fleet: {fleet['vehicles']} vehicles of the {fleet['platform_types']} delivery platforms around the Golden Gate, "
             "flown in ArduPilot SITL, with real tide, current and wind from tidewater.\n\n"
@@ -385,7 +398,8 @@ def launch_env(base: dict[str, str], console_port: int, choice: Choice | None = 
     if choice.scale != 1.0:
         env["SCALE"] = f"{choice.scale:g}"
     env["FLEETMESH_RATE"] = f"{choice.rate:g}"
-    env["POLICY"] = POLICIES[choice.policy or "standard"]
+    if choice.policy != OWN_POLICY:
+        env["POLICY"] = POLICIES[choice.policy or "standard"]
     return env
 
 

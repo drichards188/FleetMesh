@@ -1,5 +1,6 @@
 name = "fault-obstacle"
 title = "Fault: a crane raised after the survey"
+group = "Faults"
 tidewater = "golden-gate-weather"
 at = "2026-06-14T17:00:00Z"
 rate = 1

@@ -1,5 +1,6 @@
 name = "fault-gnss-spoof"
 title = "Fault: a boat's GNSS spoofed"
+group = "Faults"
 tidewater = "golden-gate-weather"
 at = "2026-06-14T17:00:00Z"
 rate = 1

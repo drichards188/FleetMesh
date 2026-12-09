@@ -1,5 +1,6 @@
 name = "wind-event-stakes"
 title = "Drone hub during a wind event, with a connection and a medical parcel due"
+group = "Wind and water"
 tidewater = "golden-gate-weather"
 at = "2026-06-14T17:00:00Z"
 rate = 1

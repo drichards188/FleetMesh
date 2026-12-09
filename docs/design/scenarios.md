@@ -411,7 +411,8 @@ boats at the Pier 39 dock), runs five minutes, has no other traffic, and says in
 `scenario.toml` brief what happens, what the engine does on its own, what reaches the watch
 officer and the person and why, and what a good decision is. Each gives the parcel the fault puts
 at risk a commitment (sim/prices.toml), so its cost shows in net value and penalties. They are in
-the menu after the three above (`order` 11 to 22) and run headless with no code naming them:
+the menu after the three above (`order` 11 to 22), filed under their `group` ("Faults": the menu
+shows each scenario.toml's `group` as a label that opens and closes), and run headless with no code naming them:
 
     .venv/bin/python -m eval.headless.run fault-link-loss --arm careful --officer fake
     .venv/bin/python -m eval.headless.batch --config eval/headless/batches/faults.toml
@@ -460,6 +461,10 @@ what the outage goes on costing after the run is reported, not priced, so within
 arm that flies on its packs still comes out ahead of the one that moves the work.
 
 ## 10. A drone nest with merchants and couriers (2026-12-08)
+
+In the menu it is under "Demo": the group for scenarios that show a specific, named thing in the
+real world (here, a marketplace's drone service as its operators publish it). It runs under its
+own policy file, the only one the menu offers for it.
 
 `wing-doordash` sets one site up as Wing and DoorDash publish theirs (docs/DECISIONS.md,
 2026-12-08, has the figures and their sources): a nest of 24 aircraft in a shopping centre's car

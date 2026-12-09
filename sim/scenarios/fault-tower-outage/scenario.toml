@@ -1,5 +1,6 @@
 name = "fault-tower-outage"
 title = "Fault: an area power cut takes the radios down"
+group = "Faults"
 tidewater = "golden-gate-weather"
 at = "2026-06-14T17:00:00Z"
 rate = 1

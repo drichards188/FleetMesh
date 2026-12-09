@@ -10,8 +10,9 @@ import type { Domain } from './types'
 
 export type Stage = 'waiting' | 'starting' | 'bridge' | 'ready' | 'running' | 'ended' | 'stopping' | 'stopped' | 'failed'
 /** the drop-zone procedure: standing approvals (sim/policy.toml) or the strict comparison one
- *  (sim/policy-strict.toml, a person confirms each zone every hour) */
-export type PolicyId = 'standard' | 'strict'
+ *  (sim/policy-strict.toml, a person confirms each zone every hour); `own` is a scenario's own
+ *  policy file, the only one it offers */
+export type PolicyId = 'standard' | 'strict' | 'own'
 /** the AI watch officer (docs/design/watch-officer.md) on the user's own CLI, or none */
 export type AiMode = 'none' | 'claude' | 'codex'
 
@@ -29,6 +30,8 @@ export interface Scenario {
   kind: 'scenario' | 'open_world'
   default: boolean
   title: string
+  /** the label the menu files it under (scenario.toml's `group`; the open world has its own) */
+  group: string
   brief: string
   /** a headline and a few bullets for the brief (a scenario's `[summary]`), when it has one */
   summary?: { headline: string; bullets: string[] } | null
