@@ -226,9 +226,12 @@ impl Params {
                 // GCS heartbeat loss: RTL (FleetMesh's choice, as sim/params/boat.parm, ugv.parm
                 // and sailboat.parm; ArduRover ships it off, action Hold). Timeout: ArduRover's
                 // default, replaced by swarm.py's from the link profile.
-                p.put("FS_GCS_ENABLE", I8, 1.0, false);
+                // A car (bd fleetmesh-6y9) keeps to the streets: it carries on with the mission it
+                // has in AUTO (FS_GCS_ENABLE 2), which is a way along them, and holds otherwise
+                // (FS_ACTION 2); RTL would drive the straight line home across the blocks.
+                p.put("FS_GCS_ENABLE", I8, if boat { 1.0 } else { 2.0 }, false);
                 p.put("FS_GCS_TIMEOUT", F32, 5.0, false);
-                p.put("FS_ACTION", I8, 1.0, false);
+                p.put("FS_ACTION", I8, if boat { 1.0 } else { 2.0 }, false);
                 p.put("FS_TIMEOUT", F32, 1.5, false);
                 // ArduRover ships the radio (throttle) failsafe on; it decides what a GCS
                 // loss is announced as (failsafe.rs)

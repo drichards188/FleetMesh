@@ -28,5 +28,5 @@ action = "rtl"
 timer_s = [30.0]
 
 [rules.delivery.lost_link.platform.dasher]
-action = "rtl"
+action = "continue"
 timer_s = [31.5]

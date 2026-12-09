@@ -562,27 +562,27 @@ action = "rtl"
 timer_s = [30.0]
 
 [rules.delivery.lost_link.platform.delivery_car]
-action = "rtl"
+action = "continue"
 timer_s = [31.5]
 
 [rules.delivery.lost_link.platform.robotaxi]
-action = "rtl"
+action = "continue"
 timer_s = [31.5]
 
 [rules.delivery.lost_link.platform.semi]
-action = "rtl"
+action = "continue"
 timer_s = [31.5]
 
 [rules.delivery.lost_link.platform.drayage_truck]
-action = "rtl"
+action = "continue"
 timer_s = [31.5]
 
 [rules.delivery.lost_link.platform.autonomous_truck]
-action = "rtl"
+action = "continue"
 timer_s = [31.5]
 
 [rules.delivery.lost_link.platform.bus]
-action = "rtl"
+action = "continue"
 timer_s = [31.5]
 
 [rules.delivery.reroute]

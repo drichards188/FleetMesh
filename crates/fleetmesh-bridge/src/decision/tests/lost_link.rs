@@ -426,7 +426,7 @@ fn configured_parameters_are_the_stand_ins_own() {
         (Kind::Plane, AutopilotKind::Plane, Fw::Plane, "plane", "los", "LOITER", Rtl),
         (Kind::Copter, AutopilotKind::Copter, Fw::Copter, "copter", "mesh", "BRAKE", Rtl),
         (Kind::Boat, AutopilotKind::Boat, Fw::Rover, "boat", "los", "LOITER", Rtl),
-        (Kind::Ugv, AutopilotKind::Ugv, Fw::Rover, "ugv", "mesh", "GUIDED", Rtl),
+        (Kind::Ugv, AutopilotKind::Ugv, Fw::Rover, "ugv", "mesh", "AUTO", Continue),
         (Kind::Blimp, AutopilotKind::Blimp, Fw::Blimp, "blimp", "los", "LOITER", Off),
     ];
     for (kind, ap, fw, behavior, link, mode, action) in cases {

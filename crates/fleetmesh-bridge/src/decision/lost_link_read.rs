@@ -278,6 +278,14 @@ fn rover_action(mode: &str, switch: i64, action: i64, options: i64) -> LostLinkA
     if mode == "RTL" || (mode == "HOLD" && options & IN_HOLD == 0) || (mode == "AUTO" && switch == 2) {
         return Continue;
     }
+    // bd fleetmesh-6y9: a car set to carry on in AUTO and to hold otherwise (FS_GCS_ENABLE 2,
+    // FS_ACTION 2) is read as carrying on in any mode: every order it is given is a mission, so
+    // that is what a lost link does to an order, and one parked with nothing to do stays where it
+    // is either way. Read per mode, the plan of a parked car (hold) would never be the plan its
+    // order runs under (continue), and no policy could name both.
+    if switch == 2 && action == 2 {
+        return Continue;
+    }
     match action {
         1 => Rtl,
         2 => Hold,
@@ -311,9 +319,11 @@ pub fn configured_params(kind: Kind, _acoustic: bool, lost_link_s: Option<f64>) 
             ("FS_OPTIONS", Some(0.0)),
             ("FS_GCS_TIMEOUT", timer(5.0)),
         ],
+        // a car carries on with its mission (a way along the streets) and holds otherwise; a boat
+        // returns home (bd fleetmesh-6y9)
         Firmware::Rover => vec![
-            ("FS_GCS_ENABLE", Some(1.0)),
-            ("FS_ACTION", Some(1.0)),
+            ("FS_GCS_ENABLE", Some(if kind == Kind::Ugv { 2.0 } else { 1.0 })),
+            ("FS_ACTION", Some(if kind == Kind::Ugv { 2.0 } else { 1.0 })),
             ("FS_OPTIONS", Some(0.0)),
             ("FS_GCS_TIMEOUT", timer(5.0)),
             ("FS_TIMEOUT", Some(1.5)),
