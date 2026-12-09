@@ -309,7 +309,9 @@ pub struct RecommendPlayParams {
     #[serde(default)]
     pub control: Option<Value>,
     /// With `limits`: the longest trip in metres (max_trip_m), the heaviest parcel in kg
-    /// (max_mass_kg), the lowest battery in percent (min_battery_pct).
+    /// (max_mass_kg), the lowest battery in percent (min_battery_pct), from rules 38 the most gust
+    /// near the ground at the order's drop zone in m/s (max_zone_gust_mps: the sheltered zones go,
+    /// the open ones wait).
     #[serde(default)]
     pub limits: Option<Value>,
     /// Why, bottom line first, with the facts and their ages: the person reads it on the

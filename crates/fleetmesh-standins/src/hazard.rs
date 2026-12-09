@@ -283,6 +283,11 @@ impl When {
         }
     }
 
+    /// Whether the conditions are the low ones near the ground (a gust read only below a height).
+    fn low_gust(&self, agl_m: f64) -> bool {
+        matches!(*self, When::Gust { below_agl_m, .. } if below_agl_m.is_finite() && agl_m < below_agl_m)
+    }
+
     /// The rate's multiple in these conditions (0 within the limit, or with no value to read).
     fn factor(&self, wx: &Wx, agl_m: f64) -> f64 {
         match *self {
@@ -519,6 +524,41 @@ pub struct Fog {
     pub until_s: f64,
 }
 
+/// A drop zone whose gust near the ground is a share of the area's (a courtyard under 1, an open
+/// ridge over it): the places file's `gust_exposure`, which the rules read too (rules 38).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Shelter {
+    pub lat: f64,
+    pub lon: f64,
+    pub factor: f64,
+}
+
+/// How near a zone a low aircraft is in its wind, m (the descent and the hover over it).
+pub const SHELTER_NEAR_M: f64 = 60.0;
+
+/// The zones with a `gust_exposure` in the dispatch file of the scenario in
+/// `FLEETMESH_SCENARIO_DIR` (under `root` when relative); none without one.
+pub fn shelters_of_scenario(root: &Path) -> Vec<Shelter> {
+    let Some(dir) = std::env::var("FLEETMESH_SCENARIO_DIR").ok().filter(|v| !v.is_empty()).map(std::path::PathBuf::from) else {
+        return Vec::new();
+    };
+    let dir = if dir.is_absolute() { dir } else { root.join(dir) };
+    let table = |p: std::path::PathBuf| std::fs::read_to_string(p).ok().and_then(|t| toml::from_str::<toml::Table>(&t).ok());
+    let name = table(dir.join("scenario.toml"))
+        .and_then(|t| t.get("dispatch").and_then(toml::Value::as_str).map(str::to_string))
+        .unwrap_or_else(|| "dispatch.toml".into());
+    let Some(doc) = table(dir.join(name)) else { return Vec::new() };
+    let num = |z: &toml::Value, k: &str| z.get(k).and_then(|v| v.as_float().or_else(|| v.as_integer().map(|i| i as f64)));
+    doc.get("dropzone")
+        .and_then(toml::Value::as_array)
+        .map(|zs| {
+            zs.iter()
+                .filter_map(|z| Some(Shelter { lat: num(z, "lat")?, lon: num(z, "lon")?, factor: num(z, "gust_exposure").filter(|f| f.is_finite() && *f >= 0.0)? }))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// The weather where a vehicle truly is, as the bridge's rules read it (delivery_rt.rs
 /// `weather_at`): the gust, else the mean wind; the visibility, less in a fog bank.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -623,6 +663,9 @@ pub struct Catalog {
     /// The parsed events file, for the weather.
     doc: Option<Arc<toml::Table>>,
     fogs: Vec<Fog>,
+    /// The drop zones whose gust near the ground is not the area's (the places file's
+    /// `gust_exposure`), as the rules read them from rules 38.
+    shelters: Vec<Shelter>,
     /// `[recovery] landed_away_s` (the scenario's, else the world's): how long after an aircraft's
     /// failsafe landed it intact away from home a crew has it back at home on a fresh pack, if it
     /// has not flown on by then (vehicle.rs); None: it stays where it landed.
@@ -820,6 +863,23 @@ impl Catalog {
         Ok(self)
     }
 
+    /// With the zones whose gust near the ground is not the area's.
+    pub fn with_shelters(mut self, shelters: Vec<Shelter>) -> Catalog {
+        self.shelters = shelters;
+        self
+    }
+
+    /// The gust near the ground at a point as a share of the area's: the nearest zone's exposure
+    /// within [`SHELTER_NEAR_M`], else 1.
+    pub fn low_exposure(&self, lat: f64, lon: f64) -> f64 {
+        self.shelters
+            .iter()
+            .map(|z| (distance_m(z.lat, z.lon, lat, lon), z.factor))
+            .filter(|(d, _)| *d <= SHELTER_NEAR_M)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map_or(1.0, |(_, f)| f)
+    }
+
     pub fn is_empty(&self) -> bool {
         self.hazards.is_empty() && self.faults.is_empty() && self.obstacles.is_empty()
     }
@@ -839,7 +899,7 @@ impl Catalog {
         {
             cat = cat.with_world(&text)?;
         }
-        cat.with_weather(root, epoch, rate)
+        Ok(cat.with_weather(root, epoch, rate)?.with_shelters(shelters_of_scenario(root)))
     }
 
     /// The stand-in engine's: the tables of `FLEETMESH_EVENTS` (the scenario's events file, as
@@ -1179,6 +1239,16 @@ impl VehicleHazards {
         self.cat.weather.as_ref().map(|w| w.at(lat, lon, now))
     }
 
+    /// The weather a hazard reads: for a gust read only near the ground, the gust by the exposure
+    /// of the zone the vehicle is low over (a sheltered doorstep, an open kerb).
+    fn low(&self, when: &When, mut wx: Wx, s: &Status) -> Wx {
+        if when.low_gust(s.agl_m) && !self.cat.shelters.is_empty() {
+            let f = self.cat.low_exposure(s.lat, s.lon);
+            wx.gust_mps = wx.gust_mps.map(|g| g * f);
+        }
+        wx
+    }
+
     fn origin_of_hazard(&self, i: usize, due: f64, values: u64, met: Option<Value>) -> Origin {
         let h = &self.cat.hazards[i];
         Origin {
@@ -1218,7 +1288,7 @@ impl VehicleHazards {
                 1.0
             } else {
                 let w = *wx.get_or_insert_with(|| self.cat.weather.as_ref().map(|w| w.at(s.lat, s.lon, now)).unwrap_or_default());
-                h.when.factor(&w, s.agl_m)
+                h.when.factor(&self.low(&h.when, w, s), s.agl_m)
             };
             let x = h.expected(s.dt, s.moved_m, factor);
             self.exposure[k] += x;
@@ -1250,7 +1320,7 @@ impl VehicleHazards {
                 }
                 let mut met = None;
                 if h.when != When::Always {
-                    let wx = self.weather(s.lat, s.lon, now).unwrap_or_default();
+                    let wx = self.low(&h.when, self.weather(s.lat, s.lon, now).unwrap_or_default(), s);
                     q *= h.when.factor(&wx, s.agl_m) / h.when.factor_max();
                     met = Some(json!({
                         "gust_mps": wx.gust_mps.map(|g| (g * 10.0).round() / 10.0),
@@ -1663,6 +1733,12 @@ from_s = 0
         let fog = Wx { gust_mps: None, visibility_m: Some(800.0) };
         assert!((v.factor(&fog, 10.0) - 1.0).abs() < 1e-9);
         assert_eq!(v.factor(&fog, 60.0), 0.0, "only low down");
+        // a gust read only near the ground: the zone's exposure scales it, within reach of the zone
+        let cat = Catalog::default().with_shelters(vec![Shelter { lat: 37.80, lon: -122.44, factor: 0.55 }]);
+        assert_eq!(cat.low_exposure(37.80, -122.44), 0.55);
+        assert_eq!(cat.low_exposure(37.81, -122.44), 1.0, "a kilometre off");
+        let low = When::Gust { above_mps: 8.0, at_mps: 10.0, cap_mps: 16.0, below_agl_m: 30.0 };
+        assert!(low.low_gust(10.0) && !low.low_gust(40.0) && !w.low_gust(10.0));
         // the scripted gust in the truth, as the rules read it
         let text = "[weather]\nwind_east_mps = 3.0\nwind_north_mps = 0.5\nvisibility_m = 12000\n\
                     [[weather.timeline]]\nat_s = 0.0\nvalues = { gust_mps = 7.0 }\n[[weather.timeline]]\nat_s = 100.0\nvalues = { gust_mps = 17.0 }\n\

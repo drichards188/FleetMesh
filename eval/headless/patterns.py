@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 PLAYS_TABLE = Path(__file__).resolve().parent / "plays.toml"
-LIMIT_KEYS = ("max_trip_m", "max_mass_kg", "min_battery_pct")
+LIMIT_KEYS = ("max_trip_m", "max_mass_kg", "min_battery_pct", "max_zone_gust_mps")
 
 
 class PlaysTableError(ValueError):

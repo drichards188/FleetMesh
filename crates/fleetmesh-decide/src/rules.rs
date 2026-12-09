@@ -289,7 +289,7 @@ pub enum UnknownEndurance {
 /// with the rules it was produced under. `run.started` records it. FleetMesh starts at 1;
 /// new behaviour is gated on a named `*_SINCE` constant set to the version that adds it
 /// (never a literal), and replay is taught the same gate in the same change.
-pub const RULES_VERSION: u32 = OFFICER_WATCHES_SINCE;
+pub const RULES_VERSION: u32 = ZONE_GUST_EXPOSURE_SINCE;
 
 /// Rules 2: delivery points are approved ahead of time and a person is asked only about an
 /// exception (docs/DECISIONS.md, 2026-11-25, "Routine deliveries need no person"). A drop zone
@@ -1398,6 +1398,16 @@ pub const TETHER_SINCE: u32 = 36;
 /// Without `[officer.watches]`, and under older rules, one officer as before.
 pub const OFFICER_WATCHES_SINCE: u32 = 37;
 
+/// Rules 38 (2026-12-08): the gust near the ground differs by place. A drop zone's
+/// `gust_exposure` (the places file; absent: 1) scales the gust the zone check reads
+/// (`DZ_GUST_AT_ZONE`: a sheltered doorstep against an open kerb under the same wind), and a
+/// limits play may name `max_zone_gust_mps`, the most gust at an order's drop zone it lets go.
+/// Until then every zone read the area's gust, so a limits play in gusts could not tell a
+/// sheltered zone from an exposed one and the world's low-level gust hazard
+/// (sim/world-hazards.toml `gust-low-strike`, which reads the same factor) charged every trip it
+/// released alike. Under older rules the factor is not read and no play takes the limit.
+pub const ZONE_GUST_EXPOSURE_SINCE: u32 = 38;
+
 /// Rules 28: how far from the order's points a visibility sample still counts, m: the weather
 /// grid's spacing (sim/scenarios' `[terrain]`, about a kilometre), so the cell an order crosses is
 /// read and no other.
@@ -1460,6 +1470,7 @@ pub const RULES_MARKERS: &[(u32, &str)] = &[
     (OFFICER_WATCHES_SINCE, "policy.officer.watches"),
     (OFFICER_WATCHES_SINCE, "triage.routed.input.watch"),
     (OFFICER_WATCHES_SINCE, "triage.routed.route.to"),
+    (ZONE_GUST_EXPOSURE_SINCE, "play.adopted.play.limits.max_zone_gust_mps"),
 ];
 
 /// The newest decision rules this build can decide under and replay: [`RULES_VERSION`] itself,

@@ -4931,6 +4931,14 @@ impl PlayCheck {
                         format!("absent before rules {}", crate::rules::FAULT_DECISIONS_SINCE),
                     ));
                 }
+                // rules 38: a limit on the gust at the order's drop zone (rules markers)
+                if play.limits.max_zone_gust_mps.is_some() && !pol.rules.at_least(crate::rules::ZONE_GUST_EXPOSURE_SINCE) {
+                    out.push((
+                        "a field newer than the log's rules version (rules markers)".into(),
+                        "play.adopted.play.limits.max_zone_gust_mps".into(),
+                        format!("absent before rules {}", crate::rules::ZONE_GUST_EXPOSURE_SINCE),
+                    ));
+                }
                 // rules 9: a ground stop that brings vehicles home (rules markers)
                 if play.recall && !pol.rules.at_least(crate::rules::GROUND_STOP_RECALL_SINCE) {
                     out.push((

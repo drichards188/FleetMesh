@@ -433,6 +433,14 @@ policy's `agent`), else to the person (`officer::route_among`; `triage.routed` c
 is its item's officer's or the area officer's; one cause at several hubs is one pattern of the
 area. Under older rules the table is dropped from the policy as logged and there is one officer.
 
+Rules 38 (2026-12-08), `ZONE_GUST_EXPOSURE_SINCE`: a drop zone's `gust_exposure` (the places
+file; absent: 1) scales the gust the zone check reads (`DZ_GUST_AT_ZONE`), and a limits play may
+name `max_zone_gust_mps`, the most gust near the ground at an order's drop zone it lets go
+(`plays::order_facts`; the dispatcher holds back what is outside it). The world's low-level gust
+hazard reads the same factor, so the rules and the priced risk agree on which descents are the
+exposed ones. Under older rules the factor is not read, every zone has the area's gust, and a
+play with the limit is refused (replay finds one by its marker).
+
 Replay
 flags a log whose version is older than a
 marker it contains (an event that

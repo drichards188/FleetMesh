@@ -2432,11 +2432,12 @@ impl Decision {
     }
 
     /// Rules 8: the play that holds a departure from `hub` to `zone` back from the dispatcher, if
-    /// one does: a ground stop there, or a limits play whose trip or mass limit it is outside (its
-    /// battery is the engine's to judge, vehicle by vehicle). A parcel at or above the play's
+    /// one does: a ground stop there, or a limits play whose trip or mass limit, or (rules 38) its
+    /// limit on the gust at the zone, it is outside (its battery is the engine's to judge, vehicle
+    /// by vehicle). A parcel at or above the play's
     /// `except_priority` is never held: it still asks the person.
     pub(super) fn play_holding(&self, plays: &[fleetmesh_decide::plays::Play], hub: &str, zone: &str, mass_kg: f64, priority: u8) -> Option<u64> {
-        use fleetmesh_decide::plays::{PlayKind, PlayLimits, within};
+        use fleetmesh_decide::plays::{OrderFacts, PlayKind, PlayLimits, within, zone_gust};
         // rules 29: a person's closure holds back what goes to a drop point it holds, from any hub
         if let Some(id) = self.closure_holding_drop(zone)
             && plays.iter().any(|p| p.id == id && p.kind == PlayKind::Closure && !p.except_priority.is_some_and(|m| priority >= m))
@@ -2458,7 +2459,8 @@ impl Decision {
                         _ => None,
                     };
                     let l = PlayLimits { min_battery_pct: None, ..p.limits.clone() };
-                    if !within(&l, (trip, Some(mass_kg), None)) {
+                    let zone_gust_mps = l.max_zone_gust_mps.and_then(|_| zone_gust(self.places.drop_zones.get(zone)?, &self.feed().weather));
+                    if !within(&l, OrderFacts { trip_m: trip, mass_kg: Some(mass_kg), battery_pct: None, zone_gust_mps }) {
                         return Some(p.id);
                     }
                 }

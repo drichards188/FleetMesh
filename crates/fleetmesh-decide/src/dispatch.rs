@@ -426,6 +426,7 @@ mod tests {
                     slope_deg: None,
                     dock_level_m: None,
                     approval: None,
+                    gust_exposure: None,
                 },
             );
         }

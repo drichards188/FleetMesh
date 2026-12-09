@@ -38,14 +38,20 @@ max_trip_m = 3000.0       # a headwind eats energy; light parcels keep payload m
 max_mass_kg = 2.0         # derate
 min_battery_pct = 50.0
 
+# Rules 38: the gust near the ground differs by zone (a zone's `gust_exposure`), and the descent is
+# where a gust brings an aircraft down (sim/world-hazards.toml gust-low-strike). In a marginal gust
+# the play sends only what goes to a zone inside the descent limit (8 m/s, the policy's
+# [delivery.dropzone] descent_gust_mps): the sheltered zones; the open ones wait.
 [limits.WX_GUST_LIMIT_MARGINAL]
 max_trip_m = 3000.0
 max_mass_kg = 2.0
 min_battery_pct = 50.0
+max_zone_gust_mps = 8.0
 
 [limits.DZ_GUST_AT_ZONE]
 max_mass_kg = 2.0         # the descent into the zone is what the gust threatens: a light parcel
 min_battery_pct = 40.0    # on the winch, and charge to wait out a gust over the zone
+max_zone_gust_mps = 9.0   # the lower half of the zone's band (8 to 10)
 
 [limits.WX_PRECIP_MARGINAL]
 max_trip_m = 3000.0       # rain raises the draw and wets the parcel; short trips

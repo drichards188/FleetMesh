@@ -40,7 +40,10 @@ effect = { vehicle = "upset", parachute = true }
 # Low down (the drop, the landing, the climb out, under 30 m) in a gust past the drop zones' descent
 # limit: the aircraft is pushed into what is beside it (a tree, a wire, a wall), and below a
 # parachute's opening height. No published rate: 1% a minute at the descent hard limit (10 m/s), 0
-# at its soft limit (8 m/s), capped at 16 m/s.
+# at its soft limit (8 m/s), capped at 16 m/s. Low over a drop zone the gust is the area's by the
+# zone's `gust_exposure` (the places file; the rules read the same factor from rules 38), so a
+# descent into a sheltered zone is charged less than one onto an open kerb; the climb out of the
+# hub and the landing back at it are charged at the area's gust.
 [[hazard]]
 id = "gust-low-strike"
 type = "gust_low_strike"

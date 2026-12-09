@@ -132,6 +132,22 @@ pub struct DropZone {
     /// approves once (`confirm_drop_zone`). Not read under rules 1, whose logs never carry it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approval: Option<StandingApproval>,
+    /// Rules 38 ([`crate::rules::ZONE_GUST_EXPOSURE_SINCE`]): the gust near the ground here as a
+    /// share of the area's (a courtyard among buildings under 1, an open ridge over it; absent:
+    /// 1). The zone check and a limits play's `max_zone_gust_mps` read it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gust_exposure: Option<f64>,
+}
+
+impl DropZone {
+    /// The gust near the ground at the zone when the area's is `gust_mps` (rules 38; before, the
+    /// area's).
+    pub fn low_gust_mps(&self, gust_mps: f64, cfg: &crate::rules::RulesConfig) -> f64 {
+        match self.gust_exposure {
+            Some(f) if cfg.at_least(crate::rules::ZONE_GUST_EXPOSURE_SINCE) && f.is_finite() && f >= 0.0 => gust_mps * f,
+            _ => gust_mps,
+        }
+    }
 }
 
 /// How a drop zone came to be an approved delivery point before any delivery to it (rules 2).

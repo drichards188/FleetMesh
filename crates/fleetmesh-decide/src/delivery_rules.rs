@@ -2102,15 +2102,17 @@ pub fn dropzone(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -> 
         if matches!(ap, Some(AutopilotKind::Copter))
             && let Some(s) = nearest_wx(&wx, z.at())
         {
+            // rules 38: the gust near the ground at this zone (its exposure to the area's)
+            let zone_gust = z.low_gust_mps(s.gust_mps, cfg);
             let gust = CheckFact::new("DZ_GUST_AT_ZONE", "gust")
                 .about(zone_id.clone())
-                .value(s.gust_mps, "m/s")
+                .value(zone_gust, "m/s")
                 .limits(Some(d.dropzone.descent_gust_mps), Some(d.dropzone.descent_gust_hard_mps))
                 .age_s(secs(world.t.ms_since(s.t)).max(0.0));
-            if s.gust_mps > d.dropzone.descent_gust_hard_mps {
-                x.refuse_with("DZ_GUST_AT_ZONE", format!("gust {:.1} m/s at the zone is above {:.1}", s.gust_mps, d.dropzone.descent_gust_hard_mps), gust);
-            } else if s.gust_mps > d.dropzone.descent_gust_mps {
-                x.hold_with("DZ_GUST_AT_ZONE", format!("gust {:.1} m/s at the zone is above the descent limit {:.1}", s.gust_mps, d.dropzone.descent_gust_mps), gust);
+            if zone_gust > d.dropzone.descent_gust_hard_mps {
+                x.refuse_with("DZ_GUST_AT_ZONE", format!("gust {:.1} m/s at the zone is above {:.1}", zone_gust, d.dropzone.descent_gust_hard_mps), gust);
+            } else if zone_gust > d.dropzone.descent_gust_mps {
+                x.hold_with("DZ_GUST_AT_ZONE", format!("gust {:.1} m/s at the zone is above the descent limit {:.1}", zone_gust, d.dropzone.descent_gust_mps), gust);
             }
         }
         // the latest look

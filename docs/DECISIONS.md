@@ -1948,3 +1948,32 @@ five. What the runs show:
 
 Left: the model officer has not run in a hierarchy (it costs the maintainer's own login: asked
 first); the console does not show which officer holds an item.
+
+## 2026-12-08: the gust near the ground differs by zone, and a play may bound it (rules 38)
+
+The limits play and the gust hazard disagreed (above): the hazard charged every low descent by the
+area's gust, the play's limits were trip, mass and battery, so no limit could pick the descents
+that were the risk.
+
+- **What changed.** A drop zone carries `gust_exposure` (the places file; absent: 1): the gust near
+  the ground there as a share of the area's. The zone check (`DZ_GUST_AT_ZONE`) reads the area's
+  gust by it, a limits play may name `max_zone_gust_mps` (the dispatcher holds back what is outside
+  it), and the world's `gust-low-strike` reads the same factor when an aircraft is low within 60 m
+  of a zone. `ZONE_GUST_EXPOSURE_SINCE` = 38; older rules read the area's gust everywhere and
+  refuse the limit; replay finds one under an older header by its marker. The script table
+  (`eval/headless/plays.toml`) bounds a gust pattern's play at the descent limit, 8 m/s. wind-event's
+  zones take 0.55 (doorstep), 0.75 (locker), 1 (kerb): judgement, not measured.
+- **Checked.** One engine test (a sheltered zone goes by the play, a less sheltered one waits,
+  rules 37 refuse the limit) and the hazard's; wind-event, four sites, seed 12, four runs, each
+  replayed exactly.
+- **What it showed: the zone term works and does not make limits pay.** Expected low gust strikes
+  and bottom line: nobody answering 1.31, -85,012 USD; reject-all 1.37, -88,194; one officer 1.93,
+  -116,162; the hierarchy 2.10, -129,387. The plays sent 53 and 63 orders, all to sheltered zones,
+  and descents onto doorsteps cost 0.03 of the hierarchy's 2.10. The rest of what the plays added
+  (about 0.7 of 0.8) is the hub: the climb out and the return below 30 m at the area's gust, and a
+  trip released in the soft band lands back in the peak. About 1.2% a trip against about 5 USD a
+  trip earned: flying in this band loses under any rate above a hundredth of this one.
+- **So.** Under this cost list the answer to a gust pattern is a ground stop, and a limits play in
+  gusts is for the parcels worth the risk (an urgent one), not for the short and light. The script
+  table still picks limits when the gust is inside the band and steady, which is now the script's
+  fault alone; the hub's own exposure and the 0.6 an hour are the maintainer's to judge.

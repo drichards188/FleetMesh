@@ -92,7 +92,7 @@ KEYS = {
     "lift_play": {"action", "play_id", "reason"},
 }
 PLAY_KEYS = {"kind", "hub", "codes", "limits", "except_priority", "for_s", "lift", "recall"}
-LIMIT_KEYS = {"max_trip_m", "max_mass_kg", "min_battery_pct"}
+LIMIT_KEYS = {"max_trip_m", "max_mass_kg", "min_battery_pct", "max_zone_gust_mps"}
 
 
 # ---- the answer -------------------------------------------------------------------------------

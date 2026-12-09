@@ -89,11 +89,15 @@ pub struct PlayLimits {
     pub max_mass_kg: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub min_battery_pct: Option<f64>,
+    /// Rules 38 ([`crate::rules::ZONE_GUST_EXPOSURE_SINCE`]): the most gust near the ground at
+    /// the order's drop zone, m/s (the area's gust by the zone's exposure).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_zone_gust_mps: Option<f64>,
 }
 
 impl PlayLimits {
     pub fn is_empty(&self) -> bool {
-        self.max_trip_m.is_none() && self.max_mass_kg.is_none() && self.min_battery_pct.is_none()
+        self.max_trip_m.is_none() && self.max_mass_kg.is_none() && self.min_battery_pct.is_none() && self.max_zone_gust_mps.is_none()
     }
 }
 
@@ -315,7 +319,7 @@ impl PlaysPolicy {
                     return Some("a limits play names its limits (trip, mass or battery)".into());
                 }
                 let bad = |v: Option<f64>| v.is_some_and(|x| !x.is_finite() || x < 0.0);
-                if bad(r.limits.max_trip_m) || bad(r.limits.max_mass_kg) || bad(r.limits.min_battery_pct) || r.limits.min_battery_pct.is_some_and(|b| b > 100.0) {
+                if bad(r.limits.max_trip_m) || bad(r.limits.max_mass_kg) || bad(r.limits.min_battery_pct) || bad(r.limits.max_zone_gust_mps) || r.limits.min_battery_pct.is_some_and(|b| b > 100.0) {
                     return Some("a limit is a finite number, 0 or more (a battery 100% at most)".into());
                 }
             }
@@ -370,9 +374,29 @@ pub fn excepted(p: &Play, spec: &IntentSpec, world: &WorldSnapshot) -> bool {
     prio.is_some_and(|x| x >= min)
 }
 
+/// What a limits play reads of an order.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct OrderFacts {
+    pub trip_m: Option<f64>,
+    pub mass_kg: Option<f64>,
+    pub battery_pct: Option<f64>,
+    /// The gust near the ground at its drop zone, m/s (the nearest fresh sample's, by the zone's
+    /// exposure).
+    pub zone_gust_mps: Option<f64>,
+}
+
+/// The gust near the ground at a drop zone as the world's weather samples say it: the nearest
+/// sample's gust by the zone's exposure. None with no sample.
+pub fn zone_gust(zone: &crate::delivery::DropZone, wx: &[crate::delivery::WxFact]) -> Option<f64> {
+    let at = zone.at();
+    wx.iter()
+        .min_by(|a, b| haversine_m(at, a.at).total_cmp(&haversine_m(at, b.at)))
+        .map(|s| s.gust_mps * zone.gust_exposure.filter(|f| f.is_finite() && *f >= 0.0).unwrap_or(1.0))
+}
+
 /// What a limits play reads of an order: its trip, its parcel's mass, its vehicles' lowest
-/// battery. None where the inputs do not say.
-pub fn order_facts(spec: &IntentSpec, world: &WorldSnapshot) -> (Option<f64>, Option<f64>, Option<f64>) {
+/// battery, the gust at its drop zone. None where the inputs do not say.
+pub fn order_facts(spec: &IntentSpec, world: &WorldSnapshot) -> OrderFacts {
     let di = world.delivery.as_ref();
     let parcel = parcel_of(spec).and_then(|id| di?.parcels.get(id));
     let mass = parcel.and_then(|f| f.mass_kg);
@@ -383,6 +407,12 @@ pub fn order_facts(spec: &IntentSpec, world: &WorldSnapshot) -> (Option<f64>, Op
         .collect::<Option<Vec<f64>>>()
         .and_then(|b| b.into_iter().reduce(f64::min));
     let zone_at = |id: &str| di.and_then(|d| d.places.drop_zones.get(id)).map(|z| z.at());
+    let to_zone = match &spec.task {
+        Task::Deliver { drop_zone, .. } => Some(drop_zone.as_str()),
+        Task::Pickup { .. } => parcel.and_then(|f| f.to.as_deref()),
+        _ => None,
+    };
+    let zone_gust_mps = to_zone.and_then(|id| di?.places.drop_zones.get(id)).and_then(|z| zone_gust(z, &di?.weather));
     let trip = match &spec.task {
         Task::Deliver { at, .. } => spec
             .uids
@@ -395,15 +425,16 @@ pub fn order_facts(spec: &IntentSpec, world: &WorldSnapshot) -> (Option<f64>, Op
         }
         _ => None,
     };
-    (trip, mass, battery)
+    OrderFacts { trip_m: trip, mass_kg: mass, battery_pct: battery, zone_gust_mps }
 }
 
 /// Whether the order is within a limits play's limits: every limit it names is met, by facts the
 /// inputs give (a fact they do not give meets no limit).
-pub fn within(l: &PlayLimits, (trip, mass, battery): (Option<f64>, Option<f64>, Option<f64>)) -> bool {
-    l.max_trip_m.is_none_or(|m| trip.is_some_and(|t| t <= m))
-        && l.max_mass_kg.is_none_or(|m| mass.is_some_and(|x| x <= m))
-        && l.min_battery_pct.is_none_or(|m| battery.is_some_and(|b| b >= m))
+pub fn within(l: &PlayLimits, f: OrderFacts) -> bool {
+    l.max_trip_m.is_none_or(|m| f.trip_m.is_some_and(|t| t <= m))
+        && l.max_mass_kg.is_none_or(|m| f.mass_kg.is_some_and(|x| x <= m))
+        && l.min_battery_pct.is_none_or(|m| f.battery_pct.is_some_and(|b| b >= m))
+        && l.max_zone_gust_mps.is_none_or(|m| f.zone_gust_mps.is_some_and(|g| g <= m))
 }
 
 /// A limits play's word on an order the policy file sent to a person because a check held it
@@ -539,7 +570,7 @@ mod tests {
         assert_eq!(p.refuse(&req(PlayKind::GroundStop)), None);
         assert!(p.refuse(&PlayRequest { for_s: 7200, ..req(PlayKind::GroundStop) }).is_some(), "longer than max_s");
         assert!(p.refuse(&req(PlayKind::Limits)).is_some(), "a limits play names its codes");
-        let limits = PlayLimits { max_trip_m: Some(1500.0), max_mass_kg: Some(1.0), min_battery_pct: Some(60.0) };
+        let limits = PlayLimits { max_trip_m: Some(1500.0), max_mass_kg: Some(1.0), min_battery_pct: Some(60.0), max_zone_gust_mps: None };
         let ok = PlayRequest { codes: vec!["WX_GUST_LIMIT_MARGINAL".into()], limits: limits.clone(), ..req(PlayKind::Limits) };
         assert_eq!(p.refuse(&ok), None);
         assert!(p.refuse(&PlayRequest { recall: true, ..ok.clone() }).is_some(), "only a ground stop recalls");
@@ -551,10 +582,16 @@ mod tests {
 
     #[test]
     fn within_its_limits_means_every_named_limit_met_by_a_known_fact() {
-        let l = PlayLimits { max_trip_m: Some(1500.0), max_mass_kg: Some(1.0), min_battery_pct: Some(60.0) };
-        assert!(within(&l, (Some(900.0), Some(0.8), Some(90.0))));
-        assert!(!within(&l, (Some(1600.0), Some(0.8), Some(90.0))), "too far");
-        assert!(!within(&l, (Some(900.0), None, Some(90.0))), "a mass not known meets no limit");
-        assert!(within(&PlayLimits { max_trip_m: Some(1500.0), ..PlayLimits::default() }, (Some(900.0), None, None)), "one named, one checked");
+        let l = PlayLimits { max_trip_m: Some(1500.0), max_mass_kg: Some(1.0), min_battery_pct: Some(60.0), max_zone_gust_mps: None };
+        let f = |trip_m, mass_kg, battery_pct| OrderFacts { trip_m, mass_kg, battery_pct, zone_gust_mps: None };
+        assert!(within(&l, f(Some(900.0), Some(0.8), Some(90.0))));
+        assert!(!within(&l, f(Some(1600.0), Some(0.8), Some(90.0))), "too far");
+        assert!(!within(&l, f(Some(900.0), None, Some(90.0))), "a mass not known meets no limit");
+        assert!(within(&PlayLimits { max_trip_m: Some(1500.0), ..PlayLimits::default() }, f(Some(900.0), None, None)), "one named, one checked");
+        // rules 38: the gust at the order's drop zone
+        let g = PlayLimits { max_zone_gust_mps: Some(8.0), ..PlayLimits::default() };
+        assert!(within(&g, OrderFacts { zone_gust_mps: Some(7.2), ..OrderFacts::default() }), "a sheltered zone");
+        assert!(!within(&g, OrderFacts { zone_gust_mps: Some(12.0), ..OrderFacts::default() }), "an exposed one");
+        assert!(!within(&g, OrderFacts::default()), "a gust not known meets no limit");
     }
 }

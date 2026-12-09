@@ -246,7 +246,9 @@ answer it as before without reading it afresh.
 
 The plays:
 
-- `limits` with `max_trip_m`, `max_mass_kg`, `min_battery_pct`, and in `control` the `codes` it
+- `limits` with `max_trip_m`, `max_mass_kg`, `min_battery_pct`, `max_zone_gust_mps` (the most gust
+  near the ground at the order's drop zone: in gusts the descent is the risk, so bound it at the
+  zones' descent limit and the sheltered zones go while the open ones wait), and in `control` the `codes` it
   answers (the pattern's codes among the policy's `[plays] codes`: the wind, the gust, the gust at
   a drop zone, visibility, rain, a boat's current): what is held only for those codes and is
   within the limits goes as the person decided, the rest waits, and the hard limits still refuse.

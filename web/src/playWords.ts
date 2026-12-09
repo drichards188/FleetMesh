@@ -30,6 +30,8 @@ export interface PlayLimits {
   max_trip_m?: number
   max_mass_kg?: number
   min_battery_pct?: number
+  /** rules 38: the most gust near the ground at the order's drop zone */
+  max_zone_gust_mps?: number
 }
 
 export interface Play {
@@ -77,7 +79,7 @@ export interface PlayRec {
 export const PLAY_CODES = ['WX_GUST_LIMIT_MARGINAL', 'WX_WIND_LIMIT_MARGINAL', 'DZ_GUST_AT_ZONE']
 
 /** The first limits a person is offered: a short, light trip on a well-charged vehicle. */
-export const DEFAULT_LIMITS: Required<PlayLimits> = { max_trip_m: 1500, max_mass_kg: 1, min_battery_pct: 60 }
+export const DEFAULT_LIMITS: Required<Pick<PlayLimits, 'max_trip_m' | 'max_mass_kg' | 'min_battery_pct'>> = { max_trip_m: 1500, max_mass_kg: 1, min_battery_pct: 60 }
 
 const FAMILY: Record<string, string> = {
   traffic: 'Traffic',
@@ -121,6 +123,7 @@ export function playWords(p: Pick<Play, 'kind' | 'limits'> & { recall?: boolean 
     l.max_trip_m != null ? `trips up to ${l.max_trip_m >= 1000 ? `${(l.max_trip_m / 1000).toFixed(1)} km` : `${Math.round(l.max_trip_m)} m`}` : '',
     l.max_mass_kg != null ? `parcels up to ${l.max_mass_kg} kg` : '',
     l.min_battery_pct != null ? `battery ${l.min_battery_pct}% or more` : '',
+    l.max_zone_gust_mps != null ? `zones with gusts up to ${l.max_zone_gust_mps} m/s` : '',
   ].filter(Boolean)
   return `Within limits: ${parts.join(', ')}`
 }

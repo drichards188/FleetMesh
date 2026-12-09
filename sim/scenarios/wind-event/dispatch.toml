@@ -198,6 +198,9 @@ radius_m = 90
 pads = 40
 packs = 40
 
+# Rules 38: the gust near the ground at a zone as a share of the area's (`gust_exposure`): a
+# doorstep among buildings 0.55, a locker in a forecourt 0.75, a kerb on the open street 1 (unset).
+# Judgement, in the range street-level wind studies give for built-up places; not measured here.
 # The drop points (all on land: a kerb, a doorstep or a locker). Eight of them (dz-wind-02, 07, 08,
 # 16, 17, 19, 22 and 30) stood 3 to 15 m deep in the Bay off Crissy Field on the scenario's own
 # land/water grid until 2026-12-07; each was moved 76 to 480 m to the nearest point with land 30 m
@@ -205,6 +208,7 @@ packs = 40
 [[dropzone]]
 id = "dz-wind-01"
 kind = "doorstep"
+gust_exposure = 0.55
 approval = "customer"
 lon = -122.4308
 lat = 37.80011
@@ -224,6 +228,7 @@ surface = "land"
 [[dropzone]]
 id = "dz-wind-03"
 kind = "locker"
+gust_exposure = 0.75
 approval = "survey"
 lon = -122.46408
 lat = 37.79989
@@ -233,6 +238,7 @@ surface = "land"
 [[dropzone]]
 id = "dz-wind-04"
 kind = "doorstep"
+gust_exposure = 0.55
 approval = "customer"
 lon = -122.44399
 lat = 37.80247
@@ -252,6 +258,7 @@ surface = "land"
 [[dropzone]]
 id = "dz-wind-06"
 kind = "locker"
+gust_exposure = 0.75
 approval = "survey"
 lon = -122.43074
 lat = 37.80217
@@ -261,6 +268,7 @@ surface = "land"
 [[dropzone]]
 id = "dz-wind-07"
 kind = "doorstep"
+gust_exposure = 0.55
 approval = "customer"
 lon = -122.44797
 lat = 37.8067
@@ -280,6 +288,7 @@ surface = "land"
 [[dropzone]]
 id = "dz-wind-09"
 kind = "locker"
+gust_exposure = 0.75
 approval = "survey"
 lon = -122.44155
 lat = 37.79906
@@ -289,6 +298,7 @@ surface = "land"
 [[dropzone]]
 id = "dz-wind-10"
 kind = "doorstep"
+gust_exposure = 0.55
 approval = "customer"
 lon = -122.4341
 lat = 37.80528
@@ -308,6 +318,7 @@ surface = "land"
 [[dropzone]]
 id = "dz-wind-12"
 kind = "locker"
+gust_exposure = 0.75
 approval = "survey"
 lon = -122.43546
 lat = 37.8052
@@ -317,6 +328,7 @@ surface = "land"
 [[dropzone]]
 id = "dz-wind-13"
 kind = "doorstep"
+gust_exposure = 0.55
 approval = "customer"
 lon = -122.43167
 lat = 37.8074
@@ -336,6 +348,7 @@ surface = "land"
 [[dropzone]]
 id = "dz-wind-15"
 kind = "locker"
+gust_exposure = 0.75
 approval = "survey"
 lon = -122.44197
 lat = 37.80554
@@ -345,6 +358,7 @@ surface = "land"
 [[dropzone]]
 id = "dz-wind-16"
 kind = "doorstep"
+gust_exposure = 0.55
 approval = "customer"
 lon = -122.46089
 lat = 37.80519
@@ -364,6 +378,7 @@ surface = "land"
 [[dropzone]]
 id = "dz-wind-18"
 kind = "locker"
+gust_exposure = 0.75
 approval = "survey"
 lon = -122.43095
 lat = 37.80599
@@ -373,6 +388,7 @@ surface = "land"
 [[dropzone]]
 id = "dz-wind-19"
 kind = "doorstep"
+gust_exposure = 0.55
 approval = "customer"
 lon = -122.46713
 lat = 37.80619
@@ -392,6 +408,7 @@ surface = "land"
 [[dropzone]]
 id = "dz-wind-21"
 kind = "locker"
+gust_exposure = 0.75
 approval = "survey"
 lon = -122.46989
 lat = 37.80462
@@ -401,6 +418,7 @@ surface = "land"
 [[dropzone]]
 id = "dz-wind-22"
 kind = "doorstep"
+gust_exposure = 0.55
 approval = "customer"
 lon = -122.47095
 lat = 37.80851
@@ -420,6 +438,7 @@ surface = "land"
 [[dropzone]]
 id = "dz-wind-24"
 kind = "locker"
+gust_exposure = 0.75
 approval = "survey"
 lon = -122.45439
 lat = 37.8061
@@ -429,6 +448,7 @@ surface = "land"
 [[dropzone]]
 id = "dz-wind-25"
 kind = "doorstep"
+gust_exposure = 0.55
 approval = "customer"
 lon = -122.43259
 lat = 37.80203
@@ -448,6 +468,7 @@ surface = "land"
 [[dropzone]]
 id = "dz-wind-27"
 kind = "locker"
+gust_exposure = 0.75
 approval = "survey"
 lon = -122.45922
 lat = 37.80535
@@ -457,6 +478,7 @@ surface = "land"
 [[dropzone]]
 id = "dz-wind-28"
 kind = "doorstep"
+gust_exposure = 0.55
 approval = "customer"
 lon = -122.44865
 lat = 37.80348
@@ -476,6 +498,7 @@ surface = "land"
 [[dropzone]]
 id = "dz-wind-30"
 kind = "locker"
+gust_exposure = 0.75
 approval = "survey"
 lon = -122.47003
 lat = 37.80798

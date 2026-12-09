@@ -2695,7 +2695,8 @@ mod triage {
         // the pier's officer goes off watch: what it held reaches the person, the others keep theirs
         rec(&mut r, EventBody::TriageWatch { agent: pier(), on: false });
         rec(&mut r, EventBody::TriageReleased { item: "intent:9".into(), why: Release::OfficerAbsent });
-        r.replays();
+        let rep = super::replay_any(&r.log.text());
+        assert!(rep.ok(), "{:?}", rep.mismatches);
         // another watch's officer has no say on it
         let mut r = run(OFFICER_WATCHES_SINCE);
         rec(&mut r, escalate("intent:7", pier()));
@@ -2760,7 +2761,7 @@ mod plays {
             kind: PlayKind::Limits,
             hub: "hub-presidio".into(),
             codes: vec!["WX_GUST_LIMIT_MARGINAL".into()],
-            limits: PlayLimits { max_trip_m: Some(max_trip_m), max_mass_kg: Some(1.5), min_battery_pct: Some(60.0) },
+            limits: PlayLimits { max_trip_m: Some(max_trip_m), max_mass_kg: Some(1.5), min_battery_pct: Some(60.0), max_zone_gust_mps: None },
             except_priority: Some(3),
             for_s: 1800,
             lifts: Some("gusts under 11 m/s for 5 min".into()),
@@ -3165,6 +3166,49 @@ mod plays {
         let id = low.agent(deliver());
         assert_eq!(low.tier(id).1, "(hold)", "outside its limits");
         low.replays();
+    }
+
+    /// Rules 38 (ZONE_GUST_EXPOSURE_SINCE): the gust near the ground is the area's by the zone's
+    /// exposure, and a limits play may bound it.
+    #[test]
+    fn a_limits_play_sends_to_the_sheltered_zone_and_not_the_open_one_from_rules_38_and_replays() {
+        let windy = |r: &mut Rig, exposure: Option<f64>| {
+            let t = r.world.t;
+            let zone = places().drop_zones["dz-harbour-17"].at();
+            let d = di(&mut r.world);
+            d.weather = vec![WxFact { gust_mps: 12.5, ..calm(t) }, WxFact { at: zone, gust_mps: 12.5, ..calm(t) }];
+            d.places.drop_zones.get_mut("dz-harbour-17").expect("the zone").gust_exposure = exposure;
+        };
+        let play = || {
+            let mut req = limits(20_000.0);
+            req.codes.push("DZ_GUST_AT_ZONE".into());
+            req.limits.max_zone_gust_mps = Some(8.0);
+            req
+        };
+        // a doorstep among buildings: 12.5 m/s over the area is 6.9 at the zone, inside the play
+        let mut r = Rig::new();
+        windy(&mut r, Some(0.55));
+        adopt(&mut r, play()).expect("adopted");
+        let sheltered = r.agent(deliver());
+        assert_eq!((r.state(sheltered), r.tier(sheltered).1), (State::AutoApproved, "(play)".to_string()), "{:?}", r.codes(sheltered));
+        // a less sheltered one: 8.75 at the zone, held for the descent and outside the play
+        windy(&mut r, Some(0.7));
+        let open = r.agent(deliver());
+        assert!(r.codes(open).contains(&"DZ_GUST_AT_ZONE".to_string()), "{:?}", r.codes(open));
+        assert_eq!((r.state(open), r.tier(open).1), (State::PendingApproval, "(hold)".to_string()));
+        r.replays();
+        // rules 37 read the area's gust at every zone (12.5: the descent refused) and take no such limit
+        let mut old = Rig::with_policy(Policy {
+            rules: RulesConfig { rules_version: fleetmesh_decide::ZONE_GUST_EXPOSURE_SINCE - 1, ..RulesConfig::default() },
+            ..Policy::load(&root().join("sim/policy.toml")).expect("policy")
+        });
+        windy(&mut old, Some(0.55));
+        assert!(adopt(&mut old, play()).is_err(), "rules 37 take no limit on the gust at the zone");
+        let id = old.agent(deliver());
+        assert_eq!(old.state(id), State::Rejected, "{:?}", old.codes(id));
+        let text = r.log.text().replacen(&format!("\"rules_version\":{}", fleetmesh_decide::RULES_VERSION), &format!("\"rules_version\":{}", fleetmesh_decide::ZONE_GUST_EXPOSURE_SINCE - 1), 1);
+        let rep = super::replay_any(&text);
+        assert!(rep.mismatches.iter().any(|m| m.logged.starts_with("play.adopted.play.limits.max_zone_gust_mps")), "{:?}", rep.mismatches);
     }
 
     #[test]

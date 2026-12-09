@@ -1547,6 +1547,9 @@ impl Engine {
         if let Some(why) = pp.refuse(&req) {
             return Err(EngineError::Play(why));
         }
+        if req.limits.max_zone_gust_mps.is_some() && !self.policy.rules.at_least(crate::rules::ZONE_GUST_EXPOSURE_SINCE) {
+            return Err(EngineError::Play(format!("these decision rules take no limit on the gust at the zone (rules {})", crate::rules::ZONE_GUST_EXPOSURE_SINCE)));
+        }
         if req.recall && !self.policy.rules.at_least(crate::rules::GROUND_STOP_RECALL_SINCE) {
             return Err(EngineError::Play(format!("these decision rules bring no vehicle home with a play (rules {})", crate::rules::GROUND_STOP_RECALL_SINCE)));
         }
