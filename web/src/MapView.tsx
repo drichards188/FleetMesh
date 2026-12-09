@@ -99,6 +99,9 @@ interface Props {
   /** the full block of what is under the pointer, by its label key (`e:<uid>`...), for a layer
    *  and object not our vehicles: shown as a tooltip while its label is not drawn in full */
   tooltip?: (layerId: string, object: unknown) => { key: string; text: string } | null
+  /** what a vehicle of ours is doing, in the fleet list's words: a row of the card pinned to a
+   *  selected vehicle (none: the row is left out) */
+  doing?: (v: Vehicle) => string | null
   /** extension layers whose objects a click picks (the traffic's tracks), after our vehicles and
    *  the cluster markers and before a click on the map itself */
   pick?: { layers: string[]; onPick: (layerId: string, object: unknown) => void } | null
@@ -240,7 +243,23 @@ function surfacePoint(m: maplibregl.Map, e: maplibregl.MapMouseEvent): LngLat {
   return water ? [water.lng, water.lat] : [ground.lng, ground.lat]
 }
 
-export function MapView({ vehicles, fleet = vehicles, exceptions, taskings, selected, draft, focus, follow = null, onFollowing, preview = empty, fit, onToggle, onDeselect, onMapClick, onView, layers, clusters = null, coverage = null, weather = null, linkRoute = null, labels = undefined, tooltip: tooltipProp, onHover: onHoverProp, pick = null }: Props) {
+/** the most cards pinned at once: more would cover the map */
+const PIN_MAX = 6
+
+/** A pinned card's rows: the title first, then [label, value, tone]. */
+function pinRows(v: Vehicle, doing: string | null): [string, string, string?][] {
+  const rows: [string, string, string?][] = [['', `${callsign(v)}${v.identity?.short ? ` · ${v.identity.short}` : ''}`]]
+  if (doing) rows.push(['Doing', doing])
+  if (v.groundspeed != null) rows.push(['Speed', `${v.groundspeed.toFixed(1)} m/s`])
+  const h = heightLabel(v)
+  if (h) rows.push(['Height', h])
+  if (v.battery_pct != null) rows.push(['Battery', `${Math.round(v.battery_pct)}%`, v.battery_pct < 25 ? 'bad' : undefined])
+  if (v.payload) rows.push(['Parcel', v.payload === 'loaded' ? 'aboard' : v.payload === 'released' ? 'delivered' : 'none'])
+  rows.push(isStale(v) ? ['Link', `lost ${Math.floor((v.link.since_last_ms ?? 0) / 1000)} s`, 'bad'] : ['Link', 'good', 'ok'])
+  return rows
+}
+
+export function MapView({ vehicles, fleet = vehicles, exceptions, taskings, selected, draft, focus, follow = null, onFollowing, preview = empty, fit, onToggle, onDeselect, onMapClick, onView, layers, clusters = null, coverage = null, weather = null, linkRoute = null, labels = undefined, tooltip: tooltipProp, doing: doingProp, onHover: onHoverProp, pick = null }: Props) {
   // the top view (pitch 0, looking straight down) and the pitch to tilt back to from it
   const [top, setTop] = useState(false)
   const tiltBack = useRef(INITIAL_PITCH)
@@ -310,6 +329,10 @@ export function MapView({ vehicles, fleet = vehicles, exceptions, taskings, sele
   const [styleGen, setStyleGen] = useState(0)
   const container = useRef<HTMLDivElement>(null)
   const tooltip = useRef<HTMLDivElement>(null)
+  // the cards pinned to the selected vehicles (and the one followed), kept until deselected
+  const pins = useRef<HTMLDivElement>(null)
+  const doingRef = useRef(doingProp)
+  doingRef.current = doingProp
   const map = useRef<maplibregl.Map | null>(null)
   const ready = useRef(false)
   // centroid we last zoomed to; refit when the swarm shows up somewhere else (new --location)
@@ -604,6 +627,56 @@ export function MapView({ vehicles, fleet = vehicles, exceptions, taskings, sele
     // then reads a camera off by that much: tens of pixels over the deep channel, so a click on a
     // vehicle missed it. A move whenever that elevation changes gives deck.gl the camera again.
     let deckElevation = m.transform.elevation
+    // A selected vehicle (or the one followed) keeps its card: what the hover says and more, pinned
+    // above it and moving with it until it is deselected. Built with textContent only.
+    const placePins = () => {
+      const box = pins.current
+      if (!box) return
+      const want = new Set<number>(latest.current.selected)
+      if (latest.current.follow != null) want.add(latest.current.follow)
+      for (const el of Array.from(box.children) as HTMLElement[]) if (!want.has(Number(el.dataset.uid))) el.remove()
+      let shown = 0
+      for (const uid of want) {
+        const v = latest.current.vehicles.find((x) => x.uid === uid)
+        let el = Array.from(box.children).find((c) => (c as HTMLElement).dataset.uid === String(uid)) as HTMLElement | undefined
+        if (!v?.position || shown >= PIN_MAX) {
+          el?.remove()
+          continue
+        }
+        shown += 1
+        const rows = pinRows(v, doingRef.current?.(v) ?? null)
+        const sig = JSON.stringify(rows)
+        if (!el) {
+          el = document.createElement('div')
+          el.className = 'vpin'
+          el.dataset.uid = String(uid)
+          box.appendChild(el)
+        }
+        if (el.dataset.sig !== sig) {
+          el.dataset.sig = sig
+          el.replaceChildren()
+          const head = document.createElement('div')
+          head.className = 'vpin-head'
+          head.textContent = rows[0][1]
+          el.appendChild(head)
+          for (const [k, val, tone] of rows.slice(1)) {
+            const r = document.createElement('div')
+            r.className = 'vpin-row'
+            const a = document.createElement('span')
+            a.className = 'vpin-k'
+            a.textContent = k
+            const b = document.createElement('span')
+            b.className = tone ? `vpin-v ${tone}` : 'vpin-v'
+            b.textContent = val
+            r.append(a, b)
+            el.appendChild(r)
+          }
+        }
+        const at = m.project(v.position as [number, number])
+        el.style.transform = `translate(${Math.round(at.x)}px, ${Math.round(at.y) - 30}px) translate(-50%, -100%)`
+      }
+    }
+    m.on('render', placePins)
     m.on('render', () => {
       if (m.transform.elevation === deckElevation) return
       deckElevation = m.transform.elevation
@@ -1386,6 +1459,7 @@ export function MapView({ vehicles, fleet = vehicles, exceptions, taskings, sele
     <>
       <div ref={container} className="map" />
       <div ref={tooltip} className="vtip" hidden />
+      <div ref={pins} className="vpins" />
       <div ref={covTip} className="covtip" hidden />
       {glLost && (
         <div className="banner gl-banner" role="status">

@@ -172,6 +172,23 @@ code { font-family: var(--font-data); font-size: var(--text-label); background: 
   padding: 3px 6px; border-radius: 3px; white-space: nowrap;
 }
 .vtip[hidden] { display: none; }
+/* the card pinned to a selected vehicle (MapView placePins): the hover's words and more, until deselected */
+.vpins { position: absolute; left: 0; top: 0; z-index: 4; pointer-events: none; }
+.vpin {
+  position: absolute; left: 0; top: 0; min-width: 168px; max-width: 260px; padding: 8px 10px 9px;
+  background: rgba(16,22,29,.95); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 6px 18px rgba(0,0,0,.45);
+  color: var(--text); font: var(--text-label)/1.35 var(--font-data);
+}
+.vpin::after {
+  content: ''; position: absolute; left: 50%; bottom: -6px; width: 10px; height: 10px; transform: translateX(-50%) rotate(45deg);
+  background: rgba(16,22,29,.95); border-right: 1px solid var(--line); border-bottom: 1px solid var(--line);
+}
+.vpin-head { font-weight: 700; font-size: var(--text-body); margin-bottom: 5px; padding-bottom: 5px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.vpin-row { display: flex; justify-content: space-between; gap: 14px; }
+.vpin-k { color: var(--muted); }
+.vpin-v { text-align: right; }
+.vpin-v.ok { color: var(--ok, #6fcf97); }
+.vpin-v.bad { color: var(--bad); }
 /* a part of the console that crashed (ErrorBoundary): compact, with a retry */
 .crash {
   display: flex; align-items: center; gap: 10px; min-width: 0; padding: 8px 12px;

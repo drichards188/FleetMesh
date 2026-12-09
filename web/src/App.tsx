@@ -81,7 +81,7 @@ import { hubDetails } from './hubSummary'
 import { fallbackFleet, type FleetDoc } from './fleetModel'
 import { baseLabelCandidates, type BaseMarker, collapseAtBases, EXPAND_ZOOM, SITE_ZOOM, toggleExpanded, WITH_OFFICER } from './fleetMap'
 import { BASE_PICK_LAYERS, buildBaseLayers } from './fleetMapLayers'
-import { latestOrders } from './orderWords'
+import { doingNow, latestOrders } from './orderWords'
 
 /** The bridge's scenario clock (scenarioClock.ts, `scenario` in GET /api/weather): asked once the
  *  bridge answers, again on each reconnect (a restarted bridge has a new start) and each minute. A
@@ -679,6 +679,12 @@ export default function App({ onMenu }: { onMenu?: () => void }) {
     [selected],
   )
 
+  // a draft is for the vehicles selected: with none left, its centre and its points go too (a
+  // ring left on the map with nothing selected could not be removed)
+  useEffect(() => {
+    if (selected.size === 0) setDraft((d) => (d.center || d.route.length ? { ...d, center: null, route: [] } : d))
+  }, [selected])
+
   // what a layout may do for the person (layouts/parts.ts `ConsoleActs`), each as the console's own
   // controls already do it
   /** one of ours' details open, the map flying there and following it */
@@ -907,6 +913,7 @@ export default function App({ onMenu }: { onMenu?: () => void }) {
       <main ref={mapRef} className={`mapwrap${docked ? ' docked' : ''}`}>
         <ErrorBoundary name="Map" className="floating">
           <MapView
+            doing={(v) => (fleetOrders ? doingNow(v, fleetOrders.get(v.uid), { silent: isStale(v) }) : null)}
             taskings={taskings}
             vehicles={mapVehicles}
             fleet={allVehicles}
