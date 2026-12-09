@@ -1,0 +1,44 @@
+# The review gate: reads which paths a pull request touches, works out its tier (low, medium,
+# high), and refuses it when its description or its evidence does not meet that tier.
+# Rules: .github/review-tiers.toml. How it works and its limits: docs/review-tiers.md.
+#
+# It runs on `pull_request_target`, so the workflow, the checker and the rules all come from
+# main, never from the pull request: a change cannot weaken the check that judges it. For the
+# same reason it never checks out or runs the pull request's code. It only reads the file list
+# and the description through the API, with a read-only token.
+name: review-gate
+
+on:
+  pull_request_target:
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: review-gate-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  # One job, no path filters: a required check that is skipped stays pending for ever.
+  review-gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out main (the base branch, never the pull request)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - name: Read the pull request's file list and description
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" --jq '.[]' | jq -s '.' > "$RUNNER_TEMP/files.json"
+          gh api "repos/$REPO/pulls/$PR" --jq '.body // ""' > "$RUNNER_TEMP/body.md"
+          echo "files: $(jq length "$RUNNER_TEMP/files.json")"
+      - name: Judge it
+        run: python3 scripts/review/tier.py gate --files "$RUNNER_TEMP/files.json" --body "$RUNNER_TEMP/body.md"

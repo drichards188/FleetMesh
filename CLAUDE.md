@@ -20,6 +20,17 @@ has no transport meaning as scheduled for removal, not as design to extend.
    then the plan is in bd.
 2. `bd ready` for open work (bd usage in AGENTS.md).
 
+## How a change reaches main
+
+Read `docs/review-tiers.md` before changing code. In short: work on a branch, never on `main`;
+`make tier` says whether the change is low, medium or high; medium and high start from a template
+in `.github/PULL_REQUEST_TEMPLATE/` that is written **before** the code, and for a high change it
+is saved as `docs/specs/<branch>.md` with Why and the acceptance lines written by the maintainer
+(ask; do not fill them in yourself, and mark an unknown `[NEEDS CLARIFICATION: ...]` rather than
+guessing). The change reaches `main` only through a pull request whose `check` and `review-gate`
+jobs are green. A hook refuses an edit to a high path with no finished spec, a push to `main` and
+`--no-verify`; when it refuses, do what it says rather than finding another way to make the edit.
+
 ## Run and verify
 
 - `make doctor` checks the machine; `make setup` builds everything (about 30 minutes, mostly
