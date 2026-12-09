@@ -1,4 +1,4 @@
-.PHONY: doctor setup build start scenarios up down sim bridge web eval headless expert-demo stress check
+.PHONY: doctor setup build start scenarios up down sim bridge web eval headless expert-demo stress check tier review-week
 
 FLEET ?= delivery-demo   # any sim/fleets/*.toml
 CARGO ?= $(shell command -v cargo || echo $(HOME)/.cargo/bin/cargo)
@@ -66,9 +66,9 @@ expert-demo: ## the expert demo (eval/headless/batches/expert-demo.toml): harbou
 	$(PY) -m eval.measure expert $(EXPERT_OUT) --html $(EXPERT_OUT)/expert.html --json $(EXPERT_OUT)/expert.json
 
 # Python test directories that exist (a part not ported yet has none)
-PY_TESTS := $(wildcard eval/tests agents/tests tidewater/tests sim/tests eval/headless/tests eval/measure/tests)
+PY_TESTS := $(wildcard eval/tests agents/tests tidewater/tests sim/tests eval/headless/tests eval/measure/tests scripts/review/tests)
 # Python sources to byte-compile: only the directories that exist
-PY_SRC := $(wildcard sim/swarm.py sim/tests/*.py scripts/*.py agents/*.py agents/watch/*.py eval/*.py eval/tests/*.py eval/headless/*.py eval/headless/tests/*.py eval/measure/*.py eval/measure/tests/*.py agents/tests/*.py)
+PY_SRC := $(wildcard sim/swarm.py sim/tests/*.py scripts/*.py agents/*.py agents/watch/*.py eval/*.py eval/tests/*.py eval/headless/*.py eval/headless/tests/*.py eval/measure/*.py eval/measure/tests/*.py agents/tests/*.py scripts/review/*.py scripts/review/tests/*.py)
 
 check:   ## typecheck + lint + every web/src *.check.ts (node 22.18+: it runs the .ts directly) + Python compile and tests (swarm generator, evaluation, agents, tidewater) + cargo clippy and test; a part not in the checkout yet is skipped
 	@if [ -f web/package.json ] && [ -d web/node_modules ]; then \
@@ -80,3 +80,9 @@ check:   ## typecheck + lint + every web/src *.check.ts (node 22.18+: it runs th
 	$(CARGO) clippy --workspace --all-targets -- -D warnings
 	$(CARGO) test --workspace
 	@if [ -d crates/fleetmesh-headless ] && [ -d crates/fleetmesh-decide ]; then $(CARGO) build --release -p fleetmesh-headless -p fleetmesh-decide; else $(call skip,crates/fleetmesh-headless or crates/fleetmesh-decide); fi
+
+tier:    ## the review tier of this branch against main (low, medium, high) and the template to fill; BODY=<file> gives the verdict the review-gate check will give that description (docs/review-tiers.md)
+	@python3 scripts/review/tier.py local $(if $(BODY),--body $(BODY))
+
+review-week: ## what reached main in high paths in the last DAYS=7 days, to read as one diff
+	@python3 scripts/review/tier.py week --days $(or $(DAYS),7)

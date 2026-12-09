@@ -38,6 +38,10 @@ For changing FleetMesh's code. CLAUDE.md is the developer's notebook (commands, 
 conventions). The maintainer tracks work in bd (below); a contributor without bd works on a
 branch and opens a pull request.
 
+**Changes reach `main` through a pull request** (docs/review-tiers.md): push your branch and open
+one; never push to `main`. Where the session-completion steps below say `git push`, they mean the
+branch you are working on.
+
 This project uses **bd** (beads) for issue tracking. Run `bd onboard` to get started.
 
 ## Quick Reference

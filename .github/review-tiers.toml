@@ -1,0 +1,89 @@
+# Review tiers: how much process a change needs, by what breaks if it is wrong.
+# Read by scripts/review/tier.py (the review-gate check, the Claude Code hook, `make tier`).
+# How it works and what it cannot do: docs/review-tiers.md.
+#
+# A path takes the tier of the FIRST rule below that matches it. A path no rule matches is
+# high: a new directory is treated as dangerous until someone places it. A change takes the
+# highest tier of any path it touches. Patterns: `*` stays inside one directory, `**` crosses
+# directories.
+#
+# The review-gate check reads this file from main, never from the pull request, so a change
+# to this file is judged by the rules it is trying to replace.
+
+# Crates that are high whatever the rules below say, together with every workspace crate they
+# depend on (read from crates/*/Cargo.toml on main). Today that adds fleetmesh-space.
+[derive]
+high_crates = ["fleetmesh-decide", "fleetmesh-auth"]
+
+# High: a wrong order is sent, access is granted wrongly, the audit record cannot be trusted,
+# or the checks themselves are weakened.
+[[rule]]
+tier = "high"
+paths = [
+  ".github/**",                              # the workflows, this file, the templates, the ruleset
+  ".claude/**",                              # the hooks
+  "scripts/review/**",                       # the checker
+  "Makefile",                                # what `make check` runs
+  "Cargo.toml",                              # workspace lints (unsafe_code = "forbid") and members
+  "crates/fleetmesh-decide/**",
+  "crates/fleetmesh-auth/**",
+  "crates/fleetmesh-bridge/src/auth.rs",
+  "crates/fleetmesh-bridge/src/decision/**",
+  "sim/policy*.toml",                        # which orders are sent at once and which are held
+]
+
+# Medium, placed before the low rule because `docs/**` would otherwise take them.
+[[rule]]
+tier = "medium"
+paths = [
+  "docs/results-*.md",                       # published numbers
+  "AGENTS.md",
+  "CLAUDE.md",
+]
+
+# Low: nothing a user or a result depends on.
+[[rule]]
+tier = "low"
+paths = [
+  "docs/**",
+  "README.md",
+  "**/README.md",
+  "LICENSE",
+  ".beads/**",
+  "web/public/**",
+  "web/src/**/*.css",
+  "tidewater/docs/**",
+]
+
+# Medium: a feature misbehaves, or a published number is off.
+[[rule]]
+tier = "medium"
+paths = [
+  "crates/**",
+  "Cargo.lock",
+  "eval/**",
+  "sim/**",
+  "agents/**",
+  "scripts/**",
+  "tidewater/**",
+  "web/**",
+  "requirements.txt",
+  ".gitignore",
+  ".gitattributes",
+  "CATALOG.tsv",
+  "MANIFEST.tsv",
+]
+
+[gate]
+# A high change larger than this (lines added plus removed in high paths, lockfiles aside) is
+# refused: split it. One person cannot read more than this with care.
+high_max_changed_lines = 400
+# The decision log a high change adds an entry to.
+decisions_file = "docs/DECISIONS.md"
+
+[hook]
+# What the Claude Code hook does when the AI edits a high path with no spec for the branch,
+# or pushes to main: "enforce" refuses, "warn" lets it through with a message, "off" is silent.
+mode = "enforce"
+# Where a branch's spec lives: {branch} is the branch name with `/` written as `-`.
+spec_path = "docs/specs/{branch}.md"

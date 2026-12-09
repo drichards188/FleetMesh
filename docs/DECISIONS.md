@@ -1644,3 +1644,27 @@ no false evidence; every scripted build-up ended in a breach.
   another on the same day.
 - **Not yet:** false alerts other than a defect notice (needs the bridge), a gust that differs by
   place, the live menu, the model officer and the fitted person on generated days.
+
+## 2026-12-09: changes reach main by pull request, with process scaled to what breaks
+
+Until now every commit went straight to a branch and on to main, and `make check` ran only when
+someone remembered. Most of the code is written by an AI, and an instruction an AI is merely told
+can be skipped without a trace. So the rules moved into things that run as code: a required
+`check` job, a `review-gate` job that places each change in a tier by its paths (low, medium,
+high) and refuses a description or evidence that does not meet the tier, and a Claude Code hook
+that holds an edit to a high path until its spec is written. The tiers are named for severity, not
+speed: "what breaks if this is wrong" has an answer for any change, and a directory moves up a
+tier when the cost of a mistake rises. Rejected: one process for every change (the heavy version
+would be abandoned on a project with no users, the light one protects nothing), and rules written
+only in CLAUDE.md (the layer that fails silently). The gate runs main's copy of itself on
+`pull_request_target` so a change cannot weaken the check that judges it. Details and limits:
+docs/review-tiers.md.
+
+## 2026-12-09: a separate GitHub identity for the AI is deferred
+
+The AI works with the maintainer's own login, so a required approval is impossible (nobody can
+approve their own pull request) and the AI holds admin rights it does not need. A second account
+with write access only would fix both. The maintainer chose not to go that far yet: with no users
+the cost of a wrong merge is small, and the gate already turns a quiet skip into a loud one. What
+to do and when to take it up is written in docs/review-tiers.md, "Deferred".
+
