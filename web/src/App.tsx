@@ -7,6 +7,7 @@ import { EMPTY_PREVIEW, intentPoints, previewFeatures } from './inboxPreview'
 import { MapView, type Draft, type MapLayers } from './MapView'
 import { PlatformsPanel } from './PlatformsPanel'
 import { TaskPanel } from './TaskPanel'
+import { DeliveryCompose } from './DeliveryCompose'
 import type { Reveal } from './reveal'
 import { VehicleDetailsWhenFull } from './VehicleDetails'
 import type { LngLat, Vehicle } from './types'
@@ -355,6 +356,9 @@ export default function App({ onMenu }: { onMenu?: () => void }) {
     // said to be coarse only once the bridge has answered that it has no fleet view
     return { ...fallbackFleet(allVehicles, delivery.places.hubs, fleetOrders ?? new Map(), waiting), derived: fleetFeed.missing }
   }, [fleetFeed.doc, fleetFeed.missing, fleetOrders, allVehicles, delivery.places.hubs, pending, fleetAlerts])
+  // what one of ours is doing, in its fleet row's words: the pinned card's (MapView `doing`)
+  const fleetWords = useMemo(() => new Map(fleetDoc.vehicles.map((f) => [f.uid, f.why])), [fleetDoc])
+  const doingOf = useCallback((v: Vehicle) => fleetWords.get(v.uid) || (fleetOrders ? doingNow(v, fleetOrders.get(v.uid), { silent: isStale(v) }) : null), [fleetWords, fleetOrders])
   // the bases opened on the map (a click on a marker), and the zoom's band (sites, bases, every
   // vehicle on its own): the markers change with the band, not with every step of a zoom
   const [openBases, setOpenBases] = useState<Set<string>>(() => new Set())
@@ -673,10 +677,11 @@ export default function App({ onMenu }: { onMenu?: () => void }) {
   const onMapClick = useCallback(
     (p: LngLat) => {
       // an orbit's centre or a patrol's waypoint is for the vehicles selected: none, no draft
-      if (selected.size === 0) return
+      // a delivery run takes no points clicked on the map: an order names a place (bd fleetmesh-bh0)
+      if (selected.size === 0 || delivery.active) return
       setDraft((d) => (d.mode === 'orbit' ? { ...d, center: p } : d.mode === 'patrol' || d.mode === 'transit' ? { ...d, route: [...d.route, p] } : d))
     },
-    [selected],
+    [selected, delivery.active],
   )
 
   // a draft is for the vehicles selected: with none left, its centre and its points go too (a
@@ -913,7 +918,7 @@ export default function App({ onMenu }: { onMenu?: () => void }) {
       <main ref={mapRef} className={`mapwrap${docked ? ' docked' : ''}`}>
         <ErrorBoundary name="Map" className="floating">
           <MapView
-            doing={(v) => (fleetOrders ? doingNow(v, fleetOrders.get(v.uid), { silent: isStale(v) }) : null)}
+            doing={doingOf}
             taskings={taskings}
             vehicles={mapVehicles}
             fleet={allVehicles}
@@ -963,6 +968,7 @@ export default function App({ onMenu }: { onMenu?: () => void }) {
               <ErrorBoundary name="Vehicle details" className="floating">
                 <VehicleDetailsWhenFull
                   v={byUidDetails(vehicles, detailsUid)!}
+                  orders={delivery.active ? <DeliveryCompose vehicles={vehicles} selected={[detailsUid]} draft={draft} setDraft={setDraft} intents={allIntents} restore={null} /> : undefined}
                   taskings={taskings}
                   intents={allIntents}
                   now={now}

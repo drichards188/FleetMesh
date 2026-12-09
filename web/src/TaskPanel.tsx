@@ -7,6 +7,7 @@ import type { OpState, TaskKind, Tasking, Vehicle } from './types'
 import { callsign, opEnding } from './types'
 import { Lazy } from './Lazy'
 import { DeliveryOrders } from './DeliveryCompose'
+import { useDelivery } from './useDelivery'
 import { reasonBluf } from './bluf'
 import { TaskResult, type TaskOutcome } from './TaskResult'
 import { tierLabel, type Intent } from './decisions'
@@ -253,6 +254,15 @@ export function TaskPanel({ vehicles, historyVehicles = vehicles, groupLabel = n
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selKey, limits])
 
+  // a delivery run orders by named places, not by points clicked on the map (bd fleetmesh-bh0)
+  const deliveryRun = useDelivery().active
+  useEffect(() => {
+    if (deliveryRun && (kind === 'orbit' || kind === 'patrol' || kind === 'transit')) {
+      setKind('hold')
+      if (draft.mode) setDraft({ ...draft, mode: null, center: null, route: [] })
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [deliveryRun, kind])
   const choose = (k: PanelKind) => {
     setKind(k)
     setError(null)
@@ -399,7 +409,7 @@ export function TaskPanel({ vehicles, historyVehicles = vehicles, groupLabel = n
             {sel.length > 0 && (
               <>
               <div className="seg wide">
-                {TASKS.filter((t) => t.kind !== 'transit' || groupOrders).map((t) => (
+                {TASKS.filter((t) => (t.kind !== 'transit' || groupOrders) && !(deliveryRun && (t.kind === 'orbit' || t.kind === 'patrol' || t.kind === 'transit'))).map((t) => (
                   <button
                     key={t.kind}
                     className={kind === t.kind ? 'on' : ''}

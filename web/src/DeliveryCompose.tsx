@@ -74,8 +74,34 @@ export function DeliveryCompose({ vehicles, selected, draft, setDraft, intents, 
     // a parcel picked for another kind may not fit this one
     set({ kind, parcel: '', target: null })
   }
-  const parcelList = parcelChoices(spec.kind, parcels, only)
   const vehicle = only != null ? vehicles.find((v) => v.uid === only) : undefined
+  // a deliver takes the parcel this vehicle carries; a pickup takes an open order
+  const parcelList = parcelChoices(spec.kind, parcels, only).filter((p) => spec.kind !== 'deliver' || only == null || p.vehicle === String(only))
+  // Only the orders that can be given now (bd fleetmesh-bh0): an open order to take when it carries
+  // nothing, a deliver when it carries a parcel, an abort when something of its runs; a swap for an
+  // aircraft. A reroute by points clicked on the map is not offered: a way is the engine's to plan.
+  const loaded = vehicle?.payload === 'loaded' || parcels.some((p) => p.state === 'loaded' && only != null && p.vehicle === String(only))
+  const openOrders = parcelChoices('pickup', parcels, only).length
+  const ground = vehicle?.kind === 'ugv'
+  const kinds = COMPOSE_KINDS.filter((k) =>
+    k.kind === 'reroute'
+      ? false
+      : k.kind === 'pickup'
+        ? only != null && !loaded && openOrders > 0
+        : k.kind === 'deliver'
+          ? only != null && loaded
+          : k.kind === 'abort'
+            ? stoppable.length > 0
+            : k.kind === 'swap_battery'
+              ? only != null && !ground && vehicle?.kind !== 'boat'
+              : selected.length > 0,
+  )
+  const kindLabel = (k: ComposeKind, label: string) => (k === 'pickup' ? 'Take an open order' : k === 'land_now' && ground ? 'Stop now' : label)
+  const kindsKey = kinds.map((k) => k.kind).join(',')
+  useEffect(() => {
+    if (kinds.length && !kinds.some((k) => k.kind === spec.kind)) setSpec((p) => ({ ...p, kind: kinds[0].kind, parcel: '', target: null }))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [kindsKey, spec.kind])
   // a picked parcel names its own hub and drop zone when the person has not chosen
   const pickParcel = (id: string) => {
     const p = parcels.find((x) => x.id === id)
@@ -109,9 +135,9 @@ export function DeliveryCompose({ vehicles, selected, draft, setDraft, intents, 
   return (
     <fieldset className="dc" aria-label="Delivery order">
       <div className="seg wide" role="group" aria-label="Delivery order kind">
-        {COMPOSE_KINDS.map((k) => (
+        {kinds.map((k) => (
           <button key={k.kind} className={spec.kind === k.kind ? 'on' : ''} aria-pressed={spec.kind === k.kind} title={k.hint} onClick={() => choose(k.kind)}>
-            {k.label}
+            {kindLabel(k.kind, k.label)}
           </button>
         ))}
       </div>
@@ -123,7 +149,8 @@ export function DeliveryCompose({ vehicles, selected, draft, setDraft, intents, 
             <option value="">Choose a parcel</option>
             {parcelList.map((p) => (
               <option key={p.id} value={p.id}>
-                {p.id} ({p.state})
+                {p.id}
+                {p.to ? ` to ${p.to}` : ''} ({p.state})
               </option>
             ))}
           </select>
@@ -257,7 +284,7 @@ export function DeliveryCompose({ vehicles, selected, draft, setDraft, intents, 
         </div>
       )}
       <button className="primary" disabled={busy || composed.requests.length === 0} onClick={send} title="Sent as the operator: the engine checks it and policy routes it; it may wait in the Inbox for a person">
-        {busy ? 'Sending...' : composed.requests.length > 1 ? `Send ${labelOf(spec.kind)} to ${composed.requests.length} vehicles` : `Send ${labelOf(spec.kind)}`}
+        {busy ? 'Sending...' : composed.requests.length > 1 ? `Send ${labelOf(spec.kind)} to ${composed.requests.length} vehicles` : spec.kind === 'pickup' ? 'Send it for this order' : `Send ${kindLabel(spec.kind, labelOf(spec.kind))}`}
         {route && !busy ? ` (${route.short})` : ''}
       </button>
       {error && <p className="error">{error}</p>}

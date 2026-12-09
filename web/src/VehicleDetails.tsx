@@ -22,6 +22,8 @@ import './delivery.css'
 
 interface Props {
   v: Vehicle
+  /** the order form for this vehicle (a delivery run's: App.tsx), under its details */
+  orders?: React.ReactNode
   taskings: Tasking[]
   /** the intents the taskings carry out: what it is doing, in the words of its order */
   intents?: readonly OrderIntent[]
@@ -351,7 +353,7 @@ export function VehicleDetailsWhenFull(p: Props) {
  *  speed, battery), where a silent one probably is, its link (active radio, main or backup), its order
  *  and the platform (speeds, endurance, what it can be ordered to do). Selecting for
  *  tasking is a separate control. */
-export function VehicleDetails({ v, taskings, intents, exceptions = NO_EXCEPTIONS, now, selected, onToggleSelect, onClose, following, onFollow, nodeLoss = NO_NODE_LOSS, nodeRow, onReview, nameOf }: Props) {
+export function VehicleDetails({ v, orders, taskings, intents, exceptions = NO_EXCEPTIONS, now, selected, onToggleSelect, onClose, following, onFollow, nodeLoss = NO_NODE_LOSS, nodeRow, onReview, nameOf }: Props) {
   const limits = usePlatformLimits()
   const p = v.identity ? limits?.get(v.identity.platform) : undefined
   const stale = isStale(v)
@@ -414,6 +416,12 @@ export function VehicleDetails({ v, taskings, intents, exceptions = NO_EXCEPTION
         <button className={`vd-select ${selected ? 'on' : ''}`} onClick={onToggleSelect}>
           {selected ? '✓ Selected for tasking' : 'Select for tasking'}
         </button>
+      )}
+      {!lost && orders && (
+        <section className="vd-orders" aria-label="Give it an order">
+          <h4>Give it an order</h4>
+          {orders}
+        </section>
       )}
 
       <StandingSection key={v.uid} v={v} nodes={nodeLoss} row={nodeRow} now={now} onReview={onReview} nameOf={nameOf} />
