@@ -99,6 +99,16 @@ def test_medium_and_low():
     assert RULES.tier("crates/fleetmesh-bridge/README.md") == "low"
 
 
+def test_a_path_that_begins_with_a_dot_keeps_it():
+    # the tracker's file travels with nearly every change: read as `beads/...` it matched no
+    # rule and made each of them high
+    assert RULES.tier(".beads/issues.jsonl") == "low"
+    assert RULES.tier("./.beads/issues.jsonl") == "low"
+    assert RULES.tier(".gitignore") == "medium" and RULES.tier(".gitattributes") == "medium"
+    assert RULES.tier(".github/workflows/ci.yml") == "high" and RULES.tier(".claude/settings.json") == "high"
+    assert RULES.tier("./web/src/App.tsx") == "medium"
+
+
 def test_glob_star_stays_in_one_directory():
     assert T._glob("docs/*.md").match("docs/PLAN.md")
     assert not T._glob("docs/*.md").match("docs/design/modes.md")

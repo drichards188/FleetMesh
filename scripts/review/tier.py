@@ -78,7 +78,9 @@ class Rules:
     hook: dict[str, Any]
 
     def tier(self, path: str) -> str:
-        path = path.strip().lstrip("./")
+        path = path.strip()
+        while path.startswith("./"):  # not lstrip("./"): that would also take the dot off `.beads`
+            path = path[2:]
         m = re.match(r"crates/([^/]+)/", path)
         if m and m.group(1) in self.high_crates:
             return "high"
