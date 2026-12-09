@@ -1,5 +1,15 @@
 # Review tiers
 
+> **Status: work in progress, parked 2026-12-09. Not merged, not switched on.**
+> This branch is set aside until the current run of large feature work is done. Before merging:
+> 1. Rebase on `main` and re-check the tier rules against whatever paths the feature work added.
+> 2. Fix the three `make check` failures on `main` listed in `docs/specs/review-tiers.md`, or CI is red from day one.
+> 3. Read the whole diff by hand. Neither workflow has run on GitHub, the mutation job has never run,
+>    and the Claude Code hook has not been exercised in a live session.
+> 4. Merge by hand, confirm both checks report on a small pull request, then create the ruleset.
+>
+> Remove this note in the merge.
+
 Most of FleetMesh's code is written by an AI under one person's direction. This is how a change
 is explained before it is written and verified before it reaches `main`, and which parts of
 that a machine enforces. The rule of thumb: a rule the AI is only told about is a rule it can
