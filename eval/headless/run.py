@@ -137,6 +137,20 @@ def _stop_on_term(signum: int, _frame: Any) -> None:
     raise Stopped(f"stopped by {signal.Signals(signum).name}")
 
 
+# a served run's end (the menu's End sends a SIGTERM): noted here and taken up between two of the
+# driver's requests (eval/headless/pace.py), so the episode closes its log as a whole run does
+_ended = threading.Event()
+
+
+def _end_served(_signum: int, _frame: Any) -> None:
+    _ended.set()
+
+
+def _raise_if_ended() -> None:
+    if _ended.is_set():
+        raise Stopped("ended")
+
+
 # ---- policy overrides -------------------------------------------------------------------------
 
 class PolicyOverrideError(ValueError):
@@ -830,6 +844,10 @@ class RunConfig:
     replay_from: str | None = None
     replay_calls: int | None = None
     replay_until_s: float | None = None
+    # a served run (eval/headless/pace.py): the simulator answers the console on this port, the
+    # clock paced against the wall clock at `rate` between the items that need the person
+    serve: int | None = None
+    rate: float = 1.0
 
     def as_config(self) -> dict:
         """What a run of the same configuration is made from again (run.json `config`): every
@@ -1316,6 +1334,13 @@ def run_episode(cfg: RunConfig) -> dict:
             raise ValueError(f"--clock is charged or paused, not {cfg.clock!r}")
         if cfg.step_s <= 0:
             raise ValueError("--step-s must be above 0")
+        if cfg.serve is not None:
+            if cfg.arm != "silent":
+                raise ValueError("--serve is for the person at the console: run it with --arm silent")
+            if cfg.sites > 1:
+                raise ValueError("--serve runs the scenario as written: not with --sites")
+            # never evidence about people: its speed changed while a person watched
+            info["served"] = {"port": cfg.serve, "rate": cfg.rate, "pace": "pace.jsonl", "evidence": False}
         if int(cfg.sites) != cfg.sites or cfg.sites < 1:
             raise ValueError(f"--sites is a whole number, 1 or more, not {cfg.sites!r}")
         sc = scenario_info(cfg.scenario)
@@ -1469,6 +1494,8 @@ def run_episode(cfg: RunConfig) -> dict:
 
         # the episode
         ports = port_block(cfg.port_slot if cfg.port_slot is not None else os.getpid() % PORT_SLOTS)
+        if cfg.serve is not None:
+            ports = {**ports, "http_port": int(cfg.serve)}
         info["ports"] = ports
         work.mkdir(exist_ok=True)
         spec_cmd = [str(PY), "scripts/scenario_spec.py", cfg.scenario, "--scale", str(cfg.scale),
@@ -1481,6 +1508,8 @@ def run_episode(cfg: RunConfig) -> dict:
         if p.returncode != 0:
             raise RuntimeError(f"scenario_spec.py failed: {p.stderr.strip()[-2000:]}")
         spec = json.loads(p.stdout)
+        if cfg.serve is not None:
+            spec["serve"] = True
         (run_dir / "spec.json").write_text(json.dumps(spec) + "\n")
         info["vehicles"] = len(spec.get("fleet") or [])
         # bd fleetmesh-ivb.15: whether the run had the tide, current and depth, and from what
@@ -1504,6 +1533,12 @@ def run_episode(cfg: RunConfig) -> dict:
             "FLEETMESH_POLICY": str(policy_used),
             "FLEETMESH_OPERATORS": arm.operator or "op-script",
         })
+        if cfg.serve is not None:
+            # the person at the console is the operator (a dev run's default ids), and the console's
+            # origin is the one the stack's bridge would accept
+            del env["FLEETMESH_OPERATORS"]
+            env.update({k: os.environ[k] for k in ("FLEETMESH_WEB_PORT", "FLEETMESH_ALLOWED_ORIGINS", "FLEETMESH_OPERATORS")
+                        if os.environ.get(k)})
         if hasattr(officer, "members"):
             # a dev bridge believes the agent ids it is given: the watches' officers beside its own
             env["FLEETMESH_AGENTS"] = ",".join(["agent-planner", *dict.fromkeys(
@@ -1520,6 +1555,12 @@ def run_episode(cfg: RunConfig) -> dict:
         log(cfg, f"starting: scale {cfg.scale}{sites_note}, orders to {orders_until:.0f} s{drain_note}, "
                  f"{info['vehicles']} vehicles, {binary.name}")
         sim = Sim(spec, env, binary=binary, log=run_dir / "sim.log")
+        paced: Any = None
+        if cfg.serve is not None:
+            from .pace import PacedSim
+            paced = PacedSim(sim, run_dir / "pace.jsonl", rate=cfg.rate, stop=_raise_if_ended)
+            files.append(paced)
+            log(cfg, f"served: the console's bridge is http://127.0.0.1:{cfg.serve} (a dev run on the simulator's clock)")
         get = lambda path: sim.api("GET", path)  # noqa: E731
         epoch = float(spec["epoch"])
         scenario_ctx = {k: sc[k] for k in ("name", "title", "brief", "duration_s")}
@@ -1653,9 +1694,21 @@ def run_episode(cfg: RunConfig) -> dict:
                 nxt = min(nxt, w)
             return nxt
 
-        stepper = (TeamStepper(sim, end_s, operator_stop, next_operator_stop, officer) if hasattr(officer, "members")
-                   else Stepper(sim, end_s, operator_stop, next_operator_stop, officer))
-        stepper.run()
+        clocked = paced if paced is not None else sim
+        stepper = (TeamStepper(clocked, end_s, operator_stop, next_operator_stop, officer) if hasattr(officer, "members")
+                   else Stepper(clocked, end_s, operator_stop, next_operator_stop, officer))
+        if paced is None:
+            stepper.run()
+        else:
+            # a served run ends when it is ended (the menu's End, a SIGTERM): until its time is up
+            # it runs as any run, then it goes on at real time for inspection
+            try:
+                stepper.run()
+                log(cfg, f"the scenario's time is up at {end_s:.0f} s: the episode goes on at real time until it is ended")
+                paced.idle()
+            except Stopped:
+                info["served"]["ended_s"] = round(float(sim.t), 3)
+                log(cfg, f"ended at {sim.t:.0f} s")
         info["counts"] = counts
         if officer is not None:
             info["officer_turns"] = stepper.turns
@@ -1712,6 +1765,9 @@ def run_episode(cfg: RunConfig) -> dict:
         # 2026-12-06: where the episode actually ended. One stopped early (a signal, a failure) is
         # `ok: false` and its `ended_s` short of `end_s`, so nothing reads it as a whole run
         info["ended_s"] = info.get("end_s") if info["ok"] else (None if reached["t"] is None else round(reached["t"], 3))
+        if isinstance(info.get("served"), dict) and info["served"].get("ended_s") is not None:
+            # a served run ends when the person ends it, not at the scenario's end
+            info["ended_s"] = info["served"]["ended_s"]
         if not info["ok"] and isinstance(info.get("end_s"), (int, float)):
             info["stopped_early"] = {"ended_s": info["ended_s"], "end_s": info["end_s"], "why": info.get("error")}
         _write_json(run_dir / "run.json", info)
@@ -1869,6 +1925,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", default=None, help="the run directory (default: logs/headless/runs/<...>)")
     ap.add_argument("--port-slot", type=int, default=None, help=f"the port block, 0 to {PORT_SLOTS - 1}")
     ap.add_argument("--quiet", action="store_true")
+    ap.add_argument("--serve", type=int, default=None, metavar="PORT",
+                    help="serve the console from the simulator on this port (the bridge's, 8765) and pace the "
+                         "clock against the wall clock: a person watches and decides (with --arm silent); the "
+                         "console sets the speed between the items that need them (eval/headless/pace.py). A dev "
+                         "run, never evidence")
+    ap.add_argument("--rate", type=float, default=1.0,
+                    help="a served run's speed at its start, scenario seconds per second (default 1)")
     add_run_args(ap)
     a = ap.parse_args(argv)
     try:
@@ -1881,7 +1944,7 @@ def main(argv: list[str] | None = None) -> int:
     cfg = RunConfig(scenario=a.scenario, arm=a.arm, out=out, seed=a.seed, scale=a.scale, sites=a.sites, policy=a.policy,
                     sets=sets, set_new=a.set_new, env=envs, end_s=a.end_s, drain_s=a.drain_s, step_s=a.step_s,
                     handling_s=a.handling_s, clock=a.clock, variant=a.variant, water=a.water, port_slot=a.port_slot,
-                    binary=a.binary, measure=not a.no_measure, backend=a.backend, model=a.model,
+                    binary=a.binary, measure=not a.no_measure and a.serve is None, backend=a.backend, model=a.model,
                     effort=a.effort or None, max_calls=a.max_calls, max_tokens=a.max_tokens, max_usd=a.max_usd,
                     batch_max=a.batch_max, call_timeout_s=a.call_timeout_s, allow_other_auth=a.allow_other_auth,
                     keep_prompts=not a.no_keep_prompts, quiet=a.quiet, preflight_from=a.preflight_from,
@@ -1897,9 +1960,11 @@ def main(argv: list[str] | None = None) -> int:
                     officer_triage_batch_s=a.officer_triage_batch_s,
                     officer_triage_batch_alert_s=a.officer_triage_batch_alert_s,
                     officer_triage_lead_s=a.officer_triage_lead_s, officer_repeat_window_s=a.officer_repeat_window_s,
-                    officer_heartbeat_s=a.officer_heartbeat_s, officer_watches=a.officer_watches)
+                    officer_heartbeat_s=a.officer_heartbeat_s, officer_watches=a.officer_watches,
+                    serve=a.serve, rate=a.rate)
     # a SIGTERM stops the run the way an error does: written down, the episode and officer stopped
-    signal.signal(signal.SIGTERM, _stop_on_term)
+    # (a served run: it is the run's end, taken up between two requests)
+    signal.signal(signal.SIGTERM, _end_served if a.serve is not None else _stop_on_term)
     info = run_episode(cfg)
     return 0 if info.get("ok") else 1
 

@@ -20,6 +20,9 @@ logistics (trucks, ships, aircraft, passengers), but only the last mile is built
 - `make setup` takes about 30 minutes; run it detached and look in now and then:
   `mkdir -p logs && setsid nohup make setup > logs/setup.out 2>&1 < /dev/null &`
 - `make start` opens the menu at http://localhost:5173; `make down` stops everything.
+- The menu's Clock choice, Fast, runs a scenario in the simulator with a Speed control beside the
+  console's clock: up to 20x while nothing needs the person, real time while something does, and a
+  skip to the next alert. Say that a fast run is a dev run, never evidence about people.
 - The menu's AI choice (or `AI=claude` on `make start SCENARIO=...`) adds the AI watch officer,
   which triages the Inbox before the person on the person's own Claude Code or Codex login.
 

@@ -97,6 +97,11 @@ pub struct Spec {
     /// drawn from `seed`. None: none, as before.
     #[serde(default)]
     pub events_file: Option<PathBuf>,
+    /// A served episode (`serve.rs`): the bridge's router, its console push and `/mcp` answer on
+    /// `http_port`, so a person at the console watches and decides while the driver paces the
+    /// clock. Off: nothing is bound, as before.
+    #[serde(default)]
+    pub serve: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

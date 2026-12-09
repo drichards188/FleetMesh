@@ -190,6 +190,27 @@ pub mod sim_clock {
     /// (epoch, tokio's instant when it was set)
     static START: Mutex<Option<(f64, Instant)>> = Mutex::new(None);
 
+    /// The next beat of a wall-clock ticker, 10 a second: what a console's feed waits for between
+    /// two messages in a served episode (`api::client`), whose simulated clock may run hundreds
+    /// of times faster than a browser can take messages. The feed's sources each hold only
+    /// their latest value, so a console always gets the newest state, at most this often. The
+    /// ticker's thread starts with the first console; a run nobody watches has none.
+    pub async fn real_tick() {
+        static TICK: std::sync::OnceLock<std::sync::Arc<tokio::sync::Notify>> = std::sync::OnceLock::new();
+        let tick = TICK.get_or_init(|| {
+            let tick = std::sync::Arc::new(tokio::sync::Notify::new());
+            let beat = tick.clone();
+            let _ = std::thread::Builder::new().name("console-beat".into()).spawn(move || {
+                loop {
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                    beat.notify_waiters();
+                }
+            });
+            tick
+        });
+        tick.notified().await;
+    }
+
     /// From now on the bridge's clock reads `epoch_s` plus tokio's time since this call.
     pub fn set_epoch(epoch_s: f64) {
         *START.lock().unwrap_or_else(|e| e.into_inner()) = Some((epoch_s, Instant::now()));

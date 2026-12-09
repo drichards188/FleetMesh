@@ -49,6 +49,7 @@ import { closeDock, FIT_PAD, fitPad, headsWithWaiting, toggleDock, type DockId }
 import { awaitingRows, officerShown, selectionInsert, turnOf } from './officer'
 import { Awaiting, TurnCause } from './Awaiting'
 import type { ExceptionContext } from './vehicleException'
+import { ClockPace } from './ClockPace'
 import { clockText, type ScenarioClockAnswer, setWorldClock } from './scenarioClock'
 import { GROUP_SCALE, groupScale, nextTrouble, troubleOf } from './topbar'
 import { type ViewEntry, ViewsMenu } from './ViewsMenu'
@@ -772,9 +773,10 @@ export default function App({ onMenu }: { onMenu?: () => void }) {
     views: <ViewsMenu entries={views} />,
     operator: <OperatorBadge />,
     clock: (
-      <span className="clock" >
-        {clock.text}
-      </span>
+      <>
+        <ClockPace live={status === 'live'} />
+        <span className="clock">{clock.text}</span>
+      </>
     ),
     // the figures behind the glance, for a layout that words them itself
     figures: { glance, trouble, showTrouble },

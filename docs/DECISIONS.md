@@ -1977,3 +1977,40 @@ that were the risk.
   gusts is for the parcels worth the risk (an urgent one), not for the short and light. The script
   table still picks limits when the gust is inside the band and steady, which is now the script's
   fault alone; the hub's own exposure and the 0.6 an hour are the maintainer's to judge.
+
+## 2026-12-09: a fast clock from the simulator, and a skip to the next alert
+
+A person watching a scenario waited through it in real time: `FLEETMESH_RATE` moves only the
+conditions' clock (bd fleetmesh-uef), and the world clock of [FASTFORWARD.md](FASTFORWARD.md) (one
+schedule every process of the stack follows, the rate an audit event) is designed and not built.
+
+- **What changed.** The headless simulator can serve the console (`Spec::serve`,
+  `crates/fleetmesh-headless/src/sim/serve.rs`): the bridge's own router, console push and `/mcp`
+  on the bridge's port, on the simulator's paused clock. The runner paces that clock against the
+  wall clock (`python -m eval.headless.run <scenario> --arm silent --serve 8765`,
+  `eval/headless/pace.py`). The menu offers it per start as Clock: Fast, and the console then shows
+  a Speed control beside its clock (`GET` and `POST /api/clock`; a full stack's bridge answers 404
+  and shows none).
+- **Its rules, FASTFORWARD.md section 6's.** 1x, 2x, 5x, 10x or 20x while nothing needs the person;
+  real time the moment something does (an approval, a review item, an alert that asks for a
+  decision, a play the officer recommends: the console's own count, `needs_person`); "Skip to next
+  alert" runs flat out (about 100x for 36 stand-ins here) until one arrives or the time is up.
+  Stricter than section 6.4: nothing above real time while an item waits, so a decision's time is
+  always real. A dev run only: the runner starts no credentials run.
+- **What it is not.** Not the full stack: one process, links and vehicles in memory, stand-ins
+  only (no SITL, so not the open world), the scenario's scripted weather and no live tidewater
+  layers. Rate changes are not audit events: each is a line of the run's `pace.jsonl`, and run.json
+  says `served`, `evidence: false`. The audit log's times are the simulator's, as in any headless
+  run, and replay reads it as one.
+- **Seams in the bridge's files** (`cfg(fleetmesh_headless)` only): the console feed sends at most
+  one message a beat of the wall clock, ten a second (`sim_clock::real_tick`), and the pusher builds
+  at most ten frames a wall second; a browser fell minutes behind a skip without them.
+- **Checked.** wing-doordash from the menu on a second launcher: 36 of 36 vehicles ready, 20.3x
+  measured at 20x, a skip from 19:01 to the first held order at 19:17:32 in 10 s with the console's
+  clock and Inbox in step when it arrived, real time after, a clean end from the menu (run.json
+  `ok`). Three tests of the pace (`eval/headless/tests/test_pace.py`), one holding the alert list to
+  the console's. Not checked: a decision made in the console returning the clock to the rate
+  (the pace test covers the rule; nobody decided in a browser), and the AI officer on the fast clock.
+- **Open.** Whether the full-stack world clock is still wanted (SITL fleets and a credentials run
+  can only get speed that way); whether a rate change belongs in the audit log.
+

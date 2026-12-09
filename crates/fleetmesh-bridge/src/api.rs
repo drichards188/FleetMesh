@@ -759,6 +759,10 @@ async fn client(mut socket: WebSocket, app: App, lod: bool) {
     let mut traffic = app.decision.traffic().subscribe();
     let mut traffic_bounds: Option<[f64; 4]> = None;
     loop {
+        // a served episode of the headless simulator: at most one message a beat of the wall
+        // clock, however fast the simulated clock runs (each source holds only its latest value)
+        #[cfg(fleetmesh_headless)]
+        crate::clock::sim_clock::real_tick().await;
         tokio::select! {
             changed = traffic.changed() => {
                 if changed.is_err() {

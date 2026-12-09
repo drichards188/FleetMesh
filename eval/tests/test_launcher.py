@@ -107,3 +107,24 @@ def test_the_ai_choice_is_only_a_cli_installed_here(entries, monkeypatch):
     assert "FLEETMESH_OFFICER" not in none, "a shell's officer never rides along"
     with pytest.raises(L.BadRequest):
         L.validate_start({"scenario": "harbour-city", "ai": "codex"}, [e])
+
+
+def test_a_fast_clock_runs_the_scenario_in_the_simulator_serving_the_bridges_port(monkeypatch, tmp_path):
+    binary = tmp_path / "fleetmesh-headless"
+    binary.write_text("")
+    monkeypatch.setattr(L, "HEADLESS_BIN", binary)
+    entries = L.catalog()
+    e = by_id(entries, "harbour-city")
+    assert e["clocks"] == ["real", "fast"] and e["clock"] == "real"
+    c = L.validate_start({"scenario": "harbour-city", "clock": "fast", "scale": 0.5, "policy": "strict"}, entries)
+    assert L.command(c, 8765, "r1")[1:] == [
+        "-m", "eval.headless.run", "harbour-city", "--arm", "silent", "--serve", "8765", "--out", "logs/served/r1",
+        "--scale", "0.5", "--policy", "sim/policy-strict.toml",
+    ]
+    assert L.cli_text(c, e).startswith(".venv/bin/python -m eval.headless.run harbour-city --arm silent --serve 8765")
+    # the simulator is not built: only the real clock is offered, and fast is refused
+    monkeypatch.setattr(L, "HEADLESS_BIN", tmp_path / "absent")
+    entries = L.catalog()
+    assert by_id(entries, "harbour-city")["clocks"] == ["real"]
+    with pytest.raises(L.BadRequest):
+        L.validate_start({"scenario": "harbour-city", "clock": "fast"}, entries)

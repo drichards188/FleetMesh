@@ -1,6 +1,9 @@
 # Fast forward (design)
 
-Status: **design for review, ported to FleetMesh 2026-11-24; nothing built.** The design and its
+Status: **design for review, ported to FleetMesh 2026-11-24; nothing of it built.** A fast clock
+with this design's behaviour (section 6) exists by another route since 2026-12-09: the headless
+simulator serving the console, stand-in fleets only, a dev run (DECISIONS.md, that date). The world
+clock below is still what a SITL fleet or the full stack would need. The design and its
 measurements come from the earlier project (written 2026-10-12). Spikes there answered the
 feasibility questions (SITL taking a live speed change, how far and how soon, section 8.1) and
 measured the host's scheduling lateness (section 8.2); their scripts are not in the repository, and

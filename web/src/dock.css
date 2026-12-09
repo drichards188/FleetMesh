@@ -109,4 +109,11 @@
 .views-off { margin-left: auto; padding-left: 12px; font-size: var(--text-label); color: var(--muted); }
 .oc-count + .oc-send { margin-left: 0; }
 
+/* the simulator's speed (ClockPace.tsx): only on a run served from the simulator */
+.pace-btn { font-family: var(--font-data); font-variant-numeric: tabular-nums; }
+.pace-k { margin-right: 6px; font: 600 var(--text-label)/var(--leading-label) var(--font-ui); color: var(--muted); }
+.pace-btn.fast:not(.on) { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
+.pace-btn.on .pace-k { color: var(--bg); }
+.pace-menu { min-width: 230px; }
+.pace-says { max-width: 250px; margin: 4px 6px 6px; font-size: var(--text-label); line-height: 1.4; color: var(--muted); white-space: normal; }
 .views-rule { margin: 4px 6px 2px; padding-top: 6px; border-top: 1px solid var(--line); font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }

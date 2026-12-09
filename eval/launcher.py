@@ -35,7 +35,7 @@ The API, on 127.0.0.1 only (the console reaches it through Vite's proxy under /l
 
     GET  /launcher/api/state   the scenarios, and the current launch with its progress
     POST /launcher/api/start   {"scenario": <id>, "scale": 1 | 0.5 | 0.25,
-                               "policy": "standard" | "strict" | "own", "ai": "none" | "claude" | "codex",
+                               "policy": "standard" | "strict" | "own", "ai": "none" | "claude" | "codex", "clock": "real" | "fast",
                                "replace": true (end the running one first)}
     POST /launcher/api/end     end the running scenario
     POST /launcher/api/console {"mode": "build" | "dev"}: how the console is served (eval/webconsole.py)
@@ -107,7 +107,17 @@ CHOICE_VARS = (
     "FLEETMESH_AT", "FLEETMESH_RATE", "FLEETMESH_FLEET", "FLEETMESH_AREAS", "FLEETMESH_POLICY",
     "FLEETMESH_LINK_EVENTS", "FLEETMESH_TRAFFIC_SCENARIO", "AI", "FLEETMESH_OFFICER",
 )
-START_KEYS = {"scenario", "scale", "rate", "policy", "ai", "replace"}
+START_KEYS = {"scenario", "scale", "rate", "policy", "ai", "clock", "replace"}
+# How a delivery scenario's clock runs. `real`: the full stack, every part its own process, in real
+# time. `fast`: the same bridge, stand-ins and links in the headless simulator's one process,
+# serving the console, its clock paced against the wall clock (eval/headless/pace.py): the console
+# sets a speed that holds between the items that need the person, and can skip to the next one.
+# A dev run, never evidence. Offered where the simulator is built.
+CLOCKS = ("real", "fast")
+HEADLESS_BIN = REPO / "target" / "release" / "fleetmesh-headless"
+PY = REPO / ".venv" / "bin" / "python"
+# the fast clock's AI officer is the headless runner's (eval/headless/officer.py), on Claude only
+FAST_AIS = ("none", "claude")
 # the AI watch officer's CLIs (agents/watch_officer.py backends), offered when installed here
 OFFICER_CLIS = ("claude", "codex")
 
@@ -251,6 +261,8 @@ def scenario_entry(d: Path, root: Path = REPO) -> dict[str, Any] | None:
         "traffic": bool(sc.get("traffic")) and (d / str(sc["traffic"])).exists(),
         "ai": "none",
         "ais": officer_choices(),
+        "clock": "real",
+        "clocks": [k for k in CLOCKS if k == "real" or HEADLESS_BIN.exists()],
         "cli": f"make start SCENARIO={name}",
     }
 
@@ -319,6 +331,7 @@ class Choice:
     rate: float | None = None
     policy: str | None = None
     ai: str = "none"
+    clock: str = "real"
     replace: bool = False
 
 
@@ -342,7 +355,7 @@ def validate_start(body: Any, entries: list[dict[str, Any]]) -> Choice:
     if ai not in entry.get("ais", ["none"]):
         raise BadRequest(f"ai {ai!r}: one of {', '.join(entry.get('ais', ['none']))} (an officer's CLI must be installed here)")
     if entry["kind"] == "open_world":
-        if any(body.get(k) is not None for k in ("scale", "rate", "policy")):
+        if any(body.get(k) is not None for k in ("scale", "rate", "policy", "clock")):
             raise BadRequest("the open world takes no options but the AI: its fleet, conditions and policy are make up's")
         return Choice(sid, "open_world", ai=ai, replace=replace)
     scale = body.get("scale", 1.0)
@@ -354,15 +367,35 @@ def validate_start(body: Any, entries: list[dict[str, Any]]) -> Choice:
     policy = body.get("policy", entry["policy"])
     if policy not in entry["policies"]:
         raise BadRequest(f"policy {policy!r}: one of {', '.join(entry['policies'])}")
-    return Choice(sid, "scenario", scale=float(scale), rate=rate, policy=policy, ai=ai, replace=replace)
+    clock = body.get("clock", entry.get("clock", "real"))
+    if clock not in entry.get("clocks", ["real"]):
+        raise BadRequest(f"clock {clock!r}: one of {', '.join(entry.get('clocks', ['real']))} (fast needs the simulator built: make build)")
+    if clock == "fast" and ai not in FAST_AIS:
+        raise BadRequest(f"ai {ai!r} with the fast clock: one of {', '.join(FAST_AIS)}")
+    return Choice(sid, "scenario", scale=float(scale), rate=rate, policy=policy, ai=ai, clock=clock, replace=replace)
 
 
-def command(choice: Choice) -> list[str]:
+def fast_args(choice: Choice, http_port: int, out: str) -> list[str]:
+    """The headless runner's arguments for a choice on the fast clock: the scenario served to the
+    console on the bridge's port, nobody scripted deciding (the person at the console does)."""
+    args = [choice.scenario, "--arm", "silent", "--serve", str(http_port), "--out", out]
+    if choice.scale != 1.0:
+        args += ["--scale", f"{choice.scale:g}"]
+    if choice.policy in POLICIES and choice.policy != "standard":
+        args += ["--policy", POLICIES[choice.policy]]
+    if choice.ai != "none":
+        args += ["--officer", "ai"]
+    return args
+
+
+def command(choice: Choice, http_port: int = DEFAULT_PORTS["FLEETMESH_HTTP_PORT"], run_id: str = "run") -> list[str]:
     """What a choice runs: the command line's own command, never a shell string."""
     if choice.kind == "open_world":
         return ["scripts/up.sh", "--fleet", OPEN_WORLD_FLEET]
     if not NAME_RE.match(choice.scenario):
         raise BadRequest(f"not a choice the menu offers: {choice}")
+    if choice.clock == "fast":
+        return [str(PY), "-m", "eval.headless.run", *fast_args(choice, http_port, f"logs/served/{run_id}")]
     return ["scripts/scenario.sh", choice.scenario]
 
 
@@ -371,6 +404,9 @@ def cli_text(choice: Choice, entry: dict[str, Any]) -> str:
     officer = f" AI={choice.ai}" if choice.ai != "none" else ""
     if choice.kind == "open_world":
         return entry["cli"] + officer
+    if choice.clock == "fast":
+        # the simulator serves the bridge's port; the console is the menu's own (make start)
+        return " ".join([".venv/bin/python -m eval.headless.run", *fast_args(choice, DEFAULT_PORTS["FLEETMESH_HTTP_PORT"], "logs/served/run")])
     out = [f"make start SCENARIO={choice.scenario}"]
     if choice.scale != 1.0:
         out.append(f"SCALE={choice.scale:g}")
@@ -585,7 +621,7 @@ class Launch:
         self.title = entry["title"]
         self.env = launch_env(dict(os.environ), launcher.console_port, choice, entry)
         self.ports = stack_ports_for(self.env)
-        self.argv = command(choice)
+        self.argv = command(choice, self.ports["http"], self.id)
         self.cli = cli_text(choice, entry)
         self.log = launcher.log_dir / f"{self.id}.log"
         scaled = next((e for e in entry.get("scales", []) if e["scale"] == choice.scale), None)
@@ -631,7 +667,7 @@ class Launch:
 
     def public(self) -> dict[str, Any]:
         c = self.choice
-        options = {"ai": c.ai} if c.kind == "open_world" else {"scale": c.scale, "rate": c.rate, "policy": c.policy, "ai": c.ai}
+        options = {"ai": c.ai} if c.kind == "open_world" else {"scale": c.scale, "rate": c.rate, "policy": c.policy, "ai": c.ai, "clock": c.clock}
         return {
             "id": self.id,
             "scenario": c.scenario,
@@ -682,12 +718,20 @@ class Launch:
         except Exception as e:  # noqa: BLE001 (said in the menu and the launcher's log)
             self.fail(f"the launcher failed ({type(e).__name__}: {e})")
 
+    def held(self, skip: tuple[str, ...] = ()) -> list[str]:
+        """What of this launch's ports is taken. A fast clock's simulator binds only the bridge's
+        HTTP port (its vehicles and links are in memory), and is no stack of this checkout's."""
+        if self.choice.clock == "fast":
+            port = self.ports["http"]
+            return [f"something answers on FLEETMESH_HTTP_PORT={port}"] if tcp_answers(port) else []
+        return port_problems(self.ports, self.expected, self.sitl, skip=skip)
+
     def preflight(self) -> None:
         """Refuse to start beside a stack on the same ports (a `make up` or `make start
         SCENARIO=` from a terminal). A tidewater already answering is reused, as up.sh does."""
         self.tidewater_reused = tcp_answers(self.ports["tidewater"])
         self.set_stage("starting", "checking that no other stack holds the stack's ports")
-        problems = port_problems(self.ports, self.expected, self.sitl, skip=("web", "tidewater"))
+        problems = self.held(skip=("web", "tidewater"))
         if problems:
             raise LaunchError("refusing to start: " + "; ".join(problems) + ". If that is a stack of yours, `make down` stops it.")
 
@@ -815,10 +859,10 @@ class Launch:
             self.set_stage("stopping", "ending: waiting for the stack's ports to be free")
             skip = ("web", "tidewater") if self.tidewater_reused else ("web",)
             deadline = time.monotonic() + PORTS_FREE_S
-            held = port_problems(self.ports, self.expected, self.sitl, skip=skip)
+            held = self.held(skip=skip)
             while held and time.monotonic() < deadline:
                 time.sleep(1.0)
-                held = port_problems(self.ports, self.expected, self.sitl, skip=skip)
+                held = self.held(skip=skip)
             self.leftovers += held
         with self.launcher.lock:
             if self.launcher.relay.target == self.ports["http"] and self.launcher.current is self:

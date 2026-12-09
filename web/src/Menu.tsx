@@ -1,6 +1,6 @@
 import { Bluf } from './Bluf'
 import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, useEffect, useState } from 'react'
-import { type AiMode, type ConsoleMode, type ConsoleState, endScenario, setConsoleMode, isActive, type Launch, type LaunchOptions, type LauncherState, type PolicyId, type Scenario, type Stage, startScenario } from './launcher'
+import { type AiMode, type ClockMode, type ConsoleMode, type ConsoleState, endScenario, setConsoleMode, isActive, type Launch, type LaunchOptions, type LauncherState, type PolicyId, type Scenario, type Stage, startScenario } from './launcher'
 import { DOMAIN_LABEL, type Domain } from './types'
 import { FleetBackdrop, FleetLegend } from './FleetBackdrop'
 import './menu.css'
@@ -35,6 +35,11 @@ const storedGroups = (): string[] | null => {
   } catch {
     return null
   }
+}
+const CLOCK_LABEL: Record<ClockMode, string> = { real: 'Real time', fast: 'Fast' }
+const CLOCK_NOTE: Record<ClockMode, string> = {
+  real: 'The full stack in real time: the bridge, the vehicles and the links each their own process.',
+  fast: 'The same bridge, vehicles and links in one simulator process, with a Speed control beside the console\'s clock: up to 20x while nothing needs you, real time while something does, and a skip to the next alert. Its speed changes while you watch, so a fast run is never evidence about people.',
 }
 const SCALE_LABEL: Record<string, string> = { '1': 'Full', '0.5': 'Half', '0.25': 'Quarter' }
 const scaleLabel = (k: number) => SCALE_LABEL[String(k)] ?? `${k}x`
@@ -73,13 +78,21 @@ function cardFacts(s: Scenario): string[] {
 function optionWords(kind: Launch['kind'], o: LaunchOptions): string[] {
   const ai = o.ai && o.ai !== 'none' ? `AI officer: ${AI_LABEL[o.ai]}` : 'no AI officer'
   if (kind === 'open_world') return ['free command, nothing scripted', ai]
-  return [`${scaleLabel(o.scale ?? 1).toLowerCase()} size`, `${POLICY_LABEL[o.policy ?? 'standard'].toLowerCase()}`, ai]
+  return [`${scaleLabel(o.scale ?? 1).toLowerCase()} size`, `${POLICY_LABEL[o.policy ?? 'standard'].toLowerCase()}`, ai, ...(o.clock === 'fast' ? ['fast clock'] : [])]
 }
 
 /** the same start from a terminal (eval/launcher.py's cli_text) */
 function cliFor(s: Scenario, o: LaunchOptions): string {
   const ai = o.ai && o.ai !== 'none' ? ` AI=${o.ai}` : ''
   if (s.kind === 'open_world') return (s.cli ?? '') + ai
+  if (o.clock === 'fast') {
+    // the simulator serves the bridge's port; the console is this menu's (eval/launcher.py fast_args)
+    const fast = [`.venv/bin/python -m eval.headless.run ${s.id} --arm silent --serve 8765 --out logs/served/run`]
+    if (o.scale !== undefined && o.scale !== 1) fast.push(`--scale ${o.scale}`)
+    if (o.policy === 'strict') fast.push('--policy sim/policy-strict.toml')
+    if (o.ai && o.ai !== 'none') fast.push('--officer ai')
+    return fast.join(' ')
+  }
   const out = [`make start SCENARIO=${s.id}`]
   if (o.scale !== undefined && o.scale !== 1) out.push(`SCALE=${o.scale}`)
   if (o.rate !== undefined && o.rate !== s.rate) out.push(`FLEETMESH_RATE=${o.rate}`)
@@ -518,6 +531,9 @@ function Detail({ s, cur, onUpdate, onReturn }: { s: Scenario; cur: Launch | nul
   const [rate, setRate] = useState<number | undefined>(mine?.rate ?? s.rate)
   const [policy, setPolicy] = useState<PolicyId | undefined>(mine?.policy ?? s.policy)
   const [ai, setAi] = useState<AiMode>(mine?.ai ?? s.ai ?? 'none')
+  const [clock, setClock] = useState<ClockMode>(mine?.clock ?? s.clock ?? 'real')
+  // the fast clock's officer runs on Claude only (eval/launcher.py FAST_AIS)
+  const ais = (s.ais ?? ['none']).filter((a) => clock !== 'fast' || a !== 'codex')
   const [confirm, setConfirm] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -527,7 +543,8 @@ function Detail({ s, cur, onUpdate, onReturn }: { s: Scenario; cur: Launch | nul
   const vehicles = sized?.vehicles ?? s.vehicles
   const domains = sized?.domains ?? s.domains
   const sitlNote = s.sitl ? (s.sitl === vehicles ? 'all in ArduPilot SITL' : `${s.sitl} in ArduPilot SITL, ${(vehicles ?? 0) - s.sitl} stand-ins`) : 'all stand-ins'
-  const options: LaunchOptions = scenario ? { scale, rate, policy, ai } : { ai }
+  // the clock goes with a start only where the launcher offers one
+  const options: LaunchOptions = scenario ? { scale, rate, policy, ai, ...(s.clocks ? { clock } : {}) } : { ai }
 
   const start = async (replace: boolean) => {
     setBusy(true)
@@ -622,10 +639,33 @@ function Detail({ s, cur, onUpdate, onReturn }: { s: Scenario; cur: Launch | nul
                   {policy && <p className="mm-note">{POLICY_NOTE[policy]}</p>}
                 </fieldset>
               )}
+              {scenario && s.clocks && s.clocks.length > 1 && (
+                <fieldset className="mm-opt">
+                  <legend>Clock</legend>
+                  <div className="seg" role="radiogroup" aria-label="Clock">
+                    {s.clocks.map((k) => (
+                      <button
+                        key={k}
+                        role="radio"
+                        aria-checked={clock === k}
+                        className={clock === k ? 'on' : ''}
+                        onClick={() => {
+                          setClock(k)
+                          if (k === 'fast' && ai === 'codex') setAi('none')
+                        }}
+                      >
+                        {CLOCK_LABEL[k]}
+                        {k === (s.clock ?? 'real') && <small>default</small>}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="mm-note">{CLOCK_NOTE[clock]}</p>
+                </fieldset>
+              )}
               <fieldset className="mm-opt">
                 <legend>AI watch officer</legend>
                 <div className="seg" role="radiogroup" aria-label="AI watch officer">
-                  {(s.ais ?? ['none']).map((a) => (
+                  {ais.map((a) => (
                     <button key={a} role="radio" aria-checked={ai === a} className={ai === a ? 'on' : ''} onClick={() => setAi(a)}>
                       {AI_LABEL[a]}
                       {a === (s.ai ?? 'none') && <small>default</small>}

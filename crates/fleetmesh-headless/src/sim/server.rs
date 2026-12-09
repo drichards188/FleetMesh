@@ -15,6 +15,8 @@
 //! - `fault` `{kind, ...}`: a scripted fault (`link_event` with `event`, or `stop` with `uid`).
 //! - `tools`: the MCP tool names (with `defs: true`, also their definitions as `tools/list`
 //!   gives them). `now`: the clock. `perf`: where the computer time went.
+//! - `pace` (a served episode, `serve.rs`): what is in effect, answered with what the console
+//!   asks for.
 //! - `end`: answers `{audit}` (the log's path), then anchors and closes the log and exits.
 //!
 //! Every answer has `ok`; a failed request answers `{ok: false, error}` and the episode goes
@@ -88,6 +90,7 @@ fn handle(ep: &mut Episode, req: &Value) -> Result<Value, String> {
         Some("tools") => Ok(json!({ "tools": ep.tools() })),
         Some("now") => Ok(json!({ "t": ep.now_s() })),
         Some("perf") => Ok(json!({ "tasks": perf::report() })),
+        Some("pace") => Ok(ep.pace.driver(req)),
         Some("mcp_http") => ep.mcp_over_http(
             req["agent"].as_str().ok_or("mcp_http: agent")?,
             (
@@ -110,11 +113,25 @@ pub fn run_stdio(reply_fd: u32) -> Result<(), String> {
         .write(true)
         .open(&path)
         .map_err(|e| format!("{path}: {e}"))?;
-    let stdin = std::io::stdin();
-    let mut lines = stdin.lock().lines();
-    let first = lines
-        .next()
-        .ok_or("no episode spec on stdin")?
+    // stdin is read on a thread of its own, so a served episode can wait for the next request
+    // inside its runtime (below)
+    let (tx, rx) = std::sync::mpsc::channel::<std::io::Result<String>>();
+    std::thread::Builder::new()
+        .name("driver-stdin".into())
+        .spawn(move || {
+            for line in std::io::stdin().lock().lines() {
+                if tx.send(line).is_err() {
+                    break;
+                }
+            }
+        })
+        .map_err(|e| e.to_string())?;
+    let rx = std::sync::Arc::new(std::sync::Mutex::new(rx));
+    let first = rx
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .recv()
+        .map_err(|_| "no episode spec on stdin")?
         .map_err(|e| e.to_string())?;
     let spec: Spec = serde_json::from_str(&first).map_err(|e| format!("spec: {e}"))?;
     let mut ep = match Episode::start(spec) {
@@ -125,7 +142,21 @@ pub fn run_stdio(reply_fd: u32) -> Result<(), String> {
         }
     };
     answer(&mut out, &json!({ "ok": true, "t": ep.now_s(), "tools": ep.tools() }))?;
-    for line in lines {
+    let serve = ep.spec.serve;
+    loop {
+        // A served episode waits for the driver's next request in a blocking task of its own
+        // runtime: the listener and the console push go on answering meanwhile, and tokio does
+        // not advance the paused clock while a blocking task runs, so they answer at the instant
+        // the clock stands at. Otherwise the wait is outside the runtime, as it always was.
+        let next = if serve {
+            let rx = rx.clone();
+            ep.rt
+                .block_on(async move { tokio::task::spawn_blocking(move || rx.lock().unwrap_or_else(|e| e.into_inner()).recv()).await })
+                .map_err(|e| e.to_string())?
+        } else {
+            rx.lock().unwrap_or_else(|e| e.into_inner()).recv()
+        };
+        let Ok(line) = next else { break };
         let line = line.map_err(|e| e.to_string())?;
         if line.trim().is_empty() {
             continue;

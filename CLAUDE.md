@@ -52,6 +52,12 @@ has no transport meaning as scheduled for removal, not as design to extend.
   1,300 m; `batches/site-sweep.toml` sweeps it, `sites = [...]` in any batch). The `ai` arm decides as the
   operator on your own `claude` login; it is for headless runs only and never evidence about
   people. Numbers: `eval/measure/METRICS.md`; costs: `sim/costs.toml`.
+- Watch a scenario faster than real time: the menu's Clock: Fast (or
+  `.venv/bin/python -m eval.headless.run <scenario> --arm silent --serve 8765` under a running
+  `make start` menu) serves the console from the headless simulator; the console's Speed control
+  sets 1x to 20x between the items that need the person and skips to the next one
+  (`eval/headless/pace.py`). Stand-ins only, a dev run, never evidence; `FLEETMESH_RATE` still moves
+  only the conditions' clock on a full stack.
 - Live path is Rust: `crates/fleetmesh-bridge` (REST, MCP, tasks), `crates/fleetmesh-standins`
   (stand-in vehicles), `crates/fleetmesh-linkemu` (link emulator), `crates/fleetmesh-decide` (the
   decision engine, audit, replay). `tidewater/` supplies real terrain, tide, current and wind.

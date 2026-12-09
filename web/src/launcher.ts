@@ -15,6 +15,10 @@ export type Stage = 'waiting' | 'starting' | 'bridge' | 'ready' | 'running' | 'e
 export type PolicyId = 'standard' | 'strict' | 'own'
 /** the AI watch officer (docs/design/watch-officer.md) on the user's own CLI, or none */
 export type AiMode = 'none' | 'claude' | 'codex'
+/** how a delivery scenario's clock runs: `real`, the full stack in real time; `fast`, the same
+ *  bridge, vehicles and links in the simulator's one process, with a speed the console sets
+ *  between the items that need the person (eval/headless/pace.py). A fast run is a dev run. */
+export type ClockMode = 'real' | 'fast'
 
 /** A delivery scenario's fleet at a fraction of its size (SCALE), as sim/swarm.py plans it. */
 export interface ScaleOption {
@@ -63,6 +67,9 @@ export interface Scenario {
   /** the AI watch officer: the default, and the choices (none, and each CLI installed here) */
   ai?: AiMode
   ais?: AiMode[]
+  /** how its clock runs: the default, and the choices (fast where the simulator is built) */
+  clock?: ClockMode
+  clocks?: ClockMode[]
   /** the same from a terminal */
   cli?: string
 }
@@ -73,6 +80,7 @@ export interface LaunchOptions {
   rate?: number
   policy?: PolicyId
   ai?: AiMode
+  clock?: ClockMode
 }
 
 /** One launch: its stages as the launcher saw them, and its end. */
@@ -136,6 +144,7 @@ export interface StartRequest {
   rate?: number
   policy?: PolicyId
   ai?: AiMode
+  clock?: ClockMode
   /** end the running scenario first */
   replace?: boolean
 }

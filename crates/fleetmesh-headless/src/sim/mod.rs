@@ -12,12 +12,19 @@
 //! emulator's view for the console (`emu`, every 2 s, from the in-memory emulator's `/stats`),
 //! the router (`api::router`, with `emu` and `situation` merged as `main.rs` merges them), the
 //! operators' authentication (dev) and the MCP server's shared state (`mcp::Mcp`). Not started:
-//! the console push, the CoT export, the tidewater water sampler, the HTTP listener.
+//! the CoT export, the tidewater water sampler; and, unless the episode is served, the console
+//! push and the HTTP listener.
+//!
+//! A served episode (`Spec::serve`, `serve.rs`) is the same assembly with the console push, `/mcp`
+//! and a real listener on `Spec::http_port`, so a person's console reads and decides in it. The
+//! clock stays the paused one: the driver steps it against the wall clock (eval/headless/pace.py)
+//! and the listener answers while the driver waits. A dev run, never evidence.
 
 pub mod emulator;
 pub mod faults;
 pub mod fleet;
 pub mod perf;
+pub mod serve;
 pub mod server;
 pub mod silent;
 pub mod space_cache;
@@ -72,6 +79,9 @@ pub struct Episode {
     mcp_http: Option<Router>,
     http_sessions: std::collections::BTreeMap<String, String>,
     pub audit_path: PathBuf,
+    /// A served episode's pace (`serve.rs`): what the console asks for, what the driver says is
+    /// in effect.
+    pub pace: Arc<serve::Pace>,
 }
 
 fn err<E: std::fmt::Display>(what: &str) -> impl Fn(E) -> String + '_ {
@@ -86,7 +96,7 @@ impl Episode {
             .build()
             .map_err(err("runtime"))?;
         let parts = rt.block_on(assemble(&spec))?;
-        let (zero, _world, decision, api, mcp, emu, fleet, audit_path, water, grid) = parts;
+        let (zero, _world, decision, api, mcp, emu, fleet, audit_path, water, grid, pace) = parts;
         let mut ep = Episode {
             rt,
             zero,
@@ -102,6 +112,7 @@ impl Episode {
             mcp_http: None,
             http_sessions: std::collections::BTreeMap::new(),
             audit_path,
+            pace,
         };
         ep.settle();
         Ok(ep)
@@ -607,6 +618,7 @@ type Parts = (
     PathBuf,
     Arc<water::Water>,
     Option<Arc<terrain::Grid>>,
+    Arc<serve::Pace>,
 );
 
 async fn assemble(spec: &Spec) -> Result<Parts, String> {
@@ -848,12 +860,14 @@ async fn assemble(spec: &Spec) -> Result<Parts, String> {
 
     // the router and the agents' server, as main.rs builds them
     let auth_settings = crate::auth::Settings::from_env(spec.http_port).map_err(err("auth"))?;
+    let origins = Arc::new(auth_settings.origins.clone());
+    let frames = Arc::new(tokio::sync::watch::channel(None).0);
     let auth = crate::auth::Auth::new(auth_settings, decision.clone(), fleetmesh_auth::CredentialFile::default())
         .map_err(err("auth"))?;
     tokio::spawn(auth.clone().run());
     let api = crate::api::router(crate::api::App {
         world: world.clone(),
-        frames: Arc::new(tokio::sync::watch::channel(None).0),
+        frames: frames.clone(),
         decision: decision.clone(),
         lod: crate::push::LodSettings::from_env(),
         auth: auth.clone(),
@@ -864,7 +878,39 @@ async fn assemble(spec: &Spec) -> Result<Parts, String> {
     .merge(crate::situation::router(crate::situation::Situation::from_env()));
     let mcp = Mcp::new(crate::mcp::Settings::from_env(), world.clone(), decision.clone(), api.clone());
 
+    // a served episode: the console push and the listener, as main.rs starts them, on this clock
+    let pace = serve::Pace::new();
+    if spec.serve {
+        use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
+        use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
+        tokio::spawn(crate::push::pusher(world.clone(), frames));
+        let handler = mcp.clone();
+        let agents = StreamableHttpService::new(
+            move || Ok(crate::mcp::Handler(handler.clone())),
+            Arc::new(LocalSessionManager::default()),
+            StreamableHttpServerConfig::default(),
+        );
+        let served = api
+            .clone()
+            .merge(Router::new().nest_service("/mcp", agents))
+            .merge(serve::router(pace.clone()))
+            .layer(axum::middleware::from_fn_with_state(origins.clone(), crate::auth::check_origin));
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", spec.http_port))
+            .await
+            .map_err(err("the served episode's port"))?;
+        eprintln!(
+            "served: the console's bridge on http://127.0.0.1:{} (a dev run on the simulator's clock; browser requests only from {})",
+            spec.http_port,
+            origins.join(", ")
+        );
+        tokio::spawn(async move {
+            if let Err(e) = axum::serve(listener, served).await {
+                eprintln!("served: the listener stopped: {e}");
+            }
+        });
+    }
+
     // the contacts process (simulated contacts of the scenario) went with the removed contacts crate
-    Ok((zero, world, decision, api, mcp, emu, fleet, settings.audit.clone(), water, grid))
+    Ok((zero, world, decision, api, mcp, emu, fleet, settings.audit.clone(), water, grid, pace))
 }
 

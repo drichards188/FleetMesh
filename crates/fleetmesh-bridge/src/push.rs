@@ -874,8 +874,19 @@ pub async fn pusher(world: Arc<World>, frames: Arc<watch::Sender<Option<Arc<Push
     let mut cache = FrameCache::default();
     let mut interval = tokio::time::interval(PUSH_PERIOD);
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    // a served episode of the headless simulator moves its clock faster than real time: a console
+    // gets at most ten frames a wall second, whatever the clock's speed
+    #[cfg(fleetmesh_headless)]
+    let mut last_real: Option<std::time::Instant> = None;
     loop {
         interval.tick().await;
+        #[cfg(fleetmesh_headless)]
+        {
+            if last_real.is_some_and(|t| t.elapsed() < Duration::from_millis(100)) {
+                continue;
+            }
+            last_real = Some(std::time::Instant::now());
+        }
         if frames.receiver_count() > 0 {
             let frame = crate::perf::time("push_frame", || build_frame(&world, &mut cache));
             frames.send_replace(Some(Arc::new(frame)));
