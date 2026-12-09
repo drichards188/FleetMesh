@@ -95,3 +95,6 @@ def test_the_alerts_that_need_the_person_are_the_consoles_own():
              "recommended_plays": [{"incident": "i1"}, {"incident": "i2"}]}
     # one approval of the person's, two alerts to decide, one review item, one recommended play
     assert needs_person(inbox) == 5
+    # an alert acknowledged in the console (the browser keeps it, and names it to the pace)
+    inbox["alerts"][0]["id"] = "weather:hub-1"
+    assert needs_person(inbox, {"weather:hub-1"}) == 4

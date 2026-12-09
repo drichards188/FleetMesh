@@ -39,7 +39,15 @@ struct State_ {
     t: f64,
     /// The scenario's own time is up (the episode goes on at real time for inspection).
     ended: bool,
+    /// The alerts the console has acknowledged (their ids). An acknowledgement is kept in the
+    /// browser and the bridge does not record it, so the console says here which alerts it no
+    /// longer counts as needing the person, and the driver leaves them out of its own count.
+    acked: Vec<String>,
 }
+
+/// The most acknowledged alerts a console may name, and the longest id.
+const MAX_ACKED: usize = 500;
+const MAX_ACKED_ID: usize = 200;
 
 /// The pace asked for and the pace in effect, shared by the listener and the driver's channel.
 #[derive(Debug)]
@@ -54,6 +62,7 @@ impl Pace {
             waiting: false,
             t: 0.0,
             ended: false,
+            acked: Vec::new(),
         })))
     }
 
@@ -72,6 +81,7 @@ impl Pace {
             "ended": s.ended,
             "t": s.t,
             "rates": RATES,
+            "acked": s.acked,
         })
     }
 
@@ -101,7 +111,7 @@ impl Pace {
             }
         }
         let s = self.lock();
-        json!({ "rate": s.rate, "skip": s.skip })
+        json!({ "rate": s.rate, "skip": s.skip, "acked": s.acked })
     }
 }
 
@@ -123,6 +133,18 @@ async fn set(State(pace): State<Arc<Pace>>, Json(body): Json<Value>) -> Response
         Value::Bool(b) => Some(*b),
         _ => return refuse("skip: true or false"),
     };
+    let acked = match &body["acked"] {
+        Value::Null => None,
+        Value::Array(ids) if ids.len() <= MAX_ACKED => {
+            let ids: Option<Vec<String>> =
+                ids.iter().map(|v| v.as_str().filter(|s| s.len() <= MAX_ACKED_ID).map(str::to_owned)).collect();
+            match ids {
+                Some(ids) => Some(ids),
+                None => return refuse("acked: a list of alert ids"),
+            }
+        }
+        _ => return refuse("acked: a list of alert ids"),
+    };
     {
         let mut s = pace.lock();
         if let Some(r) = rate {
@@ -131,11 +153,15 @@ async fn set(State(pace): State<Arc<Pace>>, Json(body): Json<Value>) -> Response
         if let Some(k) = skip {
             s.skip = k;
         }
+        if let Some(ids) = acked {
+            s.acked = ids;
+        }
     }
     Json(pace.json()).into_response()
 }
 
-/// `GET /api/clock` (the pace asked for and in effect) and `POST /api/clock` (`rate`, `skip`).
+/// `GET /api/clock` (the pace asked for and in effect) and `POST /api/clock` (`rate`, `skip`,
+/// `acked`: the alerts this console has acknowledged).
 /// Only a served episode has it: the bridge of a full stack answers 404, and the console then
 /// offers no speed.
 pub fn router(pace: Arc<Pace>) -> Router {

@@ -774,7 +774,7 @@ export default function App({ onMenu }: { onMenu?: () => void }) {
     operator: <OperatorBadge />,
     clock: (
       <>
-        <ClockPace live={status === 'live'} />
+        <ClockPace live={status === 'live'} acked={hiddenAlerts} />
         <span className="clock">{clock.text}</span>
       </>
     ),

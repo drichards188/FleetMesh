@@ -20,11 +20,16 @@ interface Pace {
   /** the scenario's time is up: the run goes on at real time */
   ended: boolean
   rates: number[]
+  /** the alerts a console has said it acknowledged: the pace does not count them */
+  acked?: string[]
 }
 
 const POLL_MS = 1000
 
-export function ClockPace({ live }: { live: boolean }) {
+/** `acked`: the alerts acknowledged in this browser. The bridge does not record an
+ *  acknowledgement, so the pace is told which alerts this console no longer counts as needing the
+ *  person; otherwise the clock would stay at real time for an alert already acknowledged. */
+export function ClockPace({ live, acked }: { live: boolean; acked: ReadonlySet<string> }) {
   const [pace, setPace] = useState<Pace | null>(null)
   const [open, setOpen] = useState(false)
   const box = useRef<HTMLSpanElement>(null)
@@ -78,6 +83,20 @@ export function ClockPace({ live }: { live: boolean }) {
       // the next poll says what is in force
     }
   }, [])
+
+  // what is acknowledged here, kept the same at the pace (also after a new run starts)
+  const mine = [...acked].sort().join('\n')
+  const theirs = pace?.control ? [...(pace.acked ?? [])].sort().join('\n') : null
+  useEffect(() => {
+    if (theirs === null || theirs === mine) return
+    void fetch('/api/clock', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ acked: mine ? mine.split('\n') : [] }) })
+      .then(async (res) => {
+        if (res.ok) setPace((await res.json()) as Pace)
+      })
+      .catch(() => {
+        // the next poll tries again
+      })
+  }, [mine, theirs])
 
   if (!pace?.control) return null
   const held = pace.waiting || pace.ended

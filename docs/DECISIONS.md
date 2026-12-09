@@ -2011,6 +2011,13 @@ schedule every process of the stack follows, the rate an audit event) is designe
   `ok`). Three tests of the pace (`eval/headless/tests/test_pace.py`), one holding the alert list to
   the console's. Not checked: a decision made in the console returning the clock to the rate
   (the pace test covers the rule; nobody decided in a browser), and the AI officer on the fast clock.
+- **Acknowledgements reach the pace (later the same day).** The console keeps an Acknowledge in
+  the browser and the bridge does not record it, so the pace went on counting an acknowledged
+  alert and the clock stayed at real time until the alert cleared by itself (found recording
+  wing-doordash: ten minutes of a gust alert). The console now names what it has acknowledged
+  (`POST /api/clock` `acked`) and the pace leaves those out. Checked by a recorded hour of
+  wing-doordash decided in the console: the clock went back to the skip after each decision and
+  each acknowledgement, to the hour's end.
 - **Open.** Whether the full-stack world clock is still wanted (SITL fleets and a credentials run
   can only get speed that way); whether a rate change belongs in the audit log.
 

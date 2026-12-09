@@ -60,9 +60,11 @@ def _stage(x: dict) -> str | None:
     return t.get("stage") if isinstance(t, dict) else None
 
 
-def needs_person(inbox: Any) -> int:
+def needs_person(inbox: Any, acked: Any = ()) -> int:
     """How many items of `GET /api/inbox` need the person now, as the console counts them
-    (web/src/needsYou.ts), less what the watch officer still holds and what is acknowledged."""
+    (web/src/needsYou.ts), less what the watch officer still holds and what is acknowledged.
+    `acked`: the ids of the alerts the console has acknowledged (it keeps them in the browser, the
+    bridge does not record them, so it names them to the pace: `POST /api/clock`)."""
     if not isinstance(inbox, dict):
         return 0
     approvals = sum(1 for c in inbox.get("pending") or [] if isinstance(c, dict) and _stage(c) != "with_officer")
@@ -70,7 +72,7 @@ def needs_person(inbox: Any) -> int:
     on_review = {str(n.get("uid")) for n in losses if isinstance(n, dict) and n.get("uid") is not None}
     decide = 0
     for a in inbox.get("alerts") or []:
-        if not isinstance(a, dict) or a.get("folded_into") or a.get("acked") or _stage(a) == "with_officer":
+        if not isinstance(a, dict) or a.get("folded_into") or a.get("acked") or a.get("id") in acked or _stage(a) == "with_officer":
             continue
         least = DECISION_ALERTS.get(str(a.get("kind")))
         if least is None or (a.get("kind") == "silent_long" and str(a.get("uid")) in on_review):
@@ -104,6 +106,7 @@ class PacedSim:
         self._a_sim = float(sim.t)
         self._a_real = clock()
         self._inbox_at = -1e9
+        self._acked: frozenset[str] = frozenset()
         ask = self._sim.rpc({"op": "pace", "rate": self.rate, "effective": self.rate, "waiting": False, "t": sim.t})
         self._take(ask)
 
@@ -118,6 +121,7 @@ class PacedSim:
     def _take(self, ans: dict) -> None:
         self.rate = float(ans.get("rate") or self.rate)
         self.skip = bool(ans.get("skip"))
+        self._acked = frozenset(a for a in ans.get("acked") or [] if isinstance(a, str))
 
     def _read(self, force: bool = False) -> None:
         """The pace the console asks for and whether an item needs the person, read at the instant
@@ -127,7 +131,7 @@ class PacedSim:
             return
         self._inbox_at = now
         status, inbox = self._sim.api("GET", "/api/inbox")
-        self.waiting = needs_person(inbox) if status == 200 else 0
+        self.waiting = needs_person(inbox, self._acked) if status == 200 else 0
         done = self.skip and (self.waiting > 0 or self.ended)
         self._take(self._sim.rpc({"op": "pace", "effective": self._rate_now()[0], "waiting": self.waiting > 0,
                                   "t": self._sim.t, "ended": self.ended, "skip_done": done}))
