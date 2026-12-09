@@ -1916,9 +1916,35 @@ it, risk by exposure and third-party harm 29,912 alone and 3,190 with it) and -3
 wrong defect notice and a restriction; a 36,750 regulatory line in both arms). Three days do not
 give a mean worth quoting. On wind-event seed 12 at four sites the hierarchy again cut the
 refused verdicts (704 to 32) and the people needed (11 to 2), and its bottom line was worse
-(-180,846 against -144,817): officers that keep up pass more orders on, more fly in the wind,
-and the exposure lines charge for it. So staffing and dollars can point opposite ways, and an
-overwhelmed officer looks cheap for the wrong reason (orders time out on the ground).
+(-180,846 against -144,817).
+
+Traced the same day (the two runs again, nobody deciding, everything rejected, and the hierarchy
+with the play table set to always stop), because the first reading of that gap, "more orders
+passed on, so more fly", was wrong: the person approved 5 orders with one officer and 3 with
+five. What the runs show:
+
+- **The hour's dollars are one hazard.** `gust-low-strike` (a judgement rate, 0.12 to 3.0 a flight
+  hour) is about 96,000 USD an expected strike against about 1,500 of revenue, and the bottom
+  lines are its expected strikes: 1.91 nobody deciding, 1.82 everything rejected, 1.57 one
+  officer, 1.83 five. At three of the four hubs rejecting everything and the careful person with
+  one officer differ by under 0.02: most of the exposure is aircraft already out when the gust
+  rises, which no decision in the Inbox reaches.
+- **The hierarchy is not what cost it.** Routing, verdicts and replay were right. Two script
+  choices did, both exposed by officers that answer in time:
+  - 0.16 of the 0.26 extra strikes: the area officer's play table recommends a **limits** play in
+    the soft band (short trips, light parcels) and the person adopts a recommended play at once,
+    at 423 s for three hubs. The hazard has no term for trip length or mass, so by the pricing a
+    limits play in gusts only sends more descents. The lone officer was too late to recommend
+    anything, so the person fell back on its own table's ground stop: it looked better by being
+    overwhelmed. With the table set to always stop, the three hubs match the lone officer's.
+  - 0.10: the stop with recall at the fourth hub came at 438 s where it had come at 399 s,
+    because the person took the area's card first. Thirty-nine seconds at one hub is about
+    10,000 USD on this pricing.
+- **So neither "pricing" nor "behaviour" alone.** The pricing points the right way (stops beat
+  rejecting beat nobody), but it is a judgement rate that swamps everything else, mostly on
+  flights nobody decides, and it disagrees with the play table about whether limits help. Until
+  one of the two is changed to agree with the other, and the bottom line is read net of what no
+  decision could move, a windy hour's dollars rank timing accidents, not arrangements.
 
 Left: the model officer has not run in a hierarchy (it costs the maintainer's own login: asked
 first); the console does not show which officer holds an item.
