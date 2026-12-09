@@ -90,6 +90,7 @@ class PacedSim:
     simulator's own (the stepper, the arm and the officer use it as they use a `Sim`)."""
 
     def __init__(self, sim: Any, log_path: Path, rate: float = 1.0, stop: Callable[[], None] | None = None,
+                 head_start_s: float = 0.0,
                  clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep):
         self._sim = sim
         self._clock = clock
@@ -97,6 +98,9 @@ class PacedSim:
         self._stop = stop or (lambda: None)
         self._log = open(log_path, "w")
         self.rate = float(rate)
+        # a scenario's head start (scenario.toml `head_start_s`): the clock runs flat out to this
+        # scenario time before the person's pace applies, so the console opens on a fleet at work
+        self.head_start_s = float(head_start_s or 0.0)
         self.skip = False
         self.waiting = 0
         self.ended = False
@@ -141,6 +145,8 @@ class PacedSim:
             return 1.0, f"real time: {self.waiting} item{'s' if self.waiting != 1 else ''} need{'s' if self.waiting == 1 else ''} the person"
         if self.ended:
             return 1.0, "real time: the scenario's time is up"
+        if float(self._sim.t) < self.head_start_s:
+            return 0.0, "head start: to the scenario's first busy minutes"
         if self.skip:
             return 0.0, "skipping to the next item that needs the person"
         return self.rate, f"{self.rate:g}x: nothing needs the person" if self.rate != 1.0 else "real time"

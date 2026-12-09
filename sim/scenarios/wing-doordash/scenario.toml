@@ -27,6 +27,11 @@ The hour is scripted to show what happens when things go wrong, not to be scored
 The question it asks: which of these does the marketplace settle by itself (a courier instead), and which still need a person?
 """
 
+# On the fast clock the hour opens here, s: run flat out to minute 11, when aircraft are out on
+# deliveries and the first couriers are on the streets (eval/headless/pace.py). Nothing needs the
+# person before then. A full stack and a measured run start at 0 as before.
+head_start_s = 660
+
 [summary]
 headline = "A drone nest with merchants and couriers, as Wing and DoorDash run theirs: what a courier settles and what a person must"
 bullets = [

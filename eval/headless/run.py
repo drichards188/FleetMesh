@@ -490,6 +490,7 @@ def scenario_info(name: str) -> dict:
     return {"name": name, "dir": d, "title": sc.get("title"), "brief": sc.get("brief"),
             "land_water": REPO / lw if lw else LAND_WATER_GRID,
             "roads": (sc.get("terrain") or {}).get("roads"),
+            "head_start_s": sc.get("head_start_s"),
             "seed": int(sc.get("seed", 1)), "duration_s": float(sc.get("duration_s", 3600)),
             "areas": sc.get("areas", "areas"), "policy": sc.get("policy", "sim/policy.toml"),
             "epoch": at.timestamp(), "at": sc["at"]}
@@ -1560,7 +1561,7 @@ def run_episode(cfg: RunConfig) -> dict:
         paced: Any = None
         if cfg.serve is not None:
             from .pace import PacedSim
-            paced = PacedSim(sim, run_dir / "pace.jsonl", rate=cfg.rate, stop=_raise_if_ended)
+            paced = PacedSim(sim, run_dir / "pace.jsonl", rate=cfg.rate, stop=_raise_if_ended, head_start_s=sc.get("head_start_s") or 0.0)
             files.append(paced)
             log(cfg, f"served: the console's bridge is http://127.0.0.1:{cfg.serve} (a dev run on the simulator's clock)")
         get = lambda path: sim.api("GET", path)  # noqa: E731
