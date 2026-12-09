@@ -40,6 +40,10 @@ def env_for(name):
         # the seed the bridge's and the stand-ins' disruption draws come from (the scenario's own)
         "FLEETMESH_SCENARIO_SEED": str(sc.get("seed", 1)),
     }
+    # the streets its ground vehicles drive (bd fleetmesh-6y9), when it names a road file
+    roads = (sc.get("terrain") or {}).get("roads")
+    if roads and (REPO / roads).exists():
+        out["FLEETMESH_ROADS"] = roads
     events = d / sc.get("events", "events.toml")
     if events.exists():
         out["FLEETMESH_LINK_EVENTS"] = str(events.relative_to(REPO))
