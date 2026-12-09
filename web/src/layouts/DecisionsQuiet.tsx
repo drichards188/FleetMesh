@@ -47,7 +47,7 @@ export function DecisionsQuiet({ facts, onOpen }: { facts: ConsoleFacts; onOpen:
           </button>
         </dd>
       </dl>
-      <p className="dc-quiet-hint">To give an order, select vehicles on the map, then open Log.</p>
+      <p className="dc-quiet-hint">To give an order, click a vehicle on the map: its orders open beside it.</p>
     </section>
   )
 }

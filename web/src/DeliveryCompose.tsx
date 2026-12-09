@@ -19,6 +19,8 @@ interface Props {
   intents?: Intent[]
   /** the draft's mode the task form had (given back when a reroute is left) */
   restore: Draft['mode']
+  /** on a vehicle's pinned card: only the orders it can take, each opening its one choice */
+  compact?: boolean
   /** the order sent, for the task panel's own result card */
   onSent?: (intentId: number | null) => void
 }
@@ -30,7 +32,8 @@ const OUTCOME_WORD: Record<string, string> = { hold: 'HOLD', fail: 'REFUSE', unv
  *  (where policy would send it, and each check's outcome and reason codes) shows before anything is
  *  sent; sending goes through the console's own order path as the operator, so the engine checks the
  *  order and policy routes it like any other. Nothing here approves anything. */
-export function DeliveryCompose({ vehicles, selected, draft, setDraft, intents, restore, onSent }: Props) {
+export function DeliveryCompose({ vehicles, selected, draft, setDraft, intents, restore, onSent, compact = false }: Props) {
+  const [picked, setPicked] = useState(false)
   const feed = useDelivery()
   const [spec, setSpec] = useState<ComposeSpec>(EMPTY_SPEC)
   const [busy, setBusy] = useState(false)
@@ -72,6 +75,7 @@ export function DeliveryCompose({ vehicles, selected, draft, setDraft, intents, 
   }
   const choose = (kind: ComposeKind) => {
     // a parcel picked for another kind may not fit this one
+    setPicked(!(compact && picked && kind === spec.kind))
     set({ kind, parcel: '', target: null })
   }
   const vehicle = only != null ? vehicles.find((v) => v.uid === only) : undefined
@@ -130,18 +134,21 @@ export function DeliveryCompose({ vehicles, selected, draft, setDraft, intents, 
       setBusy(false)
     }
   }
+  const shown = !compact || picked
   const hint = COMPOSE_KINDS.find((k) => k.kind === spec.kind)?.hint
   const held = answer?.checks.filter((c) => c.outcome !== 'pass') ?? []
   return (
-    <fieldset className="dc" aria-label="Delivery order">
+    <fieldset className={compact ? 'dc compact' : 'dc'} aria-label="Delivery order">
       <div className="seg wide" role="group" aria-label="Delivery order kind">
         {kinds.map((k) => (
-          <button key={k.kind} className={spec.kind === k.kind ? 'on' : ''} aria-pressed={spec.kind === k.kind} title={k.hint} onClick={() => choose(k.kind)}>
+          <button key={k.kind} className={shown && spec.kind === k.kind ? 'on' : ''} aria-pressed={shown && spec.kind === k.kind} title={k.hint} onClick={() => choose(k.kind)}>
             {kindLabel(k.kind, k.label)}
           </button>
         ))}
       </div>
-      <p className="hint">{hint}</p>
+      {!compact && <p className="hint">{hint}</p>}
+      {shown && (
+        <>
       {(spec.kind === 'pickup' || spec.kind === 'deliver') && (
         <label>
           Parcel
@@ -289,6 +296,8 @@ export function DeliveryCompose({ vehicles, selected, draft, setDraft, intents, 
       </button>
       {error && <p className="error">{error}</p>}
       {sent && <p className="dc-sent">{sent}</p>}
+        </>
+      )}
     </fieldset>
   )
 }

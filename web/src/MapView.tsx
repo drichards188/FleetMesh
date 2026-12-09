@@ -102,6 +102,9 @@ interface Props {
   /** what a vehicle of ours is doing, in the fleet list's words: a row of the card pinned to a
    *  selected vehicle (none: the row is left out) */
   doing?: (v: Vehicle) => string | null
+  /** what the person can do with a vehicle, on its pinned card: the next step beside the click
+   *  that selected it (none: the card only informs) */
+  pinActions?: (v: Vehicle) => React.ReactNode
   /** extension layers whose objects a click picks (the traffic's tracks), after our vehicles and
    *  the cluster markers and before a click on the map itself */
   pick?: { layers: string[]; onPick: (layerId: string, object: unknown) => void } | null
@@ -259,7 +262,7 @@ function pinRows(v: Vehicle, doing: string | null): [string, string, string?][] 
   return rows
 }
 
-export function MapView({ vehicles, fleet = vehicles, exceptions, taskings, selected, draft, focus, follow = null, onFollowing, preview = empty, fit, onToggle, onDeselect, onMapClick, onView, layers, clusters = null, coverage = null, weather = null, linkRoute = null, labels = undefined, tooltip: tooltipProp, doing: doingProp, onHover: onHoverProp, pick = null }: Props) {
+export function MapView({ vehicles, fleet = vehicles, exceptions, taskings, selected, draft, focus, follow = null, onFollowing, preview = empty, fit, onToggle, onDeselect, onMapClick, onView, layers, clusters = null, coverage = null, weather = null, linkRoute = null, labels = undefined, tooltip: tooltipProp, doing: doingProp, pinActions, onHover: onHoverProp, pick = null }: Props) {
   // the top view (pitch 0, looking straight down) and the pitch to tilt back to from it
   const [top, setTop] = useState(false)
   const tiltBack = useRef(INITIAL_PITCH)
@@ -331,8 +334,14 @@ export function MapView({ vehicles, fleet = vehicles, exceptions, taskings, sele
   const tooltip = useRef<HTMLDivElement>(null)
   // the cards pinned to the selected vehicles (and the one followed), kept until deselected
   const pins = useRef<HTMLDivElement>(null)
-  const doingRef = useRef(doingProp)
-  doingRef.current = doingProp
+  const placePinsRef = useRef<() => void>(() => {})
+  const pinFallback = useRef(new Map<number, Vehicle>())
+  // the vehicles that keep a card: the selected and the one followed, a few at most
+  const pinUids = [...new Set([...selected, ...(follow != null ? [follow] : [])])].slice(0, PIN_MAX)
+  const pinVs = pinUids.map((u) => vehicles.find((x) => x.uid === u) ?? fleet.find((x) => x.uid === u)).filter((v): v is Vehicle => v?.position != null)
+  pinFallback.current = new Map(pinVs.map((v) => [v.uid, v]))
+  const pinKey = pinVs.map((v) => v.uid).join(',')
+  useEffect(() => placePinsRef.current(), [pinKey])
   const map = useRef<maplibregl.Map | null>(null)
   const ready = useRef(false)
   // centroid we last zoomed to; refit when the swarm shows up somewhere else (new --location)
@@ -627,55 +636,23 @@ export function MapView({ vehicles, fleet = vehicles, exceptions, taskings, sele
     // then reads a camera off by that much: tens of pixels over the deep channel, so a click on a
     // vehicle missed it. A move whenever that elevation changes gives deck.gl the camera again.
     let deckElevation = m.transform.elevation
-    // A selected vehicle (or the one followed) keeps its card: what the hover says and more, pinned
-    // above it and moving with it until it is deselected. Built with textContent only.
+    // A selected vehicle (or the one followed) keeps its card above it, moving with it until it is
+    // deselected. The cards are React's (below); here only their place, and a card under the
+    // pointer stays put so that what is on it can be clicked.
     const placePins = () => {
       const box = pins.current
       if (!box) return
-      const want = new Set<number>(latest.current.selected)
-      if (latest.current.follow != null) want.add(latest.current.follow)
-      for (const el of Array.from(box.children) as HTMLElement[]) if (!want.has(Number(el.dataset.uid))) el.remove()
-      let shown = 0
-      for (const uid of want) {
-        const v = latest.current.vehicles.find((x) => x.uid === uid)
-        let el = Array.from(box.children).find((c) => (c as HTMLElement).dataset.uid === String(uid)) as HTMLElement | undefined
-        if (!v?.position || shown >= PIN_MAX) {
-          el?.remove()
-          continue
-        }
-        shown += 1
-        const rows = pinRows(v, doingRef.current?.(v) ?? null)
-        const sig = JSON.stringify(rows)
-        if (!el) {
-          el = document.createElement('div')
-          el.className = 'vpin'
-          el.dataset.uid = String(uid)
-          box.appendChild(el)
-        }
-        if (el.dataset.sig !== sig) {
-          el.dataset.sig = sig
-          el.replaceChildren()
-          const head = document.createElement('div')
-          head.className = 'vpin-head'
-          head.textContent = rows[0][1]
-          el.appendChild(head)
-          for (const [k, val, tone] of rows.slice(1)) {
-            const r = document.createElement('div')
-            r.className = 'vpin-row'
-            const a = document.createElement('span')
-            a.className = 'vpin-k'
-            a.textContent = k
-            const b = document.createElement('span')
-            b.className = tone ? `vpin-v ${tone}` : 'vpin-v'
-            b.textContent = val
-            r.append(a, b)
-            el.appendChild(r)
-          }
-        }
+      for (const el of Array.from(box.children) as HTMLElement[]) {
+        if (el.dataset.placed && el.matches(':hover')) continue
+        const uid = Number(el.dataset.uid)
+        const v = latest.current.vehicles.find((x) => x.uid === uid) ?? pinFallback.current.get(uid)
+        if (!v?.position) continue
         const at = m.project(v.position as [number, number])
         el.style.transform = `translate(${Math.round(at.x)}px, ${Math.round(at.y) - 30}px) translate(-50%, -100%)`
+        el.dataset.placed = '1'
       }
     }
+    placePinsRef.current = placePins
     m.on('render', placePins)
     m.on('render', () => {
       if (m.transform.elevation === deckElevation) return
@@ -1459,7 +1436,31 @@ export function MapView({ vehicles, fleet = vehicles, exceptions, taskings, sele
     <>
       <div ref={container} className="map" />
       <div ref={tooltip} className="vtip" hidden />
-      <div ref={pins} className="vpins" />
+      <div ref={pins} className="vpins">
+        {pinVs.map((v) => {
+          const rows = pinRows(v, doingProp?.(v) ?? null)
+          const acts = pinActions?.(v)
+          return (
+            <div key={v.uid} className={acts ? 'vpin acts' : 'vpin'} data-uid={v.uid} role="group" aria-label={`${callsign(v)}: what it is doing`}>
+              <div className="vpin-head">
+                <span>{rows[0][1]}</span>
+                {selected.has(v.uid) && (
+                  <button className="vpin-x" onClick={() => onToggle(v.uid)} aria-label={`Deselect ${callsign(v)}`} title="Deselect">
+                    ✕
+                  </button>
+                )}
+              </div>
+              {rows.slice(1).map(([k, val, tone]) => (
+                <div key={k} className="vpin-row">
+                  <span className="vpin-k">{k}</span>
+                  <span className={tone ? `vpin-v ${tone}` : 'vpin-v'}>{val}</span>
+                </div>
+              ))}
+              {acts}
+            </div>
+          )
+        })}
+      </div>
       <div ref={covTip} className="covtip" hidden />
       {glLost && (
         <div className="banner gl-banner" role="status">

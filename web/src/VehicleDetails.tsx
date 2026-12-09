@@ -412,7 +412,7 @@ export function VehicleDetails({ v, orders, taskings, intents, exceptions = NO_E
       </header>
       <div className="vd-body">
 
-      {!lost && (
+      {!lost && !orders && (
         <button className={`vd-select ${selected ? 'on' : ''}`} onClick={onToggleSelect}>
           {selected ? '✓ Selected for tasking' : 'Select for tasking'}
         </button>

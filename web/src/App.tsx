@@ -919,6 +919,16 @@ export default function App({ onMenu }: { onMenu?: () => void }) {
         <ErrorBoundary name="Map" className="floating">
           <MapView
             doing={doingOf}
+            pinActions={(v) =>
+              delivery.active && selected.size === 1 && selected.has(v.uid) && detailsUid !== v.uid ? (
+                <>
+                  <DeliveryCompose key={v.uid} compact vehicles={vehicles} selected={[v.uid]} draft={draft} setDraft={setDraft} intents={allIntents} restore={null} />
+                  <button className="vpin-more" onClick={() => showVehicle(v.uid)}>
+                    All its details
+                  </button>
+                </>
+              ) : null
+            }
             taskings={taskings}
             vehicles={mapVehicles}
             fleet={allVehicles}
