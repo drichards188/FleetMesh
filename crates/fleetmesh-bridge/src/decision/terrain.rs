@@ -460,8 +460,55 @@ impl super::Decision {
             memo.borrow_mut().insert(i, o);
             o
         };
-        let way = roads.route(LonLat::new(lon, lat), to, &fleetmesh_decide::roads::RoadSpeeds::default(), &open, STREET_MAX_POINTS)?;
+        let from = LonLat::new(lon, lat);
+        let way = roads.route(from, to, &fleetmesh_decide::roads::RoadSpeeds::default(), &open, STREET_MAX_POINTS)?;
+        // already there, or nearer than the streets are (a stand at its own kerb): straight
+        if fleetmesh_decide::geo::haversine_m(from, to) <= way.from_off_m + way.to_off_m {
+            return None;
+        }
         Some(way.pts)
+    }
+
+    /// bd fleetmesh-6y9: `req` as it is proposed: an order that sends one ground vehicle somewhere
+    /// and names no way there (a pickup, a deliver, a return to a named hub, a transit to one
+    /// point) is given the way along the streets ([`Self::street_way`]), whoever asks: the
+    /// dispatcher, a person at the console, an agent. Anything else, and any order where there is
+    /// no road file or no way, is `req` itself.
+    pub(super) fn by_street<'a>(&self, req: &'a super::IntentRequest) -> std::borrow::Cow<'a, super::IntentRequest> {
+        use std::borrow::Cow;
+        let p = &req.params;
+        let ll = |a: [f64; 2]| LonLat::new(a[0], a[1]);
+        let given = p.route.as_deref().unwrap_or(&[]);
+        let hub_at = |id: &String| p.at.map(ll).or_else(|| self.places.hubs.get(id).map(|h| h.at()));
+        let [uid] = req.uids.as_slice() else { return Cow::Borrowed(req) };
+        // a pickup and a return name their way from rules 39
+        if matches!(req.task.as_str(), "pickup" | "return_to_hub") && !self.rules.at_least(fleetmesh_decide::STREET_WAY_SINCE) {
+            return Cow::Borrowed(req);
+        }
+        let to = match req.task.as_str() {
+            "deliver" if given.is_empty() => p.drop_zone.as_ref().and_then(|z| self.places.drop_zones.get(z)).map(|z| z.at()),
+            "pickup" if given.is_empty() => match &p.site {
+                Some(super::SiteParam::Id(id)) => hub_at(id),
+                Some(super::SiteParam::Point(pt)) => Some(ll(*pt)),
+                None => None,
+            },
+            "return_to_hub" if given.is_empty() => p
+                .hub
+                .as_ref()
+                .or(match &p.site {
+                    Some(super::SiteParam::Id(i)) => Some(i),
+                    _ => None,
+                })
+                .and_then(hub_at),
+            "transit" if given.len() == 1 => Some(ll(given[0])),
+            _ => None,
+        };
+        let Some(way) = to.and_then(|to| self.street_way(*uid, to)).filter(|w| !w.is_empty()) else { return Cow::Borrowed(req) };
+        let mut r = req.clone();
+        let mut pts: Vec<[f64; 2]> = way.iter().map(|p| [p.lon, p.lat]).collect();
+        pts.extend(given.iter().copied());
+        r.params.route = Some(pts);
+        Cow::Owned(r)
     }
 
     pub(super) fn via_ahead(&self, b: crate::vehicle::Uid, zone: &str, via: Vec<LonLat>) -> Vec<LonLat> {

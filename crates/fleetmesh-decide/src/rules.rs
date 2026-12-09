@@ -289,7 +289,7 @@ pub enum UnknownEndurance {
 /// with the rules it was produced under. `run.started` records it. FleetMesh starts at 1;
 /// new behaviour is gated on a named `*_SINCE` constant set to the version that adds it
 /// (never a literal), and replay is taught the same gate in the same change.
-pub const RULES_VERSION: u32 = ZONE_GUST_EXPOSURE_SINCE;
+pub const RULES_VERSION: u32 = STREET_WAY_SINCE;
 
 /// Rules 2: delivery points are approved ahead of time and a person is asked only about an
 /// exception (docs/DECISIONS.md, 2026-11-25, "Routine deliveries need no person"). A drop zone
@@ -1408,6 +1408,14 @@ pub const OFFICER_WATCHES_SINCE: u32 = 37;
 /// released alike. Under older rules the factor is not read and no play takes the limit.
 pub const ZONE_GUST_EXPOSURE_SINCE: u32 = 38;
 
+/// Rules 39 (2026-12-09): a pickup and a return to a named hub may name the way there, as a
+/// deliver names its route (bd fleetmesh-6y9: a ground vehicle's way along the streets, which the
+/// dispatcher takes from the run's road file). The points are the order's path before its site, so
+/// the geofence, the surface, the time and the energy are judged along them. Until then both went
+/// in a straight line (or by the planner's grid) and a car drove home across the blocks. Under
+/// older rules an order that names one is refused (`ORDER_WAY_IN`).
+pub const STREET_WAY_SINCE: u32 = 39;
+
 /// Rules 28: how far from the order's points a visibility sample still counts, m: the weather
 /// grid's spacing (sim/scenarios' `[terrain]`, about a kilometre), so the cell an order crosses is
 /// read and no other.
@@ -1471,6 +1479,7 @@ pub const RULES_MARKERS: &[(u32, &str)] = &[
     (OFFICER_WATCHES_SINCE, "triage.routed.input.watch"),
     (OFFICER_WATCHES_SINCE, "triage.routed.route.to"),
     (ZONE_GUST_EXPOSURE_SINCE, "play.adopted.play.limits.max_zone_gust_mps"),
+    (STREET_WAY_SINCE, "intent.created.intent.task.route of a pickup or a return to a hub"),
 ];
 
 /// The newest decision rules this build can decide under and replay: [`RULES_VERSION`] itself,

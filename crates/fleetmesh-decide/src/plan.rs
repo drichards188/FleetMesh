@@ -512,7 +512,7 @@ fn needing(spec: &IntentSpec, world: &WorldSnapshot, oracle: &dyn TerrainOracle,
             | Task::Pickup { .. }
             | Task::Deliver { .. }
             | Task::Reroute { .. }
-            | Task::ReturnToHub { hub: Some(_) }
+            | Task::ReturnToHub { hub: Some(_), .. }
     ) {
         return Vec::new();
     }

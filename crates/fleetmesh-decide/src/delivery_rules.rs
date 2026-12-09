@@ -384,7 +384,7 @@ pub fn order(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -> Vec
         let Some(di) = inputs(world) else {
             // an order that names a parcel, a hub or a zone cannot be checked without the world's
             // places; a hold or a land_now names none
-            return if matches!(kind, TaskKind::Hold | TaskKind::LandNow | TaskKind::ReturnToHub) && !matches!(&spec.task, Task::ReturnToHub { hub: Some(_) })
+            return if matches!(kind, TaskKind::Hold | TaskKind::LandNow | TaskKind::ReturnToHub) && !matches!(&spec.task, Task::ReturnToHub { hub: Some(_), .. })
             {
                 CheckResult::new(r, Some(uid), Outcome::Pass, format!("no precondition for {}", kind.as_str()))
             } else {
@@ -426,6 +426,10 @@ pub fn order(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -> Vec
                 Some(_) => {}
             }
         };
+        // rules 39: the way a pickup or a return names before its site
+        if !spec.task.way_in().is_empty() && !cfg.at_least(crate::rules::STREET_WAY_SINCE) {
+            x.refuse("ORDER_WAY_IN", format!("a pickup or a return that names its way is rules {} or newer", crate::rules::STREET_WAY_SINCE));
+        }
         match &spec.task {
             Task::Pickup { parcel, site, .. } => {
                 match di.parcels.get(parcel) {
@@ -488,13 +492,13 @@ pub fn order(spec: &IntentSpec, world: &WorldSnapshot, cfg: &RulesConfig) -> Vec
                     }
                 }
             }
-            Task::ReturnToHub { hub: Some(h) } => {
+            Task::ReturnToHub { hub: Some(h), .. } => {
                 agrees(&h.id, h.at, &mut x, "hub");
                 if h.id.is_none() {
                     x.hold("ORDER_HUB_UNNAMED", "return_to_hub names a point that is not a hub");
                 }
             }
-            Task::ReturnToHub { hub: None } => {}
+            Task::ReturnToHub { hub: None, .. } => {}
             // rules 17: a hold at a holding position names an open hub and one of its holding
             // positions, at its holding layer or above
             Task::Hold { at: Some(h), .. } => {

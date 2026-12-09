@@ -1995,7 +1995,7 @@ impl Decision {
                 .intents()
                 .filter(|i| matches!(i.state(), State::Dispatched | State::Approved | State::AutoApproved | State::PendingApproval) && !i.spec().uids.contains(uid))
                 .filter_map(|i| match &i.spec().task {
-                    fleetmesh_decide::Task::ReturnToHub { hub: Some(p) } if p.id.as_deref() == Some(hub) => Some(p.at),
+                    fleetmesh_decide::Task::ReturnToHub { hub: Some(p), .. } if p.id.as_deref() == Some(hub) => Some(p.at),
                     _ => None,
                 })
                 .collect()
@@ -6083,7 +6083,7 @@ impl Decision {
                     let core = self.lock();
                     core.engine.intent(id).map_or((false, None), |i| {
                         let hub = match &i.spec().task {
-                            fleetmesh_decide::Task::ReturnToHub { hub: Some(h) } => h.id.clone(),
+                            fleetmesh_decide::Task::ReturnToHub { hub: Some(h), .. } => h.id.clone(),
                             fleetmesh_decide::Task::SwapBattery { hub, .. } => Some(hub.clone()),
                             _ => None,
                         };

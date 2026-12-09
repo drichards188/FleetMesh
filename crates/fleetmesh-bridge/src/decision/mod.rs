@@ -1271,7 +1271,7 @@ impl Decision {
     ) -> Result<Outcome, DecisionError> {
         let _ = step;
         self.check_vehicle_task(&req)?;
-        let proposal = proposal(&req, &self.places)?;
+        let proposal = proposal(&self.by_street(&req), &self.places)?;
         self.prefetch_grouped(&proposal.task, &proposal.uids, proposal.group.as_ref()).await;
         let out = {
             let mut guard = self.lock();
@@ -1308,7 +1308,7 @@ impl Decision {
             ));
         }
         self.check_vehicle_task(&req)?;
-        let proposal = proposal(&req, &self.places)?;
+        let proposal = proposal(&self.by_street(&req), &self.places)?;
         self.prefetch_grouped(&proposal.task, &proposal.uids, proposal.group.as_ref()).await;
         let (task, uids) = (proposal.task.clone(), proposal.uids.clone());
         let preview = {
@@ -1358,7 +1358,7 @@ impl Decision {
 
     /// [`Self::link_coverage`] for a request as the dry run takes it (a vehicle task).
     pub async fn link_coverage_for(&self, req: &IntentRequest) -> Result<Value, DecisionError> {
-        let p = proposal(req, &self.places)?;
+        let p = proposal(&self.by_street(req), &self.places)?;
         if p.uids.is_empty() {
             return Err(DecisionError::new(422, "name the vehicles (uids, or uid)"));
         }
@@ -3135,6 +3135,8 @@ fn proposal(req: &IntentRequest, places: &fleetmesh_decide::delivery::Places) ->
                 SiteParam::Point(pt) => fleetmesh_decide::Place { id: None, at: ll(*pt) },
             },
             load_by_s: p.load_by_s,
+            // rules 39: the way there, before the site
+            route: p.route.iter().flatten().copied().map(ll).collect(),
         },
         TaskKind::Deliver => {
             let zone = p.drop_zone.clone().ok_or_else(|| bad("deliver needs a drop_zone".into()))?;
@@ -3164,6 +3166,8 @@ fn proposal(req: &IntentRequest, places: &fleetmesh_decide::delivery::Places) ->
                 }
                 None => None,
             },
+            // rules 39: the way to a named hub, before it
+            route: p.route.iter().flatten().copied().map(ll).collect(),
         },
         TaskKind::LandNow => Task::LandNow {
             site: match &p.site {
@@ -3323,8 +3327,8 @@ fn task_request(task: &Task, uids: &[DUid]) -> Result<TaskRequest, String> {
         // (an rtl where no hub is named: the vehicle's own way home), a land_now as the
         // platform's safe stop (a hold: the task layer has no land mode yet), an abort as what
         // it does next
-        Task::Pickup { site, parcel, .. } => {
-            params.route = Some(vec![[site.at.lon, site.at.lat]]);
+        Task::Pickup { site, parcel, route, .. } => {
+            params.route = Some(route.iter().chain([&site.at]).map(|p| [p.lon, p.lat]).collect());
             params.action = Some("pickup".into());
             params.parcel = Some(parcel.clone());
             "transit"
@@ -3348,12 +3352,12 @@ fn task_request(task: &Task, uids: &[DUid]) -> Result<TaskRequest, String> {
             params.route = Some(route.iter().map(|p| [p.lon, p.lat]).collect());
             "transit"
         }
-        Task::ReturnToHub { hub: Some(h) } => {
-            params.route = Some(vec![[h.at.lon, h.at.lat]]);
+        Task::ReturnToHub { hub: Some(h), route } => {
+            params.route = Some(route.iter().chain([&h.at]).map(|p| [p.lon, p.lat]).collect());
             params.action = Some("home".into());
             "transit"
         }
-        Task::ReturnToHub { hub: None } => "rtl",
+        Task::ReturnToHub { hub: None, .. } => "rtl",
         // the platform's own way down: a land mode, a landing mission, or a stop
         Task::LandNow { .. } => "land",
         Task::Abort { then, .. } => match then {

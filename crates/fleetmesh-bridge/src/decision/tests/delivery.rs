@@ -149,7 +149,7 @@ async fn a_pickup_on_the_hubs_pads_loads_where_the_vehicle_stands() {
     let task = fleetmesh_decide::Task::Pickup {
         parcel: "p-1".into(),
         site: fleetmesh_decide::intent::Place { id: Some("hub-presidio".into()), at: hub.at() },
-        load_by_s: None,
+        load_by_s: None, route: vec![],
     };
     let order_for = |uid: Uid| {
         let req = task_request(&task, &[fleetmesh_decide::Uid::new(uid.to_string())]).expect("request");

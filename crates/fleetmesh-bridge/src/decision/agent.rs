@@ -394,11 +394,11 @@ impl Decision {
         matches!(req.task.as_str(), "collect" | "cover");
         if req.task == "identify" {
             self.check_vehicles(&req.uids)?;
-            return proposal(req, &self.places);
+            return proposal(&self.by_street(req), &self.places);
         }
         if super::is_delivery_task(&req.task) {
             self.check_vehicles(&req.uids)?;
-            return proposal(req, &self.places);
+            return proposal(&self.by_street(req), &self.places);
         }
         let fleet = self.fleet();
         let order = TaskRequest {
@@ -413,7 +413,7 @@ impl Decision {
             }
             Err(e) => return Err(DecisionError::new(400, e.to_string())),
         }
-        proposal(req, &self.places)
+        proposal(&self.by_street(req), &self.places)
     }
 }
 

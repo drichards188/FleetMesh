@@ -441,6 +441,12 @@ hazard reads the same factor, so the rules and the priced risk agree on which de
 exposed ones. Under older rules the factor is not read, every zone has the area's gust, and a
 play with the limit is refused (replay finds one by its marker).
 
+Rules 39 (2026-12-09), `STREET_WAY_SINCE`: a pickup and a return to a named hub may name the way
+there (`route`, before the site), as a deliver names its route: a ground vehicle's way along the
+streets, which the proposer takes from the run's road file. The order's path is the way and then
+the site, judged as any path is. Under older rules an order that names one is refused
+(`ORDER_WAY_IN`) and replay flags the field.
+
 Replay
 flags a log whose version is older than a
 marker it contains (an event that

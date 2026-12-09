@@ -242,12 +242,12 @@ fn mid() -> LonLat {
 fn every_kind_takes_valid_params_and_refuses_bad_ones() {
     let ok = |t: Task| Proposal::new(t, vec![sky()]).validate();
     let site = Place { id: Some("hub-presidio".into()), at: hub() };
-    assert_eq!(ok(Task::Pickup { parcel: "p-1".into(), site: site.clone(), load_by_s: Some(300) }), Ok(()));
+    assert_eq!(ok(Task::Pickup { parcel: "p-1".into(), site: site.clone(), load_by_s: Some(300), route: vec![] }), Ok(()));
     assert_eq!(ok(deliver()), Ok(()));
     assert_eq!(ok(Task::Hold { max_s: Some(60), at: None }), Ok(()));
     assert_eq!(ok(Task::Reroute { route: vec![hub()], cause: RerouteCause::KeepOut }), Ok(()));
-    assert_eq!(ok(Task::ReturnToHub { hub: Some(site.clone()) }), Ok(()));
-    assert_eq!(ok(Task::ReturnToHub { hub: None }), Ok(()));
+    assert_eq!(ok(Task::ReturnToHub { hub: Some(site.clone()), route: vec![] }), Ok(()));
+    assert_eq!(ok(Task::ReturnToHub { hub: None, route: vec![] }), Ok(()));
     assert_eq!(ok(Task::LandNow { site: None }), Ok(()));
     assert_eq!(ok(Task::Abort { target: IntentId(3), then: AbortThen::Hold }), Ok(()));
     assert_eq!(ok(Task::SwapBattery { hub: "hub-presidio".into(), pad: Some("pad-2".into()) }), Ok(()));
@@ -260,9 +260,9 @@ fn every_kind_takes_valid_params_and_refuses_bad_ones() {
     assert!(TaskKind::DELIVERY.iter().all(|k| TaskKind::from_name(k.as_str()) == Some(*k) && k.is_delivery()));
     // bad ones
     let bad = |t: Task| matches!(ok(t), Err(ProposalError::BadParams(_)));
-    assert!(bad(Task::Pickup { parcel: String::new(), site: site.clone(), load_by_s: None }), "no parcel");
-    assert!(bad(Task::Pickup { parcel: "p 1".into(), site: site.clone(), load_by_s: None }), "a space in an id");
-    assert!(bad(Task::Pickup { parcel: "p-1".into(), site: Place { id: None, at: LonLat::new(500.0, 0.0) }, load_by_s: None }));
+    assert!(bad(Task::Pickup { parcel: String::new(), site: site.clone(), load_by_s: None, route: vec![] }), "no parcel");
+    assert!(bad(Task::Pickup { parcel: "p 1".into(), site: site.clone(), load_by_s: None, route: vec![] }), "a space in an id");
+    assert!(bad(Task::Pickup { parcel: "p-1".into(), site: Place { id: None, at: LonLat::new(500.0, 0.0) }, load_by_s: None, route: vec![] }));
     assert!(bad(Task::Deliver {
         parcel: "p-1".into(),
         drop_zone: String::new(),
@@ -377,14 +377,14 @@ fn pickup_from_a_hub_goes_at_once_and_from_any_other_point_waits_for_a_person() 
     let mut r = Rig::new();
     di(&mut r.world).parcels.insert("p-1".into(), ParcelFact { vehicle: None, state: ParcelState::Ready, ..parcel(1.0, "sky-1") });
     let site = Place { id: Some("hub-presidio".into()), at: hub() };
-    let at_hub = r.agent(Task::Pickup { parcel: "p-1".into(), site, load_by_s: None });
+    let at_hub = r.agent(Task::Pickup { parcel: "p-1".into(), site, load_by_s: None, route: vec![] });
     assert_eq!(r.state(at_hub), State::AutoApproved, "{:?}", r.engine.intent(at_hub).expect("i").checks());
     assert_eq!(r.tier(at_hub).1, "routine-delivery");
     // a point nobody declared safe: a person
     let elsewhere = r.agent(Task::Pickup {
         parcel: "p-1".into(),
         site: Place { id: None, at: LonLat::new(-122.455, 37.806) },
-        load_by_s: None,
+        load_by_s: None, route: vec![],
     });
     assert_eq!(r.state(elsewhere), State::PendingApproval);
     assert_eq!(r.tier(elsewhere).0, Tier::Human);
@@ -397,7 +397,7 @@ fn pickup_preconditions_refuse_an_unknown_parcel_a_taken_one_and_an_unknown_hub(
     let mut w = world();
     di(&mut w).parcels.insert("p-1".into(), ParcelFact { vehicle: None, state: ParcelState::Ready, ..parcel(1.0, "sky-1") });
     let site = |id: &str| Place { id: Some(id.into()), at: hub() };
-    let pickup = |parcel: &str, id: &str| Task::Pickup { parcel: parcel.into(), site: site(id), load_by_s: None };
+    let pickup = |parcel: &str, id: &str| Task::Pickup { parcel: parcel.into(), site: site(id), load_by_s: None, route: vec![] };
     expect_pass(&run(pickup("p-1", "hub-presidio"), &w), RuleId::Order);
     expect(&run(pickup("p-9", "hub-presidio"), &w), RuleId::Order, Outcome::Fail, Some("ORDER_PARCEL_UNKNOWN"));
     expect(&run(pickup("p-1", "hub-nowhere"), &w), RuleId::Order, Outcome::Fail, Some("ORDER_UNKNOWN_SITE"));
@@ -577,9 +577,9 @@ fn hold_and_return_to_hub_go_at_once() {
     let h = r.agent(Task::Hold { max_s: Some(120), at: None });
     assert_eq!(r.state(h), State::AutoApproved, "{:?}", r.engine.intent(h).expect("i").checks());
     assert_eq!(r.tier(h).1, "safe-stops");
-    let hub_order = r.agent(Task::ReturnToHub { hub: Some(Place { id: Some("hub-marina".into()), at: places().hubs["hub-marina"].at() }) });
+    let hub_order = r.agent(Task::ReturnToHub { hub: Some(Place { id: Some("hub-marina".into()), at: places().hubs["hub-marina"].at() }), route: vec![] });
     assert_eq!(r.state(hub_order), State::AutoApproved, "{:?}", r.engine.intent(hub_order).expect("i").checks());
-    let home = r.agent(Task::ReturnToHub { hub: None });
+    let home = r.agent(Task::ReturnToHub { hub: None, route: vec![] });
     assert_eq!(r.state(home), State::AutoApproved);
     r.run_out(h);
     r.replays();
@@ -588,7 +588,7 @@ fn hold_and_return_to_hub_go_at_once() {
 #[test]
 fn return_to_hub_names_an_open_hub_and_a_point_that_is_not_one_is_a_holds() {
     let w = world();
-    let to = |id: Option<&str>, at: LonLat| Task::ReturnToHub { hub: Some(Place { id: id.map(str::to_string), at }) };
+    let to = |id: Option<&str>, at: LonLat| Task::ReturnToHub { hub: Some(Place { id: id.map(str::to_string), at }), route: vec![] };
     expect_pass(&run(to(Some("hub-marina"), places().hubs["hub-marina"].at()), &w), RuleId::Order);
     expect(&run(to(Some("hub-nowhere"), hub()), &w), RuleId::Order, Outcome::Fail, Some("ORDER_UNKNOWN_SITE"));
     expect(&run(to(None, hub()), &w), RuleId::Order, Outcome::Hold, Some("ORDER_HUB_UNNAMED"));
@@ -1087,7 +1087,7 @@ fn the_safety_orders_skip_the_comfort_rules() {
     let mut w = world();
     w.vehicles.get_mut(&sky()).expect("v").battery_pct = Some(Fact::new(3.0, t0()));
     di(&mut w).weather.clear();
-    for task in [Task::hold(), Task::ReturnToHub { hub: None }, Task::LandNow { site: None }] {
+    for task in [Task::hold(), Task::ReturnToHub { hub: None, route: vec![] }, Task::LandNow { site: None }] {
         let rs = run(task.clone(), &w);
         for rule in [RuleId::Energy, RuleId::Payload, RuleId::Weather] {
             assert!(rs.iter().all(|r| r.rule != rule), "{:?} ran {rule:?}", task.kind());
@@ -1453,14 +1453,14 @@ fn nav_codes(w: &WorldSnapshot, task: Task) -> (Outcome, Vec<String>) {
 fn navigation_trust_follows_the_fix_and_the_table_of_outcomes_by_kind() {
     let mut w = world();
     // trusted: every order allows
-    for task in [deliver(), Task::hold(), Task::ReturnToHub { hub: None }, Task::LandNow { site: None }] {
+    for task in [deliver(), Task::hold(), Task::ReturnToHub { hub: None, route: vec![] }, Task::LandNow { site: None }] {
         assert_eq!(nav_codes(&w, task).0, Outcome::Pass);
     }
     // degraded accuracy: a delivery holds, going home and holding allow
     di(&mut w).nav.insert(sky(), NavFacts { h_acc_m: Some(9.0), ..good_nav() });
     let (o, c) = nav_codes(&w, deliver());
     assert_eq!((o, c.contains(&"NAV_DEGRADED_ACCURACY".to_string())), (Outcome::Hold, true), "{c:?}");
-    assert_eq!(nav_codes(&w, Task::ReturnToHub { hub: None }).0, Outcome::Pass);
+    assert_eq!(nav_codes(&w, Task::ReturnToHub { hub: None, route: vec![] }).0, Outcome::Pass);
     assert_eq!(nav_codes(&w, Task::hold()).0, Outcome::Pass);
     // too few satellites, or a high HDOP: degraded
     di(&mut w).nav.insert(sky(), NavFacts { sats: Some(5), ..good_nav() });
@@ -1472,7 +1472,7 @@ fn navigation_trust_follows_the_fix_and_the_table_of_outcomes_by_kind() {
     w.vehicles.get_mut(&sky()).expect("v").gps_fix = Some(Fact::new(1, t0()));
     let (o, c) = nav_codes(&w, deliver());
     assert_eq!((o, c.contains(&"NAV_NO_FIX".to_string()), c.contains(&"NAV_UNTRUSTED".to_string())), (Outcome::Fail, true, true), "{c:?}");
-    assert_eq!(nav_codes(&w, Task::ReturnToHub { hub: None }).0, Outcome::Hold);
+    assert_eq!(nav_codes(&w, Task::ReturnToHub { hub: None, route: vec![] }).0, Outcome::Hold);
     assert_eq!(nav_codes(&w, Task::hold()).0, Outcome::Hold, "a copter without position cannot hold");
     assert_eq!(nav_codes(&w, Task::LandNow { site: None }).0, Outcome::Pass, "land_now needs no horizontal position");
     // a boat or a car just stops
@@ -1604,7 +1604,7 @@ fn every_kind_replays_and_an_edited_reason_code_or_tier_is_found() {
     // pickup (hub), deliver (held, approved), hold, reroute, return_to_hub, land_now, abort,
     // swap_battery, confirm_drop_zone: all nine
     let site = Place { id: Some("hub-presidio".into()), at: hub() };
-    let pickup = r.agent(Task::Pickup { parcel: "p-2".into(), site, load_by_s: Some(120) });
+    let pickup = r.agent(Task::Pickup { parcel: "p-2".into(), site, load_by_s: Some(120), route: vec![] });
     r.run_out(pickup);
     new_point(&mut r.world, "dz-harbour-17");
     let held = r.agent(deliver());
@@ -1619,7 +1619,7 @@ fn every_kind_replays_and_an_edited_reason_code_or_tier_is_found() {
     let reroute = r.agent(Task::Reroute { route: vec![hub(), pad], cause: RerouteCause::Weather });
     let abort = r.agent(Task::Abort { target: running, then: AbortThen::Hold });
     let hold = r.agent(Task::Hold { max_s: Some(30), at: None });
-    let home = r.agent(Task::ReturnToHub { hub: None });
+    let home = r.agent(Task::ReturnToHub { hub: None, route: vec![] });
     let land = r.agent(Task::LandNow { site: None });
     let confirm_zone = r.human(confirm("dz-harbour-17"));
     for id in [reroute, abort, hold, home, land, confirm_zone] {
@@ -1972,7 +1972,7 @@ fn rules_28_a_car_is_not_held_for_a_drone_parked_on_a_stand() {
     w.vehicles.insert(Uid::new("car-1"), car);
     let parked = other(fleetmesh_decide::geo::offset(m, 0.0, 35.0), w.t, Some(0.0), Domain::Air);
     di(&mut w).traffic.insert(Uid::new("sky-2"), parked);
-    let home = spec_for(Task::ReturnToHub { hub: Some(Place { id: Some("hub-presidio".into()), at: p }) }, "car-1");
+    let home = spec_for(Task::ReturnToHub { hub: Some(Place { id: Some("hub-presidio".into()), at: p }), route: vec![] }, "car-1");
     let r27 = RulesConfig { rules_version: fleetmesh_decide::STANDS_OFF_ROAD_SINCE - 1, ..cfg() };
     let held = fleetmesh_decide::delivery_rules::separation(&home, &w, &r27);
     assert!(held.iter().any(|c| c.outcome == Outcome::Hold), "rules 27 held it: {held:?}");
@@ -2244,7 +2244,7 @@ fn from_rules_5_a_still_vehicle_is_predicted_where_it_is_not_carried_off_by_its_
     t.velocity_mps = Some([-0.45, 0.0]);
     t.speed_mps = Some(0.45);
     di(&mut w).traffic.insert(Uid::new("sky-2"), t);
-    let home = Task::ReturnToHub { hub: Some(presidio_at(hub())) };
+    let home = Task::ReturnToHub { hub: Some(presidio_at(hub())), route: vec![] };
     // rules 4 carried it 135 m towards the hub over the 300 s horizon, into the returning drone
     expect(&run_with(home.clone(), &w, &under(HOME_BASE_SINCE)), RuleId::Separation, Outcome::Fail, Some("SEP_ROUTE_CONFLICT"));
     // rules 5 predicts it where it hovers
@@ -2304,7 +2304,7 @@ fn from_rules_5_a_pickup_names_the_vehicles_stand_and_loads_there_and_the_hub_se
     v.home = Some(Fact::new(stand, t0()));
     di(&mut w).parcels.insert("p-2".into(), ParcelFact { mass_kg: Some(1.0), class: "normal".into(), state: ParcelState::Ready, vehicle: Some(sky()), priority: None, to: None });
     di(&mut w).traffic.insert(Uid::new("sky-2"), other(hub(), t0(), Some(80.0), Domain::Air));
-    let pickup = |at: LonLat| Task::Pickup { parcel: "p-2".into(), site: presidio_at(at), load_by_s: None };
+    let pickup = |at: LonLat| Task::Pickup { parcel: "p-2".into(), site: presidio_at(at), load_by_s: None, route: vec![] };
     let rs = run_with(pickup(stand), &w, &under(HUB_SEQUENCING_SINCE));
     expect_pass(&rs, RuleId::Order);
     expect_pass(&rs, RuleId::Separation);
@@ -2321,7 +2321,7 @@ fn from_rules_5_a_pickup_names_the_vehicles_stand_and_loads_there_and_the_hub_se
     // a point outside the hub's radius is not at the hub
     expect(&run_with(pickup(east_north(90.0, 0.0)), &w, &under(HUB_SEQUENCING_SINCE)), RuleId::Order, Outcome::Fail, Some("ORDER_SITE_MISMATCH"));
     // a return may name its stand too
-    let home = Task::ReturnToHub { hub: Some(presidio_at(stand)) };
+    let home = Task::ReturnToHub { hub: Some(presidio_at(stand)), route: vec![] };
     expect_pass(&run_with(home.clone(), &w, &under(HUB_SEQUENCING_SINCE)), RuleId::Order);
     expect(&run_with(home, &w, &under(HOME_BASE_SINCE)), RuleId::Order, Outcome::Fail, Some("ORDER_SITE_MISMATCH"));
 }
@@ -2468,7 +2468,7 @@ fn from_rules_5_two_vehicles_at_rest_do_not_drift_towards_each_other() {
     w.vehicles.get_mut(&sky()).expect("car").position = Some(Fact::new(east_north(-300.0, 0.0), t0()));
     w.vehicles.insert(Uid::new("sky-2"), vehicle("delivery_drone", t0()));
     di(&mut w).traffic.insert(Uid::new("sky-2"), other(east_north(100.0, 0.0), t0(), Some(0.0), Domain::Air));
-    let home = Task::ReturnToHub { hub: Some(presidio_at(hub())) };
+    let home = Task::ReturnToHub { hub: Some(presidio_at(hub())), route: vec![] };
     // rules 4 grew the uncertainty for the whole 300 s, to 160 m round a car and a drone that
     // were both standing still: a conflict at +300 s
     let old = run_with(home.clone(), &w, &under(HOME_BASE_SINCE));
@@ -2505,7 +2505,7 @@ fn from_rules_5_a_car_coming_back_to_its_kerb_is_not_held_by_the_cars_parked_the
     w.vehicles.insert(sky(), vehicle("delivery_car", t0()));
     w.vehicles.get_mut(&sky()).expect("car").position = Some(Fact::new(east_north(600.0, 0.0), t0()));
     di(&mut w).traffic.insert(Uid::new("car-2"), other(east_north(40.0, 0.0), t0(), None, Domain::Ground));
-    let home = Task::ReturnToHub { hub: Some(presidio_at(hub())) };
+    let home = Task::ReturnToHub { hub: Some(presidio_at(hub())), route: vec![] };
     assert_ne!(result(&run_with(home.clone(), &w, &under(HOME_BASE_SINCE)), RuleId::Separation).outcome, Outcome::Pass);
     expect_pass(&run_with(home, &w, &under(HUB_SEQUENCING_SINCE)), RuleId::Separation);
 }
@@ -2522,7 +2522,7 @@ fn from_rules_5_two_cars_coming_back_to_neighbouring_bays_are_the_hubs_to_park()
     b.route = vec![east_north(6.0, 0.0)];
     b.speed_mps = Some(6.0);
     di(&mut w).traffic.insert(Uid::new("car-2"), b);
-    let home = Task::ReturnToHub { hub: Some(presidio_at(hub())) };
+    let home = Task::ReturnToHub { hub: Some(presidio_at(hub())), route: vec![] };
     // rules 4: the two ends 6 m apart, inside the 10 m ground minimum, held for the horizon
     expect(&run_with(home.clone(), &w, &under(HOME_BASE_SINCE)), RuleId::Separation, Outcome::Hold, Some("SEP_HUB_ZONE"));
     // rules 5: once it is in its bay it is the hub's, and the way in was clear
@@ -3801,7 +3801,7 @@ fn from_rules_13_a_drone_braked_beside_one_of_ours_may_fly_away_from_it_but_not_
     let mut w = world();
     let here = east_north(600.0, 0.0);
     w.vehicles.get_mut(&sky()).expect("sky-1").position = Some(Fact::new(here, t0()));
-    let home = Task::ReturnToHub { hub: Some(presidio_at(hub())) };
+    let home = Task::ReturnToHub { hub: Some(presidio_at(hub())), route: vec![] };
     // 5 m behind it (east), as two drones that braked side by side
     di(&mut w).traffic.insert(Uid::new("sky-2"), other(east_north(604.0, 3.0), t0(), Some(80.0), Domain::Air));
     expect(&run_with(home.clone(), &w, &under(RISK_MATRIX_SINCE)), RuleId::Separation, Outcome::Fail, Some("SEP_ROUTE_CONFLICT"));
@@ -3826,7 +3826,7 @@ fn from_rules_13_a_drone_braked_beside_one_of_ours_may_fly_away_from_it_but_not_
 /// sky-1 holding 400 m east of the hub, sent home to the hub's point.
 fn home_from_east(w: &mut WorldSnapshot) -> Task {
     w.vehicles.get_mut(&sky()).expect("sky-1").position = Some(Fact::new(east_north(400.0, 0.0), t0()));
-    Task::ReturnToHub { hub: Some(presidio_at(hub())) }
+    Task::ReturnToHub { hub: Some(presidio_at(hub())), route: vec![] }
 }
 
 /// One of ours holding still at `at`, at cruise height, its return queued since `ago_s` before t0.
@@ -3875,7 +3875,7 @@ fn rules_28_the_first_in_a_hubs_queue_is_not_held_by_one_holding_behind_it() {
 fn from_rules_14_an_arrival_is_parked_on_its_stand_once_it_is_there() {
     let mut w = world();
     w.vehicles.get_mut(&sky()).expect("sky-1").position = Some(Fact::new(east_north(150.0, 0.0), t0()));
-    let home = Task::ReturnToHub { hub: Some(presidio_at(hub())) };
+    let home = Task::ReturnToHub { hub: Some(presidio_at(hub())), route: vec![] };
     // sky-2 flying in from 700 m north, landing at the hub after sky-1 has
     let mut inbound = other(east_north(0.0, 700.0), t0(), Some(80.0), Domain::Air);
     inbound.route = vec![east_north(0.0, 5.0)];
@@ -3913,7 +3913,7 @@ fn from_rules_14_a_drone_within_the_marginal_band_of_one_of_ours_may_fly_away_fr
     // minimum, inside its marginal band
     let mut w = world();
     w.vehicles.get_mut(&sky()).expect("sky-1").position = Some(Fact::new(east_north(600.0, 0.0), t0()));
-    let home = Task::ReturnToHub { hub: Some(presidio_at(hub())) };
+    let home = Task::ReturnToHub { hub: Some(presidio_at(hub())), route: vec![] };
     di(&mut w).traffic.insert(Uid::new("sky-2"), other(east_north(660.0, 25.0), t0(), Some(80.0), Domain::Air));
     expect(&run_with(home.clone(), &w, &under(FLEET_DETOUR_SINCE)), RuleId::Separation, Outcome::Hold, Some("SEP_MARGINAL"));
     let rs = run_with(home, &w, &under(HUB_QUEUE_SINCE));
@@ -3934,7 +3934,7 @@ fn rules_30_two_hovering_low_side_by_side_may_each_fly_away_from_the_other() {
     let low = |at: LonLat| TrafficFact { climb_mps: Some(2.5), takeoff_m: Some(30.0), cruise_alt_m: Some(80.0), cruise_mps: Some(12.0), ..other(at, t0(), Some(10.0), Domain::Air) };
     di(&mut w).traffic.insert(sky(), low(here));
     di(&mut w).traffic.insert(Uid::new("sky-2"), low(east_north(660.0, 0.0)));
-    let home = Task::ReturnToHub { hub: Some(presidio_at(hub())) };
+    let home = Task::ReturnToHub { hub: Some(presidio_at(hub())), route: vec![] };
     expect(&run_with(home.clone(), &w, &under(fleetmesh_decide::CLIMB_LEAVES_SINCE - 1)), RuleId::Separation, Outcome::Hold, Some("SEP_MARGINAL"));
     let rs = run_with(home, &w, &cfg());
     expect_pass(&rs, RuleId::Separation);
@@ -3949,7 +3949,7 @@ fn rules_30_an_aircraft_energy_first_passes_the_marginal_band_of_one_holding_sti
     let here = east_north(600.0, 0.0);
     w.vehicles.get_mut(&sky()).expect("sky-1").position = Some(Fact::new(here, t0()));
     di(&mut w).traffic.insert(Uid::new("sky-2"), other(east_north(300.0, 65.0), t0(), Some(80.0), Domain::Air));
-    let home = Task::ReturnToHub { hub: Some(presidio_at(hub())) };
+    let home = Task::ReturnToHub { hub: Some(presidio_at(hub())), route: vec![] };
     expect(&run_with(home.clone(), &w, &cfg()), RuleId::Separation, Outcome::Hold, Some("SEP_MARGINAL"));
     let first = TrafficFact { energy_short_at: Some(Time(t0().0 + 90_000)), queued_since: Some(t0()), queued_to: vec![hub()], ..other(here, t0(), Some(80.0), Domain::Air) };
     di(&mut w).traffic.insert(sky(), first);
@@ -3964,7 +3964,7 @@ fn under_rules_14_a_queue_place_is_not_kept_against_one_already_in_its_way() {
     // sky-2 queued first, 420 m east of the hub; sky-1 hovering 20 m ahead of it on its way home
     let mut w = world();
     w.vehicles.get_mut(&sky()).expect("sky-1").position = Some(Fact::new(east_north(400.0, 0.0), t0()));
-    let home = Task::ReturnToHub { hub: Some(presidio_at(hub())) };
+    let home = Task::ReturnToHub { hub: Some(presidio_at(hub())), route: vec![] };
     di(&mut w).traffic.insert(Uid::new("sky-2"), queued(east_north(420.0, 0.0), 300));
     let rs = run_with(home, &w, &under(HUB_QUEUE_SINCE));
     expect_pass(&rs, RuleId::Separation);
@@ -4041,7 +4041,7 @@ fn from_rules_15_a_drop_zone_takes_one_of_ours_at_a_time_whatever_their_heights(
     late.route = vec![dz];
     late.speed_mps = Some(12.0);
     di(&mut leaving).traffic.insert(Uid::new("sky-2"), late);
-    expect_pass(&run_with(Task::ReturnToHub { hub: Some(presidio_at(hub())) }, &leaving, &under(DROP_ZONE_TURNS_SINCE)), RuleId::Separation);
+    expect_pass(&run_with(Task::ReturnToHub { hub: Some(presidio_at(hub())), route: vec![] }, &leaving, &under(DROP_ZONE_TURNS_SINCE)), RuleId::Separation);
     // one bound for another zone that this route passes over: once it has arrived it comes down
     // there, under this one's cruise (rules 15's cruise heights alone held it at 80 m for good)
     let other_zone = fleetmesh_decide::geo::offset(dz, -300.0, 0.0);
@@ -4294,7 +4294,7 @@ fn from_rules_17_a_drone_coming_down_to_its_own_stand_is_still_parked_from_its_a
     // the descent as a column, a crosser held to the full minimum, gridlocked harbour-city at four
     // times its fleet (deliveries halved, holds as long as the run), so it is not done: a drone
     // flying in over a neighbour still coming down is a known gap (docs/DECISIONS.md 2026-12-05)
-    let home = Task::ReturnToHub { hub: Some(presidio_at(hub())) };
+    let home = Task::ReturnToHub { hub: Some(presidio_at(hub())), route: vec![] };
     expect_pass(&run_with(home.clone(), &w, &under(CLIMB_OUT_SINCE)), RuleId::Separation);
     expect_pass(&run_with(home, &w, &under(PAD_COLUMN_SINCE)), RuleId::Separation);
 }
@@ -4658,7 +4658,7 @@ fn rules_28_a_leg_grazing_a_no_go_within_the_buffer_is_planned_round_it() {
 fn rules_32_one_of_ours_climbing_hovers_over_its_first_waypoint_until_it_is_at_its_height() {
     let mut w = world();
     w.vehicles.get_mut(&sky()).expect("sky-1").position = Some(Fact::new(east_north(800.0, 0.0), t0()));
-    let home = Task::ReturnToHub { hub: Some(presidio_at(hub())) };
+    let home = Task::ReturnToHub { hub: Some(presidio_at(hub())), route: vec![] };
     let mut low = TrafficFact { climb_mps: Some(2.5), takeoff_m: Some(30.0), ..cruising(other(east_north(500.0, 100.0), t0(), Some(10.0), Domain::Air)) };
     low.route = vec![east_north(500.0, 0.0), east_north(500.0, -1000.0)];
     di(&mut w).traffic.insert(Uid::new("sky-2"), low);
@@ -4687,7 +4687,7 @@ fn rules_32_one_holding_behind_in_the_queue_is_traffic_where_it_holds_outside_th
 fn rules_32_heights_of_ours_are_read_on_one_datum() {
     let mut w = world();
     w.vehicles.get_mut(&sky()).expect("sky-1").position = Some(Fact::new(east_north(600.0, 0.0), t0()));
-    let home = Task::ReturnToHub { hub: Some(presidio_at(hub())) };
+    let home = Task::ReturnToHub { hub: Some(presidio_at(hub())), route: vec![] };
     let high = TrafficFact { home_alt_m: Some(57.0), ..cruising(other(east_north(300.0, 0.0), t0(), Some(23.0), Domain::Air)) };
     di(&mut w).traffic.insert(Uid::new("sky-2"), high);
     expect_pass(&run_with(home.clone(), &w, &under(ONE_DATUM_SINCE - 1)), RuleId::Separation);
@@ -4719,4 +4719,19 @@ fn a_rules_32_home_height_replays_and_given_a_rules_31_header_is_found() {
     let opts = fleetmesh_decide::replay::ReplayOptions { rules: fleetmesh_decide::replay::RulesAccepted::AtLeast(1), ..Default::default() };
     let rep = fleetmesh_decide::replay::replay_with(&events, &opts);
     assert!(rep.mismatches.iter().any(|m| m.what.contains("rules markers") && m.logged.contains("traffic.home_alt_m")), "{:?}", rep.mismatches);
+}
+
+/// Rules 39 (STREET_WAY_SINCE): a return to a hub may name its way (a car's, along the streets):
+/// the order's path is the way and then the hub, and rules 38 had no such order.
+#[test]
+fn a_return_that_names_its_way_goes_along_it_and_older_rules_refuse_it() {
+    let mut w = world();
+    w.vehicles.get_mut(&sky()).expect("sky-1").position = Some(Fact::new(east_north(600.0, 0.0), t0()));
+    let corner = east_north(600.0, 300.0);
+    let home = Task::ReturnToHub { hub: Some(presidio_at(hub())), route: vec![corner] };
+    assert_eq!(home.path().expect("a path").points, vec![corner, hub()]);
+    assert_eq!(Proposal::new(home.clone(), vec![sky()]).validate(), Ok(()));
+    assert!(Proposal::new(Task::ReturnToHub { hub: None, route: vec![corner] }, vec![sky()]).validate().is_err(), "a way needs a hub to end at");
+    expect_pass(&run_with(home.clone(), &w, &under(STREET_WAY_SINCE)), RuleId::Order);
+    expect(&run_with(home, &w, &under(STREET_WAY_SINCE - 1)), RuleId::Order, Outcome::Fail, Some("ORDER_WAY_IN"));
 }

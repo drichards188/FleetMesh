@@ -185,6 +185,10 @@ pub enum Task {
         site: Place,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         load_by_s: Option<u32>,
+        /// Rules 39 ([`crate::rules::STREET_WAY_SINCE`]): the way there (a ground vehicle's, along
+        /// the streets), before the site. Absent from every order of older rules.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        route: Vec<LonLat>,
     },
     /// Go to drop zone `drop_zone` (at `at`, as the world's places give it) along `route` (the
     /// engine plans one when it is empty) and release `parcel` the way `release` says.
@@ -208,6 +212,10 @@ pub enum Task {
     ReturnToHub {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         hub: Option<Place>,
+        /// Rules 39 ([`crate::rules::STREET_WAY_SINCE`]): the way to a named hub (a ground
+        /// vehicle's, along the streets), before the hub. Absent from every order of older rules.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        route: Vec<LonLat>,
     },
     /// Land (or stop) as soon as it is safe, at `site` or where the vehicle is.
     LandNow {
@@ -305,6 +313,14 @@ impl Task {
         Task::Hold { max_s: None, at: None }
     }
 
+    /// Rules 39: the way a pickup or a return to a hub names before its site (empty: none).
+    pub fn way_in(&self) -> &[LonLat] {
+        match self {
+            Task::Pickup { route, .. } | Task::ReturnToHub { route, .. } => route,
+            _ => &[],
+        }
+    }
+
     /// Rules 17: a hold at a hub's holding position, if this is one.
     pub fn hold_at(&self) -> Option<&HoldAt> {
         match self {
@@ -350,20 +366,20 @@ impl Task {
                 closed: false,
             }),
             // delivery: to the site, then (a deliver) along the route to the drop zone
-            Task::Pickup { site, .. } => Some(TaskPath { points: vec![site.at], closed: false }),
+            Task::Pickup { site, route, .. } => Some(TaskPath { points: route.iter().copied().chain([site.at]).collect(), closed: false }),
             Task::Deliver { route, at, .. } => {
                 let mut points = route.clone();
                 points.push(*at);
                 Some(TaskPath { points, closed: false })
             }
             Task::Reroute { route, .. } => Some(TaskPath { points: route.clone(), closed: false }),
-            Task::ReturnToHub { hub: Some(h) } => Some(TaskPath { points: vec![h.at], closed: false }),
+            Task::ReturnToHub { hub: Some(h), route } => Some(TaskPath { points: route.iter().copied().chain([h.at]).collect(), closed: false }),
             Task::LandNow { site: Some(p) } => Some(TaskPath { points: vec![*p], closed: false }),
             // rules 17: to a hub's holding position
             Task::Hold { at: Some(h), .. } => Some(TaskPath { points: vec![h.at], closed: false }),
             Task::Hold { at: None, .. }
             | Task::Rtl {}
-            | Task::ReturnToHub { hub: None }
+            | Task::ReturnToHub { hub: None, .. }
             | Task::LandNow { site: None }
             | Task::Abort { .. }
             | Task::SwapBattery { .. }
@@ -409,7 +425,10 @@ impl Task {
                 }
             }
             Task::Rtl {} => {}
-            Task::Pickup { parcel, site, load_by_s } => {
+            Task::Pickup { parcel, site, load_by_s, route } => {
+                if route.len() >= MAX_TRANSIT_POINTS || !route.iter().all(LonLat::is_valid) {
+                    return bad("pickup route has at most 49 points [lon, lat] before the site");
+                }
                 if !valid_id(parcel) {
                     return bad("pickup needs a parcel id (letters, digits, - _ . :)");
                 }
@@ -441,7 +460,10 @@ impl Task {
                     return bad("reroute needs a route of 1 to 50 points [lon, lat]");
                 }
             }
-            Task::ReturnToHub { hub } => {
+            Task::ReturnToHub { hub, route } => {
+                if route.len() >= MAX_TRANSIT_POINTS || !route.iter().all(LonLat::is_valid) || (hub.is_none() && !route.is_empty()) {
+                    return bad("return_to_hub route has at most 49 points [lon, lat] before a named hub");
+                }
                 if let Some(h) = hub
                     && (!h.at.is_valid() || h.id.as_deref().is_some_and(|i| !valid_id(i)))
                 {

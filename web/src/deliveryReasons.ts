@@ -112,6 +112,7 @@ export const REASONS: Record<string, Reason> = {
   ORDER_NO_ROUTE_TO_REPLACE: R('No route to replace', 'The vehicle has no running order to reroute.'),
   ORDER_WORLD_UNKNOWN: R('Delivery facts missing', 'The places, parcels or orders the check needs are not available, so it cannot be judged.'),
   ORDER_REROUTE_JOIN: R('New route starts too far away', 'The new route starts farther from the vehicle than it may join within.'),
+  ORDER_WAY_IN: R('Route not allowed', 'The order names the way to its pickup or its hub, which these decision rules (older than 39) do not take.'),
   ORDER_HUB_UNNAMED: R('Not a hub', 'The return names a point that is not a hub: a person decides whether it is a fit place to land.'),
   ORDER_NO_DELIVER_WAITING: R('No delivery waits for this', 'The strict procedure: no delivery for this parcel and zone is queued or waiting, so there is nothing to confirm.'),
   ORDER_ABORT_TARGET: R('Nothing to abort', 'The order to stop is not running on this vehicle.'),

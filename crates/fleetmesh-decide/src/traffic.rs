@@ -503,7 +503,7 @@ pub fn reference_points(spec: &IntentSpec, world: &WorldSnapshot) -> Vec<LonLat>
     if let Some(p) = spec.task.path() {
         pts.extend(p.points);
     }
-    if matches!(spec.task, Task::ReturnToHub { hub: None })
+    if matches!(spec.task, Task::ReturnToHub { hub: None, .. })
         && let Some(di) = &world.delivery
     {
         let near: Vec<LonLat> = pts.iter().filter_map(|p| di.places.nearest_hub(*p).map(|(h, _)| h.at())).collect();

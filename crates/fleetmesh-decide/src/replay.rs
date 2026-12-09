@@ -1519,6 +1519,17 @@ fn replay_inner<S: AsRef<str>>(
                         format!("absent before rules {}", crate::rules::PAD_COLUMN_SINCE),
                     );
                 }
+                // rules 39: a pickup or a return that names its way, an order rules 38 could not make
+                if !intent.task.way_in().is_empty() && !policy.as_ref().is_some_and(|p| p.rules.at_least(crate::rules::STREET_WAY_SINCE)) {
+                    bad(
+                        &mut r,
+                        e,
+                        Some(intent.id),
+                        "a field newer than the log's rules version (rules markers)",
+                        "intent.created.intent.task.route of a pickup or a return to a hub".into(),
+                        format!("absent before rules {}", crate::rules::STREET_WAY_SINCE),
+                    );
+                }
                 // rules 34: a member order is made by its group's dispatch, under the group's
                 // approval, never by a session: it is bound to its group's check instead
                 if intent.parent().is_some() || intent.share().is_some() {

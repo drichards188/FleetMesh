@@ -2021,3 +2021,29 @@ schedule every process of the stack follows, the rate an audit event) is designe
 - **Open.** Whether the full-stack world clock is still wanted (SITL fleets and a credentials run
   can only get speed that way); whether a rate change belongs in the audit log.
 
+## 2026-12-09: ground vehicles go by the streets (rules 39)
+
+- **What.** A scenario may name a road file (`[terrain] roads`, baked from OpenStreetMap by
+  `eval/headless/bake_roads.py` into `sim/roads/`, with its hash and licence beside it). Where a
+  run has one, every order that sends one ground vehicle somewhere and names no way there (a
+  pickup, a deliver, a return to a named hub, a transit to one point) is given the quickest way
+  along the streets as its route points (`Decision::by_street`), whoever proposes it: the
+  dispatcher, a person, an agent. The router (`fleetmesh_decide::roads`) keeps to one-way streets
+  and turn bans and leaves out streets within 30 m of a no-go area in force or outside the
+  approved areas.
+- **Why the bridge and not the engine.** The engine already judges an order along the points it
+  names (geofence, surface, time, energy) and logs them, so a street way needs no new check and a
+  log replays from the points it carries. The road file is an input of the proposer, as a solver's
+  answer is.
+- **Rules 39, `STREET_WAY_SINCE`.** A pickup and a return to a named hub had no route; both now
+  may name one (`route`, before the site). Older rules refuse such an order (`ORDER_WAY_IN`) and
+  replay flags the field in an older log.
+- **Checked.** One headless hour of wing-doordash (approve-all): of 3,021 samples of a car moving,
+  98.6% were within 10 m of a street and 99.7% within 20 m (before: 71.8% and 83.5% with only
+  deliveries routed); replay reproduced every decision.
+- **Known limits.** A car that loses its link drives straight home (the autopilot's own return);
+  the last metres from the street to a door or a stand are straight; the dispatcher's own time
+  estimates, the courier hand-off time and the link-coverage prediction are still straight-line;
+  cars that share a street are held by the separation rule as if they were converging aircraft
+  (on-time deliveries fell from 0.91 to 0.85 in the same hour). bd fleetmesh-6y9 carries these.
+
