@@ -2014,6 +2014,49 @@ recomputes regardless. `python -m eval.measure run <dir> --html out.html` writes
 as a self-contained HTML file, in the compare HTML's style (with several runs, `--html` names a
 directory and each run gets `<run>.html`).
 
+### 6.2 Safety judged by rate (`by_rate`, eval/measure/byrate.py; 2026-12-12)
+
+A rare harm is a draw. One run's outcome says little about the arm that had it: a careful arm with
+one unlucky hour reads worse than a careless one with a lucky hour, and the paired dollar
+differences above carry that draw whole. So the comparison also sets the arms side by side on three
+things a draw does not decide, each **pooled** over the seeds every arm of a (scenario, scale,
+sites) cell completed: the sum over the runs, over their summed exposure. A mean of per-run rates is
+never taken (a short run would sway it). No per-run figure changes, so the measure version does not.
+
+1. **The risk taken** (the exposure, priced; `risk_taken`). What the arm's flying was expected to
+   cost whether or not anything struck, per flight hour: section 8.6's expectation by exposure
+   (airframe, harm to people, the pause) plus its margins flown thin, in dollars; and section 8.7's
+   expected people killed per million flight hours and expected tier 1 events per 1,000, each from
+   the `exposure` and `margins_flown_thin` sources only. The realised downs are outcomes, below.
+2. **The precursors** (`precursors`), counts per 1,000 hours of their own exposure. Per flight
+   hour: separations below the minimum, contacts (proxy) and reserves breached in the air (8.6's
+   margins), flights under the visibility minimum, incursions, failsafes. Per vehicle-hour: safety
+   orders left to expire, policy stops overridden, orders that failed in the doing, vessels inside
+   another's minimum. `precursors_judged` is their sum per 1,000 vehicle-hours. Alerts are shown and
+   **not judged**: an alert is the system speaking, and more of them is not a worse arm.
+3. **The outcomes** (`outcomes`), counts per 1,000 hours: tier 1 harms (without the contact proxy),
+   vehicles that came down, vessels aground; `outcomes_all` their sum per 1,000 vehicle-hours.
+
+Each count carries its exact Poisson interval, which assumes its events are independent. **Against
+the baseline** nothing is assumed: the difference of the two pooled rates over the seeds both have,
+with a percentile bootstrap 95% interval over those paired seeds (section 6's seed and resamples)
+when there are at least `min_pairs`, and `verdict`: `lower` or `higher` only when the interval
+excludes 0, else `cannot tell`; with fewer pairs, `too few seeds` and no interval.
+
+For a count, `exposure_to_tell` is the exposure each arm would need for two Poisson rates as far
+apart as the two observed to be told apart (two-sided 95%, power 80%):
+`(1.96 + 0.8416)^2 x (l1 + l2) / (l1 - l2)^2`, null when they are equal; `exposure_had` is the
+lesser of the two arms'. It is why an outcome row is read last: on the officer-scale batch (three
+seeds, about 38 flight hours an arm) one vehicle down more or less needs about 1,900 flight hours an
+arm to mean anything, while the risk taken already differs sevenfold ($948 against $134 a flight
+hour, careful alone against careful with the scripted officer; three seeds, so no interval yet).
+
+`against_baseline` gives each group's three verdicts (the risk taken in dollars, the judged
+precursors, all outcomes). Read them in that order. The text and HTML reports print the three
+tables per cell. Limits: the precursor list is a judgement (which events come before a harm); a run
+whose measures predate a field is left out of that row (`runs` says how many are in it); and the
+risk taken is only as good as section 8.6's rates, many of them judgements with ranges.
+
 ## 7. The header (evaluation.md section 8)
 
 Tool and version; scenario, seed, scale, sites (1 for a run from before there were sites), variant,

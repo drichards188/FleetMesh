@@ -594,6 +594,38 @@ def _axis(pts: list[dict[str, Any]]) -> str:
     return "by scale: the scenario's own hubs, more vehicles on each"
 
 
+def by_rate_tables(cell: dict[str, Any], baseline: Any) -> list[tuple[str, list[str], list[list[Any]]]]:
+    """Safety judged by rate (METRICS.md 6.2), one cell as three tables: the risk taken, the
+    precursors, the outcomes. A row per measure and group, with what the seeds let one say."""
+    def g6(x: Any) -> str:
+        return "-" if x is None else f"{x:.4g}"
+
+    def rows(spec: list[dict[str, Any]], counts: bool, total: dict[str, Any] | None = None) -> list[list[Any]]:
+        out: list[list[Any]] = []
+        for r in spec + ([{"label": "ALL JUDGED, per 1,000 vehicle-hours", "over": "vehicle_hours", **total}] if total else []):
+            for g, x in r["groups"].items():
+                vs = x.get("against_baseline") or {}
+                unit = "flight h" if r["over"] == "flight_hours" else "vehicle h"
+                row = [r["label"], g, x["runs"], f"{g6(x['exposure'])} {unit}"]
+                row += [x.get("count"), g6(x["rate"]), f"{g6(x.get('lo'))} to {g6(x.get('hi'))}"] if counts else [g6(x["rate"])]
+                row += ["baseline" if g == baseline else g6(vs.get("diff")),
+                        "" if g == baseline or vs.get("lo") is None else f"{g6(vs['lo'])} to {g6(vs['hi'])}",
+                        "" if g == baseline else vs.get("verdict", "")]
+                if counts:
+                    row.append("" if g == baseline or vs.get("exposure_to_tell") is None else f"{g6(vs['exposure_to_tell'])} (had {g6(vs.get('exposure_had'))})")
+                out.append(row)
+        return out
+    head_c = ["measure", "group", "runs", "exposure", "count", "rate", "95% (Poisson)", "less baseline", "95% (seeds)", "says", "hours to tell"]
+    head_r = ["measure", "group", "runs", "exposure", "rate", "less baseline", "95% (seeds)", "says"]
+    return [("1. The risk taken (the exposure, priced; no draw in it)", head_r, rows(cell["risk_taken"], False)),
+            ("2. The precursors (counts per 1,000 hours of their exposure)", head_c, rows(cell["precursors"], True, cell.get("precursors_judged"))),
+            ("3. The outcomes (counts per 1,000 hours; rare, so read `hours to tell`)", head_c, rows(cell["outcomes"], True, cell.get("outcomes_all")))]
+
+
+def by_rate_title(cell: dict[str, Any]) -> str:
+    return f"{cell['scenario']} x{cell['scale']}, {cell['sites']} site(s), seeds {', '.join(str(s) for s in cell['seeds'])}"
+
+
 def text_compare(c: dict[str, Any]) -> str:
     L = [f"FleetMesh comparison ({c['version']}); baseline {c['baseline']}", BANNER]
     fl = c["flags"]
@@ -649,6 +681,17 @@ def text_compare(c: dict[str, Any]) -> str:
         L += table(["parcel", "price"] + cf["groups"], rows)
         if len(cf["parcels"]) > 60:
             L.append(f"  ... {len(cf['parcels']) - 60} more in the JSON")
+    br = c.get("by_rate") or {}
+    for cell in br.get("cells") or []:
+        L.append("")
+        L.append(f"SAFETY JUDGED BY RATE: {by_rate_title(cell)}")
+        L.append(f"  {br['order']}")
+        for title, head, rows in by_rate_tables(cell, c["baseline"]):
+            if rows:
+                L.append(f"  {title}")
+                L += table(head, rows, indent="    ", left=(0, 1))
+        for g, v in (cell.get("against_baseline") or {}).items():
+            L.append(f"  {g} against {c['baseline']}: risk taken {v['risk_taken']}; precursors {v['precursors']}; outcomes {v['outcomes']}")
     for key, pts in c["sweep"].items():
         L.append("")
         L.append(f"SWEEP {key}: value and cost (op-h: per paid operator-hour (the rostered operator over the whole run, paid in every arm), "
@@ -944,6 +987,20 @@ def html_compare(c: dict[str, Any]) -> str:
         P.append(_tbl(["parcel", "price"] + cf["groups"],
                       [[_e(r["parcel"]), _e(_usd(r.get("price")))] + [_e("-" if r.get(g) is None else _outcome(r[g])) for g in cf["groups"]]
                        for r in cf["parcels"]]))
+    br = c.get("by_rate") or {}
+    if br.get("cells"):
+        P.append("<h2>Safety judged by rate</h2>")
+        P.append(f"<p class='muted'>A rare harm is a draw: one run's outcome says little about the arm that had it. "
+                 f"{_e(br['how'])} {_e(br['order'][0].upper() + br['order'][1:])}.</p>")
+        for cell in br["cells"]:
+            P.append(f"<h3>{_e(by_rate_title(cell))}</h3>")
+            for g, v in (cell.get("against_baseline") or {}).items():
+                P.append(f"<p><b>{_e(g)}</b> against {_e(c['baseline'])}: risk taken <b>{_e(v['risk_taken'])}</b>; "
+                         f"precursors <b>{_e(v['precursors'])}</b>; outcomes <b>{_e(v['outcomes'])}</b>.</p>")
+            for title, head, rows in by_rate_tables(cell, c["baseline"]):
+                if rows:
+                    P.append(f"<h4>{_e(title)}</h4>")
+                    P.append(_tbl(head, [[_e("" if x is None else x) for x in r] for r in rows]))
     if c["sweep"]:
         P.append("<h2>Sweep: the frontier against vehicles per operator</h2>")
         P.append("<p class='muted'>One line per scenario, group and axis, one point per size (the mean over its seeds): "

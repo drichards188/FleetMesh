@@ -2047,3 +2047,27 @@ schedule every process of the stack follows, the rate an audit event) is designe
   cars that share a street are held by the separation rule as if they were converging aircraft
   (on-time deliveries fell from 0.91 to 0.85 in the same hour). bd fleetmesh-6y9 carries these.
 
+## 2026-12-12: arms are judged on safety by rate, not by a run's outcome
+
+The dollar bottom line could not rank the ways of running an hour: one close pass or one grounding
+moves a run by more than the arms differ, and it can land on the careful arm. That is true to life
+(a crash is rare and can happen to the careful), so the answer is in how arms are compared, not in
+the world. Decided, as aviation does it:
+
+- **Judge by rate.** Events are pooled over the seeds every arm completed and given per hour of
+  exposure, with the difference between two arms and a bootstrap interval over the paired seeds. An
+  arm is `lower` or `higher` only when that interval excludes 0.
+- **Count the precursors.** The events that come before a harm (margins flown thin, flights under
+  the minimum, incursions, failsafes, safety orders left to expire, stops overridden) happen often
+  enough to count, so they are compared before the harms are. Alerts are shown and not judged.
+- **Price the exposure.** The risk an arm took, at the real rates, whether or not a draw struck,
+  per flight hour: read first, since no draw is in it.
+
+Each run already carried these figures (METRICS.md 8.6, 8.7, 4.3); what was missing was the
+comparison (`by_rate`, METRICS.md 6.2, eval/measure/byrate.py). Outcome rows say how many hours it
+would take to tell two arms apart. Not done: the dollar bottom line still carries realised draws
+(a ranking in dollars needs the same change there, or many more seeds), the expert page does not
+show the new tables, and the precursor list is a first judgement.
+
+Checked: two tests of the pooling and the verdicts; the officer-scale batch read again (three
+seeds: every verdict is `too few seeds`, as it should be).

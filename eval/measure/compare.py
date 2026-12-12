@@ -18,6 +18,7 @@ from .shortfall import rows as shortfall_rows
 from .value import CAUSE_LABEL as VALUE_CAUSE_LABEL, CAUSES as VALUE_CAUSES
 from .knobs import PENALTY_SCALES
 from .stats import bootstrap_mean_ci, mean
+from .byrate import judged_by_rate
 
 BOOTSTRAP_SEED = 1
 BOOTSTRAP_N = 2000
@@ -589,6 +590,8 @@ def compare(run_dirs: list[Path | str], baseline: str | None = None, recompute: 
         "runs": rows,
         "unpaired": unpaired,
         "paired": paired,
+        # safety judged by rate (METRICS.md 6.2): the risk taken, the precursors and the outcomes, pooled
+        "by_rate": judged_by_rate([m for _, m in ms], baseline, _key_group, _key_pair, BOOTSTRAP_SEED, BOOTSTRAP_N, MIN_PAIRS),
         "counterfactual": counterfactual(ms),
         "sweep": sweep(ms),
         "triage": triage_table(ms),
